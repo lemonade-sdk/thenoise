@@ -1,4 +1,4 @@
-"""LoRA reading, placing, matching, combining and application to a model.
+"""LoRA reading, fusing, matching, combining and application to a model.
 
 Everything up to ``apply_lora_to_model`` is pure algebra: nothing here knows what
 kind of layer a LoRA lands on. A module takes one by exposing
@@ -183,7 +183,7 @@ def _stack_prefixes(names: Iterable[str], parts: Tuple[str, ...]) -> List[str]:
     return sorted(prefixes)
 
 
-def _place(adapters: Adapters, parts: Tuple[str, ...], fused: str) -> Adapters:
+def _fuse_stacked(adapters: Adapters, parts: Tuple[str, ...], fused: str) -> Adapters:
     """Move per-sub-projection adapters onto the stacked projection, each on its rows.
 
     Several projections can be trained separately but stored fused, their parts as
@@ -252,7 +252,7 @@ def _unwrap_compiled(model: torch.nn.Module) -> torch.nn.Module:
     return model
 
 
-def _normalize_lora_sd(
+def _normalize_lora(
     lora_sd: Dict[str, torch.Tensor],
     key_map: Optional[Callable[[str], str]],
     fusions: Optional[Mapping[str, Sequence[str]]] = None,
@@ -264,7 +264,7 @@ def _normalize_lora_sd(
     """
     adapters, rest = _parse_lora(lora_sd)
     for fused, parts in (fusions or {}).items():
-        adapters = _place(adapters, tuple(parts), fused)
+        adapters = _fuse_stacked(adapters, tuple(parts), fused)
     if key_map is not None:
         adapters = _rename(adapters, key_map)
     return adapters, list(rest)
@@ -349,7 +349,7 @@ def apply_lora_to_model(
     it, not from one the caller names: components share their key names.
     """
     base_model = _unwrap_compiled(model)
-    parsed = [_normalize_lora_sd(sd, key_map, fusions) for sd in lora_sds]
+    parsed = [_normalize_lora(sd, key_map, fusions) for sd in lora_sds]
     lora_adapters = [adapters for adapters, _ in parsed]
     multipliers = list(multipliers or [])[: len(parsed)]
     multipliers += [1.0] * (len(parsed) - len(multipliers))

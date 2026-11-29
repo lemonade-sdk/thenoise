@@ -21,11 +21,11 @@ from thenoise.utils.lora import (
     LoraMode,
     LowRank,
     _combine,
+    _fuse_stacked,
     _match_name,
-    _normalize_lora_sd,
+    _normalize_lora,
     _normalize_lora_suffix,
     _parse_lora,
-    _place,
     _projection_scale,
     apply_lora_to_model,
     undo_lora_on_model,
@@ -33,7 +33,7 @@ from thenoise.utils.lora import (
 
 def _fuse(lora_sd, spec):
     """Read a LoRA and place it by a fusion spec (``{fused: parts}``), unrenamed."""
-    return _normalize_lora_sd(lora_sd, None, spec)[0]
+    return _normalize_lora(lora_sd, None, spec)[0]
 
 
 def _pair(adapters, name, out_features):
@@ -297,7 +297,7 @@ def test_fuse_qkv_folds_each_projection_alpha():
     assert torch.allclose(fused_delta, torch.cat(per_projection, dim=0), rtol=1e-6)
 
     # The consumed alphas must not resurface as "unused keys" warnings.
-    assert not _normalize_lora_sd(sd, None, FUSE_QKV)[1]
+    assert not _normalize_lora(sd, None, FUSE_QKV)[1]
 
 
 def test_fuse_qkv_pads_missing_projections_with_zeros():
@@ -359,7 +359,7 @@ def test_fuse_qkv_is_a_noop_without_qkv_and_does_not_mutate():
         {"blocks.0.ff.net.0.lora_A.weight": torch.ones(2, 4), "blocks.0.ff.net.0.lora_B.weight": torch.ones(6, 2)}
     )
     snapshot = dict(adapters)
-    assert _place(adapters, FUSE_QKV["qkv"], "qkv") is adapters
+    assert _fuse_stacked(adapters, FUSE_QKV["qkv"], "qkv") is adapters
     assert adapters == snapshot
 
 
@@ -414,7 +414,7 @@ def test_a_lora_carrying_both_spellings_of_a_stacking_is_left_alone(caplog):
 def test_a_lora_carrying_two_spellings_the_key_map_folds_together_applies_once(caplog):
     """Both land on one module after renaming; summing them would double the LoRA."""
     sd = {**_int_lora("blocks.0.out"), **_int_lora("blocks.0.to_out.0")}
-    adapters, _ = _normalize_lora_sd(sd, lambda k: k.replace(".out.", ".to_out.0."))
+    adapters, _ = _normalize_lora(sd, lambda k: k.replace(".out.", ".to_out.0."))
 
     assert len(adapters["blocks.0.to_out.0"]) == 1
     assert "two spellings" in caplog.text
@@ -482,7 +482,7 @@ def test_fuse_gate_up_folds_each_part_alpha():
     ]
     fused_delta = _pair(fused, "blocks.0.img_mlp.gate_up", 12).delta()
     assert torch.allclose(fused_delta, torch.cat(per_part, dim=0), rtol=1e-6)
-    assert not _normalize_lora_sd(sd, None, FUSE_GATE_UP)[1]
+    assert not _normalize_lora(sd, None, FUSE_GATE_UP)[1]
 
 
 def test_fuse_gate_up_pads_a_missing_part_with_zeros():

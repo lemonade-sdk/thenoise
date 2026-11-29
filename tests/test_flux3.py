@@ -34,7 +34,7 @@ from thenoise.dit.flux3.utils import detect_params, fuse_qkv_state
 from thenoise.models import Flux3Model
 from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, SamplingParams
-from thenoise.utils.lora import _combine, _normalize_lora_sd
+from thenoise.utils.lora import _combine, _normalize_lora
 from thenoise.utils.timestep import timestep_embedding
 
 # Two heads of the released 128; ``(2, 2, 2, 2)`` is the released 4-axis split.
@@ -534,7 +534,7 @@ def test_loras_naming_the_separate_projections_land_on_the_fused_one():
         parts[f"single_blocks.0.{proj}.lora_B.weight"] = up
         deltas[proj] = up @ down
 
-    fused, _ = _normalize_lora_sd(parts, None, {"qkv": Flux3Model.lora_fusions["qkv"]})
+    fused, _ = _normalize_lora(parts, None, {"qkv": Flux3Model.lora_fusions["qkv"]})
 
     assert set(fused) == {"single_blocks.0.qkv"}
     pair = _combine(fused["single_blocks.0.qkv"], 3 * out)
