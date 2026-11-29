@@ -78,3 +78,29 @@ def synchronize_device(device: Optional[Union[str, torch.device]]):
         torch.xpu.synchronize()
     elif device.type == "mps":
         torch.mps.synchronize()
+
+# torch._int_mm needs integer tensor cores (sm_75) on NVIDIA; Triton, and so
+# torch.compile, needs sm_70.
+INT_MM_MIN_CAPABILITY = (7, 5)
+COMPILE_MIN_CAPABILITY = (7, 0)
+
+
+@torch.compiler.assume_constant_result
+def nvidia_capability(device: Union[str, torch.device]) -> Optional[tuple[int, int]]:
+    """NVIDIA compute capability; None for other backends or an unavailable device."""
+    dev = torch.device(device)
+    if torch.version.hip or dev.type != "cuda" or not torch.cuda.is_available():
+        return None
+    return torch.cuda.get_device_capability(dev)
+
+
+def int_mm_supported(device: torch.device) -> bool:
+    """Whether to keep the existing INT8 path; only older NVIDIA needs a fallback."""
+    cap = nvidia_capability(device)
+    return not (cap is not None and cap < INT_MM_MIN_CAPABILITY)
+
+
+def compile_supported(device: Union[str, torch.device]) -> bool:
+    """False when ``device`` is an NVIDIA GPU too old for Triton."""
+    cap = nvidia_capability(device)
+    return not (cap is not None and cap < COMPILE_MIN_CAPABILITY)

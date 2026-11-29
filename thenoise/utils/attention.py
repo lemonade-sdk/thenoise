@@ -7,6 +7,8 @@ import torch
 import torch.nn.functional as F
 from typing import Optional, Union
 
+from thenoise.utils.device import nvidia_capability
+
 #: How a request may ask for attention to be computed. ``optimized`` is whatever lossy
 #: acceleration the architecture has -- block routing today -- so a model offers it only where
 #: one exists; the rest are :data:`ATTENTION_METHODS`.
@@ -195,6 +197,36 @@ def eager_attention(
     """
     return attention(qkv_or_q, k=k, v=v, attn_params=attn_params, drop_rate=drop_rate)
 
+# Below sm_80 the memory-efficient SDPA kernel does not take bf16 and the math kernel
+# materializes the full score matrix, so long bf16 sequences run in fp16 there.
+# Largest bf16 value that fp16 can hold (65504 itself rounds up to 65536 in bf16).
+_FP16_MAX = 65280.0
+# Score-matrix elements (q_len * k_len): below this, the math kernel is cheaper
+# than converting all three inputs to fp16.
+_LONG = 1 << 24
+
+
+def _bf16_needs_fp16(q: torch.Tensor) -> bool:
+    if q.dtype is not torch.bfloat16 or not q.is_cuda:
+        return False
+    cap = nvidia_capability(q.device)
+    return cap is not None and cap < (8, 0)
+
+
+def _fp16_mask(mask: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
+    """Convert the fallback mask; large negative values become -inf, positive ones clamp."""
+    if mask is None or not mask.is_floating_point() or mask.dtype is torch.float16:
+        return mask
+    return mask.clamp(max=_FP16_MAX).to(torch.float16)
+
+
+def _memory_efficient_dtype(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
+    if not _bf16_needs_fp16(q) or q.shape[-2] * k.shape[-2] < _LONG:
+        return q, k, v, None
+    half = [t.clamp(-_FP16_MAX, _FP16_MAX).to(torch.float16) for t in (q, k, v)]
+    return (*half, torch.bfloat16)
+
+
 def attention(
     qkv_or_q: Union[torch.Tensor, list],
     k: Optional[torch.Tensor] = None,
@@ -254,9 +286,13 @@ def attention(
 
     q, k, v = uniform_layout(q, k, v)
 
-    x = F.scaled_dot_product_attention(
-        q, k, v, attn_mask=attn_params.attention_mask, dropout_p=drop_rate
-    )
+    q, k, v, out_dtype = _memory_efficient_dtype(q, k, v)
+    mask = attn_params.attention_mask
+    if out_dtype is not None:
+        mask = _fp16_mask(mask)
+    x = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=drop_rate)
+    if out_dtype is not None:
+        x = x.to(out_dtype)
 
     # Token-major output, heads concatenated per token.
     x = x.transpose(1, 2)  # [B, L, H, D]
