@@ -23,6 +23,8 @@ from typing import (
 )
 
 import torch
+import torch.nn as nn
+import torch.nn.functional as F
 
 from thenoise.inference import inference
 from thenoise.utils.setup_logging import setup_logging
@@ -43,7 +45,8 @@ class LoraFactors(NamedTuple):
     """One target's whole LoRA as a single rank-summed factor pair.
 
     ``up`` carries every alpha and strength, so the weight delta is exactly
-    ``up @ down``.
+    ``up @ down``. A layer asks it for that delta to bake, its row norms to decide
+    whether a bake survives, or a branch to carry it at runtime instead.
     """
 
     down: torch.Tensor
@@ -58,6 +61,42 @@ class LoraFactors(NamedTuple):
         down = self.down.to(device=device, dtype=dtype)
         up = self.up.to(device=device, dtype=dtype)
         return up @ down
+
+    def row_sq(self) -> torch.Tensor:
+        """The squared norm of each row of the delta, in float32.
+
+        Row ``j`` of ``up @ down`` has squared norm ``up_j (down @ down.T) up_j.T``,
+        so the row norms cost two ``[out, r] x [r, r]`` products instead of building
+        the ``[out, in]`` delta.
+        """
+        down = self.down.to(torch.float32)
+        up = self.up.to(torch.float32)
+        return ((up @ (down @ down.t())) * up).sum(dim=1).clamp_min_(0)
+
+    def runtime_branch(self, device: torch.device, dtype: torch.dtype) -> nn.Module:
+        """This pair as an add-on to a layer's output, leaving its weight untouched.
+
+        Costs two rank-sized GEMMs per step and ``r * (in + out)`` of memory.
+        """
+        return _LowRankBranch(
+            self.down.detach().to(device, dtype), self.up.detach().to(device, dtype)
+        )
+
+
+class _LowRankBranch(nn.Module):
+    """``x @ (up @ down).T`` as two rank-sized GEMMs."""
+
+    def __init__(self, down: torch.Tensor, up: torch.Tensor) -> None:
+        super().__init__()
+        # Non-persistent buffers, so they follow the layer across devices and dtype
+        # casts but never reach a state_dict.
+        self.register_buffer("down", down, persistent=False)
+        self.register_buffer("up", up, persistent=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """``F.linear`` keeps the branch on the layer's GEMM path."""
+        x = x.to(self.down.dtype)
+        return F.linear(F.linear(x, self.down), self.up)
 
 
 class LowRank(NamedTuple):

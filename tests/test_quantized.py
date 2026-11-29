@@ -399,7 +399,7 @@ def test_quant_step_declines_a_scale_it_cannot_read(scale):
 
 
 def _tiny_lora_factors(gain=1.0, rank=8):
-    return (
+    return LoraFactors(
         torch.randn(rank, IN_F, dtype=torch.bfloat16) * gain,
         torch.randn(OUT_F, rank, dtype=torch.bfloat16),
     )
@@ -427,7 +427,7 @@ def test_runtime_lora_adds_the_low_rank_term_without_touching_the_weight():
     ).to(torch.bfloat16)
     delta = (up.float() @ down.float()).float()
 
-    layer.set_runtime_lora(down, up)
+    layer.set_runtime_lora(LoraFactors(down, up))
 
     assert torch.equal(layer.weight._qdata, stored)  # no dequantize, no requantize
     assert _rel_err(layer(x), base.float() + (x.float() @ delta.t())) < 0.02
@@ -442,7 +442,7 @@ def test_bake_lora_refuses_a_layer_with_a_runtime_branch():
     """Baking on top of a live branch would apply the LoRA twice."""
     layer = QuantizedLinear(IN_F, OUT_F, bias=False)
     layer.load_quantized(wrapped_int8_tensor())
-    layer.set_runtime_lora(*_tiny_lora_factors())
+    layer.set_runtime_lora(_tiny_lora_factors())
     with pytest.raises(RuntimeError, match="runtime LoRA"):
         layer.bake_lora(torch.zeros(OUT_F, IN_F, dtype=torch.bfloat16))
 
@@ -477,6 +477,7 @@ def test_apply_lora_applies_a_sub_step_delta_at_runtime():
     result = apply_lora_to_model(model, [sd])
 
     assert _modes(result) == {"q": LoraMode.RUNTIME}
+    assert not [k for k in model.state_dict() if "_lora_branch" in k]
     assert result["q"].raw_key is None  # nothing baked -> nothing to reload
     assert torch.equal(model.q.weight._qdata, stored)
 
@@ -486,7 +487,7 @@ def test_apply_lora_applies_a_sub_step_delta_at_runtime():
 
     # Nothing was baked: undo works from memory alone.
     undo_lora_on_model(model, result)
-    assert model.q._lora_down is None
+    assert model.q._lora_branch is None
     assert torch.equal(model.q(x), base)
     assert torch.equal(model.q.weight._qdata, stored)
 
@@ -503,8 +504,8 @@ def test_apply_lora_merges_several_loras_on_one_quantized_layer():
     result = apply_lora_to_model(model, [first, second], [1.0, 0.5])
 
     assert _modes(result) == {"q": LoraMode.RUNTIME}
-    assert model.q._lora_down.shape == (16, IN_F)  # rank 8 + rank 8, one branch
-    assert model.q._lora_up.shape == (OUT_F, 16)
+    assert model.q._lora_branch.down.shape == (16, IN_F)  # rank 8 + rank 8, one branch
+    assert model.q._lora_branch.up.shape == (OUT_F, 16)
 
     delta = (
         first["q.lora_up.weight"].float() @ first["q.lora_down.weight"].float()
@@ -520,7 +521,7 @@ def test_apply_lora_merges_several_loras_on_one_quantized_layer():
     assert _rel_err(branch, x.float() @ delta.t()) < 0.05
 
     undo_lora_on_model(model, result)
-    assert model.q._lora_down is None
+    assert model.q._lora_branch is None
 
 
 def test_baking_after_a_runtime_branch_clears_it():
@@ -529,11 +530,11 @@ def test_baking_after_a_runtime_branch_clears_it():
 
     model = TinyDiT(quantized=True)
     apply_lora_to_model(model, [int8_lora_state_dict("q", gain=1e-4)])
-    assert model.q._lora_down is not None
+    assert model.q._lora_branch is not None
 
     result = apply_lora_to_model(model, [int8_lora_state_dict("q")])
     assert _modes(result) == {"q": LoraMode.BAKED_QUANTIZED}
-    assert model.q._lora_down is None
+    assert model.q._lora_branch is None
 
 
 def test_a_delta_the_four_bit_grid_would_erase_stays_at_runtime():
@@ -556,7 +557,7 @@ def test_a_delta_the_four_bit_grid_would_erase_stays_at_runtime():
 
     assert int8_layer.apply_lora(factors) is LoraMode.BAKED_QUANTIZED
     assert packed.apply_lora(factors) is LoraMode.RUNTIME
-    assert packed._lora_down is not None
+    assert packed._lora_branch is not None
 
 
 def test_a_wide_delta_still_bakes_into_a_packed_layer_and_undo_reloads_every_scale(tmp_path):
@@ -598,7 +599,8 @@ def test_bake_ratio_ignores_the_rows_a_fused_lora_never_touches():
     up[0, 0] = 1.0
     step = torch.ones(OUT_F)
 
-    ratio = QuantizedLinear._bake_ratio(LoraFactors(down, up), step).item()
+    layer = QuantizedLinear(IN_F, OUT_F, bias=False)
+    ratio = layer._bake_ratio(LoraFactors(down, up), step).item()
     assert abs(ratio - 8.0 / IN_F**0.5) < 1e-5
     assert ratio > QuantizedLinear.LORA_BAKE_MIN_RATIO  # wide enough: bake
     # What a whole-matrix RMS would have claimed instead: 22x smaller -> runtime.
@@ -609,11 +611,11 @@ def test_a_lora_the_layer_cannot_measure_bakes():
     """No step estimate (FP8) and a zero delta both mean "no opinion" -> bake."""
     layer = QuantizedLinear(IN_F, OUT_F, bias=False)
     layer.load_quantized(wrapped_fp8_tensor())
-    assert layer.apply_lora(LoraFactors(*_tiny_lora_factors(gain=1e-6))) is (
+    assert layer.apply_lora(_tiny_lora_factors(gain=1e-6)) is (
         LoraMode.BAKED_QUANTIZED
     )
 
-    ratio = QuantizedLinear._bake_ratio(
+    ratio = QuantizedLinear(4, 4)._bake_ratio(
         LoraFactors(torch.zeros(2, 4), torch.zeros(4, 2)), torch.ones(4)
     )
     assert not ratio > QuantizedLinear.LORA_BAKE_MIN_RATIO
