@@ -188,10 +188,11 @@ def _place(adapters: Adapters, parts: Tuple[str, ...], fused: str) -> Adapters:
 
     Several projections can be trained separately but stored fused, their parts as
     row blocks. With every part present each takes its own height; a part the LoRA
-    skips takes the height the others share, and its rows are left alone. Anything
-    that cannot be laid out unambiguously is logged and left untouched. So is a prefix
-    that already carries ``fused``: the LoRA shipped both spellings and stacking one
-    onto the other would be a guess.
+    skips takes the height the others share, held by an empty adapter so its rows
+    are left alone and the stack keeps its full height. Anything that cannot be laid
+    out unambiguously is logged and left untouched. So is a prefix that already
+    carries ``fused``: the LoRA shipped both spellings and stacking one onto the
+    other would be a guess.
     """
     prefixes = _stack_prefixes(adapters, parts)
     if not prefixes:
@@ -214,11 +215,15 @@ def _place(adapters: Adapters, parts: Tuple[str, ...], fused: str) -> Adapters:
             )
             continue
 
-        height = next(iter(heights.values()))
+        height, width = next(iter(heights.values())), widths.pop()
+        like = next(iter(present.values()))[0].down
         offset, stacked = 0, []
         for p in parts:
             if p in present:
                 stacked += [a._replace(row=offset + a.row) for a in placed.pop(f"{prefix}{p}")]
+            else:
+                empty = (like.new_zeros(0, width), like.new_zeros(height, 0))
+                stacked.append(LowRank(offset, *empty, 1.0))
             offset += heights.get(p, height)
         placed[f"{prefix}{fused}"] = tuple(stacked)
     return placed
@@ -229,7 +234,9 @@ def _rename(adapters: Adapters, key_map: Callable[[str], str]) -> Adapters:
     renamed: Adapters = {}
     for name, group in adapters.items():
         name = key_map(f"{name}{_FACTOR_A}").removesuffix(_FACTOR_A)
-        renamed[name] = renamed.get(name, ()) + group
+        if name in renamed:
+            logger.warning("LoRA carries two spellings of %s; keeping the last", name)
+        renamed[name] = group
     return renamed
 
 
@@ -285,19 +292,25 @@ def _combine(adapters: Sequence[LowRank], out_features: int) -> LoraFactors:
 
 def _match_adapters(
     model_key: str,
+    out_features: int,
     lora_adapters: List[Adapters],
     multipliers: List[float],
 ) -> List[LowRank]:
     """Every adapter targeting ``model_key``, its strength folded into ``scale``.
 
     Consumes the matched names so they are not reported as unused, and so one LoRA
-    can only land on one target.
+    can only land on one target. A LoRA trained for a different height is an error.
     """
     found = []
     for adapters, multiplier in zip(lora_adapters, multipliers):
         name = _match_name(model_key, adapters)
-        if name is not None:
-            found += [a._replace(scale=a.scale * multiplier) for a in adapters.pop(name)]
+        if name is None:
+            continue
+        group = adapters.pop(name)
+        height = max(a.row + a.rows for a in group)
+        if height != out_features:
+            raise ValueError(f"LoRA {name} has {height} rows, {model_key} has {out_features}")
+        found += [a._replace(scale=a.scale * multiplier) for a in group]
     return found
 
 
@@ -347,7 +360,9 @@ def apply_lora_to_model(
 
     with inference():
         for path, module in _lora_targets(base_model):
-            adapters = _match_adapters(f"{path}.weight", lora_adapters, multipliers)
+            adapters = _match_adapters(
+                f"{path}.weight", module.out_features, lora_adapters, multipliers
+            )
             if not adapters:
                 continue
             factors = _combine(adapters, module.out_features)

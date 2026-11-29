@@ -305,6 +305,7 @@ def test_fuse_qkv_pads_missing_projections_with_zeros():
     for present, alphas in ((("q",), None), (("k", "v"), {"k": 4.0, "v": 2.0})):
         sd = _qkv_lora(alphas=alphas, present=present)
         fused = _fuse(sd, FUSE_QKV)
+        assert max(a.row + a.rows for a in fused["blocks.0.attn.qkv"]) == 18
         pair = _pair(fused, "blocks.0.attn.qkv", 18)
         # down keeps only the trained ranks; up always spans the full fused qkv height.
         assert pair.down.shape == (2 * len(present), 4)
@@ -410,6 +411,15 @@ def test_a_lora_carrying_both_spellings_of_a_stacking_is_left_alone(caplog):
     assert "skipping qkv fusion" in caplog.text
 
 
+def test_a_lora_carrying_two_spellings_the_key_map_folds_together_applies_once(caplog):
+    """Both land on one module after renaming; summing them would double the LoRA."""
+    sd = {**_int_lora("blocks.0.out"), **_int_lora("blocks.0.to_out.0")}
+    adapters, _ = _normalize_lora_sd(sd, lambda k: k.replace(".out.", ".to_out.0."))
+
+    assert len(adapters["blocks.0.to_out.0"]) == 1
+    assert "two spellings" in caplog.text
+
+
 # ------------------------------------------------------- SwiGLU gate/up fusion
 
 
@@ -509,8 +519,8 @@ def test_fuse_gate_up_skips_an_unlayable_subset(caplog):
 def test_fuse_gate_up_is_a_noop_for_qkv_factors_and_vice_versa():
     """The two stackings never touch each other's keys."""
     qkv, gate = _qkv_lora(), _gate_up_lora()
-    assert set(_fuse(qkv, FUSE_GATE_UP)) == set(_fuse(qkv, {}))
-    assert set(_fuse(gate, FUSE_QKV)) == set(_fuse(gate, {}))
+    assert _fuse(qkv, FUSE_GATE_UP) == _fuse(qkv, {})
+    assert _fuse(gate, FUSE_QKV) == _fuse(gate, {})
 
 
 # ----------------------------------------------------------------- apply/undo
@@ -672,6 +682,14 @@ def test_a_lora_naming_the_fused_projection_lands_on_it(caplog):
 
     undo_lora_on_model(model, result)
     assert torch.equal(model.layers[0].proj["qkv"].weight, original)
+
+
+def test_a_stack_short_of_the_fused_height_is_refused():
+    """k/v alone cannot say how tall q is; a wrong guess must not shift them onto q."""
+    lora = _qkv_lora(out_f=2, prefix="diffusion_model.layers.0.proj.", present=("k", "v"))
+
+    with pytest.raises(ValueError, match="6 rows"):
+        apply_lora_to_model(_FusedQkvNet(), [lora], [1.0], fusions=FUSE_QKV)
 
 
 def test_switch_loras_uses_the_model_fusion_spec(tmp_path):
