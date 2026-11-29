@@ -252,7 +252,7 @@ def _unwrap_compiled(model: torch.nn.Module) -> torch.nn.Module:
     return model
 
 
-def _normalize_lora(
+def _normalize_lora_sd(
     lora_sd: Dict[str, torch.Tensor],
     key_map: Optional[Callable[[str], str]],
     fusions: Optional[Mapping[str, Sequence[str]]] = None,
@@ -349,7 +349,7 @@ def apply_lora_to_model(
     it, not from one the caller names: components share their key names.
     """
     base_model = _unwrap_compiled(model)
-    parsed = [_normalize_lora(sd, key_map, fusions) for sd in lora_sds]
+    parsed = [_normalize_lora_sd(sd, key_map, fusions) for sd in lora_sds]
     lora_adapters = [adapters for adapters, _ in parsed]
     multipliers = list(multipliers or [])[: len(parsed)]
     multipliers += [1.0] * (len(parsed) - len(multipliers))
