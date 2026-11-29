@@ -19,20 +19,26 @@ from thenoise.utils.lora import (
     FUSE_GATE_UP,
     FUSE_QKV,
     LoraMode,
-    _fold,
+    LowRank,
+    _combine,
     _fuse_stacked,
-    _match_lora_keys,
+    _match_name,
+    _normalize_lora_sd,
     _normalize_lora_suffix,
+    _parse_lora,
     _projection_scale,
     apply_lora_to_model,
     undo_lora_on_model,
 )
 
 def _fuse(lora_sd, spec):
-    """Apply a fusion spec (``{fused: parts}``) as ``_normalize_lora_sd`` does."""
-    for fused, parts in spec.items():
-        lora_sd = _fuse_stacked(lora_sd, tuple(parts), fused)
-    return lora_sd
+    """Read a LoRA and place it by a fusion spec (``{fused: parts}``), unrenamed."""
+    return _normalize_lora_sd(lora_sd, None, spec)[0]
+
+
+def _pair(adapters, name, out_features):
+    """The one factor pair a target receives from the adapters under ``name``."""
+    return _combine(adapters[name], out_features)
 
 
 def _delta(down, up, scale: float = 1.0) -> torch.Tensor:
@@ -168,7 +174,9 @@ def test_normalize_lora_suffix_collapses_a_whole_peft_state_dict():
         "blocks.0.attn.to_q.lora_B.weight",
         "blocks.0.attn.to_q.alpha",
     }
-    assert _match_lora_keys("blocks.0.attn.to_q.weight", set(out)) is not None
+    adapters, left = _parse_lora(out)
+    assert not left
+    assert _match_name("blocks.0.attn.to_q.weight", adapters) == "blocks.0.attn.to_q"
 
 
 # ---------------------------------------------------------- naming conventions
@@ -186,30 +194,28 @@ NAMING_CONVENTIONS = {
 
 
 @pytest.mark.parametrize("name", NAMING_CONVENTIONS.values(), ids=NAMING_CONVENTIONS)
-def test_match_lora_keys_resolves_every_convention(name):
-    keys = {f"{name}.lora_A.weight", f"{name}.lora_B.weight", f"{name}.alpha"}
-    assert _match_lora_keys(f"{_TARGET}.weight", keys) == (
-        f"{name}.lora_A.weight",
-        f"{name}.lora_B.weight",
-        f"{name}.alpha",
-    )
+def test_match_name_resolves_every_convention(name):
+    assert _match_name(f"{_TARGET}.weight", {name}) == name
 
 
 @pytest.mark.parametrize(
-    "key,keys",
+    "key,names",
     [
         # Only weights can carry a LoRA.
-        (f"{_TARGET}.bias", {f"{_TARGET}.lora_A.weight", f"{_TARGET}.lora_B.weight"}),
-        # Half a factor pair is not a LoRA.
-        (f"{_TARGET}.weight", {f"{_TARGET}.lora_A.weight"}),
+        (f"{_TARGET}.bias", {_TARGET}),
         # A LoRA for a different layer must not be borrowed.
-        (f"{_TARGET}.weight", {"blocks.0.attn.q_proj.lora_A.weight",
-                               "blocks.0.attn.q_proj.lora_B.weight"}),
+        (f"{_TARGET}.weight", {"blocks.0.attn.q_proj"}),
     ],
-    ids=["non-weight-key", "incomplete-pair", "unrelated-layer"],
+    ids=["non-weight-key", "unrelated-layer"],
 )
-def test_match_lora_keys_returns_none(key, keys):
-    assert _match_lora_keys(key, keys) is None
+def test_match_name_returns_none(key, names):
+    assert _match_name(key, names) is None
+
+
+def test_half_a_factor_pair_is_not_a_lora():
+    adapters, left = _parse_lora({f"{_TARGET}.lora_A.weight": torch.ones(2, 4)})
+    assert adapters == {}
+    assert list(left) == [f"{_TARGET}.lora_A.weight"]
 
 
 # ------------------------------------------------------------ attention fusion
@@ -244,7 +250,7 @@ def test_fuse_qkv_builds_a_pair_whose_delta_is_the_stack_of_the_projections():
     """The fused rank-3r delta must equal the three separate merges stacked up.
 
     That equality is the whole reason the fusion is correct — it pins the row
-    order, the block-diagonal layout of B (q must not leak into the k/v rows) and
+    order, the block-diagonal layout of up (q must not leak into the k/v rows) and
     the zero fill, without spelling out the matrices: the three separate LoRAs,
     each applied with ``r/r == 1``, are reproduced by one application on the
     fused projection.
@@ -252,21 +258,19 @@ def test_fuse_qkv_builds_a_pair_whose_delta_is_the_stack_of_the_projections():
     sd = _qkv_lora()
     fused = _fuse(sd, FUSE_QKV)
 
-    assert not any("to_q" in k or "to_k" in k or "to_v" in k for k in fused)
-    a = fused["blocks.0.attn.qkv.lora_A.weight"]
-    b = fused["blocks.0.attn.qkv.lora_B.weight"]
-    # A = cat(dim=0) -> (3r, in); B = block_diag(B_q, B_k, B_v) -> (out, 3r) with
+    assert set(fused) == {"blocks.0.attn.qkv"}
+    pair = _pair(fused, "blocks.0.attn.qkv", 18)
+    # down = cat(dim=0) -> (3r, in); up = block_diag(up_q, up_k, up_v) -> (out, 3r) with
     # out = out_q + out_k + out_v, i.e. the fused projection's output width.
-    assert a.shape == (6, 4)
-    assert b.shape == (18, 6)
+    assert pair.down.shape == (6, 4)
+    assert pair.up.shape == (18, 6)
 
     per_projection = [
         _delta(sd[f"blocks.0.attn.to_{w}.lora_A.weight"],
                sd[f"blocks.0.attn.to_{w}.lora_B.weight"])
         for w in "qkv"
     ]
-    fused_delta = _delta(a, b)
-    assert torch.allclose(fused_delta, torch.cat(per_projection, dim=0), rtol=1e-6)
+    assert torch.allclose(pair.delta(), torch.cat(per_projection, dim=0), rtol=1e-6)
 
 
 def test_fuse_qkv_folds_each_projection_alpha():
@@ -289,14 +293,11 @@ def test_fuse_qkv_folds_each_projection_alpha():
         )
         for w in "qkv"
     ]
-    fused_delta = _delta(
-        fused["blocks.0.attn.qkv.lora_A.weight"],
-        fused["blocks.0.attn.qkv.lora_B.weight"],
-    )
+    fused_delta = _pair(fused, "blocks.0.attn.qkv", 18).delta()
     assert torch.allclose(fused_delta, torch.cat(per_projection, dim=0), rtol=1e-6)
 
     # The consumed alphas must not resurface as "unused keys" warnings.
-    assert not [k for k in fused if k.endswith(".alpha")]
+    assert not _normalize_lora_sd(sd, None, FUSE_QKV)[1]
 
 
 def test_fuse_qkv_pads_missing_projections_with_zeros():
@@ -304,13 +305,13 @@ def test_fuse_qkv_pads_missing_projections_with_zeros():
     for present, alphas in ((("q",), None), (("k", "v"), {"k": 4.0, "v": 2.0})):
         sd = _qkv_lora(alphas=alphas, present=present)
         fused = _fuse(sd, FUSE_QKV)
-        a = fused["blocks.0.attn.qkv.lora_A.weight"]
-        b = fused["blocks.0.attn.qkv.lora_B.weight"]
-        # A keeps only the trained ranks; B always spans the full fused qkv height.
-        assert a.shape == (2 * len(present), 4)
-        assert b.shape == (18, 2 * len(present))
+        assert max(a.row + a.rows for a in fused["blocks.0.attn.qkv"]) == 18
+        pair = _pair(fused, "blocks.0.attn.qkv", 18)
+        # down keeps only the trained ranks; up always spans the full fused qkv height.
+        assert pair.down.shape == (2 * len(present), 4)
+        assert pair.up.shape == (18, 2 * len(present))
 
-        delta = _delta(a, b)
+        delta = pair.delta()
         assert delta.shape == (18, 4)
         for i, w in enumerate("qkv"):
             if w in present:
@@ -335,8 +336,7 @@ def test_fuse_qkv_skips_an_unlayable_subset(caplog):
     sd["blocks.0.attn.to_k.lora_B.weight"] = torch.ones(3, 2)
     fused = _fuse(sd, FUSE_QKV)
 
-    assert set(fused) == set(sd)
-    assert not any("qkv" in k for k in fused)
+    assert set(fused) == {"blocks.0.attn.to_q", "blocks.0.attn.to_k"}
     assert "skipping qkv fusion" in caplog.text
 
 
@@ -355,10 +355,12 @@ def test_projection_scale_matches_comfy_alpha_rule(alpha, rank, expected):
 
 
 def test_fuse_qkv_is_a_noop_without_qkv_and_does_not_mutate():
-    sd = {"blocks.0.ff.net.0.lora_A.weight": torch.ones(2, 4), "blocks.0.ff.net.0.lora_B.weight": torch.ones(6, 2)}
-    snapshot = dict(sd)
-    assert _fuse(sd, FUSE_QKV) == snapshot
-    assert sd == snapshot
+    adapters, _ = _parse_lora(
+        {"blocks.0.ff.net.0.lora_A.weight": torch.ones(2, 4), "blocks.0.ff.net.0.lora_B.weight": torch.ones(6, 2)}
+    )
+    snapshot = dict(adapters)
+    assert _fuse_stacked(adapters, FUSE_QKV["qkv"], "qkv") is adapters
+    assert adapters == snapshot
 
 
 def test_an_already_fused_projection_is_not_stacked_onto_itself():
@@ -375,9 +377,9 @@ def test_an_already_fused_projection_is_not_stacked_onto_itself():
     }
     fused = _fuse(sd, {"qkv": ("q", "k", "v")})
 
-    assert set(fused) == set(sd)
-    assert fused["layers.6.proj.qkv.lora_B.weight"].shape == (18, 2)
-    assert _match_lora_keys("layers.6.proj.qkv.weight", set(fused)) is not None
+    assert set(fused) == {"layers.6.proj.qkv"}
+    assert _pair(fused, "layers.6.proj.qkv", 18).up.shape == (18, 2)
+    assert _match_name("layers.6.proj.qkv.weight", fused) == "layers.6.proj.qkv"
 
 
 def test_fusion_reads_parts_at_underscore_boundaries_too():
@@ -389,14 +391,12 @@ def test_fusion_reads_parts_at_underscore_boundaries_too():
 
     fused = _fuse(sd, {"qkv": ("q", "k", "v")})
 
-    assert set(fused) == {
-        "lora_unet_layers_6_proj_qkv.lora_A.weight",
-        "lora_unet_layers_6_proj_qkv.lora_B.weight",
-    }
-    assert _match_lora_keys("layers.6.proj.qkv.weight", set(fused)) is not None
-    # The three parts are stacked, not summed: A is rank 3 x in, B is 3 x out tall.
-    assert fused["lora_unet_layers_6_proj_qkv.lora_A.weight"].shape == (6, 4)
-    assert fused["lora_unet_layers_6_proj_qkv.lora_B.weight"].shape == (18, 6)
+    assert set(fused) == {"lora_unet_layers_6_proj_qkv"}
+    assert _match_name("layers.6.proj.qkv.weight", fused) == "lora_unet_layers_6_proj_qkv"
+    # The three parts are stacked, not summed: down is rank 3 x in, up is 3 x out tall.
+    pair = _pair(fused, "lora_unet_layers_6_proj_qkv", 18)
+    assert pair.down.shape == (6, 4)
+    assert pair.up.shape == (18, 6)
 
 
 def test_a_lora_carrying_both_spellings_of_a_stacking_is_left_alone(caplog):
@@ -407,8 +407,17 @@ def test_a_lora_carrying_both_spellings_of_a_stacking_is_left_alone(caplog):
 
     fused = _fuse(sd, FUSE_QKV)
 
-    assert set(fused) == set(sd)
+    assert set(fused) == {f"blocks.0.attn.{p}" for p in ("to_q", "to_k", "to_v", "qkv")}
     assert "skipping qkv fusion" in caplog.text
+
+
+def test_a_lora_carrying_two_spellings_the_key_map_folds_together_applies_once(caplog):
+    """Both land on one module after renaming; summing them would double the LoRA."""
+    sd = {**_int_lora("blocks.0.out"), **_int_lora("blocks.0.to_out.0")}
+    adapters, _ = _normalize_lora_sd(sd, lambda k: k.replace(".out.", ".to_out.0."))
+
+    assert len(adapters["blocks.0.to_out.0"]) == 1
+    assert "two spellings" in caplog.text
 
 
 # ------------------------------------------------------- SwiGLU gate/up fusion
@@ -444,18 +453,17 @@ def test_fuse_gate_up_builds_a_pair_whose_delta_is_the_stack_of_the_halves():
     sd = _gate_up_lora()
     fused = _fuse(sd, FUSE_GATE_UP)
 
-    assert not any("gate_layer" in k or ".proj." in k for k in fused)
-    a = fused["blocks.0.img_mlp.gate_up.lora_A.weight"]
-    b = fused["blocks.0.img_mlp.gate_up.lora_B.weight"]
-    assert a.shape == (4, 4)   # the rank stack
-    assert b.shape == (12, 4)  # block diagonal at each half's row offset
+    assert set(fused) == {"blocks.0.img_mlp.gate_up"}
+    pair = _pair(fused, "blocks.0.img_mlp.gate_up", 12)
+    assert pair.down.shape == (4, 4)  # the rank stack
+    assert pair.up.shape == (12, 4)   # block diagonal at each half's row offset
 
     per_part = [
         _delta(sd[f"blocks.0.img_mlp.{which}.lora_A.weight"],
                sd[f"blocks.0.img_mlp.{which}.lora_B.weight"])
         for which in ("gate_layer", "proj")
     ]
-    assert torch.allclose(_delta(a, b), torch.cat(per_part, dim=0), rtol=1e-6)
+    assert torch.allclose(pair.delta(), torch.cat(per_part, dim=0), rtol=1e-6)
 
 
 def test_fuse_gate_up_folds_each_part_alpha():
@@ -472,12 +480,9 @@ def test_fuse_gate_up_folds_each_part_alpha():
         )
         for which in ("gate_layer", "proj")
     ]
-    fused_delta = _delta(
-        fused["blocks.0.img_mlp.gate_up.lora_A.weight"],
-        fused["blocks.0.img_mlp.gate_up.lora_B.weight"],
-    )
+    fused_delta = _pair(fused, "blocks.0.img_mlp.gate_up", 12).delta()
     assert torch.allclose(fused_delta, torch.cat(per_part, dim=0), rtol=1e-6)
-    assert not [k for k in fused if k.endswith(".alpha")]
+    assert not _normalize_lora_sd(sd, None, FUSE_GATE_UP)[1]
 
 
 def test_fuse_gate_up_pads_a_missing_part_with_zeros():
@@ -485,12 +490,11 @@ def test_fuse_gate_up_pads_a_missing_part_with_zeros():
     sd = _gate_up_lora(present=("gate_layer",))
     fused = _fuse(sd, FUSE_GATE_UP)
 
-    a = fused["blocks.0.img_mlp.gate_up.lora_A.weight"]
-    b = fused["blocks.0.img_mlp.gate_up.lora_B.weight"]
-    assert a.shape == (2, 4)
-    assert b.shape == (12, 2)
+    pair = _pair(fused, "blocks.0.img_mlp.gate_up", 12)
+    assert pair.down.shape == (2, 4)
+    assert pair.up.shape == (12, 2)
 
-    delta = _delta(a, b)
+    delta = pair.delta()
     assert torch.equal(delta[6:], torch.zeros(6, 4))
     assert torch.allclose(
         delta[:6],
@@ -508,16 +512,15 @@ def test_fuse_gate_up_skips_an_unlayable_subset(caplog):
     sd["blocks.0.img_mlp.proj.lora_A.weight"] = torch.ones(2, 5)
     fused = _fuse(sd, FUSE_GATE_UP)
 
-    assert set(fused) == set(sd)
-    assert not any("gate_up" in k for k in fused)
+    assert set(fused) == {"blocks.0.img_mlp.gate_layer", "blocks.0.img_mlp.proj"}
     assert "skipping gate_up fusion" in caplog.text
 
 
 def test_fuse_gate_up_is_a_noop_for_qkv_factors_and_vice_versa():
     """The two stackings never touch each other's keys."""
     qkv, gate = _qkv_lora(), _gate_up_lora()
-    assert _fuse(qkv, FUSE_GATE_UP) == qkv
-    assert _fuse(gate, FUSE_QKV) == gate
+    assert _fuse(qkv, FUSE_GATE_UP) == _fuse(qkv, {})
+    assert _fuse(gate, FUSE_QKV) == _fuse(gate, {})
 
 
 # ----------------------------------------------------------------- apply/undo
@@ -679,6 +682,14 @@ def test_a_lora_naming_the_fused_projection_lands_on_it(caplog):
 
     undo_lora_on_model(model, result)
     assert torch.equal(model.layers[0].proj["qkv"].weight, original)
+
+
+def test_a_stack_short_of_the_fused_height_is_refused():
+    """k/v alone cannot say how tall q is; a wrong guess must not shift them onto q."""
+    lora = _qkv_lora(out_f=2, prefix="diffusion_model.layers.0.proj.", present=("k", "v"))
+
+    with pytest.raises(ValueError, match="6 rows"):
+        apply_lora_to_model(_FusedQkvNet(), [lora], [1.0], fusions=FUSE_QKV)
 
 
 def test_switch_loras_uses_the_model_fusion_spec(tmp_path):
@@ -843,26 +854,30 @@ def test_switch_loras_without_a_lora_dir_does_not_apply():
     assert torch.equal(dit.proj.weight, original)
 
 
-# ------------------------------------------------- folding several LoRAs
+# ----------------------------------------------- combining several LoRAs
 
 
-def test_fold_sums_several_loras_on_one_target():
-    """The folded pair's delta is the sum of the individual scaled deltas."""
+def test_combine_sums_several_loras_on_one_target():
+    """The combined pair's delta is the sum of the individual scaled deltas."""
     torch.manual_seed(0)
-    pairs = [
-        (torch.randn(2, 8), torch.randn(6, 2), 1.0),
-        (torch.randn(4, 8), torch.randn(6, 4), 0.25),
+    adapters = [
+        LowRank(0, torch.randn(2, 8), torch.randn(6, 2), 1.0),
+        LowRank(0, torch.randn(4, 8), torch.randn(6, 4), 0.25),
     ]
-    folded = _fold(pairs)
-    assert folded.down.shape == (6, 8)
-    assert folded.up.shape == (6, 6)
+    combined = _combine(adapters, 6)
+    assert combined.down.shape == (6, 8)
+    assert combined.up.shape == (6, 6)
     assert torch.allclose(
-        folded.delta(), sum(_delta(d, u, s) for d, u, s in pairs), rtol=2e-2, atol=2e-2
+        combined.delta(),
+        sum(_delta(a.down, a.up, a.scale) for a in adapters),
+        rtol=2e-2,
+        atol=2e-2,
     )
 
 
-def test_fold_passes_a_single_unscaled_pair_through():
+def test_combine_passes_a_single_unscaled_pair_through():
     """No alpha, full strength: the factors reach the layer bit-identically."""
     down, up = torch.randn(3, 8), torch.randn(6, 3)
-    assert _fold([(down, up, 1.0)]).down is down
-    assert _fold([(down, up, 1.0)]).up is up
+    combined = _combine([LowRank(0, down, up, 1.0)], 6)
+    assert combined.down is down
+    assert combined.up is up

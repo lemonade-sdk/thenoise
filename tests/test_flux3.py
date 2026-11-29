@@ -34,7 +34,7 @@ from thenoise.dit.flux3.utils import detect_params, fuse_qkv_state
 from thenoise.models import Flux3Model
 from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, SamplingParams
-from thenoise.utils.lora import _fuse_stacked
+from thenoise.utils.lora import _combine, _normalize_lora_sd
 from thenoise.utils.timestep import timestep_embedding
 
 # Two heads of the released 128; ``(2, 2, 2, 2)`` is the released 4-axis split.
@@ -534,14 +534,12 @@ def test_loras_naming_the_separate_projections_land_on_the_fused_one():
         parts[f"single_blocks.0.{proj}.lora_B.weight"] = up
         deltas[proj] = up @ down
 
-    fused = _fuse_stacked(parts, tuple(Flux3Model.lora_fusions["qkv"]), "qkv")
+    fused, _ = _normalize_lora_sd(parts, None, {"qkv": Flux3Model.lora_fusions["qkv"]})
 
-    assert set(fused) == {
-        "single_blocks.0.qkv.lora_A.weight",
-        "single_blocks.0.qkv.lora_B.weight",
-    }
-    assert fused["single_blocks.0.qkv.lora_A.weight"].shape == (3 * rank, in_dim)
-    merged = fused["single_blocks.0.qkv.lora_B.weight"] @ fused["single_blocks.0.qkv.lora_A.weight"]
+    assert set(fused) == {"single_blocks.0.qkv"}
+    pair = _combine(fused["single_blocks.0.qkv"], 3 * out)
+    assert pair.down.shape == (3 * rank, in_dim)
+    merged = pair.delta()
     # One fused delta: the three separate ones, stacked in q/k/v row order.
     assert torch.allclose(merged, torch.cat([deltas[p] for p in projects], dim=0))
 
