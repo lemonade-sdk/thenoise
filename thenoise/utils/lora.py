@@ -1,7 +1,7 @@
-"""LoRA naming, matching, fusing, folding and application to a model.
+"""LoRA reading, placing, matching, combining and application to a model.
 
-Everything up to ``apply_lora_to_model`` is pure state-dict algebra: nothing here
-knows what kind of layer a LoRA lands on. A module takes one by exposing
+Everything up to ``apply_lora_to_model`` is pure algebra: nothing here knows what
+kind of layer a LoRA lands on. A module takes one by exposing
 ``apply_lora(factors) -> LoraMode``; a LoRA naming anything else is reported unused.
 """
 from __future__ import annotations
@@ -11,7 +11,9 @@ import logging
 import re
 from typing import (
     Callable,
+    Collection,
     Dict,
+    Iterable,
     List,
     Mapping,
     NamedTuple,
@@ -58,6 +60,27 @@ class LoraFactors(NamedTuple):
         return up @ down
 
 
+class LowRank(NamedTuple):
+    """A LoRA on a module's rows from ``row`` on: ``scale * up @ down``."""
+
+    row: int
+    down: torch.Tensor
+    up: torch.Tensor
+    scale: float
+
+    @property
+    def rows(self) -> int:
+        return self.up.size(0)
+
+    @property
+    def cols(self) -> int:
+        return self.down.size(1)
+
+
+#: What a LoRA file carries, by the name of the module each adapter targets.
+Adapters = Dict[str, Tuple[LowRank, ...]]
+
+
 #: PEFT writes ``<target>.lora_A.<adapter>.weight``, with the adapter name
 #: between the factor and the leaf.
 _PEFT_FACTOR = re.compile(r"^(?P<base>.+\.lora_[AB])\.[^.]+\.weight$")
@@ -85,28 +108,24 @@ def _normalize_lora_suffix(lora_sd: Dict[str, torch.Tensor]) -> Dict[str, torch.
     return out
 
 
-def _match_lora_keys(
-    model_weight_key: str,
-    lora_weight_keys: set,
-) -> Optional[Tuple[str, str, str]]:
-    """The (down, up, alpha) keys of the LoRA targeting a model weight, if any."""
+def _lora_names(model_weight_key: str) -> Tuple[str, ...]:
+    """Every name a trainer may give the LoRA on a model weight, in match order."""
     if not model_weight_key.endswith(".weight"):
-        return None
-
+        return ()
     dotted = model_weight_key[: -len(".weight")]
     underscored = dotted.replace(".", "_")
-    for name in (
+    return (
         f"lora_unet_{underscored}",
         underscored,
         f"diffusion_model.{dotted}",
         f"transformer.{dotted}",
         dotted,
-    ):
-        a_key = f"{name}.lora_A.weight"
-        b_key = f"{name}.lora_B.weight"
-        if a_key in lora_weight_keys and b_key in lora_weight_keys:
-            return a_key, b_key, f"{name}.alpha"
-    return None
+    )
+
+
+def _match_name(model_weight_key: str, names: Collection[str]) -> Optional[str]:
+    """The name the LoRA targeting a model weight goes by, if any."""
+    return next((name for name in _lora_names(model_weight_key) if name in names), None)
 
 
 #: Fusion specs for the sub-projection stackings used here: fused module name ->
@@ -124,115 +143,94 @@ def _projection_scale(lora_sd: Dict[str, torch.Tensor], alpha_key: str, rank: in
     return 1.0 if alpha is None else float(alpha) / max(rank, 1)
 
 
-def _stack_prefixes(lora_sd: Mapping[str, torch.Tensor], parts: Tuple[str, ...]) -> List[str]:
-    """Every prefix carrying at least one of ``parts``, separator included, sorted.
+def _parse_lora(
+    lora_sd: Dict[str, torch.Tensor],
+) -> Tuple[Adapters, Dict[str, torch.Tensor]]:
+    """Every complete factor pair at row 0 with its ``alpha / rank``, and the rest.
 
-    A part only counts as a whole path segment, so an already-fused
-    ``...proj.qkv.lora_A.weight`` is not read as part ``v`` under prefix ``...proj.qk``
-    (which would re-fuse it into ``...proj.qkqkv`` and leave it unmatched). The
-    underscore counts as a boundary too, because that is how sd-scripts' ``lora_unet_``
-    names spell the parts.
+    Half a factor pair is not a LoRA, so it stays in the rest, and is reported unused.
     """
-    prefixes = set()
-    for key in lora_sd:
+    lora_sd = _normalize_lora_suffix(lora_sd)
+    adapters: Adapters = {}
+    for key, down in lora_sd.items():
         if not key.endswith(_FACTOR_A):
             continue
-        stem = key[: -len(_FACTOR_A)]
+        name = key[: -len(_FACTOR_A)]
+        up = lora_sd.get(f"{name}{_FACTOR_B}")
+        if up is not None:
+            scale = _projection_scale(lora_sd, f"{name}.alpha", down.size(0))
+            adapters[name] = (LowRank(0, down, up, scale),)
+    used = {f"{name}{leaf}" for name in adapters for leaf in (_FACTOR_A, _FACTOR_B, ".alpha")}
+    return adapters, {k: v for k, v in lora_sd.items() if k not in used}
+
+
+def _stack_prefixes(names: Iterable[str], parts: Tuple[str, ...]) -> List[str]:
+    """Every prefix of a name in ``names`` that ends in one of ``parts``, separator
+    included, sorted.
+
+    A part only counts as a whole path segment, so an already-fused ``...proj.qkv``
+    is not read as part ``v`` under prefix ``...proj.qk`` (which would re-fuse it into
+    ``...proj.qkqkv`` and leave it unmatched). The underscore counts as a boundary
+    too, because that is how sd-scripts' ``lora_unet_`` names spell the parts.
+    """
+    prefixes = set()
+    for name in names:
         for part in parts:
-            if stem == part:
+            if name == part:
                 prefixes.add("")
-            elif any(stem.endswith(f"{sep}{part}") for sep in (".", "_")):
-                prefixes.add(stem[: -len(part)])
+            elif any(name.endswith(f"{sep}{part}") for sep in (".", "_")):
+                prefixes.add(name[: -len(part)])
     return sorted(prefixes)
 
 
-def _fuse_stacked(
-    lora_sd: Dict[str, torch.Tensor],
-    parts: Tuple[str, ...],
-    fused: str,
-) -> Dict[str, torch.Tensor]:
-    """Fuse per-sub-projection factors into one stacked-projection pair.
+def _place(adapters: Adapters, parts: Tuple[str, ...], fused: str) -> Adapters:
+    """Move per-sub-projection adapters onto the stacked projection, each on its rows.
 
     Several projections can be trained separately but stored fused, their parts as
-    row blocks: ``A_fused = cat([A_part], dim=0)`` and ``B_fused = block_diag(*B_part)``.
-    A fused pair carries one rank, so each part's ``alpha / rank`` is folded into its
-    ``lora_A`` first (consuming its ``.alpha``), which makes the fused delta exactly
-    the stack of the separate merges.
-
-    Parts the LoRA skips get zero rows in ``B_fused``, which needs the parts to
-    share one output width; anything that cannot be laid out unambiguously is logged
-    and left untouched. So is a prefix that already carries ``fused`` factors: the
-    LoRA shipped both spellings and re-stacking one onto the other would be a guess.
+    row blocks. With every part present each takes its own height; a part the LoRA
+    skips takes the height the others share, and its rows are left alone. Anything
+    that cannot be laid out unambiguously is logged and left untouched. So is a prefix
+    that already carries ``fused``: the LoRA shipped both spellings and stacking one
+    onto the other would be a guess.
     """
-    prefixes = _stack_prefixes(lora_sd, parts)
+    prefixes = _stack_prefixes(adapters, parts)
     if not prefixes:
-        return lora_sd
+        return adapters
 
-    new_sd = dict(lora_sd)
+    placed = dict(adapters)
     for prefix in prefixes:
-        if any(f"{prefix}{fused}{f}" in new_sd for f in (_FACTOR_A, _FACTOR_B)):
+        if f"{prefix}{fused}" in placed:
             logger.warning(
-                "LoRA %s already carries fused %s factors; skipping %s fusion",
-                prefix, fused, fused,
+                "LoRA %s already carries a fused %s; skipping %s fusion", prefix, fused, fused
             )
             continue
-        factors = {
-            p: (new_sd.get(f"{prefix}{p}{_FACTOR_A}"), new_sd.get(f"{prefix}{p}{_FACTOR_B}"))
-            for p in parts
-        }
-        present = [p for p in parts if all(f is not None for f in factors[p])]
-        if not present:
+        present = {p: placed[f"{prefix}{p}"] for p in parts if f"{prefix}{p}" in placed}
+        heights = {p: max(a.row + a.rows for a in group) for p, group in present.items()}
+        widths = {a.cols for group in present.values() for a in group}
+        if len(widths) > 1 or (len(present) < len(parts) and len(set(heights.values())) > 1):
             logger.warning(
-                "LoRA %s has no complete %s factor pair; skipping %s fusion",
+                "LoRA %s has mismatched %s shapes; skipping %s fusion",
                 prefix, "/".join(parts), fused,
             )
             continue
 
-        rows = {p: factors[p][1].size(0) for p in present}
-        # A missing part's slice height is only knowable from the parts present,
-        # and a fused A only exists if every part shares one input width.
-        unlayable = len({factors[p][0].size(1) for p in present}) > 1 or (
-            len(present) < len(parts) and len(set(rows.values())) > 1
-        )
-        if unlayable:
-            logger.warning(
-                "LoRA %s has mismatched %s factor shapes; skipping %s fusion",
-                prefix, "/".join(parts), fused,
-            )
-            continue
-
-        blocks = []
+        height = next(iter(heights.values()))
+        offset, stacked = 0, []
         for p in parts:
-            if p not in present:
-                blocks.append((rows[present[0]], None, None))
-                continue
-            a, b = factors[p]
-            alpha_key = f"{prefix}{p}.alpha"
-            scale = _projection_scale(new_sd, alpha_key, a.size(0))
-            if scale != 1.0:
-                a = (a.to(torch.float32) * scale).to(a.dtype)
-            new_sd.pop(alpha_key, None)
-            new_sd.pop(f"{prefix}{p}{_FACTOR_A}", None)
-            new_sd.pop(f"{prefix}{p}{_FACTOR_B}", None)
-            blocks.append((rows[p], a, b))
+            if p in present:
+                stacked += [a._replace(row=offset + a.row) for a in placed.pop(f"{prefix}{p}")]
+            offset += heights.get(p, height)
+        placed[f"{prefix}{fused}"] = tuple(stacked)
+    return placed
 
-        a_fused = torch.cat([a for _, a, _ in blocks if a is not None], dim=0)
-        b_fused = torch.zeros(
-            sum(r for r, _, _ in blocks),
-            a_fused.size(0),
-            dtype=factors[present[0]][1].dtype,
-            device=factors[present[0]][1].device,
-        )
-        row_off = col_off = 0
-        for rows_p, a, b in blocks:
-            if a is not None:
-                b_fused[row_off : row_off + rows_p, col_off : col_off + a.size(0)] = b
-                col_off += a.size(0)
-            row_off += rows_p
 
-        new_sd[f"{prefix}{fused}{_FACTOR_A}"] = a_fused
-        new_sd[f"{prefix}{fused}{_FACTOR_B}"] = b_fused
-    return new_sd
+def _rename(adapters: Adapters, key_map: Callable[[str], str]) -> Adapters:
+    """Adapter names through a model's ``key_map``, which renames LoRA keys."""
+    renamed: Adapters = {}
+    for name, group in adapters.items():
+        name = key_map(f"{name}{_FACTOR_A}").removesuffix(_FACTOR_A)
+        renamed[name] = renamed.get(name, ()) + group
+    return renamed
 
 
 def _unwrap_compiled(model: torch.nn.Module) -> torch.nn.Module:
@@ -251,61 +249,56 @@ def _normalize_lora_sd(
     lora_sd: Dict[str, torch.Tensor],
     key_map: Optional[Callable[[str], str]],
     fusions: Optional[Mapping[str, Sequence[str]]] = None,
-) -> Dict[str, torch.Tensor]:
-    """Normalize an externally-named LoRA state dict for matching.
+) -> Tuple[Adapters, List[str]]:
+    """Read an externally-named LoRA state dict into adapters by module name.
 
-    Canonicalize the factor naming, apply the model's ``fusions`` (in declaration
-    order), then its ``key_map`` (schema renames).
+    Parse it, apply the model's ``fusions`` (in declaration order), then its
+    ``key_map`` (schema renames). The keys no adapter took come back alongside.
     """
-    lora_sd = _normalize_lora_suffix(lora_sd)
+    adapters, rest = _parse_lora(lora_sd)
     for fused, parts in (fusions or {}).items():
-        lora_sd = _fuse_stacked(lora_sd, tuple(parts), fused)
+        adapters = _place(adapters, tuple(parts), fused)
     if key_map is not None:
-        lora_sd = {key_map(k): v for k, v in lora_sd.items()}
-    return lora_sd
+        adapters = _rename(adapters, key_map)
+    return adapters, list(rest)
 
 
-def _fold(pairs: Sequence[Tuple[torch.Tensor, torch.Tensor, float]]) -> LoraFactors:
-    """Fold ``(down, up, scale)`` triples into the one pair summing ``scale * up @ down``.
+def _combine(adapters: Sequence[LowRank], out_features: int) -> LoraFactors:
+    """The one pair summing every adapter on a target, each on its own rows.
 
     The rank axis is the one the product sums over, so concatenating along it is
-    the exact sum of any number of LoRAs on a target.
+    the exact sum of any number of LoRAs; outside an adapter's rows its ``up`` is
+    zero. A lone full-height pair at scale 1 reaches the layer bit-identically.
     """
-    if len(pairs) == 1 and pairs[0][2] == 1.0:
-        down, up, _ = pairs[0]
-        return LoraFactors(down, up)
-    down = torch.cat([d.to(torch.float32) for d, _, _ in pairs], dim=0)
-    up = torch.cat([u.to(torch.float32) * s for _, u, s in pairs], dim=1)
-    return LoraFactors(down, up)
+    if len(adapters) == 1:
+        (a,) = adapters
+        if a.scale == 1.0 and a.row == 0 and a.rows == out_features:
+            return LoraFactors(a.down, a.up)
+    downs, ups = [], []
+    for a in adapters:
+        up = a.up.new_zeros(out_features, a.up.size(1), dtype=torch.float32)
+        up[a.row : a.row + a.rows] = a.up.to(torch.float32) * a.scale
+        downs.append(a.down.to(torch.float32))
+        ups.append(up)
+    return LoraFactors(torch.cat(downs, dim=0), torch.cat(ups, dim=1))
 
 
-def _match_pairs(
+def _match_adapters(
     model_key: str,
-    lora_keys: List[set],
-    lora_sds: List[Dict[str, torch.Tensor]],
+    lora_adapters: List[Adapters],
     multipliers: List[float],
-) -> List[Tuple[torch.Tensor, torch.Tensor, float]]:
-    """Every LoRA targeting ``model_key``, as ``(down, up, alpha/rank * strength)``.
+) -> List[LowRank]:
+    """Every adapter targeting ``model_key``, its strength folded into ``scale``.
 
-    Consumes the matched keys so they are not reported as unused, and so one LoRA
+    Consumes the matched names so they are not reported as unused, and so one LoRA
     can only land on one target.
     """
-    pairs = []
-    for keys, lora_sd, multiplier in zip(lora_keys, lora_sds, multipliers):
-        match = _match_lora_keys(model_key, keys)
-        if match is None:
-            continue
-        down_key, up_key, alpha_key = match
-        down = lora_sd[down_key]
-        pairs.append(
-            (
-                down,
-                lora_sd[up_key],
-                _projection_scale(lora_sd, alpha_key, down.size(0)) * multiplier,
-            )
-        )
-        keys.difference_update(match)
-    return pairs
+    found = []
+    for adapters, multiplier in zip(lora_adapters, multipliers):
+        name = _match_name(model_key, adapters)
+        if name is not None:
+            found += [a._replace(scale=a.scale * multiplier) for a in adapters.pop(name)]
+    return found
 
 
 def _lora_targets(model: torch.nn.Module):
@@ -343,21 +336,21 @@ def apply_lora_to_model(
     it, not from one the caller names: components share their key names.
     """
     base_model = _unwrap_compiled(model)
-    lora_sds = [_normalize_lora_sd(sd, key_map, fusions) for sd in lora_sds]
-    multipliers = list(multipliers or [])[: len(lora_sds)]
-    multipliers += [1.0] * (len(lora_sds) - len(multipliers))
+    parsed = [_normalize_lora_sd(sd, key_map, fusions) for sd in lora_sds]
+    lora_adapters = [adapters for adapters, _ in parsed]
+    multipliers = list(multipliers or [])[: len(parsed)]
+    multipliers += [1.0] * (len(parsed) - len(multipliers))
     logger.info("Applying LoRA to model. multipliers: %s", multipliers)
 
-    lora_keys = [set(sd.keys()) for sd in lora_sds]
     restore_map = getattr(base_model, "_quantized_restore_map", {})
     targets: Dict[str, _Undo] = {}
 
     with inference():
         for path, module in _lora_targets(base_model):
-            pairs = _match_pairs(f"{path}.weight", lora_keys, lora_sds, multipliers)
-            if not pairs:
+            adapters = _match_adapters(f"{path}.weight", lora_adapters, multipliers)
+            if not adapters:
                 continue
-            factors = _fold(pairs)
+            factors = _combine(adapters, module.out_features)
             mode = module.apply_lora(factors)
             source = restore_map.get(path) if mode is LoraMode.BAKED_QUANTIZED else None
             targets[path] = _Undo(
@@ -367,11 +360,12 @@ def apply_lora_to_model(
                 source[1] if source else None,
             )
 
-    for i, unused in enumerate(lora_keys):
+    for i, ((_, left), adapters) in enumerate(zip(parsed, lora_adapters)):
+        unused = [*left, *adapters]
         if unused:
             logger.warning(
                 "LoRA %d has unused keys (not applied): %s",
-                i, ", ".join(list(unused)[:10]),
+                i, ", ".join(unused[:10]),
             )
 
     runtime = [p for p, u in targets.items() if u.mode is LoraMode.RUNTIME]

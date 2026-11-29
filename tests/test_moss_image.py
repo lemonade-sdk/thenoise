@@ -32,7 +32,7 @@ from thenoise.dit.moss_image.utils import detect_params, load_moss_image_dit
 from thenoise.models import MossImageModel
 from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, SamplingParams
-from thenoise.utils.lora import _fuse_stacked
+from thenoise.utils.lora import _combine, _normalize_lora_sd
 from thenoise.utils.rope import apply_rope_split_half, split_half_rope_4d
 
 # head_dim 8 is the smallest this architecture accepts (4 rope axes x 2 groups).
@@ -580,16 +580,11 @@ def test_loras_naming_the_separate_projections_land_on_the_fused_one():
         parts[f"layers.0.proj.{proj}.lora_B.weight"] = up
         deltas[proj] = up @ down
 
-    fused = _fuse_stacked(parts, tuple(MossImageModel.lora_fusions["qkv"]), "qkv")
+    fused, _ = _normalize_lora_sd(parts, None, {"qkv": MossImageModel.lora_fusions["qkv"]})
 
-    assert set(fused) == {
-        "layers.0.proj.qkv.lora_A.weight",
-        "layers.0.proj.qkv.lora_B.weight",
-    }
-    merged = (
-        fused["layers.0.proj.qkv.lora_B.weight"]
-        @ fused["layers.0.proj.qkv.lora_A.weight"]
-    )
+    assert set(fused) == {"layers.0.proj.qkv"}
+    pair = _combine(fused["layers.0.proj.qkv"], 3 * out)
+    merged = pair.delta()
     assert torch.allclose(merged, torch.cat([deltas[p] for p in ("q", "k", "v")], dim=0))
 
 
