@@ -108,7 +108,7 @@ seconds per image - per 33-frame clip in the video table - on a Strix Halo
 
 | Model & settings | 1024×1024 | 1536x2048 |
 |---|---|---|
-| Krea 2 Turbo · BF16 · 8 steps | 33s | 112s |
+| Krea 2 Turbo · BF16 · 8 steps | 29s | 101s |
 | Krea 2 Turbo · INT8-ConvRot · 8 steps | 25.3s | 90.5s |
 | Anima Base · 20 steps · CGF 3 | 29.7s | 111s |
 | Anima Turbo · 8 steps | 6.6s | 25.1s |
@@ -119,7 +119,7 @@ seconds per image - per 33-frame clip in the video table - on a Strix Halo
 | Qwen-Image 2.1 Turbo · INT8-ConvRot · 8 steps | 17.8s | 65s |
 | Ming-Image 0.1 · INT8-ConvRot · 12 steps | 21s | 84.8s |
 | Flux 3 Klein · INT8-ConvRot · 15 steps | 13.4s | 75.8s |
-| MOSS-Image · BF16 + [8 step DMD LoRA](https://huggingface.co/lodestones/MOSS-Image-SFT-8-steps-dmd) · 8 steps | 12.6s | 51.2s |
+| MOSS-Image · BF16 + [8 step DMD LoRA](https://huggingface.co/lodestones/MOSS-Image-SFT-8-steps-dmd) · 8 steps | 12.6s | 48.3s |
 | Fibo 2.0 Turbo Edit · INT8-ConvRot · 4 steps | 9.2s | 35.6s |
 | H3-Image · INT8-ConvRot · 4 steps | 5.3s | 16.7s |
 
