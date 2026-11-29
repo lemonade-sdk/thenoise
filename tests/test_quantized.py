@@ -524,6 +524,40 @@ def test_apply_lora_merges_several_loras_on_one_quantized_layer():
     assert model.q._lora_branch is None
 
 
+@pytest.mark.parametrize("decomposed", [True, False], ids=["decomposed", "whole"])
+def test_a_sub_step_lokr_runs_as_its_own_kronecker_branch(decomposed):
+    """A LoKr finer than the step takes the branch too, without building its delta.
+
+    A whole ``w2`` has no small ``up @ down``: as a pair it would outweigh the layer.
+    """
+    from thenoise.utils.lora import apply_lora_to_model, undo_lora_on_model
+
+    model = TinyDiT(quantized=True)
+    stored = model.q.weight._qdata.clone()
+    w1 = torch.randn(4, 4) * 1e-4
+    if decomposed:
+        w2_a, w2_b = torch.randn(OUT_F // 4, 2), torch.randn(2, IN_F // 4)
+        sd, w2 = {"q.lokr_w2_a": w2_a, "q.lokr_w2_b": w2_b}, w2_a @ w2_b
+    else:
+        w2 = torch.randn(OUT_F // 4, IN_F // 4)
+        sd = {"q.lokr_w2": w2}
+    sd["q.lokr_w1"] = w1
+
+    result = apply_lora_to_model(model, [sd])
+
+    assert _modes(result) == {"q": LoraMode.RUNTIME}
+    assert not [k for k in model.state_dict() if "_lora_branch" in k]
+    assert torch.equal(model.q.weight._qdata, stored)
+    held = sum(t.numel() for t in model.q._lora_branch.buffers())
+    assert held * 10 < OUT_F * IN_F
+    x = _bf16_x()
+    delta = torch.kron(w1, w2)
+    assert _rel_err(model.q._lora_branch(x), x.float() @ delta.t()) < 0.05
+
+    undo_lora_on_model(model, result)
+    assert model.q._lora_branch is None
+
+
 def test_baking_after_a_runtime_branch_clears_it():
     """A fresh bake must not leave a previous runtime branch stacked on top."""
     from thenoise.utils.lora import apply_lora_to_model

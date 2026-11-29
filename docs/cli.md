@@ -365,7 +365,8 @@ Place `.safetensors` LoRA files in a directory and point `--lora-dir` at it
 
 LoRA format is `filename:weight` - the `.safetensors` extension is appended
 automatically. Omit `:weight` to use the default of `1.0`. LoRAs are switched
-in-memory without reloading the base model.
+in-memory without reloading the base model. LyCORIS LoKr files load the same
+way.
 
 On `serve`, available LoRAs are listed at `GET /lora` and requested per-call
 via `lora_specs` (see [HTTP API](api.md)).

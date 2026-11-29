@@ -18,6 +18,8 @@ from thenoise.models.flux_klein import FluxKleinModel
 from thenoise.utils.lora import (
     FUSE_GATE_UP,
     FUSE_QKV,
+    AdapterSum,
+    Kron,
     LoraMode,
     LowRank,
     _combine,
@@ -212,10 +214,15 @@ def test_match_name_returns_none(key, names):
     assert _match_name(key, names) is None
 
 
-def test_half_a_factor_pair_is_not_a_lora():
-    adapters, left = _parse_lora({f"{_TARGET}.lora_A.weight": torch.ones(2, 4)})
+@pytest.mark.parametrize(
+    "half",
+    [{f"{_TARGET}.lora_A.weight": torch.ones(2, 4)}, {f"{_TARGET}.lokr_w1": torch.ones(2, 2)}],
+    ids=["lora", "lokr"],
+)
+def test_half_a_factor_pair_is_not_a_lora(half):
+    adapters, left = _normalize_lora_sd(half, None)
     assert adapters == {}
-    assert list(left) == [f"{_TARGET}.lora_A.weight"]
+    assert left == list(half)
 
 
 # ------------------------------------------------------------ attention fusion
@@ -881,3 +888,125 @@ def test_combine_passes_a_single_unscaled_pair_through():
     combined = _combine([LowRank(0, down, up, 1.0)], 6)
     assert combined.down is down
     assert combined.up is up
+
+
+# ---------------------------------------------------------------------- LoKr
+
+
+def _lokr(target: str, w1, w2=None, w2_a=None, w2_b=None, alpha=None) -> dict:
+    """A LyCORIS LoKr module: ``w2`` whole, or decomposed as ``w2_a @ w2_b``."""
+    sd = {f"{target}.lokr_w1": w1}
+    if w2 is not None:
+        sd[f"{target}.lokr_w2"] = w2
+    else:
+        sd[f"{target}.lokr_w2_a"], sd[f"{target}.lokr_w2_b"] = w2_a, w2_b
+    if alpha is not None:
+        sd[f"{target}.alpha"] = torch.tensor(float(alpha))
+    return sd
+
+
+@pytest.mark.parametrize(
+    "factors,scale",
+    [
+        ({"w2_a": torch.ones(3, 1), "w2_b": torch.ones(1, 2), "alpha": 2.0}, 2.0),
+        ({"w2": torch.ones(3, 2), "alpha": 4.0}, 1.0),  # stored whole: alpha is ignored
+    ],
+    ids=["decomposed", "whole"],
+)
+def test_lokr_bakes_the_scaled_kronecker_product_and_undoes_it(factors, scale):
+    """``alpha / rank`` applies only to a decomposed side, as LyCORIS defines it."""
+    model = _TinyNet()
+    original = model.proj.weight.clone()
+    w1 = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+    w2 = factors["w2"] if "w2" in factors else factors["w2_a"] @ factors["w2_b"]
+
+    result = apply_lora_to_model(model, [_lokr("proj", w1, **factors)], [0.5])
+    assert result["proj"].mode is LoraMode.BAKED
+    assert torch.equal(model.proj.weight, original + 0.5 * scale * torch.kron(w1, w2))
+
+    undo_lora_on_model(model, result)
+    assert torch.equal(model.proj.weight, original)
+
+
+@pytest.mark.parametrize("lora_rows", ["overlapping", "own"])
+@pytest.mark.parametrize("w1_shape", [(2, 3), (3, 2)])
+@pytest.mark.parametrize("decomposed", [True, False], ids=["decomposed", "whole"])
+def test_lokr_runtime_branch_and_row_norms_are_exact(w1_shape, decomposed, lora_rows):
+    """Beside a plain LoRA, on its own rows or sharing them, without building the delta."""
+    torch.manual_seed(0)
+    w1 = torch.randn(*w1_shape)
+    w2_up, w2_down = (torch.randn(4, 2), torch.randn(2, 5)) if decomposed else (torch.randn(4, 5), None)
+    w2 = w2_up if w2_down is None else w2_up @ w2_down
+    out, cols = w1_shape[0] * 4 + 2, w1_shape[1] * 5
+    lora_height = out if lora_rows == "overlapping" else 2
+    lora = LowRank(0, torch.randn(3, cols), torch.randn(lora_height, 3), 0.5)
+    adapters = _combine([Kron(2, w1, w2_up, w2_down, 1.0), lora], out)
+    assert isinstance(adapters, AdapterSum)
+
+    expected = torch.zeros(out, cols)
+    expected[:lora_height] = _delta(lora.down, lora.up, lora.scale)
+    expected[2:] += torch.kron(w1, w2)
+    assert torch.allclose(adapters.delta(), expected, atol=1e-5)
+    assert torch.allclose(adapters.row_sq(), expected.pow(2).sum(dim=1), rtol=1e-4)
+    x = torch.randn(3, 7, cols)
+    branch = adapters.runtime_branch(torch.device("cpu"), torch.float32)
+    assert torch.allclose(branch(x), x @ expected.t(), atol=1e-4)
+    assert branch(torch.randn(0, cols)).shape == (0, out)
+    with pytest.raises(RuntimeError):  # a branch built for another width, as F.linear does
+        branch(torch.randn(3, 2 * cols))
+
+
+@pytest.mark.parametrize("present", [("q", "k", "v"), ("q", "v"), ("q", "k")])
+def test_a_split_lokr_lands_on_its_rows_of_the_fused_projection(present):
+    model = _FusedQkvNet()
+    original = model.layers[0].proj["qkv"].weight.clone()
+    w1 = torch.ones(2, 2)
+    parts = {p: torch.full((2, 2), float(i + 1)) for i, p in enumerate("qkv")}
+    sd = {}
+    for p in present:
+        sd.update(_lokr(f"layers.0.proj.{p}", w1, parts[p]))
+
+    result = apply_lora_to_model(model, [sd], [1.0], fusions={"qkv": ("q", "k", "v")})
+
+    assert set(result) == {"layers.0.proj.qkv"}
+    # A skipped part's rows are left alone.
+    expected = torch.cat([
+        torch.kron(w1, w2) if p in present else torch.zeros(4, 4) for p, w2 in parts.items()
+    ])
+    assert torch.equal(model.layers[0].proj["qkv"].weight, original + expected)
+
+
+@pytest.mark.parametrize(
+    "extra,named",
+    [
+        ({"proj.lokr_t2": torch.ones(1, 1, 1, 1)}, "proj.lokr_t2"),
+        ({"proj.dora_scale": torch.ones(6, 1)}, "proj.dora_scale"),
+        ({"proj.lokr_w2_b": torch.ones(1, 2, 3, 3)}, "proj.lokr_w2_b"),
+    ],
+    ids=["tucker", "dora", "conv"],
+)
+def test_a_lokr_it_cannot_rebuild_exactly_is_reported_unused(extra, named, caplog):
+    """Tucker, DoRA and conv LoKrs are not guessed at: nothing lands, the keys are named."""
+    model = _TinyNet()
+    original = model.proj.weight.clone()
+    sd = _lokr("proj", torch.ones(2, 2), w2_a=torch.ones(3, 1), w2_b=torch.ones(1, 2))
+    sd.update(extra)
+
+    assert apply_lora_to_model(model, [sd], [1.0]) == {}
+    assert torch.equal(model.proj.weight, original)
+    assert named in caplog.text
+
+
+def test_a_module_carrying_a_lora_and_a_lokr_applies_the_lora_once(caplog):
+    """Two formats on one module would double it; the LoRA is kept, with its alpha."""
+    model = _TinyNet()
+    original = model.proj.weight.clone()
+    lora = {**_int_lora("proj"), "proj.alpha": torch.tensor(1.0)}
+    sd = {**lora, **_lokr("proj", torch.ones(2, 2), w2_a=torch.ones(3, 1), w2_b=torch.ones(1, 2))}
+
+    result = apply_lora_to_model(model, [sd], [1.0])
+
+    assert result["proj"].mode is LoraMode.BAKED
+    expected = _delta(lora["proj.lora_down.weight"], lora["proj.lora_up.weight"], 1.0 / 2)
+    assert torch.allclose(model.proj.weight, original + expected)
+    assert "two formats" in caplog.text
