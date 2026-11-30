@@ -84,16 +84,15 @@ class MeshPipelineController:
                 for role, component in model.lora_components().items():
                     model.switch_loras(spec.lora_specs.get(role), component, role)
 
-            # A sampling hit implies a prompt hit: the sampling key carries it.
             key = self._sampling_key(spec)
-            x = stages.run(self._denoise, latents, model.fuse_text(cond), params, spec,
-                           token, progress, resident=("dit",), pixels=work,
+            denoise = getattr(model, "denoise_cascade", self._denoise)
+            x = stages.run(denoise, latents, model.fuse_text(cond), params, spec, token,
+                           progress, resident=("dit",), pixels=work,
                            prepare=wear_loras,
                            cache="sampling", key=key)
             token.check()
 
             progress("cutting")
-            # A cut hit implies a sampling hit: the cut key carries the sampling key.
             mesh = stages.run(
                 model.decode_mesh, x,
                 MeshDecodeParams(octree_resolution=spec.octree_resolution,

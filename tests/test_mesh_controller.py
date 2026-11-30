@@ -366,3 +366,36 @@ def test_a_request_naming_another_attention_method_inherits_no_latents():
     events = renders(model, {}, {"attention": "full"})
     assert events.count("step") == 2
     assert events.count("decode") == 2
+
+
+class _CascadingModel(FakeShapeModel):
+    """A model whose shape needs several passes and a lattice rebuilt between them."""
+
+    def denoise_cascade(self, latents, cond, params, spec, token, progress):
+        self.events.append("cascade")
+        return torch.full((1, params.num_latents, 4), 3.0)
+
+    def decode_mesh(self, latents, params):
+        self.cascade_answer = latents
+        return super().decode_mesh(latents, params)
+
+
+def test_a_cascade_runs_its_own_passes_and_the_cut_reads_their_answer():
+    model = _CascadingModel()
+
+    render(model)
+
+    assert model.events.count("cascade") == 1
+    assert "step" not in model.events, "the pipeline ran a solver of its own behind the cascade"
+    assert float(model.cascade_answer[0, 0, 0]) == 3.0
+
+
+def test_a_cascade_is_worn_loras_and_cut_once_for_its_own_answer():
+    model = _CascadingModel()
+
+    events = renders(model, {"lora_specs": ["x.safetensors"]},
+                     {"lora_specs": ["x.safetensors"], "octree_resolution": 32})
+
+    assert events.count("cascade") == 1, "a finer grid re-cuts rather than re-samples"
+    assert events.count("decode") == 2
+    assert ("dit", model.dit, ("x.safetensors",)) in model.lora_calls

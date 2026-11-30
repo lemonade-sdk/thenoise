@@ -113,6 +113,25 @@ class SlatDecoder(nn.Module):
         return h, subs
 
 
+def upsample_lattice(x: SparseTensor, decoder: SlatDecoder, times: int) -> torch.Tensor:
+    """The lattice the decoder's own subdivision heads reach after ``times`` rounds, with the
+    fields left undecoded. Reading it is how a stage gets a finer lattice to sample on.
+    """
+    if not decoder.pred_subdiv:
+        raise ValueError("this decoder decodes on a lattice another one chose; it predicts no "
+                         "subdivisions of its own")
+    if times < 1:
+        raise ValueError(f"{times} refinements leaves the lattice where it was")
+    h = x.replace(decoder.from_latent(x.feats))
+    for level, blocks in enumerate(decoder.blocks):
+        for block in blocks[:-1]:
+            h = block(h)
+        h, _ = blocks[-1](h)
+        if level + 1 == times:
+            return h.coords
+    raise ValueError(f"{times} refinements is past this decoder's {len(decoder.blocks)}")
+
+
 def dual_grid_fields(feats: torch.Tensor, voxel_margin: float = 0.5
                      ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """The 7 channels of a shape read-out: dual-vertex offset and its margin, which axes the
@@ -314,4 +333,4 @@ def _load(vae_path: str, device: torch.device | str, what: str, prefix: str,
 
 __all__ = ["SlatDecoder", "SparseConvNeXtBlock3d", "StructureDecoder", "SubdivisionUpBlock",
            "dual_grid_fields", "load_trellis2_shape_vae", "load_trellis2_structure_vae",
-           "load_trellis2_texture_vae", "structure_occupancy"]
+           "load_trellis2_texture_vae", "structure_occupancy", "upsample_lattice"]
