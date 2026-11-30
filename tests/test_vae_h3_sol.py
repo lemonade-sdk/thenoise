@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import pytest
 import torch
+from torch._dynamo.utils import counters
 
 from conftest import h3_bracketed, write_safetensors
+from thenoise.utils.dynamo import mark_token_axis
 from thenoise.vae.h3 import (
-    CLIP_LENGTH, SOL_BLOCK, TOKEN_DROP, AutoencoderKLH3SolVideo, AutoencoderKLH3Video,
-    TemporalPlan, TransformerBlock, WindowedViTDecoder, load_h3_sol_vae,
-    load_h3_video_family_vae, load_h3_video_vae,
+    CLIP_LENGTH, SOL_BLOCK, TOKEN_DROP, Attention, AutoencoderKLH3SolVideo,
+    AutoencoderKLH3Video, TemporalPlan, TransformerBlock, WindowedViTDecoder,
+    load_h3_sol_vae, load_h3_video_family_vae, load_h3_video_vae,
 )
 
 #: A codec small enough to walk on CPU and wide enough for the walk to have more than one
@@ -343,3 +345,62 @@ def test_a_sol_block_is_the_stock_block(tiny_sol):
            for k in tiny_sol.state_dict() if k.startswith("decoder.blocks.")}
     stock = {k for k in _stock().state_dict() if k.startswith("decoder.transformer_blocks.")}
     assert sol == stock
+
+
+# --- the compiled regions -----------------------------------------------------
+
+
+def test_the_compiled_regions_trace_once_whatever_the_row_count(monkeypatch, tiny_sol):
+    """The walk hands both regions a different row count as it goes — a clip's tail block is
+    short, and one resolution is not another — and one graph has to serve them all.
+
+    The suite's ``TORCHDYNAMO_DISABLE`` is read where ``torch.compile`` is applied, so the
+    module's own pair is inert here: they are applied again, to the same methods.
+    """
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    block = tiny_sol.decoder.blocks[0]
+    rotate = torch.compile(Attention.rotate, fullgraph=True)
+    write_back = torch.compile(TransformerBlock.post_attention, fullgraph=True)
+    counts = sorted({stop - start for start, stop in _tables(tiny_sol)["rows"]})
+    assert len(counts) > 1, "a walk with one row count proves nothing about the marks"
+
+    try:
+        with torch.no_grad():
+            torch._dynamo.reset()
+            counters.clear()
+            for count in counts:
+                query, key, _ = block.attn.project(torch.randn(1, count, 64), block.norm1)
+                rope = tiny_sol.decoder.pos_embed(torch.rand(count, 3))
+                mark_token_axis(query, key, *rope, dim=2)
+                rotate(block.attn, query, key, rope)
+            assert counters["stats"]["unique_graphs"] == 1
+
+            torch._dynamo.reset()
+            counters.clear()
+            for count in counts:
+                attended, before = (torch.randn(1, count, 64) for _ in range(2))
+                mark_token_axis(attended, before, dim=1)
+                write_back(block, attended, before)
+            assert counters["stats"]["unique_graphs"] == 1
+    finally:
+        torch._dynamo.reset()
+
+
+def test_the_compiled_regions_decode_as_the_eager_ones(monkeypatch, tiny_sol):
+    """Fusing the chain must not move the answer, and a mark on the wrong axis is a wrong
+    shape rather than a loud failure.
+    """
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    torch._dynamo.reset()
+    z = torch.randn(2, 24, 5, 2, 2)
+    try:
+        with torch.no_grad():
+            eager = tiny_sol.decode_to_pixels(z)
+            monkeypatch.setattr(Attention, "rotate",
+                                torch.compile(Attention.rotate, fullgraph=True))
+            monkeypatch.setattr(TransformerBlock, "post_attention",
+                                torch.compile(TransformerBlock.post_attention, fullgraph=True))
+            fused = tiny_sol.decode_to_pixels(z)
+    finally:
+        torch._dynamo.reset()
+    torch.testing.assert_close(fused, eager)

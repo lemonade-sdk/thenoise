@@ -20,7 +20,7 @@ from thenoise.vae import AutoencoderKLH3Video, load_h3_video_vae
 from thenoise.dit.h3.layout import FRAME_PER_TOKEN, FRAME_RESCALE, time_spans
 from thenoise.vae.h3 import (
     CLIP_LENGTH, LATENTS_MEAN, LATENTS_STD, TIME_RATIO, TOKEN_DROP, VIDEO_GEOMETRY_SECTION,
-    AutoencoderKLH3Image, CausalConv3d, Downsample3D, TemporalIsolatedGroupNorm,
+    Attention, AutoencoderKLH3Image, CausalConv3d, Downsample3D, TemporalIsolatedGroupNorm,
     TemporalPlan, TransformerBlock, group_norm_3d,
 )
 
@@ -356,6 +356,35 @@ def test_a_quantized_block_traces_to_the_same_graph(monkeypatch, tmp_path, tiny_
         with torch.no_grad():
             traced = torch._dynamo.explain(TransformerBlock.forward)(block, x, rope)
             assert (traced.graph_count, traced.graph_break_count) == (1, 0)
+    finally:
+        torch._dynamo.reset()
+
+
+def test_compiled_regions_inside_a_compiled_block_stay_one_graph(monkeypatch, tiny_vae):
+    """The two regions the Sol walk compiles for itself are methods of this block, so the
+    released codec calls them from inside its own graph.
+
+    Nested, that is still one graph rather than three — which is what makes annotating the
+    shared methods free for the decoder that never walks a block in pieces.
+    """
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    torch._dynamo.reset()
+    counters.clear()
+
+    block = tiny_vae.decoder.transformer_blocks[0]
+    x = torch.randn(1, 96, 64)
+    rope = tiny_vae.decoder.pos_embed(torch.rand(96, 3))
+    with torch.no_grad():
+        expected = block(x, rope)
+        monkeypatch.setattr(Attention, "rotate",
+                            torch.compile(Attention.rotate, fullgraph=True))
+        monkeypatch.setattr(TransformerBlock, "post_attention",
+                            torch.compile(TransformerBlock.post_attention, fullgraph=True))
+        got = torch.compile(TransformerBlock.forward, fullgraph=True)(block, x, rope)
+
+    try:
+        assert counters["stats"]["unique_graphs"] == 1
+        torch.testing.assert_close(got, expected)
     finally:
         torch._dynamo.reset()
 

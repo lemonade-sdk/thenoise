@@ -283,6 +283,7 @@ class Attention(nn.Module):
         # Head-major, because that is the axis the QK norm and the rope read.
         return (t.transpose(1, 2) for t in torch.chunk(qkv, 3, dim=-1))
 
+    @torch.compile(fullgraph=True)
     def rotate(self, query, key, rope):
         """The per-head QK norms, then the rope, on rows about to be attended."""
         cos, sin = rope
@@ -331,6 +332,7 @@ class TransformerBlock(nn.Module):
         """Everything up to the attention output; :meth:`post_attention` is the rest."""
         return self.attn.attend(x, rope, self.norm1)
 
+    @torch.compile(fullgraph=True)
     def post_attention(self, attended, x):
         """Write ``attended`` back into ``x``, then the feed-forward on the result."""
         x = self.attn.out(attended, residual=x, residual_scale=self.scale1)
@@ -574,7 +576,9 @@ class WindowedViTDecoder(nn.Module):
                 s0 = (b % ring) * slot_rows
                 s1 = s0 + r1 - r0
                 query, key, value = attn.project(x[:, r0:r1], blk.norm1)
-                query, key = attn.rotate(query, key, self.pos_embed(ids[r0:r1]))
+                rope = self.pos_embed(ids[r0:r1])
+                mark_token_axis(query, key, *rope, dim=2)
+                query, key = attn.rotate(query, key, rope)
                 (q[:, s0:s1], k[:, s0:s1], v[:, s0:s1]) = (
                     t.transpose(1, 2) for t in (query, key, value))
 
@@ -597,7 +601,9 @@ class WindowedViTDecoder(nn.Module):
                 for done in blocks_done[b]:
                     c0, c1 = rows[done]
                     cs = (done % ring) * slot_rows
-                    x[:, c0:c1] = blk.post_attention(attended[:, cs:cs + c1 - c0], x[:, c0:c1])
+                    finished, before = attended[:, cs:cs + c1 - c0], x[:, c0:c1]
+                    mark_token_axis(finished, before, dim=1)
+                    x[:, c0:c1] = blk.post_attention(finished, before)
 
         del q, k, v, attended, schedules
 
