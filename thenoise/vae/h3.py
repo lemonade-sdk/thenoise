@@ -3,7 +3,8 @@
 Ported from ComfyUI's ``comfy/ldm/minimax/vae.py`` with its module tree — and with it the
 checkpoint key names — verbatim; only the ops differ. Two checkpoints share the tree: the
 video one decodes through ``patch_size_t = 4`` and 3D rope, the image one drops the time
-axis, which is why its ``post_quant_conv`` is 2D while ``quant_conv`` stays 3D.
+axis. Both ship the latent bracketed by two pointwise convs, which :func:`_fold_pointwise`
+moves into the layers beside them at load, so neither tree carries a conv around the latent.
 
 The latent is 24 channels at 16 pixels per cell. The image checkpoint ships no latent
 statistics, so the constants below are their only home; a video file states its own.
@@ -281,6 +282,16 @@ class Attention(nn.Module):
         self.to_out = QuantizedLinear(inner, inner, bias=bias)
 
     def forward(self, x, rope, pre_norm, residual, residual_scale):
+        return torch.addcmul(residual, self.out(self.attend(x, rope, pre_norm)),
+                             residual_scale)
+
+    def attend(self, x, rope, pre_norm):
+        """Normed, rotated, attended — without the out-projection.
+
+        A stream that finishes one block's attention before it writes anything back to
+        that block reads this half and :meth:`out` separately; a block that runs straight
+        through reads :meth:`forward`, which is the two of them.
+        """
         batch, seq, _ = x.shape
         qkv = self.to_qkv(pre_norm(x)).view(batch, seq, -1, 3 * self.dim_head)
         # Head-major, because that is the axis the QK norm and the rope read.
@@ -291,8 +302,11 @@ class Attention(nn.Module):
         key = apply_rope_split_half(self.head_norm(key), cos, sin).to(x)
 
         out = eager_attention([query, key, value])
-        out = torch.nan_to_num(out)
-        return torch.addcmul(residual, self.to_out(out), residual_scale)
+        return torch.nan_to_num(out)
+
+    def out(self, attended, residual, residual_scale):
+        """Project the attended rows and add them to ``residual``, scaled."""
+        return torch.addcmul(residual, self.to_out(attended), residual_scale)
 
     def head_norm(self, x: torch.Tensor) -> torch.Tensor:
         """Per-head RMS norm (the reference's non-affine ``norm_q``/``norm_k``), in fp32."""
@@ -324,9 +338,17 @@ class TransformerBlock(nn.Module):
         self.ff = FeedForward(dim=dim, bias=bias)
         self.scale2 = nn.Parameter(torch.empty(dim))
 
-    def forward(self, x, rope):
-        x = self.attn(x, rope, self.norm1, residual=x, residual_scale=self.scale1)
+    def attend(self, x, rope):
+        """Everything up to the attention output; :meth:`post_attention` is the rest."""
+        return self.attn.attend(x, rope, self.norm1)
+
+    def post_attention(self, attended, x):
+        """Write ``attended`` back into ``x``, then the feed-forward on the result."""
+        x = self.attn.out(attended, residual=x, residual_scale=self.scale1)
         return self.ff(x, self.norm2, residual=x, residual_scale=self.scale2)
+
+    def forward(self, x, rope):
+        return self.post_attention(self.attend(x, rope), x)
 
 
 class ViTDecoder(nn.Module):
@@ -663,8 +685,6 @@ class AutoencoderKLH3Video(nn.Module):
 
         self.encoder = EncoderFCN3D(ch=ch, ch_mult=ch_mult, space_down=space_down,
                                     time_down=time_down)
-        self.quant_conv = nn.Conv3d(2 * Z_CHANNELS, 2 * Z_CHANNELS, 1)
-        self.post_quant_conv = nn.Conv3d(Z_CHANNELS, Z_CHANNELS, 1)
         self.decoder = ViTDecoder(self.patch_size, dim=dim, num_layers=num_layers,
                                   patch_size_t=self.patch_size_t,
                                   rope_dim_ratio=VIDEO_ROPE_DIM_RATIO, rope_axes=3)
@@ -693,7 +713,7 @@ class AutoencoderKLH3Video(nn.Module):
                 height * self.patch_size, width * self.patch_size)
 
     def _encode_moments(self, x: torch.Tensor) -> torch.Tensor:
-        return self.quant_conv(self.encoder(x))
+        return self.encoder(x)
 
     def _tiled_moments(self, x: torch.Tensor) -> torch.Tensor:
         return tiled_moments(x, self._encode_moments, self.patch_size,
@@ -701,7 +721,7 @@ class AutoencoderKLH3Video(nn.Module):
 
     def _decode_pixels(self, z: torch.Tensor) -> torch.Tensor:
         """Un-normalized latent -> raw decoder pixels of the whole clip."""
-        return self.decoder(self.post_quant_conv(z))
+        return self.decoder(z)
 
     def _tiled_decode(self, z: torch.Tensor, frames: slice = slice(None)) -> torch.Tensor:
         """One clip's latent -> pixels, tiled spatially, keeping only ``frames``.
@@ -842,8 +862,6 @@ class AutoencoderKLH3Image(nn.Module):
         self.tile_blend = tile_blend
 
         self.encoder = EncoderFCN3D(ch=ch, ch_mult=ch_mult)
-        self.quant_conv = nn.Conv3d(2 * Z_CHANNELS, 2 * Z_CHANNELS, 1)
-        self.post_quant_conv = nn.Conv2d(Z_CHANNELS, Z_CHANNELS, 1)
         self.decoder = ViTDecoder(self.patch_size, dim=dim, num_layers=num_layers)
 
         self.register_buffer("latents_mean", torch.tensor(LATENTS_MEAN).view(1, -1, 1, 1), persistent=False)
@@ -861,11 +879,11 @@ class AutoencoderKLH3Image(nn.Module):
 
     def _encode_moments(self, x: torch.Tensor) -> torch.Tensor:
         """Pixel-normalized frames -> the ``2 * z`` posterior moments of the same grid."""
-        return self.quant_conv(self.encoder(x.unsqueeze(2)))
+        return self.encoder(x.unsqueeze(2))
 
     def _decode_pixels(self, z: torch.Tensor) -> torch.Tensor:
         """Un-normalized latent -> raw decoder pixels."""
-        return self.decoder(self.post_quant_conv(z))
+        return self.decoder(z)
 
     def _tiled_moments(self, x: torch.Tensor) -> torch.Tensor:
         return tiled_moments(x, self._encode_moments, self.patch_size,
@@ -906,6 +924,62 @@ class AutoencoderKLH3Image(nn.Module):
 #: pixel conv on the encoder's. Their widths are the geometry below.
 H3_CODEC_SIGNATURE = Signature("H3-Image codec",
                                keys=("decoder.x_embedder.weight", "encoder.conv_in.weight"))
+
+
+#: The pointwise convs that bracket the latent, the layer each one folds into, and whether
+#: the conv's matrix acts on the channels that layer reads or the ones it writes.
+_POINTWISE = (("post_quant_conv", "decoder.x_embedder", "reads"),
+              ("quant_conv", "encoder.conv_out", "writes"))
+
+
+def _fold_pointwise(state_dict: dict, path: str) -> dict:
+    """Move each pointwise conv's matrix into the layer beside it, and drop the conv.
+
+    Both codecs answer the latent with a 1x1 over channels on the way out of the encoder
+    and on the way into the decoder. Either is a matrix the neighbour multiplies by anyway,
+    so the fold takes the conv, its bias and the activation round-trip either side of it out
+    of every encode and decode. The arithmetic is exact; it is carried in fp32, cast back to
+    what the file stored, and paid once on the way in rather than per tile at runtime.
+
+    A file with only one half of the codec carries only one of the two convs, so a missing
+    one is skipped rather than demanded.
+    """
+    for conv, layer, axis in _POINTWISE:
+        conv_weight = state_dict.get(f"{conv}.weight")
+        if conv_weight is None:
+            continue
+        target_weight = state_dict.get(f"{layer}.weight")
+        target_bias = state_dict.get(f"{layer}.bias")
+        if target_weight is None or target_bias is None:
+            raise ValueError(f"{path}: '{conv}.weight' has no '{layer}' to fold into")
+        if not (conv_weight.is_floating_point() and target_weight.is_floating_point()):
+            raise ValueError(
+                f"{path}: '{conv}' and '{layer}' must both be dense to fold one into the "
+                "other; a quantized export of either cannot be folded"
+            )
+        span = conv_weight.shape[0]
+        if (conv_weight.ndim < 2 or conv_weight.shape[1] != span
+                or conv_weight.numel() != span * span):
+            raise ValueError(
+                f"{path}: '{conv}.weight' of {tuple(conv_weight.shape)} is not a pointwise "
+                f"map over {span} channels"
+            )
+        matrix = conv_weight.reshape(span, span).float()
+        weight = target_weight.float()
+        bias = target_bias.float()
+        conv_bias = state_dict[f"{conv}.bias"].float()
+        if axis == "reads":
+            if weight.ndim != 2:
+                raise ValueError(f"{path}: '{layer}.weight' of {tuple(weight.shape)} reads "
+                                 "more than one channel axis, which this fold cannot remap")
+            folded, folded_bias = weight @ matrix, weight @ conv_bias + bias
+        else:
+            folded = (matrix @ weight.flatten(1)).reshape(weight.shape)
+            folded_bias = matrix @ bias + conv_bias
+        state_dict[f"{layer}.weight"] = folded.to(target_weight.dtype)
+        state_dict[f"{layer}.bias"] = folded_bias.to(target_bias.dtype)
+        del state_dict[f"{conv}.weight"], state_dict[f"{conv}.bias"]
+    return state_dict
 
 
 def _geometry(header: Header) -> dict:
@@ -951,6 +1025,7 @@ def load_h3_image_vae(
                       what="H3-Image VAE",
                       signature=H3_CODEC_SIGNATURE,
                       construct=construct,
+                      state_map=lambda state_dict, vae: _fold_pointwise(state_dict, vae_path),
                       dtype=dtype)
 
 
@@ -1011,12 +1086,12 @@ def _video_geometry(header: Header) -> dict:
     return geometry
 
 
-def _video_state(state_dict: dict, model: torch.nn.Module) -> dict:
-    """Reshape the shipped latent statistics to the codec's broadcast-ready layout."""
+def _video_state(state_dict: dict, model: torch.nn.Module, path: str) -> dict:
+    """Reshape the shipped latent statistics and fold the pointwise convs in."""
     for name in ("latents_mean", "latents_std"):
         if name in state_dict:
             state_dict[name] = state_dict[name].view(1, -1, 1, 1, 1)
-    return state_dict
+    return _fold_pointwise(state_dict, path)
 
 
 def load_h3_video_vae(
@@ -1042,7 +1117,7 @@ def load_h3_video_vae(
                       what="H3 video VAE",
                       signature=H3_VIDEO_SIGNATURE,
                       construct=construct,
-                      state_map=_video_state,
+                      state_map=lambda state_dict, vae: _video_state(state_dict, vae, vae_path),
                       dtype=dtype)
 
 

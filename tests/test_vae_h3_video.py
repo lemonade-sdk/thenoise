@@ -1,6 +1,7 @@
 """The H3 video codec at a reduced width: the frame plan the released clip geometry
 implies, per-frame norm statistics, the causal conv's temporal taps, streaming decode
-against the promised shape, spatial tiling and the loader's geometry sniffing.
+against the promised shape, spatial tiling, a block's two halves, the load-time fold of the
+pointwise convs and the loader's geometry sniffing.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from comfy_kitchen.tensor import QuantizedTensor
-from conftest import write_safetensors
+from conftest import h3_bracketed, write_safetensors
 from torch.testing import assert_close
 from thenoise.vae import AutoencoderKLH3Video, load_h3_video_vae
 from thenoise.dit.h3.layout import FRAME_PER_TOKEN, FRAME_RESCALE, time_spans
@@ -280,6 +281,117 @@ def test_encode_is_the_mean_so_it_repeats(tiny_vae):
     with torch.no_grad():
         assert torch.equal(tiny_vae.encode_pixels_to_latents(pixels),
                            tiny_vae.encode_pixels_to_latents(pixels))
+
+
+# --- the load-time fold -------------------------------------------------------
+
+
+def _matrix(tensor: torch.Tensor) -> torch.Tensor:
+    """A pointwise conv's weight as the channel matrix it is."""
+    return tensor.reshape(tensor.shape[0], tensor.shape[1])
+
+
+def test_a_block_reads_its_rows_and_writes_them_only_after(tiny_vae):
+    """``forward`` is :meth:`attend` and then :meth:`post_attention`, and the second half
+    is the only one that touches the stream.
+
+    A decoder that walks a clip in blocks reads one block's rows while another's are still
+    owed their attention, so the halves are called apart — and reading must leave the stream
+    alone for that to mean anything.
+    """
+    block = tiny_vae.decoder.transformer_blocks[0]
+    x = torch.randn(1, 7, 64)
+    rope = tiny_vae.decoder.pos_embed(torch.rand(7, 3))
+
+    with torch.no_grad():
+        held = x.clone()
+        attended = block.attend(x, rope)
+        assert torch.equal(x, held), "reading a block wrote its residual stream"
+        assert torch.equal(block(x, rope), block.post_attention(attended, x))
+
+
+def test_the_loader_folds_the_convs_into_their_layers(tmp_path, tiny_vae):
+    """Each pointwise conv lands in the layer beside it, joined on the axis it reads.
+
+    The file's own numbers are the reference: the products are written out again here, and
+    a fold joined on the other channel axis would not even have a shape to compare.
+    """
+    state = h3_bracketed(tiny_vae)
+    loaded = load_h3_video_vae(
+        write_safetensors(tmp_path / "bracketed.safetensors", state), device="cpu")
+
+    def check(got: torch.Tensor, wanted: torch.Tensor) -> None:
+        assert ((got.float() - wanted).norm() / wanted.norm()).item() < 2e-3
+
+    embed = state["decoder.x_embedder.weight"].float()
+    check(loaded.decoder.x_embedder.weight,
+          embed @ _matrix(state["post_quant_conv.weight"]))
+    check(loaded.decoder.x_embedder.bias,
+          embed @ state["post_quant_conv.bias"] + state["decoder.x_embedder.bias"])
+
+    conv = state["encoder.conv_out.weight"].float()
+    quant = _matrix(state["quant_conv.weight"])
+    check(loaded.encoder.conv_out.weight, (quant @ conv.flatten(1)).reshape(conv.shape))
+    check(loaded.encoder.conv_out.bias,
+          quant @ state["encoder.conv_out.bias"] + state["quant_conv.bias"])
+
+
+def test_a_folded_codec_answers_the_one_the_file_describes(tmp_path, tiny_vae, monkeypatch):
+    """Both ends of the latent, with the convs the file carries put back by hand.
+
+    The two paths differ by the order of two fp16 sums through the folded matrix; a conv
+    dropped, or joined on the wrong channel axis, is O(1) here.
+    """
+    state = h3_bracketed(tiny_vae)
+    loaded = load_h3_video_vae(
+        write_safetensors(tmp_path / "bracketed.safetensors", state), device="cpu")
+    pixels = torch.randn(1, 3, 1 + CLIP_LENGTH, 32, 48)
+    latent = torch.randn(1, 24, 2, 2, 3)
+
+    def relative(a: torch.Tensor, b: torch.Tensor) -> float:
+        return ((a.float() - b.float()).norm() / b.float().norm()).item()
+
+    with torch.no_grad():
+        folded = (loaded.decode_to_pixels(latent),
+                  loaded.encode_pixels_to_latents(pixels))
+
+        entry = loaded.decoder.x_embedder
+        entry.weight.copy_(state["decoder.x_embedder.weight"].to(entry.weight.dtype))
+        entry.bias.copy_(state["decoder.x_embedder.bias"].to(entry.bias.dtype))
+        monkeypatch.setattr(
+            loaded, "_decode_pixels",
+            lambda z: loaded.decoder(F.conv3d(
+                z, state["post_quant_conv.weight"].to(z), state["post_quant_conv.bias"].to(z))))
+
+        conv = loaded.encoder.conv_out
+        conv.weight.copy_(state["encoder.conv_out.weight"].to(conv.weight.dtype))
+        conv.bias.copy_(state["encoder.conv_out.bias"].to(conv.bias.dtype))
+        monkeypatch.setattr(
+            loaded, "_encode_moments",
+            lambda x: F.conv3d(loaded.encoder(x), state["quant_conv.weight"].to(x),
+                               state["quant_conv.bias"].to(x)))
+
+        unfolded = (loaded.decode_to_pixels(latent),
+                    loaded.encode_pixels_to_latents(pixels))
+
+    assert relative(folded[0], unfolded[0]) < 5e-3
+    assert relative(folded[1], unfolded[1]) < 5e-3
+
+
+@pytest.mark.parametrize("tweak", [
+    lambda s: s.__setitem__("post_quant_conv.weight",
+                            torch.zeros(24, 24, 3, 1, 1)),
+    lambda s: s.__setitem__("quant_conv.weight",
+                            torch.zeros(48, 48, 1, 1, 1, dtype=torch.int8)),
+])
+def test_the_fold_refuses_a_conv_it_cannot_fold(tmp_path, tiny_vae, tweak):
+    """A conv that is not a channel matrix, or not a dense one, is named rather than
+    folded wrong: the layer it should have joined would otherwise quietly answer twice."""
+    state = h3_bracketed(tiny_vae)
+    tweak(state)
+    path = write_safetensors(tmp_path / "unfoldable.safetensors", state)
+    with pytest.raises(ValueError, match="pointwise|dense"):
+        load_h3_video_vae(path, device="cpu")
 
 
 # --- loader ------------------------------------------------------------------
