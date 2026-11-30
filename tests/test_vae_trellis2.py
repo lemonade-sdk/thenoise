@@ -3,7 +3,10 @@ import torch
 
 from thenoise.sparse import SparseTensor
 from thenoise.utils.safetensors import Header
-from thenoise.vae.trellis2 import (SlatDecoder, _geometry, dual_grid_fields)
+from thenoise.utils.norm import ChannelLayerNorm
+from thenoise.vae.trellis2 import (NORM_EPS, SlatDecoder, StructureDecoder,
+                                   StructureResBlock3d, StructureUpBlock3d, _decoder_state,
+                                   _geometry, _structure_geometry, dual_grid_fields)
 
 LATENT = 32
 #: width, MLP hidden, NeXt blocks, landing width of the refinement, per level: as shipped.
@@ -124,3 +127,109 @@ def test_a_read_out_of_seven_is_a_dual_grid():
     assert vertices.shape == (12, 3) and intersected.dtype == torch.bool
     assert vertices.min() > -0.5 and vertices.max() < 1.5
     assert (split >= 0).all()
+
+
+STRUCTURE_LATENT = 8
+STRUCTURE = (16, 8, 4)
+
+
+def res_block_keys(where: str, width: int) -> dict:
+    return {f"{where}.norm1.weight": (width,), f"{where}.norm1.bias": (width,),
+            f"{where}.norm2.weight": (width,), f"{where}.norm2.bias": (width,),
+            f"{where}.conv1.weight": (width, width, 3, 3, 3),
+            f"{where}.conv1.bias": (width,),
+            f"{where}.conv2.weight": (width, width, 3, 3, 3),
+            f"{where}.conv2.bias": (width,)}
+
+
+def structure_keys(channels=STRUCTURE, res_blocks=2, middle=2, prefix="struct_dec.") -> dict:
+    """The names and shapes a structure subtree carries, convs in dense ``[out, in, k, k, k]``."""
+    keys = {f"{prefix}input_layer.weight": (channels[0], STRUCTURE_LATENT, 3, 3, 3),
+            f"{prefix}input_layer.bias": (channels[0],),
+            f"{prefix}out_layer.0.weight": (channels[-1],),
+            f"{prefix}out_layer.0.bias": (channels[-1],),
+            f"{prefix}out_layer.2.weight": (1, channels[-1], 3, 3, 3),
+            f"{prefix}out_layer.2.bias": (1,)}
+    for index in range(middle):
+        keys.update(res_block_keys(f"{prefix}middle_block.{index}", channels[0]))
+    index = 0
+    for level, width in enumerate(channels):
+        for _ in range(res_blocks):
+            keys.update(res_block_keys(f"{prefix}blocks.{index}", width))
+            index += 1
+        if level + 1 < len(channels):
+            keys[f"{prefix}blocks.{index}.conv.weight"] = (channels[level + 1] * 8, width,
+                                                           3, 3, 3)
+            keys[f"{prefix}blocks.{index}.conv.bias"] = (channels[level + 1] * 8,)
+            index += 1
+    return keys
+
+
+def test_the_structure_decoder_is_the_shape_its_file_describes():
+    keys = structure_keys()
+    geometry = _structure_geometry(synthetic_header(keys))
+    assert geometry == {"latent_channels": STRUCTURE_LATENT, "channels": list(STRUCTURE),
+                        "out_channels": 1, "num_res_blocks": 2, "num_res_blocks_middle": 2}
+    with torch.device("meta"):
+        model = StructureDecoder(**geometry)
+    want = {name: tuple(part.shape) for name, part in model.state_dict().items()}
+    taken = _decoder_state("struct_dec.")(
+        {name: torch.empty(shape) for name, shape in keys.items()}, model)
+    assert set(taken) == set(want)
+    for name, value in taken.items():
+        assert tuple(value.shape) == want[name], name
+
+
+def small_structure() -> StructureDecoder:
+    return StructureDecoder(latent_channels=4, channels=(16, 8, 4), out_channels=1,
+                            num_res_blocks=1, num_res_blocks_middle=1).eval()
+
+
+def test_a_structure_decoder_refines_by_two_between_each_width():
+    torch.manual_seed(0)
+    made = small_structure()(torch.randn(2, 4, 3, 3, 3))
+    assert made.shape == (2, 1, 12, 12, 12)
+    assert torch.isfinite(made).all()
+
+
+def test_a_structure_latent_of_the_wrong_width_is_refused():
+    with pytest.raises(ValueError, match="carries 4 channels"):
+        small_structure()(torch.randn(1, 6, 2, 2, 2))
+
+
+def test_a_structure_block_with_dead_convs_passes_its_input_through():
+    block = StructureResBlock3d(6).eval()
+    with torch.no_grad():
+        block.conv1.weight.zero_()
+        block.conv1.bias.zero_()
+        block.conv2.weight.zero_()
+        block.conv2.bias.zero_()
+    x = torch.randn(1, 6, 3, 3, 3)
+    assert torch.allclose(block(x), x, atol=1e-5)
+
+
+def test_an_up_block_hands_eight_channels_to_each_new_cell():
+    from thenoise.sparse import channel_to_cells
+
+    up = StructureUpBlock3d(6, 4).eval()
+    x = torch.randn(1, 6, 2, 2, 2)
+    assert up.conv.weight.shape[0] == 4 * 8
+    assert torch.equal(up(x), channel_to_cells(up.conv(x), 2))
+
+
+def test_the_channel_norm_normalises_every_voxel_apart():
+    norm = ChannelLayerNorm(6).eval()
+    with torch.no_grad():
+        norm.weight.fill_(1.0)
+        norm.bias.zero_()
+    made = norm(torch.randn(2, 6, 3, 4, 5) * 5 + 2)
+    assert torch.allclose(made.mean(dim=1), torch.zeros(2, 3, 4, 5), atol=1e-5)
+    assert torch.allclose(made.var(dim=1, unbiased=False), torch.ones(2, 3, 4, 5), atol=1e-4)
+    grouped = torch.nn.functional.group_norm(torch.randn(2, 6, 3, 4, 5), 1)
+    assert not torch.allclose(made.mean(dim=1), grouped.mean(dim=1), atol=1e-3)
+
+
+def test_the_structure_norms_run_on_the_libraries_epsilon():
+    model = small_structure()
+    assert model.blocks[0].norm1.eps == 1e-5 and model.out_layer[0].eps == 1e-5
+    assert NORM_EPS != model.blocks[0].norm1.eps

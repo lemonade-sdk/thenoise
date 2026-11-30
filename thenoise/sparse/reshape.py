@@ -11,15 +11,15 @@ from .tensor import SparseTensor
 
 
 def child_offsets(factor: int, device: torch.device) -> torch.Tensor:
-    """``[factor**3, 3]`` child offsets, x fastest: ``dx + dy*factor + dz*factor**2``, which is
-    how these checkpoints order a cell's children; the tidier form would permute every head.
-    """
+    """``[factor**3, 3]`` child offsets, ``x`` fastest, as their sparse
+    ``SparseChannel2Spatial`` numbers them: axis ``i`` by ``subidx // factor**i % factor``."""
     return torch.tensor([(i, j, k) for k in range(factor) for j in range(factor)
                          for i in range(factor)], device=device, dtype=torch.int32)
 
 
 def pixel_unshuffle_3d(dense: torch.Tensor, factor: int) -> torch.Tensor:
-    """``[B, C, W, H, D]`` to ``[B, C*factor**3, W/f, H/f, D/f]``, child-major in channels."""
+    """``[B, C, W, H, D]`` to ``[B, C*factor**3, W/f, H/f, D/f]``, child-major in channels
+    with :func:`child_offsets`'s order."""
     batch, channels, width, height, depth = dense.shape
     if min(width, height, depth) % factor:
         raise ValueError(f"a shuffle of {factor} needs the grid divisible by {factor}, "
@@ -36,6 +36,17 @@ def pixel_shuffle_3d(dense: torch.Tensor, factor: int) -> torch.Tensor:
         raise ValueError(f"{channels} channels do not split into {factor ** 3} cells")
     return dense.reshape(batch, channels // factor ** 3, factor, factor, factor, width,
                          height, depth).permute(0, 1, 5, 4, 6, 3, 7, 2).reshape(
+        batch, channels // factor ** 3, width * factor, height * factor, depth * factor)
+
+
+def channel_to_cells(dense: torch.Tensor, factor: int) -> torch.Tensor:
+    """Channels into finer cells, ``z`` fastest: their dense ``pixel_shuffle_3d`` permutes
+    ``(0, 1, 5, 2, 6, 3, 7, 4)``, a trained-in x/z mirror of :func:`child_offsets`."""
+    batch, channels, width, height, depth = dense.shape
+    if channels % factor ** 3:
+        raise ValueError(f"{channels} channels do not split into {factor ** 3} cells")
+    return dense.reshape(batch, channels // factor ** 3, factor, factor, factor, width,
+                         height, depth).permute(0, 1, 5, 2, 6, 3, 7, 4).reshape(
         batch, channels // factor ** 3, width * factor, height * factor, depth * factor)
 
 
@@ -119,5 +130,5 @@ class SparseSpatial2Channel(nn.Module):
         return SparseTensor(feats.reshape(unique.numel(), -1), parent[first], grid)
 
 
-__all__ = ["SparseChannel2Spatial", "SparseSpatial2Channel",
+__all__ = ["SparseChannel2Spatial", "SparseSpatial2Channel", "channel_to_cells",
            "child_offsets", "pixel_shuffle_3d", "pixel_unshuffle_3d"]

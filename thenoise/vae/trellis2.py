@@ -6,8 +6,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from thenoise.sparse import SparseChannel2Spatial, SparseTensor, SubmanifoldConv3d
+from thenoise.sparse import (SparseChannel2Spatial, SparseTensor, SubmanifoldConv3d,
+                             channel_to_cells)
 from thenoise.utils.loader import Header, load_codec
+from thenoise.utils.norm import ChannelLayerNorm
 
 COMPUTE_DTYPE = torch.float16
 SUBDIVISION = 2
@@ -151,6 +153,104 @@ def _geometry(header: Header, prefix: str) -> dict:
             "out_channels": out_channels, "pred_subdiv": pred_subdiv}
 
 
+def _structure_geometry(header: Header, prefix: str = "struct_dec.") -> dict:
+    """The structure decoder the file describes: widths read off the convs that carry them."""
+    width, latent = header.shape(prefix + "input_layer.weight")[:2]
+    out_channels = header.shape(prefix + "out_layer.2.weight")[0]
+
+    middle = 0
+    while prefix + f"middle_block.{middle}.conv1.weight" in header:
+        middle += 1
+
+    groups, index, run = [], 0, 0
+    while True:
+        if prefix + f"blocks.{index}.conv1.weight" in header:
+            run += 1
+        elif prefix + f"blocks.{index}.conv.weight" in header:
+            groups.append((run, header.shape(prefix + f"blocks.{index}.conv.weight")[0] // 8))
+            run = 0
+        else:
+            break
+        index += 1
+    if run:
+        groups.append((run, None))
+    if not groups:
+        raise ValueError(f"{header.path} has no {prefix}blocks")
+    if any(count != groups[0][0] for count, _ in groups):
+        raise ValueError(f"{prefix}levels hold differing numbers of residual blocks: "
+                         f"{[count for count, _ in groups]}")
+    return {"latent_channels": latent, "channels": [width] + [up for _, up in groups if up],
+            "out_channels": out_channels, "num_res_blocks": groups[0][0],
+            "num_res_blocks_middle": middle}
+
+
+class StructureResBlock3d(nn.Module):
+    """Norm, silu, conv, norm, silu, conv, with the input added back."""
+
+    def __init__(self, channels: int, out_channels: Optional[int] = None) -> None:
+        super().__init__()
+        self.out_channels = out_channels or channels
+        self.norm1 = ChannelLayerNorm(channels)
+        self.conv1 = nn.Conv3d(channels, self.out_channels, 3, padding=1)
+        self.norm2 = ChannelLayerNorm(self.out_channels)
+        self.conv2 = nn.Conv3d(self.out_channels, self.out_channels, 3, padding=1)
+        self.skip = nn.Identity() if channels == self.out_channels \
+            else nn.Conv3d(channels, self.out_channels, 1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.conv1(F.silu(self.norm1(x)))
+        h = self.conv2(F.silu(self.norm2(h)))
+        return h + self.skip(x)
+
+
+class StructureUpBlock3d(nn.Module):
+    """Refine by two: a conv into eight channels per output cell, placed into that cell."""
+
+    def __init__(self, channels: int, out_channels: int) -> None:
+        super().__init__()
+        self.conv = nn.Conv3d(channels, out_channels * 8, 3, padding=1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return channel_to_cells(self.conv(x), 2)
+
+
+class StructureDecoder(nn.Module):
+    """A dense structure latent to occupancy logits, refining by two between each width; the
+    lattice is whatever a threshold makes of the answer.
+    """
+
+    compute_dtype = COMPUTE_DTYPE
+
+    def __init__(self, latent_channels: int, channels: Sequence[int], out_channels: int,
+                 num_res_blocks: int = 2, num_res_blocks_middle: int = 2) -> None:
+        super().__init__()
+        if len(channels) < 1:
+            raise ValueError("a structure decoder with no widths decodes nothing")
+        self.latent_channels = latent_channels
+        self.channels = list(channels)
+        self.out_channels = out_channels
+        self.input_layer = nn.Conv3d(latent_channels, channels[0], 3, padding=1)
+        self.middle_block = nn.Sequential(*[StructureResBlock3d(channels[0])
+                                            for _ in range(num_res_blocks_middle)])
+        blocks: List[nn.Module] = []
+        for level, width in enumerate(channels):
+            blocks.extend(StructureResBlock3d(width) for _ in range(num_res_blocks))
+            if level + 1 < len(channels):
+                blocks.append(StructureUpBlock3d(width, channels[level + 1]))
+        self.blocks = nn.ModuleList(blocks)
+        self.out_layer = nn.Sequential(ChannelLayerNorm(channels[-1]), nn.SiLU(),
+                                       nn.Conv3d(channels[-1], out_channels, 3, padding=1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if x.shape[1] != self.latent_channels:
+            raise ValueError(f"a structure latent carries {self.latent_channels} channels, "
+                             f"this one was handed {x.shape[1]}")
+        h = self.middle_block(self.input_layer(x))
+        for block in self.blocks:
+            h = block(h)
+        return self.out_layer(h)
+
+
 def _decoder_state(prefix: str):
     """One decoder's subtree of a file holding several; conv weights come as
     ``[out, x, y, z, in]``, taps before channels, turned to the shape each module asks for.
@@ -175,22 +275,30 @@ def _decoder_state(prefix: str):
 def load_trellis2_shape_vae(vae_path: str, device: torch.device | str,
                             dtype: Optional[torch.dtype] = None) -> SlatDecoder:
     """The geometry decoder: it chooses its own subdivision and reads out 7 channels."""
-    return _load(vae_path, device, "shape decoder", "shape_dec.", dtype)
+    return _load(vae_path, device, "shape decoder", "shape_dec.", dtype,
+                 lambda header: SlatDecoder(**_geometry(header, "shape_dec.")))
 
 
 def load_trellis2_texture_vae(vae_path: str, device: torch.device | str,
                               dtype: Optional[torch.dtype] = None) -> SlatDecoder:
     """The material decoder: 6 channels, and it decodes where the shape decoder went."""
-    return _load(vae_path, device, "texture decoder", "txt_dec.", dtype)
+    return _load(vae_path, device, "texture decoder", "txt_dec.", dtype,
+                 lambda header: SlatDecoder(**_geometry(header, "txt_dec.")))
+
+
+def load_trellis2_structure_vae(vae_path: str, device: torch.device | str,
+                                dtype: Optional[torch.dtype] = None) -> StructureDecoder:
+    """The first stage: an 8-channel dense latent to occupancy, four times the edge."""
+    return _load(vae_path, device, "structure decoder", "struct_dec.", dtype,
+                 lambda header: StructureDecoder(**_structure_geometry(header)))
 
 
 def _load(vae_path: str, device: torch.device | str, what: str, prefix: str,
-          dtype: Optional[torch.dtype]) -> SlatDecoder:
-    return load_codec(vae_path, device, what=f"Trellis2 {what}",
-                      construct=lambda header: SlatDecoder(
-                          **_geometry(header, prefix)),
+          dtype: Optional[torch.dtype], construct) -> nn.Module:
+    return load_codec(vae_path, device, what=f"Trellis2 {what}", construct=construct,
                       state_map=_decoder_state(prefix), dtype=dtype)
 
 
-__all__ = ["SlatDecoder", "SparseConvNeXtBlock3d", "SubdivisionUpBlock", "dual_grid_fields",
-           "load_trellis2_shape_vae", "load_trellis2_texture_vae"]
+__all__ = ["SlatDecoder", "SparseConvNeXtBlock3d", "StructureDecoder", "SubdivisionUpBlock",
+           "dual_grid_fields", "load_trellis2_shape_vae", "load_trellis2_structure_vae",
+           "load_trellis2_texture_vae"]

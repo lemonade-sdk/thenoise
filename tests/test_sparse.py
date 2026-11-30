@@ -3,7 +3,8 @@ import torch
 import torch.nn.functional as F
 
 from thenoise.sparse import (HashMap, SparseChannel2Spatial, SparseSpatial2Channel,
-                             SparseTensor, SubmanifoldConv3d, child_offsets, flat_keys,
+                             SparseTensor, SubmanifoldConv3d, channel_to_cells,
+                             child_offsets, flat_keys,
                              kernel_offsets, maps as sparse_maps, pixel_shuffle_3d,
                              pixel_unshuffle_3d, sparse_mean_pool3d,
                              sparse_upsample3d_nearest)
@@ -177,9 +178,26 @@ def test_spatial_to_channel_is_a_pixel_unshuffle_on_a_full_lattice():
 
 
 def test_a_childs_channel_block_is_x_fastest():
+    """Their sparse ``SparseChannel2Spatial`` shifts axis ``i`` by ``subidx // factor**i %
+    factor``, so x fastest; the dense stage pairs them the other way."""
     offsets = child_offsets(2, torch.device("cpu"))
     assert offsets[1].tolist() == [1, 0, 0] and offsets[2].tolist() == [0, 1, 0]
     assert offsets[4].tolist() == [0, 0, 1]
+
+
+def test_the_dense_upsample_pairs_channels_the_other_way_round():
+    """Their dense ``pixel_shuffle_3d`` permutes ``(0, 1, 5, 2, 6, 3, 7, 4)``: z fastest, an
+    x/z mirror of the sparse order, and both are trained into weights."""
+    reference = torch.tensor([(0, 0, 0), (0, 0, 1), (0, 1, 0), (0, 1, 1),
+                              (1, 0, 0), (1, 0, 1), (1, 1, 0), (1, 1, 1)])
+    assert not torch.equal(reference, child_offsets(2, torch.device("cpu")))
+
+    probe = torch.zeros(1, 8, 1, 1, 1)
+    for channel in range(8):
+        probe[0, channel] = 1.0
+        made = channel_to_cells(probe, 2)[0, 0]
+        assert torch.equal(torch.nonzero(made)[0], reference[channel]), channel
+        probe[0, channel] = 0.0
 
 
 def test_channel_to_spatial_and_spatial_to_channel_are_inverses():

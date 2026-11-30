@@ -32,6 +32,7 @@ import torch.nn.functional as F
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import single_head_attention
 from thenoise.utils.loader import load_codec
+from thenoise.utils.norm import ChannelLayerNorm
 from thenoise.utils.safetensors import Signature, read_header
 from thenoise.utils.setup_logging import setup_logging
 from .flux2 import FLUX2_AE_SIGNATURE, AutoencoderKLFlux2, load_flux2_vae
@@ -65,16 +66,11 @@ def _attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -> torch.Tenso
     return single_head_attention(q, k, v).transpose(2, 3).reshape(b, c, length)
 
 
-class LayerNorm2d(nn.LayerNorm):
-    """Channel-last LayerNorm on a ``[B, C, H, W]`` tensor."""
+class LayerNorm2d(ChannelLayerNorm):
+    """Channel-last LayerNorm on a ``[B, C, H, W]`` tensor, at this file's own epsilon."""
 
     def __init__(self, num_channels: int, eps: float = 1e-6, affine: bool = True):
         super().__init__(num_channels, eps=eps, elementwise_affine=affine)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = x.permute(0, 2, 3, 1).contiguous()
-        x = super().forward(x)
-        return x.permute(0, 3, 1, 2).contiguous()
 
 
 class TimestepEmbedder(nn.Module):
