@@ -16,18 +16,14 @@ from .slat import Slat
 
 logger = logging.getLogger(__name__)
 
-#: what the shape read-out answers per voxel: dual vertex, three crossings, one split weight
 SHAPE_OUT_CHANNELS = 7
+PBR_OUT_CHANNELS = 6
+BASE_COLOUR = slice(0, 3)
 
 
 @dataclass
 class ShapeDecode:
     """The mesh, the voxels it was cut from, and the heads that chose those voxels.
-
-    The lattice matters because a vertex *is* one of its voxels, so a feature read out later on
-    the same voxels lands on the right vertex without any search. The subdivision logits matter
-    because the texture stage decodes on the lattice the shape stage chose rather than picking
-    its own.
     """
 
     meshes: List[Mesh]
@@ -60,3 +56,35 @@ def parameter_dtype(module: torch.nn.Module, fallback: torch.dtype = torch.float
     for parameter in module.parameters(recurse=True):
         return parameter.dtype
     return fallback
+
+
+def decode_texture(slat: Slat, decoder: SlatDecoder,
+                   guide_subs: Sequence[torch.Tensor]) -> torch.Tensor:
+    """A texture SLAT into PBR features, one row per voxel of the lattice it was guided onto."""
+    if guide_subs is None or not len(guide_subs):
+        raise ValueError("the texture decoder predicts no lattice of its own; it needs the "
+                         "subdivision logits the shape stage produced")
+    lattice = slat.rescaled("texture").lattice(parameter_dtype(decoder))
+    with torch.no_grad():
+        out, _ = decoder(lattice, guide_subs)
+    return out.feats
+
+
+def pbr_from_logits(features: torch.Tensor) -> torch.Tensor:
+    """A texture read-out is logits, so every channel has to be pushed back into a range."""
+    return torch.sigmoid(features.float())
+
+
+def paint(decode: ShapeDecode, features: torch.Tensor) -> List[Mesh]:
+    """The meshes with a colour per vertex: a vertex is a voxel, so its row is its colour."""
+    colours = pbr_from_logits(features)[:, BASE_COLOUR]
+    coords = decode.lattice.coords
+    painted: List[Mesh] = []
+    for position, entry in enumerate(coords[:, 0].unique()):
+        mesh = decode.meshes[position]
+        if mesh.is_empty:
+            painted.append(mesh)          # nothing was cut, so nothing has a colour
+            continue
+        rows = torch.where(coords[:, 0] == entry)[0]
+        painted.append(mesh.with_colors(colours[rows]))
+    return painted

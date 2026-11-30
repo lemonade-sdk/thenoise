@@ -1,4 +1,5 @@
-from .decode import ShapeDecode, decode_shape
+from .decode import (PBR_OUT_CHANNELS, SHAPE_OUT_CHANNELS, ShapeDecode,
+                   decode_shape, decode_texture, paint, pbr_from_logits)
 from .flow import load_pixal3d_stage
 from .keys import (
     ADALN_CHUNKS,
@@ -24,6 +25,8 @@ __all__ = [
     "ROPE_AXES",
     "ROPE_THETA",
     "SPACES",
+    "PBR_OUT_CHANNELS",
+    "SHAPE_OUT_CHANNELS",
     "STAGE_PREFIXES",
     "SHAPE_MEAN",
     "SHAPE_STD",
@@ -37,6 +40,9 @@ __all__ = [
     "pixal3d_key_map",
     "cells",
     "decode_shape",
+    "decode_texture",
+    "paint",
+    "pbr_from_logits",
     "rope_matrices",
     "stage_params",
     "stage_prefix",

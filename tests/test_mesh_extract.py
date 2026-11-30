@@ -138,3 +138,35 @@ def test_the_face_score_is_one_for_an_equilateral_and_zero_for_a_line():
                   faces=torch.tensor([[0, 1, 2]]))
     assert float(needle.face_quality()) < SLIVER_QUALITY
     assert needle.without_degenerate().is_empty
+
+
+def a_surface() -> Mesh:
+    return Mesh(torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+                torch.tensor([[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]], dtype=torch.long))
+
+
+def test_a_colour_travels_with_the_mesh():
+    mesh = a_surface().with_colors(torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
+                                                 [0.0, 0.0, 1.0], [1.0, 1.0, 0.0]]))
+
+    assert mesh.cpu().colors.tolist()[0] == [1.0, 0.0, 0.0]
+    assert torch.equal(mesh.scaled(2.0).colors, mesh.colors)
+    assert mesh.with_colors(None).colors is None
+
+
+def test_selecting_part_of_a_mesh_keeps_the_colour_of_what_is_kept():
+    mesh = a_surface().with_colors(torch.arange(12, dtype=torch.float32).reshape(4, 3))
+
+    kept = mesh.select(torch.tensor([0, 2]), torch.tensor([[0, 1, 2]]))
+
+    assert kept.colors.tolist() == [[0.0, 1.0, 2.0], [6.0, 7.0, 8.0]]
+
+
+def test_a_colour_for_a_position_that_does_not_exist_is_refused():
+    with pytest.raises(ValueError, match=r"\[V, 3\] or \[V, 4\]"):
+        a_surface().with_colors(torch.rand(3, 3))
+
+
+def test_a_colour_of_another_width_is_refused():
+    with pytest.raises(ValueError, match="three or four channels"):
+        a_surface().with_colors(torch.rand(4, 5))

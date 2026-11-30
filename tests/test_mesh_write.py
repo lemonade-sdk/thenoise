@@ -16,6 +16,39 @@ def triangle() -> Mesh:
                 faces=torch.tensor([[0, 1, 2]], dtype=torch.int64))
 
 
+def painted(how_many: int = 3) -> Mesh:
+    return triangle().with_colors(torch.linspace(0.0, 1.0, how_many * 3).reshape(how_many, 3))
+
+
+def gltf(path):
+    """The document and the body, which is where the attributes actually live."""
+    raw = path.read_bytes()
+    json_length = struct.unpack("<I", raw[12:16])[0]
+    return json.loads(raw[20:20 + json_length]), raw[20 + json_length + 8:]
+
+
+def test_a_painted_mesh_carries_its_colour(tmp_path):
+    path = tmp_path / "painted.glb"
+    write_glb(painted(), path)
+
+    document, body = gltf(path)
+    assert document["meshes"][0]["primitives"][0]["attributes"] == {"POSITION": 0, "NORMAL": 1,
+                                                                    "COLOR_0": 2}
+    colour = document["accessors"][2]
+    assert (colour["type"], colour["count"], colour["componentType"]) == ("VEC3", 3, 5126)
+    view = document["bufferViews"][colour["bufferView"]]
+    where = view["byteOffset"] - document["bufferViews"][0]["byteOffset"]
+    written = struct.unpack("<9f", body[where:where + 36])
+    assert written == pytest.approx(painted().colors.reshape(-1).tolist())
+
+
+def test_a_painted_mesh_with_an_alpha_says_so(tmp_path):
+    path = tmp_path / "alpha.glb"
+    write_glb(triangle().with_colors(torch.ones(3, 4)), path)
+
+    assert gltf(path)[0]["accessors"][2]["type"] == "VEC4"
+
+
 def test_obj_counts_from_one(tmp_path):
     path = tmp_path / "mesh.obj"
     write_obj(triangle(), path)

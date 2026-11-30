@@ -59,11 +59,17 @@ def write_obj(mesh: Mesh, path: str | Path) -> Mesh:
 
 
 def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
-    """One mesh, one primitive, no materials; glTF demands a POSITION min and max."""
+    """One mesh, one primitive, no materials; glTF demands a POSITION min and max.
+
+    A painted mesh carries ``COLOR_0``, which a viewer multiplies into the material's base
+    colour — and there is no material, so the vertex colour is what shows.
+    """
     local = _host(mesh)
     # The body is written in this order, so the header's offsets cannot drift from the bytes.
     arrays = {"POSITION": local.vertices.to(torch.float32).contiguous(),
               "NORMAL": local.smooth_normals().to(torch.float32).contiguous()}
+    if local.colors is not None:
+        arrays["COLOR_0"] = local.colors.to(torch.float32).contiguous()
     indices = local.faces.to(torch.int32).contiguous().reshape(-1)
 
     views, accessors, reached = [], [], 0
@@ -71,7 +77,8 @@ def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
         views.append({"buffer": 0, "byteOffset": reached, "byteLength": values.numel() * 4,
                       "target": _GLTF_POSITION_TARGET})
         accessors.append({"bufferView": place, "componentType": 5126,
-                          "count": values.shape[0], "type": "VEC3",
+                          "count": values.shape[0],
+                          "type": "VEC3" if values.shape[1] == 3 else "VEC4",
                           "min": values.amin(dim=0).tolist(),
                           "max": values.amax(dim=0).tolist()})
         reached += values.numel() * 4
