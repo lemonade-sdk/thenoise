@@ -1,9 +1,8 @@
 from .conditioner import (SIDES, STAGE_VIEW, Pixal3DConditioner, Seen,
                          load_pixal3d_conditioner)
-from .decode import (PBR_OUT_CHANNELS, SHAPE_OUT_CHANNELS, ShapeDecode,
-                   decode_shape, decode_texture, paint, pbr_from_logits)
+from .decode import ShapeDecode, base_colour, decode_shape, decode_texture, paint
 from .flow import load_pixal3d_stage
-from .guidance import STAGE_GUIDANCE, Guidance, quiet_at
+from .guidance import STAGE_GUIDANCE, Guidance
 from .keys import (
     ADALN_CHUNKS,
     DIT_PREFIX,
@@ -30,6 +29,7 @@ __all__ = [
     "DIT_PREFIX",
     "FOV_DEGREES",
     "GRID_ROTATION",
+    "Guidance",
     "PIXAL_SIGNATURE",
     "ROPE_AXES",
     "ROPE_THETA",
@@ -37,8 +37,6 @@ __all__ = [
     "SPACES",
     "STAGE_GUIDANCE",
     "STAGE_VIEW",
-    "PBR_OUT_CHANNELS",
-    "SHAPE_OUT_CHANNELS",
     "STAGE_PREFIXES",
     "SHAPE_MEAN",
     "SHAPE_STD",
@@ -63,7 +61,9 @@ __all__ = [
     "decode_shape",
     "decode_texture",
     "paint",
-    "pbr_from_logits",
+    "base_colour",
+    "load_pixal3d_conditioner",
+    "load_pixal3d_stage",
     "rope_matrices",
     "stage_params",
     "stage_prefix",

@@ -89,11 +89,25 @@ def test_a_shape_pass_starts_from_what_the_structure_volume_occupies():
     latent = torch.randn(1, 4, 3, 3, 3)
     decoder = small_structure()
 
-    started = shape_pass(latent, decoder, 20, grid=6)
+    started = shape_pass(latent, decoder, 4, 20, grid=6)
 
     assert started.stage == "shape512" and started.resolution == 6
     assert started.latents.shape == (len(cells(structure_occupancy(latent, decoder, 6))), 4)
     assert torch.equal(started.slat.coords, cells(structure_occupancy(latent, decoder, 6)))
+
+
+class _NothingInside:
+    """A structure codec that finds nothing anywhere inside the volume."""
+
+    latent_channels = 4
+
+    def __call__(self, latent: torch.Tensor) -> torch.Tensor:
+        return -torch.ones(latent.shape[0], 1, 6, 6, 6)
+
+
+def test_a_structure_volume_with_nothing_inside_refuses_to_start_a_shape_pass():
+    with pytest.raises(ValueError, match="no lattice"):
+        shape_pass(torch.zeros(1, 4, 3, 3, 3), _NothingInside(), 4, 20, grid=6)
 
 
 def test_a_lattice_is_built_on_rows_of_batch_and_axes():

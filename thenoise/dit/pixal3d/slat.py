@@ -1,8 +1,8 @@
 """The SLAT: the sparse latent that passes between Pixal3D's stages."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Mapping, Optional, Sequence, Tuple
+from dataclasses import dataclass
+from typing import Mapping, Optional, Tuple
 
 import torch
 
@@ -77,11 +77,7 @@ class Slat:
 
     @classmethod
     def from_record(cls, record: Mapping[str, object]) -> "Slat":
-        """The `{samples, coords, coord_resolution}` a stage hands on or a file holds.
-
-        `samples` is padded to the widest batch, so the coordinates say how many of each
-        batch's columns are real.
-        """
+        """The `{samples, coords, coord_resolution}` a stage hands on, samples padded wide."""
         samples = record["samples"]
         if samples.ndim != 4 or samples.shape[-1] != 1:
             raise ValueError(f"a SLAT record stacks voxels as [B, C, M, 1], got "
@@ -96,14 +92,15 @@ class Slat:
 
     def record(self) -> dict:
         """The same latent padded back out to `{samples, coords, coord_resolution}`."""
-        batch = self.coords[:, 0].long()
+        device = self.feats.device
+        batch = self.coords[:, 0].long().to(device)
         counts = torch.bincount(batch, minlength=self.batches)
         width = int(counts.max())
         samples = torch.full((self.batches, self.channels, width, 1), float("nan"),
-                             dtype=self.feats.dtype)
+                             dtype=self.feats.dtype, device=device)
         order = torch.argsort(batch, stable=True)
-        rank = torch.empty(len(self), dtype=torch.long)
-        rank[order] = (torch.arange(len(self))
+        rank = torch.empty(len(self), dtype=torch.long, device=device)
+        rank[order] = (torch.arange(len(self), device=device)
                        - torch.cumsum(counts, 0).add(-counts).repeat_interleave(counts))
         samples[batch, :, rank, 0] = self.feats
         return {"samples": samples, "coords": self.coords,

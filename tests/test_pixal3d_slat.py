@@ -1,5 +1,6 @@
 import pytest
 import torch
+from conftest import cuda_only
 
 from thenoise.dit.pixal3d import SPACES, Slat, cells, decode_shape
 from thenoise.vae.trellis2 import SlatDecoder
@@ -35,8 +36,24 @@ def test_a_record_round_trips_through_the_sparse_form():
     assert record["coord_resolution"] == slat.resolution
     assert record["model_frame"] == "y_up"
     assert record["coord_counts"].tolist() == [3, 3]
+    assert record["samples"].device == slat.feats.device
     assert torch.equal(again.feats, slat.feats)
     assert torch.equal(again.coords, slat.coords)
+
+
+@cuda_only
+def test_a_record_is_padded_where_its_latent_lives():
+    # An index left on the default device is only an error once the voxels are on a GPU.
+    built = a_slat(batches=2)
+    slat = Slat(built.feats.cuda(), built.coords.cuda(), built.resolution)
+
+    record = slat.record()
+
+    assert {value.device.type for value in record.values()
+            if torch.is_tensor(value)} == {"cuda"}
+    back = Slat.from_record({key: (value.cpu() if torch.is_tensor(value) else value)
+                             for key, value in record.items()})
+    assert torch.equal(back.feats, slat.feats.cpu())
 
 
 def test_a_record_reads_the_layout_a_stage_hands_on():

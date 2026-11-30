@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from thenoise.dit.pixal3d import Slat, decode_shape, decode_texture, paint, pbr_from_logits
+from thenoise.dit.pixal3d import Slat, base_colour, decode_shape, decode_texture, paint
 from thenoise.vae.trellis2 import SlatDecoder
 
 CHANNELS = 32
@@ -48,14 +48,22 @@ def test_a_texture_decode_without_a_lattice_to_follow_says_so():
             decode_texture(slat, texture_decoder(), absent)
 
 
-def test_the_read_out_is_pushed_into_a_range():
-    features = torch.tensor([[-40.0, -1.0, 0.0, 1.0, 40.0, 80.0]])
+def test_the_colour_is_the_decode_own_and_only_clamped():
+    features = torch.tensor([[0.1, 0.6, 1.4, -0.2, 1.0, 0.5]])
 
-    colours = pbr_from_logits(features)
+    colours = base_colour(features)
 
-    assert colours.shape == (1, 6)
-    assert float(colours.min()) >= 0.0 and float(colours.max()) <= 1.0
-    assert float(colours[0, 0]) < 1e-10 and float(colours[0, 5]) > 1.0 - 1e-9
+    assert colours.shape == (1, 3)
+    assert torch.allclose(colours, torch.tensor([[0.1, 0.6, 1.0]]))
+
+
+def test_a_picture_comes_out_with_its_whole_range_of_colour():
+    features = torch.rand(256, 6)
+
+    kept = base_colour(features)
+
+    assert torch.equal(kept, features[:, :3])
+    assert kept.max() - kept.min() > 0.5
 
 
 def test_paint_hands_every_vertex_the_colour_of_the_voxel_it_is():
@@ -86,4 +94,4 @@ def test_a_vertex_gets_the_colour_of_its_own_voxel():
     first = torch.where(shape.lattice.coords[:, 0] == 0)[0][3]
 
     assert torch.allclose(painted.colors[3],
-                          pbr_from_logits(features)[first, :3], atol=1e-6)
+                          base_colour(features)[first], atol=1e-6)

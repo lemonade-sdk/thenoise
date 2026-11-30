@@ -7,7 +7,6 @@ from typing import Dict, Optional, Sequence, Tuple
 import torch
 
 from thenoise.utils.loader import parameter_dtype
-from thenoise.utils.loader import parameter_dtype
 from thenoise.vae.trellis2 import (SUBDIVISION, SlatDecoder, StructureDecoder,
                                    structure_occupancy, upsample_lattice)
 
@@ -51,11 +50,7 @@ class Pass:
         return latents.flatten(2).transpose(1, 2).contiguous()
 
     def fold(self, latents: torch.Tensor, velocity: torch.Tensor) -> torch.Tensor:
-        """A per-row answer back in the layout ``latents`` came in.
-
-        A lattice's rows are one batch entry's worth: the coordinates carry the batch column
-        once for the whole set, so a sparse pass cannot hold two lattices at a time.
-        """
+        """A per-row answer back in the layout ``latents`` came in, one batch entry at a time."""
         if self.slat is not None:
             return velocity.squeeze(0) if velocity.ndim == 3 else velocity
         return velocity.transpose(1, 2).reshape(latents.shape)
@@ -71,11 +66,8 @@ class Pass:
 
 
 def scaled_steps(total: int, stages: Optional[Sequence[str]] = None) -> Dict[str, int]:
-    """The shipped split of ``total`` across ``stages``, so ``--steps`` scales the cascade.
-
-    The fractions are taken over the passes being run, so a cascade that leaves one out
-    still spends the whole request on the ones it has.
-    """
+    """The shipped split of ``total`` over the ``stages`` being run, so a short cascade still
+    spends the whole request on what it has."""
     run = tuple(STAGE_STEPS) if stages is None else tuple(stages)
     share = sum(STAGE_STEPS[stage] for stage in run)
     if total < len(run):
@@ -95,11 +87,15 @@ def structure_pass(noise: torch.Tensor, steps: int) -> Pass:
     return Pass(stage="structure", steps=steps, latents=noise)
 
 
-def shape_pass(structure: torch.Tensor, decoder: StructureDecoder, steps: int,
-               grid: int = SHAPE_GRID) -> Pass:
-    """The lattice the structure volume occupies, empty of everything but its coordinates."""
+def shape_pass(structure: torch.Tensor, decoder: StructureDecoder, channels: int, steps: int,
+               grid: int = SHAPE_GRID, dtype: torch.dtype = torch.float32) -> Pass:
+    """The lattice the structure volume occupies, as wide as the shape stage wants to be."""
     occupancy = structure_occupancy(structure, decoder, grid)
-    return lattice_pass("shape512", cells(occupancy), decoder.latent_channels, steps, grid)
+    lattice = cells(occupancy)
+    if not len(lattice):
+        raise ValueError("the structure volume leaves every cell outside, so the shape pass "
+                         "has no lattice to sample; the structure answer is not one")
+    return lattice_pass("shape512", lattice, channels, steps, grid, dtype)
 
 
 def lattice_pass(stage: str, coords: torch.Tensor, channels: int, steps: int, grid: int,

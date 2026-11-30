@@ -85,11 +85,7 @@ def dense_world(resolution: int, mesh_scale: torch.Tensor, batch: int, device,
 
 
 def at_home(camera: Camera, like: torch.Tensor) -> Camera:
-    """The camera's numbers where ``like`` lives.
-
-    A camera describes the shot a picture was taken from, which is no device\'s property:
-    built from floats on the CPU, it has to follow the positions it is read against.
-    """
+    """The camera's numbers on ``like``'s device: a camera describes a shot, not a device."""
     return Camera(camera.transform.to(like), camera.field_of_view.to(like))
 
 
@@ -112,9 +108,8 @@ def project_to_pixels(world: torch.Tensor, camera: Camera, resolution: int
     return torch.stack([x_pixel, y_pixel], dim=-1), depth, inside
 
 
-def sample(feature_map: torch.Tensor, pixels: torch.Tensor) -> torch.Tensor:
-    """Read a feature map at pixels counted from its top-left corner."""
-    resolution = feature_map.shape[-1]
+def sample(feature_map: torch.Tensor, pixels: torch.Tensor, resolution: int) -> torch.Tensor:
+    """Read a map at pixels counted in a frame `resolution` wide, not the map's own edge."""
     normalised = (pixels + 0.5) / resolution * 2.0 - 1.0
     grid = normalised.view(feature_map.shape[0], -1, 1, 2).to(feature_map.dtype)
     sampled = F.grid_sample(feature_map, grid, mode="bilinear", padding_mode=PADDING,
@@ -126,7 +121,8 @@ def cast(feature_map: torch.Tensor, world: torch.Tensor, camera: Camera, resolut
          batch: Optional[torch.Tensor] = None) -> torch.Tensor:
     """A map read at each position: `[N, C]` for sparse rows, `[B, N, C]` for a dense grid."""
     if world.dim() == 3:
-        return sample(feature_map, project_to_pixels(world, camera, resolution)[0])
+        return sample(feature_map, project_to_pixels(world, camera, resolution)[0],
+                      resolution)
     if batch is None:
         raise ValueError("sparse positions need to say which batch entry each one belongs to")
     out = torch.zeros((world.shape[0], feature_map.shape[1]), device=feature_map.device,
@@ -138,7 +134,8 @@ def cast(feature_map: torch.Tensor, world: torch.Tensor, camera: Camera, resolut
         view = entry % camera.views
         single = Camera(camera.transform[view:view + 1], camera.field_of_view[view:view + 1])
         found = sample(feature_map[view:view + 1],
-                       project_to_pixels(world[rows].unsqueeze(0), single, resolution)[0])
+                       project_to_pixels(world[rows].unsqueeze(0), single, resolution)[0],
+                       resolution)
         out[rows] = found.squeeze(0)
     return out
 

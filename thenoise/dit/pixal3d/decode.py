@@ -17,15 +17,12 @@ from .slat import Slat
 
 logger = logging.getLogger(__name__)
 
-SHAPE_OUT_CHANNELS = 7
-PBR_OUT_CHANNELS = 6
 BASE_COLOUR = slice(0, 3)
 
 
 @dataclass
 class ShapeDecode:
-    """The mesh, the voxels it was cut from, and the heads that chose those voxels.
-    """
+    """The mesh, the voxels it was cut from, and the heads that chose those voxels."""
 
     meshes: List[Mesh]
     lattice: SparseTensor
@@ -63,14 +60,15 @@ def decode_texture(slat: Slat, decoder: SlatDecoder,
     return out.feats
 
 
-def pbr_from_logits(features: torch.Tensor) -> torch.Tensor:
-    """A texture read-out is logits, so every channel has to be pushed back into a range."""
-    return torch.sigmoid(features.float())
+def base_colour(features: torch.Tensor) -> torch.Tensor:
+    """The colour of a texture read-out, which the decoder already puts in 0…1: activating it
+    again folds every picture to grey."""
+    return features.float()[..., BASE_COLOUR].clamp(0.0, 1.0)
 
 
 def paint(decode: ShapeDecode, features: torch.Tensor) -> List[Mesh]:
     """The meshes with a colour per vertex: a vertex is a voxel, so its row is its colour."""
-    colours = pbr_from_logits(features)[:, BASE_COLOUR]
+    colours = base_colour(features)
     coords = decode.lattice.coords
     painted: List[Mesh] = []
     for position, entry in enumerate(coords[:, 0].unique()):

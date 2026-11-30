@@ -1,22 +1,59 @@
+from types import SimpleNamespace
+
 import pytest
 import torch
 from PIL import Image
 
-from thenoise.dit.pixal3d.cascade import (CASCADE_STEPS, STAGE_STEPS, STRUCTURE_GRID,
-                                          structure_pass)
+from thenoise.dit.pixal3d import STAGE_GUIDANCE, Pixal3DStageParams
+from thenoise.dit.pixal3d.cascade import (CASCADE_STEPS, SHAPE_GRID as SHAPE_LATENT,
+                                          STAGE_STEPS, STRUCTURE_GRID, lattice_pass,
+                                          scaled_steps, shape_pass, structure_pass)
 from thenoise.dit.pixal3d.keys import STAGE_PREFIXES
 from thenoise.mesh.spec import DEFAULT_MESH_SCALE, KNOB_PREFS, MeshSpec, knob_menu
+from thenoise.models.base import Conditioning
 from thenoise.models.pixal3d import (
+    MODEL_SHIFT,
     PASSES,
     REFERENCE_SIDE,
     STRUCTURE_SHIFT,
     TIMESTEP_SCALE,
     Pixal3DModel,
+    View,
+    _Running,
     framed,
     grid_positions,
+    normal_ladder,
     pixels_of,
     tokens_of,
 )
+from thenoise.vae.trellis2 import StructureDecoder
+
+
+#: The workflow's ``normal`` ladders, read off the reference, for the two guided passes.
+REFERENCE_LADDERS = {
+    STRUCTURE_SHIFT: (12, [1.0, 0.9805, 0.9577, 0.9307, 0.8982, 0.8583, 0.8082, 0.7434,
+                           0.6563, 0.5331, 0.3454, 0.0244]),
+    MODEL_SHIFT: (20, [1.0, 0.9819, 0.9624, 0.9414, 0.9186, 0.8940, 0.8672, 0.8378, 0.8057,
+                       0.7702, 0.7310, 0.6872, 0.6382, 0.5829, 0.5201, 0.4479, 0.3643,
+                       0.2663, 0.1498, 0.0089]),
+}
+
+
+def test_the_ladder_spaces_timesteps_rather_than_sigmas():
+    for shift, (steps, sigmas) in REFERENCE_LADDERS.items():
+        ladder = normal_ladder(steps, shift)
+
+        assert len(ladder) == steps + 1
+        assert ladder[-1] == 0.0
+        assert ladder[:-1] == pytest.approx(sigmas, abs=1e-4)
+
+
+def test_only_the_structure_pass_leaves_the_ladder_the_file_describes():
+    """The workflow wraps the structure sampler alone in a shift."""
+    assert Pixal3DModel.shift(structure_pass(torch.zeros(1, 8, 2, 2, 2), 4)) == STRUCTURE_SHIFT
+    for stage in ("shape512", "shape", "texture"):
+        one = lattice_pass(stage, torch.tensor([[0, 1, 2, 3]], dtype=torch.int32), 8, 4, 32)
+        assert Pixal3DModel.shift(one) == MODEL_SHIFT
 
 
 def object_picture(footprint=((6, 4), (14, 20))):
@@ -118,8 +155,6 @@ def test_the_last_position_of_the_volume_is_the_last_row():
 
 
 def test_a_lattice_pass_reads_its_own_rows_and_positions():
-    from thenoise.dit.pixal3d.cascade import lattice_pass
-
     one = lattice_pass("shape512", torch.tensor([[0, 1, 2, 3], [0, 0, 0, 0]],
                                                 dtype=torch.int32), 32, 4, 32)
     rows, coords = tokens_of(one, one.latents)
@@ -133,21 +168,18 @@ def test_only_the_structure_pass_is_sampled_on_a_shifted_ladder():
 
 
 def test_the_shape_pass_starts_on_the_cells_the_structure_volume_marks():
-    from thenoise.dit.pixal3d.cascade import shape_pass
-    from thenoise.vae.trellis2 import StructureDecoder
-
     torch.manual_seed(0)
     decoder = StructureDecoder(latent_channels=4, channels=(16, 8), out_channels=1,
                                num_res_blocks=1, num_res_blocks_middle=1).eval()
     volume = torch.randn(1, 4, 3, 3, 3)
     marked = decoder(volume[:, :4]).float() > 0
 
-    one = shape_pass(volume, decoder, 4, grid=3)
+    one = shape_pass(volume, decoder, 9, 4, grid=3)
 
     assert one.stage == "shape512"
     assert 0 < len(one.slat) <= 3 ** 3
     assert one.slat.coords[:, 1:].max() < 3
-    assert one.latents.shape == (len(one.slat), decoder.latent_channels)
+    assert one.latents.shape == (len(one.slat), 9)
 
 
 def test_the_timestep_the_stage_wants_is_sigma_scaled():
@@ -163,12 +195,6 @@ def test_a_pass_outside_the_cascade_is_refused():
 
 
 # ---------------------------------------------------------------- the cascade, with made-up parts
-from types import SimpleNamespace
-
-from thenoise.dit.pixal3d import Pixal3DStageParams
-from thenoise.dit.pixal3d.cascade import SHAPE_GRID as SHAPE_LATENT, scaled_steps
-from thenoise.models.base import Conditioning
-from thenoise.models.pixal3d import View
 
 STAGE_MINI = Pixal3DStageParams(hidden_size=12, depth=1, heads=2, head_dim=6, mlp_dim=24,
                                 in_channels=4, out_channels=4, cond_channels=12,
@@ -179,16 +205,19 @@ VOLUME = 4
 MARKED = 32
 
 
-class Stage:
+class Stage(torch.nn.Module):
     """A stage that answers in the shapes the real one would, without the network."""
 
     def __init__(self, params: Pixal3DStageParams, calls: list, name: str = ""):
+        super().__init__()
         self.params = params
         self.calls = calls
         self.name = name
+        self.weight = torch.nn.Parameter(torch.zeros(1))
 
     def __call__(self, feats, coords, timestep, context, projection, concat=None):
         self.calls.append((self.name, feats.shape[-1], -1 if concat is None else concat.shape[-1],
+                           None if concat is None else feats.ndim == concat.ndim,
                            tuple(context.shape), tuple(projection.shape)))
         return torch.zeros((*feats.shape[:-1], self.params.out_channels),
                            dtype=feats.dtype) + 0.5
@@ -285,6 +314,8 @@ def test_the_texture_pass_reads_the_shape_latent_alongside_its_noise():
     texture = [one for one in model.calls if one[0] == "texture"][0]
     assert texture[1] == STAGE_MINI.out_channels
     assert texture[2] == STAGE_MINI.out_channels
+    # Concatenated on channels, so the shape latent has to carry a batch entry like the noise.
+    assert texture[3] is True
 
 
 def test_a_conditioner_of_the_wrong_width_is_refused_before_the_first_step():
@@ -303,3 +334,18 @@ def test_a_pass_outside_the_cascade_is_refused():
 
     with pytest.raises(ValueError, match="only inside a pass"):
         model.denoise_step(torch.zeros(1, 4, 8), torch.tensor(0.5), None, 1.0, 0)
+
+
+def test_the_negative_drops_the_prefix_and_keeps_the_picture_projected():
+    one = structure_pass(torch.zeros(1, 4, 2, 2, 2), 2)
+    reads = _Running(pass_=one, context=torch.full((1, 3, 4), 2.0),
+                     projection=torch.full((1, 5, 6), 3.0),
+                     guidance=STAGE_GUIDANCE["structure"],
+                     concat=torch.ones(1, 4))
+
+    blank = reads.blank()
+
+    assert torch.equal(blank.context, torch.zeros_like(reads.context))
+    assert blank.projection is reads.projection      # both branches read the same picture
+    assert blank.concat is reads.concat
+    assert blank.pass_ is one

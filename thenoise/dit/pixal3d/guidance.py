@@ -6,34 +6,40 @@ from typing import Dict, Optional, Tuple
 
 import torch
 
+from thenoise.utils.math import time_shift
+
 SPREAD_EPS = 1e-8
 
 
 @dataclass(frozen=True)
 class Guidance:
-    """CFG ``cfg`` until ``quiet`` of the run has passed, then plain conditional; the guided
-    answer's spread is scaled back by ``rescale``."""
+    """CFG above ``quiet``'s sigma, conditional below; ``rescale`` a ``RescaleCFG`` weight."""
 
     cfg: float
-    rescale: float = 1.0
+    rescale: Optional[float] = None
     quiet: float = 0.0
 
-    def scale(self, progress: float) -> float:
-        """The guidance in force at ``progress``, which runs 0 at noise and 1 at the object."""
-        return 1.0 if progress >= self.quiet else self.cfg
+    def threshold(self, shift: float) -> float:
+        """Where the workflow's ``quiet`` percent of a run falls on a ladder shifted by ``shift``."""
+        if self.quiet <= 0.0:
+            return 0.0
+        return time_shift(1.0 - self.quiet, shift)
+
+    def scale(self, sigma: float, shift: float) -> float:
+        """The guidance in force at ``sigma``: conditional once it falls to the threshold."""
+        return 1.0 if float(sigma) <= self.threshold(shift) else self.cfg
 
     def combine(self, latents: torch.Tensor, guided: torch.Tensor,
                 unguided: Optional[torch.Tensor], sigma: torch.Tensor,
-                progress: float) -> torch.Tensor:
-        """Two velocities into one, on the ``progress``-th part of the run."""
-        scale = self.scale(progress)
+                scale: float) -> torch.Tensor:
+        """Two velocities into one, under the ``scale`` that step answers to."""
         if scale == 1.0 or unguided is None:
             return guided
         # A run's last step lands on sigma 0 but is never denoised, so this divides safely.
         step = sigma.reshape(-1, *([1] * (latents.ndim - 1))).to(latents.dtype)
         x0 = latents - step * guided
         plain = x0 + (scale - 1.0) * (x0 - (latents - step * unguided))
-        if self.rescale == 1.0:
+        if self.rescale is None:
             return (latents - plain) / step
         return (latents - _rescaled(x0, plain, self.rescale)) / step
 
@@ -57,9 +63,4 @@ STAGE_GUIDANCE: Dict[str, Guidance] = {
 }
 
 
-def quiet_at(step: int, steps: int) -> float:
-    """How far through the run step ``step`` of ``steps`` is."""
-    return step / max(steps, 1)
-
-
-__all__ = ["SPREAD_EPS", "STAGE_GUIDANCE", "Guidance", "quiet_at"]
+__all__ = ["SPREAD_EPS", "STAGE_GUIDANCE", "Guidance"]

@@ -72,7 +72,7 @@ class SelfAttention(nn.Module):
         q, k, v = _split(self.to_qkv(feats), 3, self.heads)
         q, k = self.qk_norm(q, k)
         q, k = apply_rope(_heads(q), _heads(k), rope)
-        return attention(q, k, _heads(v))
+        return self.to_out(attention(q, k, _heads(v)))
 
 
 class CrossAttention(nn.Module):
@@ -92,7 +92,7 @@ class CrossAttention(nn.Module):
         q = _split(self.to_q(feats), 1, self.heads)[0]
         k, v = _split(self.to_kv(context), 2, self.heads)
         q, k = self.qk_norm(q, k)
-        return attention(_heads(q), _heads(k), _heads(v))
+        return self.to_out(attention(_heads(q), _heads(k), _heads(v)))
 
 
 class ProjectAttention(nn.Module):
@@ -115,7 +115,7 @@ class BlockFeedForward(nn.Module):
         super().__init__()
         self.mlp = nn.Sequential(
             QuantizedLinear(params.hidden_size, params.mlp_dim),
-            nn.GELU(),
+            nn.GELU(approximate="tanh"),
             QuantizedLinear(params.mlp_dim, params.hidden_size),
         )
 

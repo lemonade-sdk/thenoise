@@ -1,6 +1,8 @@
+import copy
+
 import pytest
 import torch
-import torch.nn.functional as F
+import torch.nn as nn
 from safetensors.torch import save_file
 
 from thenoise.dit.pixal3d import (
@@ -13,6 +15,7 @@ from thenoise.dit.pixal3d import (
     stage_prefix,
     stages_in,
 )
+from thenoise.dit.pixal3d.flow import CrossAttention, SelfAttention
 from thenoise.utils.rope import apply_rope
 from thenoise.utils.safetensors import as_header
 
@@ -100,6 +103,30 @@ def test_a_stage_runs_and_keeps_its_final_norm_in_fp32():
     # The norm before the output layer is unaffine, so it owns no parameters.
     assert not any("out_norm" in key for key in built.state_dict())
     assert built.out_layer.out_features == MINI.out_channels
+
+
+def test_both_attentions_answer_through_their_output_projection():
+    # An unused to_out cannot change the answer, so muting it pins the projection.
+    built = stage("shape")
+    args = (torch.randn(2, 6, 4), coords(6), torch.rand(2),
+            torch.randn(2, 5, 8), torch.randn(2, 6, 10))
+    baseline = built(*args)
+    for path in ("self_attn", "cross_attn.cross_attn_block"):
+        muted = copy.deepcopy(built)
+        attention = muted.blocks[0]
+        for part in path.split("."):
+            attention = getattr(attention, part)
+        assert isinstance(attention, (SelfAttention, CrossAttention))
+        assert attention.to_out.bias is not None
+        attention.to_out.weight.data.zero_()
+        attention.to_out.bias.data.zero_()
+        assert not torch.allclose(muted(*args), baseline), path
+
+
+def test_the_feed_forward_uses_the_gelu_the_checkpoint_was_trained_on():
+    gelu = stage("shape").blocks[0].mlp.mlp[1]
+    assert isinstance(gelu, nn.GELU)
+    assert gelu.approximate == "tanh"
 
 
 def test_loading_one_stage_out_of_a_shared_file(tmp_path):

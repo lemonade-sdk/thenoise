@@ -202,9 +202,9 @@ class VisionTower(nn.Module):
         self.norm = nn.LayerNorm(params.hidden_size, eps=params.norm_eps)
         self.prefix = 1 + params.registers
 
-    def forward(self, pixels: torch.Tensor, affine: bool = True
-                ) -> Tuple[torch.Tensor, torch.Tensor]:
-        """``[B, 3, H, W]`` in, prefix tokens and patch grid out, normed with or without gain."""
+    def forward(self, pixels: torch.Tensor, *, affine: bool) -> Tuple[torch.Tensor, torch.Tensor]:
+        """``[B, 3, H, W]`` in, prefix and patch tokens out; ``affine`` is whether the last
+        norm keeps its gain, which the stages were trained not to see."""
         batch, _, height, width = pixels.shape
         tokens = self.embeddings(pixels)
         angles = self.rope(height, width, tokens)

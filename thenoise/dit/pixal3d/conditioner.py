@@ -60,7 +60,7 @@ class Pixal3DConditioner(nn.Module):
             # The reference resamples with Lanczos, which torch has no kernel for.
             resized = F.interpolate(image, size=(side, side), mode="bicubic", antialias=True)
             with torch.no_grad():
-                every, grid = self.tower(preprocess(resized.to(self.dtype)))
+                every, grid = self.tower(preprocess(resized.to(self.dtype)), affine=False)
             globals_[side], patches[side] = every, grid
         return Seen(globals=globals_, patches=patches)
 
@@ -85,28 +85,11 @@ class Pixal3DConditioner(nn.Module):
     def condition(self, seen: Seen, stage: str, world: torch.Tensor, camera: Camera,
                   image: torch.Tensor, batch: Optional[torch.Tensor] = None,
                   views: int = 1) -> Tuple[torch.Tensor, torch.Tensor]:
-        """The tokens to attend to, and the features projected onto each position.
-
-        The context is three thirds wide: the picture's own tokens, the pooled feature
-        repeated over them, and a third that is always zero because the release ships no
-        text projector.
-        """
-        view = seen.patches[STAGE_VIEW[stage][0]].flatten(2).transpose(1, 2)
-        pooled = view.mean(dim=1, keepdim=True).expand(-1, view.shape[1], -1)
-        context = torch.cat([view, pooled, torch.zeros_like(view)], dim=-1)
+        """The prefix at the side this stage reads, plus the picture projected onto each token."""
+        side = STAGE_VIEW[stage][0]
         projection = condition_on(self.maps(seen, stage, image), world, camera, batch=batch,
                                   views=views)
-        return context, projection
-
-
-def unconditioned(context: torch.Tensor) -> torch.Tensor:
-    """The context with only the picture's own tokens blanked.
-
-    That is the whole of the reference's negative pass, and it is why a negative prompt
-    changes nothing here: the pooled feature, which carries the picture, survives.
-    """
-    third = context.shape[-1] // 3
-    return torch.cat([torch.zeros_like(context[..., :third]), context[..., third:]], dim=-1)
+        return seen.globals[side], projection
 
 
 def resized_side(image: torch.Tensor, target: int) -> int:
