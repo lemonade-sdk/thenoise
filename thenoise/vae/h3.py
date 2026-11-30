@@ -1,15 +1,4 @@
-"""H3 codecs — a 3D causal CNN encoder over a ViT pixel decoder.
-
-Ported from ComfyUI's ``comfy/ldm/minimax/vae.py`` with its module tree — and with it the
-checkpoint key names — verbatim; only the ops differ. Two checkpoints share the tree: the
-video one decodes through ``patch_size_t = 4`` and 3D rope, the image one drops the time
-axis, which is why its ``post_quant_conv`` is 2D while ``quant_conv`` stays 3D.
-
-The latent is 24 channels at 16 pixels per cell. The image checkpoint ships no latent
-statistics, so the constants below are their only home; a video file states its own.
-Encoding an image returns a posterior *sample* on :data:`ENCODE_SEED`, never the mean — the
-decoder was trained on samples. Encoding a clip returns the mean.
-"""
+"""H3 codecs — a 3D causal CNN encoder over a ViT pixel decoder."""
 from __future__ import annotations
 
 import logging
@@ -20,14 +9,17 @@ from typing import Callable, Iterator, Optional, Tuple, Union
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from comfy_kitchen import fp16_conv3d, group_norm_silu_pad3d, group_norm_stats3d
 
 from thenoise.dit.quantized import QuantizedLinear
-from thenoise.utils.attention import eager_attention
+from thenoise.utils.attention import attention
+from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.rms_norm import RMSNorm
 from thenoise.utils.rope import apply_rope_split_half, split_half_rope_axes
 from thenoise.utils.loader import load_codec
-from thenoise.utils.safetensors import Header, Signature
+from thenoise.utils.safetensors import Header, Signature, read_header
 from thenoise.utils.setup_logging import setup_logging
+from .fused import fused_available
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -69,14 +61,13 @@ SPACE_DOWN = (2, 2, 2, 2, 1, 1)
 TIME_DOWN = (1, 2, 2, 1, 1, 1)
 Z_CHANNELS = 24
 
-#: What a clip's frames compress to along the time axis, and therefore what one latent
-#: frame stands for on the way back out.
+#: What a clip's frames compress to along time, and what one latent frame stands for
+#: on the way back out.
 TIME_RATIO = math.prod(TIME_DOWN)
 
-#: Decoder geometry. ``HEAD_DIM`` is what the rope is a ratio of, so the head count
-#: follows from the width the checkpoint states. The two checkpoints disagree on how
-#: much of the head the rope turns and over how many axes: the image decoder knows
-#: ``(h, w)``, the video one ``(t, h, w)``.
+#: Decoder geometry. ``HEAD_DIM`` is what the rope is a ratio of, so the head count follows
+#: from the width the checkpoint states. The two checkpoints disagree on how much of the
+#: head the rope turns and over how many axes: image ``(h, w)``, video ``(t, h, w)``.
 HEAD_DIM = 64
 ROPE_DIM_RATIO = 0.5
 VIDEO_ROPE_DIM_RATIO = 0.75
@@ -89,8 +80,7 @@ NORM_EPS = 1e-5
 TILE_SIZE = 256
 TILE_BLEND = 64
 
-#: Frames the video codec runs per clip, and the tokens it throws away at the end of each.
-#: A file states both.
+#: Frames per clip, and the tokens thrown away at the end of each. A file states both.
 CLIP_LENGTH = 17
 TOKEN_DROP = 3
 
@@ -99,12 +89,15 @@ TOKEN_DROP = 3
 
 
 class CausalConv3d(nn.Conv3d):
-    """Reflect-spatial, causal-temporal 3D convolution.
+    """Reflect-spatial, causal-temporal 3D convolution; ``padding`` is the (t, h, w) radius.
 
-    ``padding`` is the (temporal, height, width) radius. At ``T = 1`` everything padded
-    in front is zero, so the frame is convolved with the kernel's last temporal tap
-    instead of building the padded video; a longer input is padded with the zeros a
-    causal conv wants and sees every tap.
+    At ``T = 1`` everything padded in front is zero, so the frame is convolved with the
+    kernel's last temporal tap rather than with a padded video built to convolve.
+
+    Where kitchen is available it does every part of this: its pad reflects spatially and
+    zeroes the front, and its statistics are per frame, which is this conv's pad and this
+    codec's norm. No conv of the walk is left behind, whatever its stride, and no layout is
+    converted back — the rules of a fused walk are :mod:`thenoise.vae.fused`.
     """
 
     def __init__(self, in_channels, out_channels, kernel_size, stride=1, padding=0):
@@ -115,6 +108,8 @@ class CausalConv3d(nn.Conv3d):
         pad_t, pad_h, pad_w = self.causal_padding
         if spatial_pad is None:
             spatial_pad = (pad_w, pad_w, pad_h, pad_h)
+        if fused_available(x.device, x.dtype):
+            return self._kitchen(x, pre_norm, spatial_pad, residual)
         if pre_norm is not None:
             x = F.silu(pre_norm(x))
         if any(spatial_pad):
@@ -128,13 +123,25 @@ class CausalConv3d(nn.Conv3d):
         out = F.conv3d(x, weight, self.bias, self.stride)
         return out if residual is None else out.add_(residual)
 
+    def _kitchen(self, x, pre_norm, spatial_pad, residual):
+        """This conv as kitchen does it: one kernel to normalise and pad, one to fold."""
+        groups, eps = (1, 0.0) if pre_norm is None else (pre_norm.num_groups, pre_norm.eps)
+        gamma = None if pre_norm is None else pre_norm.weight
+        beta = None if pre_norm is None else pre_norm.bias
+        front = 2 * self.causal_padding[0]
+        weight = self.weight
+        if front and x.shape[2] == 1:
+            weight, front = weight[:, :, -1:], 0
+        padded = group_norm_silu_pad3d(
+            x, gamma, beta, groups, eps, (*spatial_pad, front), gamma is not None,
+            stats=None if gamma is None else group_norm_stats3d(x, groups, eps))
+        return fp16_conv3d(padded, weight.contiguous(memory_format=torch.channels_last_3d),
+                           self.bias, residual, tuple(self.stride))
+
 
 class TemporalIsolatedGroupNorm(nn.GroupNorm):
-    """GroupNorm whose statistics come from one frame at a time.
-
-    Time rides in the batch dimension while they are taken, so no frame learns its
-    scale from its neighbours'. One frame needs no isolating, and the still path takes
-    the plain norm straight through.
+    """GroupNorm whose statistics come from one frame at a time, so no frame learns its
+    scale from its neighbours'. A still needs no isolating and takes the plain norm.
     """
 
     def forward(self, x):
@@ -152,10 +159,10 @@ def group_norm_3d(num_channels: int) -> nn.GroupNorm:
 
 
 class Downsample3D(nn.Module):
-    """Stride convolution, spatially asymmetric-padded so the odd edge is kept.
+    """Stride convolution, padded asymmetrically so an odd spatial edge is kept.
 
-    The temporal stride needs no such care: the causal padding in front is what rounds a
-    clip's last frame up, whichever stride it is read at.
+    The temporal stride needs no such care: causal padding in front is what rounds a
+    clip's last frame up, at whichever stride it is read.
     """
 
     def __init__(self, in_channels, out_channels, space_stride=2, time_stride=1):
@@ -226,22 +233,24 @@ class EncoderFCN3D(nn.Module):
         self.conv_out = CausalConv3d(block_mid[-1], 2 * z_channels, kernel_size=3, padding=1)
 
     def forward(self, x):
+        if fused_available(x.device, x.dtype):
+            # Once, while the clip is three channels wide: the cheap direction.
+            x = x.contiguous(memory_format=torch.channels_last_3d)
         h = self.conv_in(x)
         for i_level, level in enumerate(self.down):
             for block in level.block:
                 h = block(h)
             if hasattr(level, "downsample"):
                 h = level.downsample(h)
-        return self.conv_out(h, pre_norm=self.norm_out)
+        return self.conv_out(h, pre_norm=self.norm_out).contiguous()
 
 
 # --------------------------------------------------------------------------- decoder
 
 
 def token_ids(dims: Tuple[int, ...], device, dtype) -> torch.Tensor:
-    """Cell centres of the latent grid, each axis normalized to ``[-1, 1]``.
-
-    ``(t, h, w)`` for a clip, ``(h, w)`` for a frame or for the image decoder's rope.
+    """Cell centres of a latent grid, each axis normalized to ``[-1, 1]``: ``(t, h, w)``
+    for a clip, ``(h, w)`` for a frame.
     """
     axes = [(torch.arange(0.5, dim, dtype=dtype, device=device) / dim) * 2.0 - 1.0 for dim in dims]
     return torch.stack(torch.meshgrid(*axes, indexing="ij"), dim=-1).flatten(0, len(dims) - 1)
@@ -251,9 +260,8 @@ class RotaryEmbedding(nn.Module):
     """Split-half rope over ``axes`` latent axes, over ``dim`` of the head.
 
     Coordinates arrive in ``[-1, 1]``, so a whole axis spans one turn of the lowest
-    frequency, and the angles are duplicated to fill ``dim`` because
-    :func:`~thenoise.utils.rope.apply_rope_split_half` pairs index ``i`` with
-    ``i + dim/2``.
+    frequency; the angles are duplicated to fill ``dim`` because
+    :func:`~thenoise.utils.rope.apply_rope_split_half` pairs ``i`` with ``i + dim/2``.
     """
 
     def __init__(self, dim: int, rotary_base: float = ROPE_THETA, axes: int = 2):
@@ -281,18 +289,41 @@ class Attention(nn.Module):
         self.to_out = QuantizedLinear(inner, inner, bias=bias)
 
     def forward(self, x, rope, pre_norm, residual, residual_scale):
+        return torch.addcmul(residual, self.out(self.attend(x, rope, pre_norm)),
+                             residual_scale)
+
+    def attend(self, x, rope, pre_norm):
+        """Normed, rotated, attended — without the out-projection.
+
+        A stream that attends a block's rows in groups which are not the block takes the
+        three halves below instead of this, so it can finish a block's attention before it
+        has written anything back to it.
+        """
+        query, key, value = self.project(x, pre_norm)
+        query, key = self.rotate(query, key, rope)
+        return self.attended(query, key, value)
+
+    def project(self, x, pre_norm):
+        """The fused qkv of ``pre_norm(x)``, split head-major."""
         batch, seq, _ = x.shape
         qkv = self.to_qkv(pre_norm(x)).view(batch, seq, -1, 3 * self.dim_head)
         # Head-major, because that is the axis the QK norm and the rope read.
-        query, key, value = (t.transpose(1, 2) for t in torch.chunk(qkv, 3, dim=-1))
+        return (t.transpose(1, 2) for t in torch.chunk(qkv, 3, dim=-1))
 
+    @torch.compile(fullgraph=True)
+    def rotate(self, query, key, rope):
+        """The per-head QK norms, then the rope, on rows about to be attended."""
         cos, sin = rope
-        query = apply_rope_split_half(self.head_norm(query), cos, sin).to(x)
-        key = apply_rope_split_half(self.head_norm(key), cos, sin).to(x)
+        return (apply_rope_split_half(self.head_norm(query), cos, sin).to(query.dtype),
+                apply_rope_split_half(self.head_norm(key), cos, sin).to(query.dtype))
 
-        out = eager_attention([query, key, value])
-        out = torch.nan_to_num(out)
-        return torch.addcmul(residual, self.to_out(out), residual_scale)
+    def attended(self, query, key, value):
+        """Attention over the rows handed in, which need not be a whole block's."""
+        return torch.nan_to_num(attention(query, key, value))
+
+    def out(self, attended, residual, residual_scale):
+        """Project the attended rows and add them to ``residual``, scaled."""
+        return torch.addcmul(residual, self.to_out(attended), residual_scale)
 
     def head_norm(self, x: torch.Tensor) -> torch.Tensor:
         """Per-head RMS norm (the reference's non-affine ``norm_q``/``norm_k``), in fp32."""
@@ -324,18 +355,27 @@ class TransformerBlock(nn.Module):
         self.ff = FeedForward(dim=dim, bias=bias)
         self.scale2 = nn.Parameter(torch.empty(dim))
 
-    def forward(self, x, rope):
-        x = self.attn(x, rope, self.norm1, residual=x, residual_scale=self.scale1)
+    def attend(self, x, rope):
+        """Everything up to the attention output; :meth:`post_attention` is the rest."""
+        return self.attn.attend(x, rope, self.norm1)
+
+    @torch.compile(fullgraph=True)
+    def post_attention(self, attended, x):
+        """Write ``attended`` back into ``x``, then the feed-forward on the result."""
+        x = self.attn.out(attended, residual=x, residual_scale=self.scale1)
         return self.ff(x, self.norm2, residual=x, residual_scale=self.scale2)
+
+    @torch.compile(fullgraph=True)
+    def forward(self, x, rope):
+        return self.post_attention(self.attend(x, rope), x)
 
 
 class ViTDecoder(nn.Module):
     """The H3 pixel decoder: a ViT over patchified latent cells.
 
-    A token is one latent cell and ``proj_out`` answers the pixels inside it —
-    ``patch_size`` per spatial axis, ``patch_size_t`` in time. The sequence ends in the
-    learnable register tokens plus a spare row (``mask_token``) inference never reads,
-    parked at the grid origin so the rope reads them as background.
+    A token is one latent cell and ``proj_out`` answers the pixels inside it. The sequence
+    ends in the learnable register tokens plus a spare row inference never reads, parked at
+    the grid origin so the rope reads them as background.
     """
 
     def __init__(self, patch_size: int, dim: int, num_layers: int, patch_size_t: int = 1,
@@ -384,18 +424,243 @@ class ViTDecoder(nn.Module):
         ids = token_ids((frames, height, width)[-axes:], x.device, torch.float32)
         suffix = torch.zeros(1 + self.num_register_tokens, axes, device=ids.device, dtype=ids.dtype)
         rope = self.pos_embed(torch.cat([ids, suffix], dim=0))
+        # Rows per call is the tile grid's, so it varies within a decode and across
+        # resolutions; the rope tables are read at the same rows.
+        mark_token_axis(h, dim=1)
+        mark_token_axis(*rope, dim=-2)
 
         for block in self.transformer_blocks:
             h = block(h, rope)
 
         out = self.proj_out(self.norm_out(h))[:, :num_patches]
-        p = self.patch_size
-        pixels = out.view(batch, frames, height, width, self.out_channels,
-                          self.patch_size_t, p, p)
-        pixels = pixels.permute(0, 4, 1, 5, 2, 6, 3, 7).reshape(
-            batch, self.out_channels, frames * self.patch_size_t,
-            height * p, width * p)
+        pixels = unpatch_rows(out, frames, height, width, self.out_channels,
+                              self.patch_size_t, self.patch_size)
         return pixels.squeeze(2) if still else pixels
+
+
+#: The Sol walk: ``SOL_WINDOW``-cell windows over ``SOL_BLOCK`` latent frames at a time, one
+#: of the two grids shifted half a window along every axis so no cell is only ever seen at a
+#: window edge, and ``SOL_FRAMES_TO_TRIM`` frames off the head of each block — a block's
+#: first latent carries one frame rather than four.
+SOL_WINDOW = 16
+SOL_BLOCK = 5
+SOL_TIME_SHIFT = 2
+SOL_FRAMES_TO_TRIM = 3
+
+
+class WindowedViTDecoder(nn.Module):
+    """The Sol pixel decoder: the stock block, walked over windows of a whole clip.
+
+    Attention sees a ``window``-by-``window`` patch of cells over ``block`` latent frames
+    plus that block's global rows; the two grids alternate by layer parity; and the clip is
+    decoded in one pass, which is what makes tiling and overlap recompute unnecessary rather
+    than merely avoided. Rows are block-major — a block's cells in ``(t, y, x)`` order, then
+    its global rows — so every linear runs on a plain row chunk and only the residual stream
+    spans the clip.
+    """
+
+    #: Windows per attention call. A window is batched only with others of the same row
+    #: count, so a clipped edge window does not pad the batch it lands in.
+    max_windows = 64
+
+    #: Blocks of q/k/v and of attention output live at once: a temporal window spans at
+    #: most two blocks, and block ``b`` owns slot ``b % ring``.
+    ring = 2
+
+    def __init__(self, patch_size: int, dim: int, num_layers: int, patch_size_t: int = 1,
+                 in_channels: int = Z_CHANNELS, out_channels: int = 3,
+                 dim_head: int = HEAD_DIM, rope_dim_ratio: float = VIDEO_ROPE_DIM_RATIO,
+                 rope_axes: int = 3, num_register_tokens: int = NUM_REGISTER_TOKENS,
+                 eps: float = NORM_EPS, window: int = SOL_WINDOW, block: int = SOL_BLOCK,
+                 time_shift: int = SOL_TIME_SHIFT,
+                 frames_to_trim: int = SOL_FRAMES_TO_TRIM):
+        super().__init__()
+        self.patch_size = patch_size
+        self.patch_size_t = patch_size_t
+        self.out_channels = out_channels
+        self.window = window
+        self.block = block
+        self.time_shift = time_shift
+        self.frames_to_trim = frames_to_trim
+        #: The registers plus the spare row. They attend their whole block and every window
+        #: of the block attends them, which is how information crosses between windows.
+        self.num_global = num_register_tokens + 1
+
+        self.pos_embed = RotaryEmbedding(int(dim_head * rope_dim_ratio), axes=rope_axes)
+        self.x_embedder = QuantizedLinear(in_channels, dim)
+        self.register_tokens = nn.Parameter(torch.empty(1, num_register_tokens, dim))
+
+        heads = dim // dim_head
+        if heads * dim_head != dim:
+            raise ValueError(
+                f"a decoder width of {dim} is not a whole number of {dim_head}-dim heads"
+            )
+        self.blocks = nn.ModuleList(
+            TransformerBlock(heads=heads, dim_head=dim_head, eps=eps) for _ in range(num_layers)
+        )
+
+        self.norm_out = nn.LayerNorm(dim, eps=eps)
+        self.proj_out = QuantizedLinear(dim, out_channels * patch_size_t * patch_size * patch_size)
+
+    def _geometry(self, frames: int, height: int, width: int) -> dict:
+        """CPU index tables for one latent shape.
+
+        ``rows`` is each block's span of clip rows; ``tok``, ``glob`` and ``gslot`` map the
+        grid and the global rows onto it and onto the q/k/v ring. ``schedules`` holds the two
+        window grids with their window-local rope ids, the batches each block owes
+        (``windows_at``) and what it writes back (``blocks_done``): a block is finished once
+        the last window that read it has run, and for a straddling window that is the later
+        of its two — which is what lets a block's rows be written while a later block's
+        attention is still owed.
+        """
+        window, block, num_global = self.window, self.block, self.num_global
+        ring, plane, blocks = self.ring, height * width, -(-frames // block)
+        slot_rows = block * plane + num_global
+        starts = [min(b * block, frames) * plane + b * num_global for b in range(blocks + 1)]
+        first = torch.tensor(starts)
+
+        block_of = torch.arange(frames) // block
+        row = ((first[block_of] + (torch.arange(frames) - block_of * block) * plane)[:, None, None]
+               + torch.arange(plane).view(height, width))
+        slot = row + ((block_of % ring) * slot_rows - first[block_of])[:, None, None]
+        glob = first[1:, None] - num_global + torch.arange(num_global)
+        gslot = glob + ((torch.arange(blocks) % ring) * slot_rows - first[:blocks])[:, None]
+
+        def spans(length: int, shift: int, size: int):
+            """``[lo, hi)`` of the windows along one axis, shifted, clipped to the axis."""
+            edges = ((max(i * size - shift, 0), min((i + 1) * size - shift, length))
+                     for i in range(-(-(length + shift) // size)))
+            return [(lo, hi) for lo, hi in edges if hi > lo]
+
+        geo = {"rows": list(zip(starts, starts[1:])), "slot_rows": slot_rows,
+               "tok": row.reshape(-1), "glob": glob.reshape(-1), "gslot": gslot,
+               "schedules": []}
+        for shift, t_shift in ((0, 0), (window // 2, self.time_shift)):
+            # Window-local ids in [-1, 1], so a window sees the field at the scale the rope
+            # was trained on however far it sits in the clip. Global rows keep 0: no turn.
+            axes = [((torch.arange(n) + o) % m + 0.5) / m * 2 - 1
+                    for n, o, m in ((frames, t_shift, block), (height, shift, window),
+                                    (width, shift, window))]
+            ids = torch.zeros(starts[-1], 3)
+            ids[row.reshape(-1)] = torch.stack(torch.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
+
+            windows_at, owed_at = [[] for _ in range(blocks)], [0] * blocks
+            for t_lo, t_hi in spans(frames, t_shift, block):
+                read = sorted({t_lo // block, (t_hi - 1) // block})
+                global_keys = gslot[read].reshape(-1)
+                batches: dict[int, list] = {}
+                for y_lo, y_hi in spans(height, shift, window):
+                    for x_lo, x_hi in spans(width, shift, window):
+                        own = slot[t_lo:t_hi, y_lo:y_hi, x_lo:x_hi].reshape(-1)
+                        batches.setdefault(len(own), []).append(
+                            (own, torch.cat([own, global_keys])))
+                for group in batches.values():
+                    for cut in range(0, len(group), self.max_windows):
+                        windows_at[read[-1]].append(
+                            tuple(torch.stack(part) for part in zip(*group[cut:cut + self.max_windows])))
+                for b in read:
+                    owed_at[b] = max(owed_at[b], read[-1])
+            geo["schedules"].append({
+                "ids": ids,
+                "windows_at": windows_at,
+                "blocks_done": [[c for c in range(blocks) if owed_at[c] == b] for b in range(blocks)],
+            })
+        return geo
+
+    def iter_decode(self, z: torch.Tensor) -> Iterator[Tuple[int, torch.Tensor]]:
+        """``[B, C, T, H, W]`` -> ``(first frame index, pixels)`` per block.
+
+        The tables are built on CPU and moved once, before any clip-sized tensor exists, and
+        the blocks leave a piece at a time — but the residual stream does span the clip.
+        """
+        batch, channels, frames, height, width = z.shape
+        device, dtype = z.device, z.dtype
+        heads, dim_head = self.blocks[0].attn.heads, self.blocks[0].attn.dim_head
+        num_global, ring = self.num_global, self.ring
+
+        geo = self._geometry(frames, height, width)
+        rows, slot_rows = geo["rows"], geo["slot_rows"]
+        schedules = [(sh["ids"].to(device),
+                      [[(own.to(device), keys.to(device)) for own, keys in batch]
+                       for batch in sh["windows_at"]],
+                      sh["blocks_done"])
+                     for sh in geo["schedules"]]
+        gslot = geo["gslot"].to(device)
+
+        dim = self.proj_out.weight.shape[1]
+        x = torch.empty(batch, rows[-1][1], dim, dtype=dtype, device=device)
+        x[:, geo["tok"].to(device)] = self.x_embedder(z.permute(0, 2, 3, 4, 1)).reshape(
+            batch, -1, dim)
+        x[:, geo["glob"].to(device)] = torch.cat(
+            [self.register_tokens[0].to(x), x.new_zeros(1, dim)], 0).repeat(len(rows), 1)
+
+        q, k, v = (torch.empty(batch, ring * slot_rows, heads, dim_head,
+                               dtype=dtype, device=device) for _ in range(3))
+        attended = torch.empty(batch, ring * slot_rows, dim, dtype=dtype, device=device)
+        for layer, blk in enumerate(self.blocks):
+            attn, (ids, windows_at, blocks_done) = blk.attn, schedules[layer % 2]
+            for b, (r0, r1) in enumerate(rows):
+                s0 = (b % ring) * slot_rows
+                s1 = s0 + r1 - r0
+                query, key, value = attn.project(x[:, r0:r1], blk.norm1)
+                rope = self.pos_embed(ids[r0:r1])
+                mark_token_axis(query, key, *rope, dim=2)
+                query, key = attn.rotate(query, key, rope)
+                (q[:, s0:s1], k[:, s0:s1], v[:, s0:s1]) = (
+                    t.transpose(1, 2) for t in (query, key, value))
+
+                for own, keys in windows_at[b]:
+                    # A batch of windows is a batch of sequences: the window axis folds in
+                    # with the clip's and the attention call cannot tell them apart.
+                    spans = own.shape[0]
+                    operands = (t[:, group].reshape(batch * spans, -1, heads, dim_head)
+                                .transpose(1, 2)
+                                for t, group in ((q, own), (k, keys), (v, keys)))
+                    attended[:, own] = attn.attended(*operands).view(batch, *own.shape, dim)
+
+                # The global rows attend their whole block — the one operand set here too
+                # small to be worth batching.
+                here = gslot[b]
+                attended[:, here] = attn.attended(
+                    *(t[:, group].transpose(1, 2)
+                      for t, group in ((q, here), (k, slice(s0, s1)), (v, slice(s0, s1)))))
+
+                for done in blocks_done[b]:
+                    c0, c1 = rows[done]
+                    cs = (done % ring) * slot_rows
+                    finished, before = attended[:, cs:cs + c1 - c0], x[:, c0:c1]
+                    mark_token_axis(finished, before, dim=1)
+                    x[:, c0:c1] = blk.post_attention(finished, before)
+
+        del q, k, v, attended, schedules
+
+        first = 0
+        for r0, r1 in rows:
+            part = unpatch_rows(self.proj_out(self.norm_out(x[:, r0:r1 - num_global])),
+                                (r1 - r0 - num_global) // (height * width),
+                                height, width, self.out_channels,
+                                self.patch_size_t, self.patch_size)
+            part = part[:, :, self.frames_to_trim:]
+            yield first, part
+            first += part.shape[2]
+
+    def forward(self, z: torch.Tensor) -> torch.Tensor:
+        """``[B, C, T, H, W]`` latent -> pixels of the whole clip, whole: :meth:`iter_decode`
+        is this walk handed out a block at a time.
+        """
+        return torch.cat([part for _, part in self.iter_decode(z)], dim=2)
+
+
+def unpatch_rows(rows: torch.Tensor, frames: int, height: int, width: int,
+                 out_channels: int, patch_t: int, patch: int) -> torch.Tensor:
+    """Decoder rows in ``(t, y, x)`` order -> the pixels each latent cell holds, which is
+    what the encoder's strides compressed away.
+    """
+    batch = rows.shape[0]
+    p = patch
+    cells = rows.view(batch, frames, height, width, out_channels, patch_t, p, p)
+    return cells.permute(0, 4, 1, 5, 2, 6, 3, 7).reshape(
+        batch, out_channels, frames * patch_t, height * p, width * p)
 
 
 # --------------------------------------------------------------------------- tiling
@@ -405,8 +670,7 @@ def split_tiles(length: int, tile_size: int, blend: int, cell_px: int):
     """Tile ``(starts, lengths, blends)`` covering ``length`` pixels.
 
     Neighbours overlap by at least ``blend`` and by as much more as it takes to land on
-    ``length`` exactly, a latent cell at a time. A frame no larger than a tile is its
-    own single tile.
+    ``length`` exactly, a latent cell at a time.
     """
     if blend >= tile_size:
         raise ValueError(f"a tile blend of {blend} leaves nothing to decode of a {tile_size} tile")
@@ -452,8 +716,8 @@ def tiled_moments(x: torch.Tensor, encode: Callable[[torch.Tensor], torch.Tensor
                   cell_px: int, tile_size: int, blend: int) -> torch.Tensor:
     """Encode ``x``'s spatial extent as overlapping tiles, cross-fading the seams.
 
-    ``encode(tile)`` answers the latent cells of one tile. Neighbours are blended in
-    latent space, where a cell is ``cell_px`` pixels wide.
+    ``encode(tile)`` answers the latent cells of one tile; neighbours are blended in latent
+    space, where a cell is ``cell_px`` pixels wide.
     """
     p = cell_px
     y_at, y_len, y_blend = split_tiles(x.shape[-2], tile_size, blend, p)
@@ -485,10 +749,10 @@ def tiled_canvas(z: torch.Tensor, decode: Callable[[torch.Tensor], torch.Tensor]
                  cell_px: int, tile_size: int, blend: int) -> torch.Tensor:
     """Decode ``z``'s spatial extent as overlapping tiles, cross-fading the seams.
 
-    ``decode(tile)`` answers the pixels of one tile, ``cell_px`` of them to a latent
-    cell. Each tile is a grid of its own, which keeps every tile's rope span inside the
-    range the decoder was trained on, and only one row of tiles is alive at a time:
-    a tile can only blend against the row above it and the tile to its left.
+    ``decode(tile)`` answers one tile's pixels, ``cell_px`` of them to a latent cell. Each
+    tile is a grid of its own, which keeps its rope span inside the range the decoder was
+    trained on, and a tile blends only against the row above it and the tile to its left — so
+    one row of tiles is alive at a time.
     """
     height, width = z.shape[-2] * cell_px, z.shape[-1] * cell_px
     y_at, y_len, y_blend = split_tiles(height, tile_size, blend, cell_px)
@@ -544,9 +808,8 @@ class TemporalPlan:
     ``frame_overlap`` pixels that buys, so no frame is decoded cold — and that overlap is
     what costs the sequence ``token_drop`` tokens at the end.
 
-    :attr:`frames` is the closed form of the walk: the first latent of every group of
-    ``chunk_tokens`` carries the frame the padding took from it, the rest carry ``ratio_t``
-    each — the schedule the DiT lays its own time axis out by.
+    :attr:`frames` is the closed form of that walk, and the schedule the DiT lays its own
+    time axis out by.
     """
 
     latent_t: int
@@ -588,10 +851,9 @@ class TemporalPlan:
                   ratio_t: int = TIME_RATIO) -> "TemporalPlan":
         """The plan whose clip runs exactly ``pixel_frames`` — :meth:`of` upside down.
 
-        Only the counts the walk can reach have a plan: a clip opens with the one frame the
-        padding leaves and then advances ``ratio_t`` at a time. A count off that ladder is
-        an error naming the ladder rather than a rounding, because which reachable length a
-        request becomes is a policy the caller owns.
+        A count the walk cannot reach — a clip opens with one frame and advances ``ratio_t``
+        at a time — is an error naming the ladder rather than a rounding: which reachable
+        length a request becomes is the caller's policy.
         """
         chunk = -(-clip_length // ratio_t)
         whole, rest = divmod(pixel_frames, clip_length)
@@ -610,11 +872,9 @@ def snap_frames(wanted: int, *, upward: bool, clip_length: int = CLIP_LENGTH,
                 token_drop: int = TOKEN_DROP, ratio_t: int = TIME_RATIO) -> int:
     """The clip length this codec runs, nearest the one that was asked for.
 
-    The decoder takes any latent frame count, but the release only ever runs the shortest
-    clip it trained on and whole clips more: :meth:`TemporalPlan.of_frames` reaches
-    ``clip_length`` further per step. An explicit frame count goes upward, because a
-    request that names a length wants it kept; a duration takes the nearest, ties away
-    from zero, because it names a length that may be rounded.
+    The release runs the shortest clip it trained on and whole clips more. An explicit
+    frame count goes upward, because a request that names a length wants it kept; a
+    duration takes the nearest, ties away from zero.
     """
     shortest = TemporalPlan.of(2, clip_length, token_drop, ratio_t=ratio_t).frames
     offset = wanted - shortest
@@ -628,11 +888,10 @@ def snap_frames(wanted: int, *, upward: bool, clip_length: int = CLIP_LENGTH,
 
 class AutoencoderKLH3Video(nn.Module):
     """H3 video codec: canonical ``[B, 24, t, h, w]`` latents, frames in and out of
-    the range ``[-1, 1]``.
+    ``[-1, 1]``.
 
-    A decode is chunked in time and tiled in space, handing frames out as they finish: the
-    whole clip never exists at once, which is the difference between a working set and an
-    allocator error.
+    A decode is chunked in time and tiled in space, handing frames out as they finish, so
+    the whole clip never exists at once.
     """
 
     compute_dtype = COMPUTE_DTYPE
@@ -650,8 +909,8 @@ class AutoencoderKLH3Video(nn.Module):
         """The release's geometry by default.
 
         The decoder un-patchifies exactly what the encoder's strides compressed, so both
-        patch sizes are read off ``space_down``/``time_down``: a file disagreeing with them
-        is not this codec.
+        patch sizes come from ``space_down``/``time_down``: a file disagreeing with them is
+        not this codec.
         """
         super().__init__()
         self.patch_size = math.prod(space_down)
@@ -663,8 +922,6 @@ class AutoencoderKLH3Video(nn.Module):
 
         self.encoder = EncoderFCN3D(ch=ch, ch_mult=ch_mult, space_down=space_down,
                                     time_down=time_down)
-        self.quant_conv = nn.Conv3d(2 * Z_CHANNELS, 2 * Z_CHANNELS, 1)
-        self.post_quant_conv = nn.Conv3d(Z_CHANNELS, Z_CHANNELS, 1)
         self.decoder = ViTDecoder(self.patch_size, dim=dim, num_layers=num_layers,
                                   patch_size_t=self.patch_size_t,
                                   rope_dim_ratio=VIDEO_ROPE_DIM_RATIO, rope_axes=3)
@@ -693,7 +950,7 @@ class AutoencoderKLH3Video(nn.Module):
                 height * self.patch_size, width * self.patch_size)
 
     def _encode_moments(self, x: torch.Tensor) -> torch.Tensor:
-        return self.quant_conv(self.encoder(x))
+        return self.encoder(x)
 
     def _tiled_moments(self, x: torch.Tensor) -> torch.Tensor:
         return tiled_moments(x, self._encode_moments, self.patch_size,
@@ -701,23 +958,17 @@ class AutoencoderKLH3Video(nn.Module):
 
     def _decode_pixels(self, z: torch.Tensor) -> torch.Tensor:
         """Un-normalized latent -> raw decoder pixels of the whole clip."""
-        return self.decoder(self.post_quant_conv(z))
+        return self.decoder(z)
 
     def _tiled_decode(self, z: torch.Tensor, frames: slice = slice(None)) -> torch.Tensor:
-        """One clip's latent -> pixels, tiled spatially, keeping only ``frames``.
-
-        The frames are dropped per tile rather than per clip: a tile's pixels are the
-        largest thing this decode holds.
+        """One clip's latent -> pixels, tiled spatially, keeping only ``frames`` — dropped
+        per tile rather than per clip, since a tile's pixels are the largest thing held.
         """
         return tiled_canvas(z, lambda tile: self._decode_pixels(tile)[:, :, frames],
                             self.patch_size, self.tile_size, self.tile_blend)
 
     def decode_to_pixel_frames(self, latents: torch.Tensor) -> Iterator[torch.Tensor]:
-        """Canonical latent -> clamped frames, handed out as they are decoded.
-
-        Each clip is decoded with its predecessor's tail re-read and cross-faded in, and
-        opens by dropping the padding frames a clip always stands in for.
-        """
+        """Canonical latent -> clamped frames, handed out as they are decoded."""
         z = latents.to(self.device, self.dtype)
         z = z * self.latents_std.to(z) + self.latents_mean.to(z)
 
@@ -725,9 +976,8 @@ class AutoencoderKLH3Video(nn.Module):
                                  ratio_t=self.patch_size_t)
 
         if z.shape[2] == 1:
-            # A lone latent decodes badly on its own: the decoder only ever saw a frame
-            # inside a clip, so it is decoded as a clip of copies and the frame it stands
-            # for is kept from past the warm-up.
+            # The decoder only ever saw a frame inside a clip, so a lone latent is decoded
+            # as a clip of copies and the frame it stands for is kept from past the warm-up.
             clip = z.expand(-1, -1, plan.chunk_tokens, -1, -1)
             frame = slice(plan.pre_padding, plan.pre_padding + 1)
             yield self._finalize(self._tiled_decode(clip, frames=frame))
@@ -765,10 +1015,8 @@ class AutoencoderKLH3Video(nn.Module):
         return torch.cat(list(self.decode_to_pixel_frames(latents)), dim=2)
 
     def encode_pixels_to_latents(self, pixels: torch.Tensor) -> torch.Tensor:
-        """Frames in ``[-1, 1]`` -> the normalized canonical latent.
-
-        The posterior *mean*, where the image codec takes a sample: a clip is encoded
-        once and a keyframe is only ever the first latent of one.
+        """Frames in ``[-1, 1]`` -> the normalized canonical latent: the posterior *mean*,
+        where the image codec takes a sample.
         """
         x = pixels.to(self.device, self.dtype)
         if x.ndim == 4:
@@ -804,11 +1052,62 @@ class AutoencoderKLH3Video(nn.Module):
         return self.decode_to_pixels(self.encode_pixels_to_latents(x))
 
 
+class AutoencoderKLH3SolVideo(AutoencoderKLH3Video):
+    """The Sol video codec: the stock encoder, and a decoder that walks a whole clip.
+
+    Encoding is the stock codec's weight for weight; the way out is not — no clips inside a
+    clip, no overlap recompute, no spatial tiling. Lossy by design: a distilled decoder of
+    fewer layers, whose answer differs from the stock one by far more than rounding.
+    """
+
+    def __init__(self, *, num_layers: int, dim: int = 2048, window: int = SOL_WINDOW,
+                 block: int = SOL_BLOCK, time_shift: int = SOL_TIME_SHIFT,
+                 frames_to_trim: int = SOL_FRAMES_TO_TRIM, **encoder):
+        # The base builds a decoder of no depth; this class replaces it, and inherits for
+        # the encoder.
+        super().__init__(dim=dim, num_layers=0, **encoder)
+        self.decoder = WindowedViTDecoder(self.patch_size, dim=dim, num_layers=num_layers,
+                                          patch_size_t=self.patch_size_t, window=window,
+                                          block=block, time_shift=time_shift,
+                                          frames_to_trim=frames_to_trim)
+        if -(-self.clip_length // self.patch_size_t) != block:
+            raise ValueError(
+                f"{self.clip_length}-frame clips are {-(-self.clip_length // self.patch_size_t)} "
+                f"latent frames, which is not this decoder's {block}-frame temporal window: "
+                "the frame count a decode owes is read off the clip policy, so the two must "
+                "agree"
+            )
+
+    def decode_to_pixel_frames(self, latents: torch.Tensor) -> Iterator[torch.Tensor]:
+        """Canonical latent -> clamped frames, a block of them at a time."""
+        z = latents.to(self.device, self.dtype)
+        z = z * self.latents_std.to(z) + self.latents_mean.to(z)
+
+        still = z.shape[2] == 1
+        if still:
+            # A lone latent goes out as a block of copies of itself, and the frame it stands
+            # for is the first of them.
+            z = z.repeat(1, 1, self.decoder.block, 1, 1)
+
+        for _, part in self.decoder.iter_decode(z):
+            if still:
+                yield self._finalize(part[:, :, :1])
+                break
+            yield self._finalize(part)
+
+    def _tiled_decode(self, z: torch.Tensor, frames: slice = slice(None)) -> torch.Tensor:
+        raise ValueError(
+            "the Sol decoder attends a whole clip: tiled, every tile would carry its own "
+            "window grid and its own block of global rows, which is not the field it was "
+            "distilled on"
+        )
+
+
 def _take(piece: torch.Tensor, left: int) -> tuple[Optional[torch.Tensor], int]:
     """The first ``left`` frames of ``piece``, and what is left of the budget after it.
 
-    The plan says how many frames a latent is owed; the last clip's tail is padding that
-    has to be trimmed to that promise rather than streamed past it.
+    The last clip's tail is padding, trimmed to the frame count the plan promised rather
+    than streamed past it.
     """
     if left <= 0 or piece.shape[2] <= 0:
         return None, left
@@ -842,8 +1141,6 @@ class AutoencoderKLH3Image(nn.Module):
         self.tile_blend = tile_blend
 
         self.encoder = EncoderFCN3D(ch=ch, ch_mult=ch_mult)
-        self.quant_conv = nn.Conv3d(2 * Z_CHANNELS, 2 * Z_CHANNELS, 1)
-        self.post_quant_conv = nn.Conv2d(Z_CHANNELS, Z_CHANNELS, 1)
         self.decoder = ViTDecoder(self.patch_size, dim=dim, num_layers=num_layers)
 
         self.register_buffer("latents_mean", torch.tensor(LATENTS_MEAN).view(1, -1, 1, 1), persistent=False)
@@ -861,11 +1158,11 @@ class AutoencoderKLH3Image(nn.Module):
 
     def _encode_moments(self, x: torch.Tensor) -> torch.Tensor:
         """Pixel-normalized frames -> the ``2 * z`` posterior moments of the same grid."""
-        return self.quant_conv(self.encoder(x.unsqueeze(2)))
+        return self.encoder(x.unsqueeze(2))
 
     def _decode_pixels(self, z: torch.Tensor) -> torch.Tensor:
         """Un-normalized latent -> raw decoder pixels."""
-        return self.decoder(self.post_quant_conv(z))
+        return self.decoder(z)
 
     def _tiled_moments(self, x: torch.Tensor) -> torch.Tensor:
         return tiled_moments(x, self._encode_moments, self.patch_size,
@@ -908,11 +1205,60 @@ H3_CODEC_SIGNATURE = Signature("H3-Image codec",
                                keys=("decoder.x_embedder.weight", "encoder.conv_in.weight"))
 
 
-def _geometry(header: Header) -> dict:
-    """The widths and the decoder depth the header states.
+#: The pointwise convs that bracket the latent, the layer each one folds into, and whether
+#: the conv's matrix acts on the channels that layer reads or the ones it writes.
+_POINTWISE = (("post_quant_conv", "decoder.x_embedder", "reads"),
+              ("quant_conv", "encoder.conv_out", "writes"))
 
-    The encoder's stage *strides* are not in the header, so they stay the release's
-    (:data:`SPACE_DOWN`, :data:`TIME_DOWN`).
+
+def _fold_pointwise(state_dict: dict, path: str) -> dict:
+    """Move each pointwise conv's matrix into the layer beside it, and drop the conv.
+
+    Exact, carried in fp32 and cast back to what the file stored: one matmul at load instead
+    of an activation round-trip per tile forever after. A file holding one half of the codec
+    carries only one of the two convs, so a missing one is skipped rather than demanded.
+    """
+    for conv, layer, axis in _POINTWISE:
+        conv_weight = state_dict.get(f"{conv}.weight")
+        if conv_weight is None:
+            continue
+        target_weight = state_dict.get(f"{layer}.weight")
+        target_bias = state_dict.get(f"{layer}.bias")
+        if target_weight is None or target_bias is None:
+            raise ValueError(f"{path}: '{conv}.weight' has no '{layer}' to fold into")
+        if not (conv_weight.is_floating_point() and target_weight.is_floating_point()):
+            raise ValueError(
+                f"{path}: '{conv}' and '{layer}' must both be dense to fold one into the "
+                "other; a quantized export of either cannot be folded"
+            )
+        span = conv_weight.shape[0]
+        if (conv_weight.ndim < 2 or conv_weight.shape[1] != span
+                or conv_weight.numel() != span * span):
+            raise ValueError(
+                f"{path}: '{conv}.weight' of {tuple(conv_weight.shape)} is not a pointwise "
+                f"map over {span} channels"
+            )
+        matrix = conv_weight.reshape(span, span).float()
+        weight = target_weight.float()
+        bias = target_bias.float()
+        conv_bias = state_dict[f"{conv}.bias"].float()
+        if axis == "reads":
+            if weight.ndim != 2:
+                raise ValueError(f"{path}: '{layer}.weight' of {tuple(weight.shape)} reads "
+                                 "more than one channel axis, which this fold cannot remap")
+            folded, folded_bias = weight @ matrix, weight @ conv_bias + bias
+        else:
+            folded = (matrix @ weight.flatten(1)).reshape(weight.shape)
+            folded_bias = matrix @ bias + conv_bias
+        state_dict[f"{layer}.weight"] = folded.to(target_weight.dtype)
+        state_dict[f"{layer}.bias"] = folded_bias.to(target_bias.dtype)
+        del state_dict[f"{conv}.weight"], state_dict[f"{conv}.bias"]
+    return state_dict
+
+
+def _geometry(header: Header) -> dict:
+    """The widths and the decoder depth the header states; the encoder's stage *strides*
+    are not there, so they stay the release's.
     """
     embed = header.shapes.get("decoder.x_embedder.weight")
     conv_in = header.shapes.get("encoder.conv_in.weight")
@@ -937,8 +1283,8 @@ def load_h3_image_vae(
 ) -> AutoencoderKLH3Image:
     """Load the H3-Image VAE from ``vae_path``.
 
-    The codec runs in its own :attr:`AutoencoderKLH3Image.compute_dtype`;
-    ``dtype`` is an override, not a request for FP32.
+    The codec runs in its own :attr:`AutoencoderKLH3Image.compute_dtype`; ``dtype`` is an
+    override, not a request for FP32.
     """
 
     def construct(header: Header) -> AutoencoderKLH3Image:
@@ -951,6 +1297,7 @@ def load_h3_image_vae(
                       what="H3-Image VAE",
                       signature=H3_CODEC_SIGNATURE,
                       construct=construct,
+                      state_map=lambda state_dict, vae: _fold_pointwise(state_dict, vae_path),
                       dtype=dtype)
 
 
@@ -965,11 +1312,12 @@ H3_VIDEO_SIGNATURE = Signature("H3 video codec",
                                      "encoder.conv_in.weight"))
 
 
-def _video_geometry(header: Header) -> dict:
+def _video_geometry(header: Header, blocks: str = "decoder.transformer_blocks.") -> dict:
     """The widths, the depth and the clip policy, as the file states them.
 
-    A file with no :data:`VIDEO_GEOMETRY_SECTION` — a re-export, a fixture — is taken to be
-    the release's geometry, which is what the module constants say it is.
+    ``blocks`` is the decoder's own name for its block list: the two video codecs spell it
+    differently and read everything else the same. A file with no
+    :data:`VIDEO_GEOMETRY_SECTION` is taken to be the release's geometry.
     """
     conv_in = header.shapes.get("encoder.conv_in.weight")
     embed = header.shapes.get("decoder.x_embedder.weight")
@@ -992,14 +1340,13 @@ def _video_geometry(header: Header) -> dict:
         "space_down": tuple(meta.get("space_down", SPACE_DOWN)),
         "time_down": tuple(meta.get("time_down", TIME_DOWN)),
         "dim": embed[0],
-        "num_layers": header.block_count("decoder.transformer_blocks."),
+        "num_layers": header.block_count(blocks),
         "clip_length": config.get("vae_clip_length", CLIP_LENGTH),
         "token_drop": config.get("vae_token_drop", TOKEN_DROP),
     }
 
     # The decoder answers the pixels one latent cell holds, so its output width is the
-    # encoder's own compression. A file that disagrees pairs an encoder with a decoder
-    # this module cannot build for it.
+    # encoder's own compression; a file that disagrees is not a pair this module can build.
     out = header.shapes.get("decoder.proj_out.weight")
     pixels = (AutoencoderKLH3Video.pixel_channels * math.prod(geometry["time_down"])
               * math.prod(geometry["space_down"]) ** 2)
@@ -1011,12 +1358,51 @@ def _video_geometry(header: Header) -> dict:
     return geometry
 
 
-def _video_state(state_dict: dict, model: torch.nn.Module) -> dict:
-    """Reshape the shipped latent statistics to the codec's broadcast-ready layout."""
+def _video_state(state_dict: dict, model: torch.nn.Module, path: str) -> dict:
+    """Reshape the shipped latent statistics and fold the pointwise convs in."""
     for name in ("latents_mean", "latents_std"):
         if name in state_dict:
             state_dict[name] = state_dict[name].view(1, -1, 1, 1, 1)
-    return state_dict
+    return _fold_pointwise(state_dict, path)
+
+
+#: What a Sol file calls its decoder's blocks: the two video codecs share a file layout
+#: down to the encoder and the latent bracket, so this is all that tells them apart.
+SOL_BLOCK_PREFIX = "decoder.blocks."
+
+#: The Sol codec's claim: the stock encoder and latent, blocks that are not
+#: ``transformer_blocks``.
+H3_SOL_SIGNATURE = Signature("H3 Sol codec",
+                             keys=("decoder.x_embedder.weight",
+                                   "decoder.blocks.0.attn.to_qkv.weight",
+                                   "encoder.conv_in.weight"))
+
+
+def load_h3_sol_vae(
+    vae_path: str,
+    device: Union[str, torch.device],
+    dtype: Optional[torch.dtype] = None,
+) -> AutoencoderKLH3SolVideo:
+    """Load a Sol video VAE: the stock encoder, the windowed decoder.
+
+    Geometry comes off the tensors, never off ``__metadata__``: a Sol file's metadata is a
+    copy of the stock config and states 36 layers where its tensors say 24. Only the clip
+    policy is read from there — nothing in a tensor says how the encoder chunks time.
+    """
+
+    def construct(header: Header) -> AutoencoderKLH3SolVideo:
+        geometry = _video_geometry(header, blocks=SOL_BLOCK_PREFIX)
+        logger.info("H3 Sol VAE: encoder %d channels, %d-wide %d-layer windowed decoder, "
+                    "%d-frame clips dropping %d tokens", geometry["ch"], geometry["dim"],
+                    geometry["num_layers"], geometry["clip_length"], geometry["token_drop"])
+        return AutoencoderKLH3SolVideo(**geometry)
+
+    return load_codec(vae_path, device,
+                      what="H3 Sol VAE",
+                      signature=H3_SOL_SIGNATURE,
+                      construct=construct,
+                      state_map=lambda state_dict, vae: _video_state(state_dict, vae, vae_path),
+                      dtype=dtype)
 
 
 def load_h3_video_vae(
@@ -1024,7 +1410,7 @@ def load_h3_video_vae(
     device: Union[str, torch.device],
     dtype: Optional[torch.dtype] = None,
 ) -> AutoencoderKLH3Video:
-    """Load the H3 video VAE from ``vae_path``.
+    """Load the stock H3 video VAE from ``vae_path``.
 
     The codec runs in its own :attr:`AutoencoderKLH3Video.compute_dtype`; ``dtype`` is an
     override, not a request for FP32.
@@ -1042,16 +1428,42 @@ def load_h3_video_vae(
                       what="H3 video VAE",
                       signature=H3_VIDEO_SIGNATURE,
                       construct=construct,
-                      state_map=_video_state,
+                      state_map=lambda state_dict, vae: _video_state(state_dict, vae, vae_path),
                       dtype=dtype)
+
+
+def load_h3_video_family_vae(
+    vae_path: str,
+    device: Union[str, torch.device],
+    dtype: Optional[torch.dtype] = None,
+) -> Union[AutoencoderKLH3Video, AutoencoderKLH3SolVideo]:
+    """Load whichever video codec ``vae_path`` holds: the stock one or Sol.
+
+    Which decoder a file carries is the file's business rather than the caller's, and both
+    answer an :class:`AutoencoderKLH3Video`. :func:`load_h3_video_vae` and
+    :func:`load_h3_sol_vae` demand one in particular.
+    """
+    header = read_header(vae_path)
+    if header.identifies(H3_SOL_SIGNATURE):
+        logger.info("H3 video codec: the Sol decoder rather than the released one (%s)",
+                    vae_path)
+        return load_h3_sol_vae(vae_path, device, dtype=dtype)
+    if header.identifies(H3_VIDEO_SIGNATURE):
+        return load_h3_video_vae(vae_path, device, dtype=dtype)
+    raise ValueError(
+        f"{vae_path} is neither a {H3_VIDEO_SIGNATURE.name} nor a {H3_SOL_SIGNATURE.name}"
+    )
 
 
 __all__ = [
     "AutoencoderKLH3Image",
+    "AutoencoderKLH3SolVideo",
     "AutoencoderKLH3Video",
     "TemporalPlan",
     "snap_frames",
     "load_h3_image_vae",
+    "load_h3_sol_vae",
+    "load_h3_video_family_vae",
     "load_h3_video_vae",
     "CLIP_LENGTH",
     "ENCODE_SEED",

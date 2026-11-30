@@ -1,10 +1,13 @@
 """The H3 video codec at a reduced width: the frame plan the released clip geometry
 implies, per-frame norm statistics, the causal conv's temporal taps, streaming decode
-against the promised shape, spatial tiling and the loader's geometry sniffing.
+against the promised shape, spatial tiling, a block's two halves and the graph it traces,
+the load-time fold of the pointwise convs and the loader's geometry sniffing.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+from typing import Iterator
 
 import pytest
 import torch
@@ -12,14 +15,16 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from comfy_kitchen.tensor import QuantizedTensor
-from conftest import write_safetensors
+from conftest import h3_bracketed, write_safetensors
+from torch._dynamo.utils import counters
 from torch.testing import assert_close
 from thenoise.vae import AutoencoderKLH3Video, load_h3_video_vae
+from thenoise.vae import h3 as h3_module
 from thenoise.dit.h3.layout import FRAME_PER_TOKEN, FRAME_RESCALE, time_spans
 from thenoise.vae.h3 import (
     CLIP_LENGTH, LATENTS_MEAN, LATENTS_STD, TIME_RATIO, TOKEN_DROP, VIDEO_GEOMETRY_SECTION,
-    AutoencoderKLH3Image, CausalConv3d, Downsample3D, TemporalIsolatedGroupNorm,
-    TemporalPlan, group_norm_3d,
+    Attention, AutoencoderKLH3Image, CausalConv3d, Downsample3D, TemporalIsolatedGroupNorm,
+    TemporalPlan, TransformerBlock, group_norm_3d,
 )
 
 
@@ -280,6 +285,312 @@ def test_encode_is_the_mean_so_it_repeats(tiny_vae):
     with torch.no_grad():
         assert torch.equal(tiny_vae.encode_pixels_to_latents(pixels),
                            tiny_vae.encode_pixels_to_latents(pixels))
+
+
+# --- the fused encoder --------------------------------------------------------
+
+
+@contextlib.contextmanager
+def _kitchen() -> Iterator[list[dict]]:
+    """Send every causal conv down the fused path, recording what the kernels were handed.
+
+    kitchen has a CPU implementation of the norm-activation-pad kernel, so the ported walk can
+    be checked against the plain one with no GPU. Its conv there is torch's own, so what a CPU
+    run can prove is the plumbing — which pad, which activation, which conv stays away.
+    """
+    calls: list[dict] = []
+    real = (h3_module.group_norm_silu_pad3d, h3_module.fp16_conv3d, h3_module.fused_available)
+
+    def pad(x, weight, bias, groups, eps, pad, silu, *rest, **kwargs):
+        calls.append({"pad": tuple(pad), "silu": silu, "normless": weight is None,
+                      "stats": kwargs.get("stats") is not None,
+                      "channels_last": x.is_contiguous(memory_format=torch.channels_last_3d)})
+        return real[0](x, weight, bias, groups, eps, pad, silu, *rest, **kwargs)
+
+    def conv(x, weight, bias, residual, stride, *rest, **kwargs):
+        calls[-1].update(weight=tuple(weight.shape), residual=residual is not None,
+                         stride=tuple(stride))
+        return real[1](x, weight, bias, residual, stride, *rest, **kwargs)
+
+    h3_module.group_norm_silu_pad3d, h3_module.fp16_conv3d = pad, conv
+    h3_module.fused_available = lambda device, dtype: True
+    try:
+        yield calls
+    finally:
+        h3_module.group_norm_silu_pad3d, h3_module.fp16_conv3d, h3_module.fused_available = real
+
+
+@pytest.mark.parametrize(("norm", "residual"), [(True, False), (True, True), (False, False)])
+def test_a_fused_conv_matches_the_plain_one(norm, residual):
+    torch.manual_seed(0)
+    conv = CausalConv3d(32, 32, 3, padding=1).eval().requires_grad_(False)
+    hidden = group_norm_3d(32).eval().requires_grad_(False)
+    x = torch.randn(1, 32, 4, 6, 5)
+    add = torch.randn(1, 32, 4, 6, 5) if residual else None
+    with torch.no_grad():
+        want = conv(x, pre_norm=hidden if norm else None, residual=add)
+        with _kitchen() as calls:
+            got = conv(x, pre_norm=hidden if norm else None, residual=add)
+
+    assert len(calls) == 1
+    assert calls[0]["silu"] is norm and calls[0]["stats"] is norm
+    assert calls[0]["residual"] is residual
+    assert_close(got, want, atol=1e-5, rtol=1e-5)
+
+
+def test_a_fused_frame_stands_in_for_a_clip_the_same_way():
+    """One frame has nothing to be causal about, so the front pad disappears with the taps
+    that would have read it.
+    """
+    torch.manual_seed(0)
+    conv = CausalConv3d(32, 32, 3, padding=1).eval().requires_grad_(False)
+    hidden = group_norm_3d(32).eval().requires_grad_(False)
+    x = torch.randn(1, 32, 1, 6, 5)
+    with torch.no_grad():
+        want = conv(x, pre_norm=hidden)
+        with _kitchen() as calls:
+            got = conv(x, pre_norm=hidden)
+
+    assert calls[0]["pad"] == (1, 1, 1, 1, 0)
+    assert calls[0]["weight"] == (32, 32, 1, 3, 3)
+    assert_close(got, want, atol=1e-5, rtol=1e-5)
+
+
+@pytest.mark.parametrize(("space_stride", "time_stride"), [(2, 1), (1, 2), (2, 2)])
+def test_a_downsample_is_fused_whatever_the_stride(space_stride, time_stride):
+    torch.manual_seed(0)
+    down = Downsample3D(32, 32, space_stride=space_stride, time_stride=time_stride)
+    down = down.eval().requires_grad_(False)
+    x = torch.randn(1, 32, 5, 8, 6)
+    with torch.no_grad():
+        want = down(x)
+        with _kitchen() as calls:
+            got = down(x)
+
+    assert calls, "a conv was handed back to MIOpen"
+    # An odd spatial edge is kept by padding one side; a stride that is only temporal needs
+    # no such care.
+    edge = (0, 1, 0, 1) if space_stride == 2 else (0, 0, 0, 0)
+    assert calls[0]["pad"] == (*edge, 2)
+    assert calls[0]["stride"] == (time_stride, space_stride, space_stride)
+    assert calls[0]["normless"], "a downsample was normalised"
+    assert_close(got, want, atol=1e-5, rtol=1e-5)
+
+
+def test_the_fused_encoder_walks_channels_last_and_hands_out_an_ordinary_tensor(tiny_vae):
+    torch.manual_seed(0)
+    pixels = torch.randn(1, 3, 5, 32, 48)
+    with torch.no_grad():
+        want = tiny_vae.encoder(pixels)
+        with _kitchen() as calls:
+            got = tiny_vae.encoder(pixels)
+
+    assert got.is_contiguous(), "the encoder handed out the layout its walk happens to use"
+    assert_close(got, want, atol=1e-5, rtol=1e-5)
+    assert all(c["channels_last"] for c in calls)
+    convs = [m for m in tiny_vae.encoder.modules() if isinstance(m, CausalConv3d)]
+    assert len(calls) == len(convs), f"{len(calls)} of {len(convs)} convs went fused"
+
+
+def test_a_fused_encode_matches_the_plain_one(tiny_vae):
+    """The whole encode, so the latent statistics and the walk's layout both have to hold."""
+    torch.manual_seed(0)
+    pixels = torch.randn(1, 3, 22, 32, 48)
+    with torch.no_grad():
+        want = tiny_vae.encode_pixels_to_latents(pixels)
+        with _kitchen():
+            got = tiny_vae.encode_pixels_to_latents(pixels)
+    assert got.shape == want.shape == (1, 24, 7, 2, 3)
+    assert_close(got, want, atol=1e-5, rtol=1e-5)
+
+
+# --- the load-time fold -------------------------------------------------------
+
+
+def _matrix(tensor: torch.Tensor) -> torch.Tensor:
+    """A pointwise conv's weight as the channel matrix it is."""
+    return tensor.reshape(tensor.shape[0], tensor.shape[1])
+
+
+def test_a_block_reads_its_rows_and_writes_them_only_after(tiny_vae):
+    """``forward`` is :meth:`attend` and then :meth:`post_attention`, and the second half
+    is the only one that touches the stream.
+
+    A decoder that walks a clip in blocks reads one block's rows while another's are still
+    owed their attention, so the halves are called apart — and reading must leave the stream
+    alone for that to mean anything.
+    """
+    block = tiny_vae.decoder.transformer_blocks[0]
+    x = torch.randn(1, 7, 64)
+    rope = tiny_vae.decoder.pos_embed(torch.rand(7, 3))
+
+    with torch.no_grad():
+        held = x.clone()
+        attended = block.attend(x, rope)
+        assert torch.equal(x, held), "reading a block wrote its residual stream"
+        assert torch.equal(block(x, rope), block.post_attention(attended, x))
+
+
+def test_a_block_traces_to_one_graph(monkeypatch, tiny_vae):
+    """The compiled block is the fused unit, so nothing inside it may break the trace.
+
+    The rope is plain arithmetic and a quantized GEMM is a custom op, so both stay nodes
+    rather than breaks. The decorator the class carries is inert under the suite's
+    ``TORCHDYNAMO_DISABLE`` — the variable is read where ``torch.compile`` is applied —
+    so it is applied here instead.
+    """
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    torch._dynamo.reset()
+    counters.clear()
+
+    block = tiny_vae.decoder.transformer_blocks[0]
+    x = torch.randn(1, 96, 64)
+    rope = tiny_vae.decoder.pos_embed(torch.rand(96, 3))
+    try:
+        with torch.no_grad():
+            got = torch.compile(TransformerBlock.forward, fullgraph=True)(block, x, rope)
+            assert counters["stats"]["unique_graphs"] == 1
+            torch.testing.assert_close(got, block(x, rope))
+    finally:
+        torch._dynamo.reset()
+
+
+def test_a_quantized_block_traces_to_the_same_graph(monkeypatch, tmp_path, tiny_vae):
+    """An int8 codec file's GEMMs are opaque nodes, not breaks.
+
+    Worth naming because ``fullgraph`` makes this a hard failure rather than a quiet
+    one: a block that broke would refuse to decode at all, on the file shape whose
+    kernels are least likely to be traced.
+    """
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    torch._dynamo.reset()
+
+    loaded = load_h3_video_vae(
+        write_safetensors(tmp_path / "h3-video-vae-int8.safetensors",
+                          _int8_codec_state(tiny_vae)), device="cpu")
+    block = loaded.decoder.transformer_blocks[0]
+    x = torch.randn(1, 96, 64, dtype=loaded.dtype)
+    rope = loaded.decoder.pos_embed(torch.rand(96, 3))
+
+    try:
+        with torch.no_grad():
+            traced = torch._dynamo.explain(TransformerBlock.forward)(block, x, rope)
+            assert (traced.graph_count, traced.graph_break_count) == (1, 0)
+    finally:
+        torch._dynamo.reset()
+
+
+def test_compiled_regions_inside_a_compiled_block_stay_one_graph(monkeypatch, tiny_vae):
+    """The two regions the Sol walk compiles for itself are methods of this block, so the
+    released codec calls them from inside its own graph.
+
+    Nested, that is still one graph rather than three — which is what makes annotating the
+    shared methods free for the decoder that never walks a block in pieces.
+    """
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    torch._dynamo.reset()
+    counters.clear()
+
+    block = tiny_vae.decoder.transformer_blocks[0]
+    x = torch.randn(1, 96, 64)
+    rope = tiny_vae.decoder.pos_embed(torch.rand(96, 3))
+    with torch.no_grad():
+        expected = block(x, rope)
+        monkeypatch.setattr(Attention, "rotate",
+                            torch.compile(Attention.rotate, fullgraph=True))
+        monkeypatch.setattr(TransformerBlock, "post_attention",
+                            torch.compile(TransformerBlock.post_attention, fullgraph=True))
+        got = torch.compile(TransformerBlock.forward, fullgraph=True)(block, x, rope)
+
+    try:
+        assert counters["stats"]["unique_graphs"] == 1
+        torch.testing.assert_close(got, expected)
+    finally:
+        torch._dynamo.reset()
+
+
+def test_the_loader_folds_the_convs_into_their_layers(tmp_path, tiny_vae):
+    """Each pointwise conv lands in the layer beside it, joined on the axis it reads.
+
+    The file's own numbers are the reference: the products are written out again here, and
+    a fold joined on the other channel axis would not even have a shape to compare.
+    """
+    state = h3_bracketed(tiny_vae)
+    loaded = load_h3_video_vae(
+        write_safetensors(tmp_path / "bracketed.safetensors", state), device="cpu")
+
+    def check(got: torch.Tensor, wanted: torch.Tensor) -> None:
+        assert ((got.float() - wanted).norm() / wanted.norm()).item() < 2e-3
+
+    embed = state["decoder.x_embedder.weight"].float()
+    check(loaded.decoder.x_embedder.weight,
+          embed @ _matrix(state["post_quant_conv.weight"]))
+    check(loaded.decoder.x_embedder.bias,
+          embed @ state["post_quant_conv.bias"] + state["decoder.x_embedder.bias"])
+
+    conv = state["encoder.conv_out.weight"].float()
+    quant = _matrix(state["quant_conv.weight"])
+    check(loaded.encoder.conv_out.weight, (quant @ conv.flatten(1)).reshape(conv.shape))
+    check(loaded.encoder.conv_out.bias,
+          quant @ state["encoder.conv_out.bias"] + state["quant_conv.bias"])
+
+
+def test_a_folded_codec_answers_the_one_the_file_describes(tmp_path, tiny_vae, monkeypatch):
+    """Both ends of the latent, with the convs the file carries put back by hand.
+
+    The two paths differ by the order of two fp16 sums through the folded matrix; a conv
+    dropped, or joined on the wrong channel axis, is O(1) here.
+    """
+    state = h3_bracketed(tiny_vae)
+    loaded = load_h3_video_vae(
+        write_safetensors(tmp_path / "bracketed.safetensors", state), device="cpu")
+    pixels = torch.randn(1, 3, 1 + CLIP_LENGTH, 32, 48)
+    latent = torch.randn(1, 24, 2, 2, 3)
+
+    def relative(a: torch.Tensor, b: torch.Tensor) -> float:
+        return ((a.float() - b.float()).norm() / b.float().norm()).item()
+
+    with torch.no_grad():
+        folded = (loaded.decode_to_pixels(latent),
+                  loaded.encode_pixels_to_latents(pixels))
+
+        entry = loaded.decoder.x_embedder
+        entry.weight.copy_(state["decoder.x_embedder.weight"].to(entry.weight.dtype))
+        entry.bias.copy_(state["decoder.x_embedder.bias"].to(entry.bias.dtype))
+        monkeypatch.setattr(
+            loaded, "_decode_pixels",
+            lambda z: loaded.decoder(F.conv3d(
+                z, state["post_quant_conv.weight"].to(z), state["post_quant_conv.bias"].to(z))))
+
+        conv = loaded.encoder.conv_out
+        conv.weight.copy_(state["encoder.conv_out.weight"].to(conv.weight.dtype))
+        conv.bias.copy_(state["encoder.conv_out.bias"].to(conv.bias.dtype))
+        monkeypatch.setattr(
+            loaded, "_encode_moments",
+            lambda x: F.conv3d(loaded.encoder(x), state["quant_conv.weight"].to(x),
+                               state["quant_conv.bias"].to(x)))
+
+        unfolded = (loaded.decode_to_pixels(latent),
+                    loaded.encode_pixels_to_latents(pixels))
+
+    assert relative(folded[0], unfolded[0]) < 5e-3
+    assert relative(folded[1], unfolded[1]) < 5e-3
+
+
+@pytest.mark.parametrize("tweak", [
+    lambda s: s.__setitem__("post_quant_conv.weight",
+                            torch.zeros(24, 24, 3, 1, 1)),
+    lambda s: s.__setitem__("quant_conv.weight",
+                            torch.zeros(48, 48, 1, 1, 1, dtype=torch.int8)),
+])
+def test_the_fold_refuses_a_conv_it_cannot_fold(tmp_path, tiny_vae, tweak):
+    """A conv that is not a channel matrix, or not a dense one, is named rather than
+    folded wrong: the layer it should have joined would otherwise quietly answer twice."""
+    state = h3_bracketed(tiny_vae)
+    tweak(state)
+    path = write_safetensors(tmp_path / "unfoldable.safetensors", state)
+    with pytest.raises(ValueError, match="pointwise|dense"):
+        load_h3_video_vae(path, device="cpu")
 
 
 # --- loader ------------------------------------------------------------------

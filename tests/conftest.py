@@ -97,6 +97,30 @@ def write_key_checkpoint(path, keys) -> str:
     return write_safetensors(path, {k: torch.zeros(1) for k in keys})
 
 
+# ---------------------------------------------------------------- MiniMax H3 helpers
+
+
+def h3_bracketed(vae, spatial: dict | None = None) -> dict:
+    """``vae``'s weights plus the two pointwise convs a release brackets the latent with.
+
+    The codec folds both into the layer beside them at load, so a test that wants the
+    file's own layout asks for this. Neither conv is the identity: a fold that dropped one
+    would then still answer the same. ``spatial`` gives a conv its trailing singleton axes
+    -- 3 for a ``Conv3d``'s ``(1, 1, 1)``, 2 for a ``Conv2d``'s ``(1, 1)`` -- which is the
+    one way the two released files differ here.
+    """
+    spatial = {"quant_conv": 3, "post_quant_conv": 3, **(spatial or {})}
+    spans = {"quant_conv": 2 * vae.z_dim, "post_quant_conv": vae.z_dim}
+    generator = torch.Generator().manual_seed(0)
+    state = dict(vae.state_dict())
+    for name, span in spans.items():
+        state[f"{name}.weight"] = (torch.eye(span)
+                                   + 0.2 * torch.randn(span, span, generator=generator)).view(
+            span, span, *([1] * spatial[name]))
+        state[f"{name}.bias"] = 0.1 * torch.randn(span, generator=generator)
+    return state
+
+
 # ------------------------------------------------------------------ Wan 2.2 helpers
 
 #: The inverse of ``wan_dit_key``: this repository's module paths back to the names a

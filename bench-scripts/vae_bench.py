@@ -481,6 +481,32 @@ def h3_video_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
                           f"{vae.clip_length}-frame clips, tiled {vae.tile_size}px")
 
 
+@fixture("h3_sol_video", BOTH, temporal=True)
+def h3_sol_video_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
+    """The pruned clip codec: the same conv encoder, a windowed ViT decoder that takes the
+    whole clip in one pass.
+
+    Walked beside ``h3_video`` rather than instead of it. It has no spatial tiling and no
+    temporal overlap, so its cost per frame is the released codec's minus the recompute,
+    while its peak is the whole clip's residual rather than one clip's — the two rows say
+    what that trade is worth at each rung. Built at the released geometry, so this needs no
+    checkpoint; a real run gets whichever decoder the file carries.
+    """
+    from thenoise.vae import AutoencoderKLH3SolVideo
+
+    # 24 layers is what the released pruned decoder ships with; a loaded file states its own
+    # depth off its tensors, and this fixture has no file to state it from.
+    vae = new_vae(ctx, "h3_sol_video", AutoencoderKLH3SolVideo, num_layers=24)
+    with torch.no_grad():
+        vae.decoder.register_tokens.zero_()
+        for block in vae.decoder.blocks:
+            block.scale1.fill_(0.5)
+            block.scale2.fill_(0.5)
+    return vae_video_case(ctx, vae, "h3_sol_video", res, frames, op,
+                          f"whole clip, {vae.decoder.window}px windows, "
+                          f"{vae.decoder.block}-frame blocks")
+
+
 # ------------------------------------------------------------------ measurement
 @dataclass
 class Timing:

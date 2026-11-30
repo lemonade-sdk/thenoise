@@ -86,7 +86,7 @@ def _unpatchify(z: torch.Tensor) -> torch.Tensor:
 
 
 class _AttnBlock(nn.Module):
-    def __init__(self, in_channels: int, fused: bool = False):
+    def __init__(self, in_channels: int, *, fused: bool):
         super().__init__()
         self.in_channels = in_channels
         self.fused = fused
@@ -96,7 +96,7 @@ class _AttnBlock(nn.Module):
         self.v = nn.Conv2d(in_channels, in_channels, kernel_size=1)
         self.proj_out = nn.Conv2d(in_channels, in_channels, kernel_size=1)
 
-    def attention(self, h_: torch.Tensor, fused: bool = False) -> torch.Tensor:
+    def attention(self, h_: torch.Tensor, fused: bool) -> torch.Tensor:
         h_ = group_norm_only(h_, self.norm) if fused else self.norm(h_)
         q = pointwise(self.q, h_) if fused else self.q(h_)
         k = pointwise(self.k, h_) if fused else self.k(h_)
@@ -117,7 +117,7 @@ class _AttnBlock(nn.Module):
 
 
 class _ResnetBlock(FusedResnetMixin, nn.Module):
-    def __init__(self, in_channels: int, out_channels: int, fused: bool = False):
+    def __init__(self, in_channels: int, out_channels: int, *, fused: bool):
         super().__init__()
         out_channels = in_channels if out_channels is None else out_channels
         self.in_channels = in_channels
@@ -146,7 +146,7 @@ class _ResnetBlock(FusedResnetMixin, nn.Module):
 
 
 class _Upsample(nn.Module):
-    def __init__(self, in_channels: int, fused: bool = False):
+    def __init__(self, in_channels: int, *, fused: bool):
         super().__init__()
         self.fused = fused
         self.conv = nn.Conv2d(in_channels, in_channels, kernel_size=3, stride=1, padding=1)
@@ -159,7 +159,7 @@ class _Upsample(nn.Module):
 
 
 class _Downsample(nn.Module):
-    def __init__(self, in_channels: int, fused: bool = False):
+    def __init__(self, in_channels: int, *, fused: bool):
         super().__init__()
         self.fused = fused
         # No asymmetric padding in torch conv, so pad manually then stride-2 conv.
@@ -182,7 +182,8 @@ class _Encoder(nn.Module):
         ch_mult: tuple[int, ...] = _CH_MULT,
         num_res_blocks: int = 2,
         z_channels: int = _Z_CHANNELS,
-        fused: bool = False,
+        *,
+        fused: bool,
     ):
         super().__init__()
         self.ch = ch
@@ -260,7 +261,8 @@ class _Decoder(nn.Module):
         ch_mult: tuple[int, ...] = _CH_MULT,
         num_res_blocks: int = 2,
         z_channels: int = _Z_CHANNELS,
-        fused: bool = False,
+        *,
+        fused: bool,
     ):
         super().__init__()
         self.post_quant_conv = nn.Conv2d(z_channels, z_channels, 1)

@@ -1,5 +1,5 @@
-# SDPA wrapper for the DiT (masking, GQA, layout), and the manual attention the VAE
-# decoders use instead of SDPA.
+# SDPA wrapper for the blocks that compile (masking, GQA, layout), the manual attention
+# the VAE decoders use instead of SDPA, and the wrapper with compilation off for it.
 
 from dataclasses import dataclass
 import math

@@ -1,6 +1,6 @@
 """The H3-Image codec at a reduced width: the single-frame causal shortcut, the latent and
-pixel affines, the fixed-seed posterior sample, tiling and the loader's geometry
-sniffing.
+pixel affines, the fixed-seed posterior sample, tiling, the load-time fold of the
+pointwise convs and the loader's geometry sniffing.
 """
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from conftest import write_safetensors
+from conftest import h3_bracketed, write_safetensors
 from thenoise.vae import AutoencoderKLH3Image, load_h3_image_vae
 from thenoise.vae.h3 import (
     ENCODE_SEED, LATENTS_MEAN, LATENTS_STD, TILE_BLEND, TILE_SIZE, CausalConv3d,
@@ -195,3 +195,24 @@ def test_loader_is_strict(tmp_path, tiny_vae):
     path = _write_checkpoint(tmp_path, tiny_vae, drop=("decoder.proj_out.bias",))
     with pytest.raises(RuntimeError):
         load_h3_image_vae(path, device="cpu")
+
+
+def test_the_fold_reads_a_pointwise_conv_by_its_channels(tmp_path, tiny_vae):
+    """The image file brackets the latent with a 2D ``post_quant_conv`` under a 3D
+    ``quant_conv``, and both fold: the fold joins on the two channel axes, so the conv's
+    rank is nothing to it.
+    """
+    state = h3_bracketed(tiny_vae, {"post_quant_conv": 2})
+    assert state["post_quant_conv.weight"].ndim == 4
+    loaded = load_h3_image_vae(
+        write_safetensors(tmp_path / "bracketed.safetensors", state), device="cpu")
+
+    def check(got: torch.Tensor, wanted: torch.Tensor) -> None:
+        assert ((got.float() - wanted).norm() / wanted.norm()).item() < 2e-3
+
+    embed = state["decoder.x_embedder.weight"].float()
+    check(loaded.decoder.x_embedder.weight,
+          embed @ state["post_quant_conv.weight"].reshape(24, 24))
+    conv = state["encoder.conv_out.weight"].float()
+    quant = state["quant_conv.weight"].reshape(48, 48)
+    check(loaded.encoder.conv_out.weight, (quant @ conv.flatten(1)).reshape(conv.shape))
