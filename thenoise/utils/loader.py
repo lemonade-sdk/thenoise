@@ -194,6 +194,14 @@ def _activation_scale(
     return scale
 
 
+def parameter_dtype(module: torch.nn.Module,
+                   fallback: torch.dtype = torch.float32) -> torch.dtype:
+    """What a module was loaded in, so its inputs can be made to match without asking."""
+    for parameter in module.parameters(recurse=True):
+        return parameter.dtype
+    return fallback
+
+
 def _map_keys(state_dict: dict, key_map: Callable[[str], str], path: str) -> dict:
     """Apply ``key_map``, refusing a map under which two keys collide.
 

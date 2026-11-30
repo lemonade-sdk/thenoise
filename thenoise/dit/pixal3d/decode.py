@@ -10,6 +10,7 @@ import torch
 from thenoise.mesh.dual_grid import dual_grid_mesh
 from thenoise.mesh.extract import Mesh
 from thenoise.sparse import SparseTensor
+from thenoise.utils.loader import parameter_dtype
 from thenoise.vae.trellis2 import SlatDecoder, dual_grid_fields
 
 from .slat import Slat
@@ -48,14 +49,6 @@ def decode_shape(slat: Slat, decoder: SlatDecoder,
                 slat.resolution, len(out), out.shape[1],
                 f"{sum(len(m.faces) for m in meshes):,}")
     return ShapeDecode(meshes=meshes, lattice=out, subs=list(subs))
-
-
-def parameter_dtype(module: torch.nn.Module, fallback: torch.dtype = torch.float32
-                    ) -> torch.dtype:
-    """What the decoder was loaded in, so its lattice matches without asking."""
-    for parameter in module.parameters(recurse=True):
-        return parameter.dtype
-    return fallback
 
 
 def decode_texture(slat: Slat, decoder: SlatDecoder,

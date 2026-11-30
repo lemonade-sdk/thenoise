@@ -1,3 +1,5 @@
+from .conditioner import (SIDES, STAGE_VIEW, Pixal3DConditioner, Seen,
+                         load_pixal3d_conditioner)
 from .decode import (PBR_OUT_CHANNELS, SHAPE_OUT_CHANNELS, ShapeDecode,
                    decode_shape, decode_texture, paint, pbr_from_logits)
 from .flow import load_pixal3d_stage
@@ -24,7 +26,9 @@ __all__ = [
     "PIXAL_SIGNATURE",
     "ROPE_AXES",
     "ROPE_THETA",
+    "SIDES",
     "SPACES",
+    "STAGE_VIEW",
     "PBR_OUT_CHANNELS",
     "SHAPE_OUT_CHANNELS",
     "STAGE_PREFIXES",
@@ -34,7 +38,9 @@ __all__ = [
     "TEXTURE_STD",
     "UP_FRAME",
     "Pixal3DStage",
+    "Pixal3DConditioner",
     "Pixal3DStageParams",
+    "Seen",
     "ShapeDecode",
     "Slat",
     "pixal3d_key_map",
