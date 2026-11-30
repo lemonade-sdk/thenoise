@@ -40,9 +40,11 @@ def _add_dit_low(p: argparse.ArgumentParser) -> None:
                         "(--dit selects the high-noise expert)")
 
 
-#: The sound-making component flags, and the role each one fills.
+#: The optional component flags, and the role each one fills. A shape release ships its
+#: texture codec and picture encoder apart from the transformer, an AV release its own three.
 COMPONENT_FLAGS = {"audio_vae": "audio_vae", "spatial_upscaler": "upscaler",
-                   "text_projection": "text_projection"}
+                   "text_projection": "text_projection",
+                   "texture_vae": "texture_vae", "image_encoder": "image_encoder"}
 
 
 def _add_av_components(p: argparse.ArgumentParser) -> None:
@@ -54,6 +56,16 @@ def _add_av_components(p: argparse.ArgumentParser) -> None:
     p.add_argument("--text-projection", default="", metavar="PATH",
                    help="text projection checkpoint, for a release that packs it apart "
                         "from the transformer rather than with it")
+
+
+def _add_shape_components(p: argparse.ArgumentParser) -> None:
+    """The shape checkpoints that do not ride in the transformer's file."""
+    p.add_argument("--texture-vae", default="", metavar="PATH",
+                   help="texture codec checkpoint, for a shape model whose colour decoder "
+                        "is not in the --dit file")
+    p.add_argument("--image-encoder", default="", metavar="PATH",
+                   help="picture encoder checkpoint, for a shape model that reads the "
+                        "picture through a tower of its own rather than with the transformer")
 
 
 def component_paths(args) -> dict[str, str]:
@@ -237,6 +249,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_model_paths(serve, required=False)
     _add_dit_low(serve)
     _add_av_components(serve)
+    _add_shape_components(serve)
     _add_upscaler_args(serve)
     _add_controlmap_args(serve)
     serve.add_argument("--cache-dir", default="~/.cache/thenoise", metavar="DIR",
@@ -276,6 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
     # mesh
     mesh = sub.add_parser("mesh", help="run one shape generation and save a mesh")
     _add_mesh_paths(mesh)
+    _add_shape_components(mesh)
     _add_mesh_args(mesh)
 
     # upscale

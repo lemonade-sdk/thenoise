@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
@@ -77,17 +77,23 @@ def mode_of(images: tuple[bytes, ...]) -> str:
 
 @dataclass(frozen=True)
 class ResolvedMesh:
+    """What a run will do, with every unset request field filled from the model.
+
+    A shape knob is ``None`` when neither the request nor the model has one: the model
+    varies that part of the shape not at all.
+    """
+
     images: tuple[bytes, ...]
-    latents: int
+    latents: Optional[int]
     steps: int
     guidance_scale: float
     sampler: str
     attention: str
     seed: int
     output_format: str
-    octree_resolution: int
-    bounds: float
-    mc_level: float
+    octree_resolution: Optional[int]
+    bounds: Optional[float]
+    mc_level: Optional[float]
     scale: float
     lora_specs: dict[str, list[str]]
     finish: MeshFinishOptions
@@ -145,23 +151,40 @@ class _MeshBody(BaseModel):
         """Fill what the request left unset from the model's defaults, then check."""
         pref = prefer(self, defaults)
 
-        latents, steps = pref("latents", "num_latents"), pref("steps")
+        def knob(name: str, default: Optional[str] = None):
+            """The request's value, or the model's own — or ``None`` when neither has one.
+
+            A model with no figure for a knob has said the shape does not vary that way,
+            and asking it to is a refused request rather than a number to ignore.
+            """
+            asked, own = getattr(self, name), defaults.get(default or name)
+            if own is None:
+                if asked is not None:
+                    raise ValueError(
+                        f"{name} is not a knob of this model: it fixes {default or name}, "
+                        f"so there is nothing for the request to set")
+                return None
+            return asked if asked is not None else own
+
+        latents, steps = knob("latents", "num_latents"), pref("steps")
         guidance_scale, sampler = pref("guidance_scale"), pref("sampler")
         attention = pref("attention")
         output_format = pref("output_format")
-        octree_resolution = pref("octree_resolution")
-        bounds, mc_level = pref("bounds"), pref("mc_level")
+        octree_resolution, bounds, mc_level = knob("octree_resolution"), knob("bounds"), \
+            knob("mc_level")
         scale = self.scale
         if scale is None:
             scale = defaults.get("scale", DEFAULT_MESH_SCALE)
         if steps < 1:
             raise ValueError("steps must be positive")
-        for knob, value in (("latents", latents), ("bounds", bounds),
+        for name, value in (("latents", latents), ("bounds", bounds),
                             ("mc_level", mc_level), ("scale", scale),
                             ("octree_resolution", octree_resolution)):
-            low, high, why = limits(knob)
+            if value is None:
+                continue
+            low, high, why = limits(name)
             if not low <= value <= high:
-                raise ValueError(f"{knob} must be between {low} and {high}, "
+                raise ValueError(f"{name} must be between {low} and {high}, "
                                  f"got {value}: {why}")
         if not math.isfinite(guidance_scale) or guidance_scale < 0:
             raise ValueError("guidance_scale must be finite and nonnegative")

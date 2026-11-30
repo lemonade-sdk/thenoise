@@ -84,16 +84,26 @@ def dense_world(resolution: int, mesh_scale: torch.Tensor, batch: int, device,
     return grid.unsqueeze(0).expand(batch, -1, -1).clone() / scale.view(-1, 1, 1) / 2.0
 
 
+def at_home(camera: Camera, like: torch.Tensor) -> Camera:
+    """The camera's numbers where ``like`` lives.
+
+    A camera describes the shot a picture was taken from, which is no device\'s property:
+    built from floats on the CPU, it has to follow the positions it is read against.
+    """
+    return Camera(camera.transform.to(like), camera.field_of_view.to(like))
+
+
 def project_to_pixels(world: torch.Tensor, camera: Camera, resolution: int
                       ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Positions to pixels, with the grid centre landing on the pixel centre."""
+    camera = at_home(camera, world)
     batch, tokens = world.shape[0], world.shape[-2]
     ones = torch.ones((*world.shape[:-1], 1), device=world.device, dtype=world.dtype)
     homogeneous = torch.cat([world, ones], dim=-1)
     inverse = torch.linalg.inv(camera.transform.to(torch.float32)).to(camera.transform.dtype)
     camera_point = torch.matmul(homogeneous, inverse.transpose(-2, -1))[..., :3]
     x, y, z = camera_point.unbind(dim=-1)
-    focal = focal_pixels(camera.field_of_view, resolution).to(world.dtype).unsqueeze(-1)
+    focal = focal_pixels(camera.field_of_view, resolution).to(world).unsqueeze(-1)
     depth = -z
     x_pixel = focal * x / (depth + 1e-8) + resolution / 2.0
     y_pixel = -focal * y / (depth + 1e-8) + resolution / 2.0

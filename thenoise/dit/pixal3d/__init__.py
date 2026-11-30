@@ -18,12 +18,18 @@ from .keys import (
     stages_in,
 )
 from .flow import Pixal3DStage, rope_matrices
+from .project import (Camera, FOV_DEGREES, GRID_ROTATION, StageMaps, at_home,
+                     camera,
+                     condition_on, dense_world, focal_pixels, front_view, voxel_world)
 from .slat import (SPACES, SHAPE_MEAN, SHAPE_STD, TEXTURE_MEAN, TEXTURE_STD, UP_FRAME, Slat,
                    cells)
 
 __all__ = [
     "ADALN_CHUNKS",
+    "Camera",
     "DIT_PREFIX",
+    "FOV_DEGREES",
+    "GRID_ROTATION",
     "PIXAL_SIGNATURE",
     "ROPE_AXES",
     "ROPE_THETA",
@@ -45,6 +51,13 @@ __all__ = [
     "Seen",
     "ShapeDecode",
     "Slat",
+    "StageMaps",
+    "at_home",
+    "camera",
+    "condition_on",
+    "dense_world",
+    "focal_pixels",
+    "front_view",
     "pixal3d_key_map",
     "cells",
     "decode_shape",
@@ -55,4 +68,5 @@ __all__ = [
     "stage_params",
     "stage_prefix",
     "stages_in",
+    "voxel_world",
 ]

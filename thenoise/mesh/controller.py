@@ -63,8 +63,9 @@ class MeshPipelineController:
                 attention=spec.attention, num_latents=spec.latents,
             )
             stages = Stages(model, self._cache)
-            # A shape moves no pixel grid of its own: its token count sizes the claim.
-            work = spec.latents
+            # A shape moves no pixel grid of its own: its token count sizes the claim,
+            # and a model that fixes the count instead of offering it says so directly.
+            work = spec.latents if spec.latents is not None else model.mesh_work()
 
             progress("conditioning")
             cond = stages.run(

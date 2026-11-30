@@ -203,3 +203,22 @@ def test_a_scale_that_is_not_a_positive_number_refuses_the_request():
     for bad in (0.0, -1.0):
         with pytest.raises(ValueError):
             MeshSpec(scale=bad)
+
+
+FIXED = {"steps": 30, "guidance_scale": 5.0, "sampler": "euler", "attention": "sdpa",
+         "output_format": "glb", "scale": DEFAULT_MESH_SCALE}
+
+
+def test_a_model_that_fixes_a_knob_resolves_it_as_nothing():
+    resolved = MeshSpec(image=b"png").resolve(FIXED)
+
+    assert (resolved.latents, resolved.octree_resolution, resolved.bounds,
+            resolved.mc_level) == (None, None, None, None)
+
+
+def test_a_request_that_sets_a_knob_the_model_does_not_have_is_refused_by_name():
+    for knob in ("latents", "octree_resolution", "bounds", "mc_level"):
+        asked = {"latents": 2048, "octree_resolution": 256, "bounds": 1.2, "mc_level": 0.1}[knob]
+
+        with pytest.raises(ValueError, match=f"{knob} is not a knob of this model"):
+            MeshSpec(image=b"png", **{knob: asked}).resolve(FIXED)

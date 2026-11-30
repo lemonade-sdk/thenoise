@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 import torch
 
+from thenoise.utils.loader import parameter_dtype
 from thenoise.utils.loader import parameter_dtype
 from thenoise.vae.trellis2 import (SUBDIVISION, SlatDecoder, StructureDecoder,
                                    structure_occupancy, upsample_lattice)
@@ -43,6 +44,22 @@ class Pass:
     def dense(self) -> bool:
         return self.slat is None
 
+    def unfold(self, latents: torch.Tensor) -> torch.Tensor:
+        """``latents`` as the rows a stage reads."""
+        if self.slat is not None:
+            return latents.unsqueeze(0) if latents.ndim == 2 else latents
+        return latents.flatten(2).transpose(1, 2).contiguous()
+
+    def fold(self, latents: torch.Tensor, velocity: torch.Tensor) -> torch.Tensor:
+        """A per-row answer back in the layout ``latents`` came in.
+
+        A lattice's rows are one batch entry's worth: the coordinates carry the batch column
+        once for the whole set, so a sparse pass cannot hold two lattices at a time.
+        """
+        if self.slat is not None:
+            return velocity.squeeze(0) if velocity.ndim == 3 else velocity
+        return velocity.transpose(1, 2).reshape(latents.shape)
+
     def with_latents(self, latents: torch.Tensor) -> "Pass":
         """The same pass carrying what the solver left behind."""
         return Pass(stage=self.stage, steps=self.steps, latents=latents, slat=self.slat)
@@ -53,12 +70,17 @@ class Pass:
         return self.slat.with_feats(self.latents)
 
 
-def scaled_steps(total: int) -> Dict[str, int]:
-    """The shipped split of ``total`` across the passes, so ``--steps`` scales the cascade."""
-    if total < len(STAGE_STEPS):
+def scaled_steps(total: int, stages: Optional[Sequence[str]] = None) -> Dict[str, int]:
+    """The shipped split of ``total`` across ``stages``, so ``--steps`` scales the cascade.
+
+    The fractions are taken over the passes being run, so a cascade that leaves one out
+    still spends the whole request on the ones it has.
+    """
+    run = tuple(STAGE_STEPS) if stages is None else tuple(stages)
+    share = sum(STAGE_STEPS[stage] for stage in run)
+    if total < len(run):
         raise ValueError(f"{total} steps cannot give every pass at least one")
-    scaled = {stage: max(1, round(total * steps / CASCADE_STEPS))
-              for stage, steps in STAGE_STEPS.items()}
+    scaled = {stage: max(1, round(total * STAGE_STEPS[stage] / share)) for stage in run}
     while sum(scaled.values()) != total:
         heaviest = max(scaled, key=lambda stage: scaled[stage])
         scaled[heaviest] += 1 if sum(scaled.values()) < total else -1

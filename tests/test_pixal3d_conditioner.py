@@ -4,7 +4,8 @@ import pytest
 import torch
 
 from thenoise.dit.pixal3d import STAGE_VIEW, Pixal3DConditioner
-from thenoise.dit.pixal3d.conditioner import SIDES, resized, resized_side
+from thenoise.dit.pixal3d.conditioner import (SIDES, unconditioned, resized,
+                                         resized_side)
 from thenoise.dit.pixal3d.naf import NAF
 from thenoise.dit.pixal3d.project import (
     FOV_DEGREES,
@@ -260,7 +261,7 @@ def test_the_conditioner_routes_each_stage_to_its_own_side(tmp_path, monkeypatch
         bare_context, bare_projection = conditioner.condition(
             seen, "structure", dense_world(2, torch.tensor([1.0]), 1, "cpu"), camera(), image)
 
-    assert context.shape[-1] == 16
+    assert context.shape[-1] == 3 * tiny_params().hidden_size
     assert projection.shape == (3, 32)          # sparse: a row per voxel, both halves
     assert bare_projection.shape == (1, 8, 16)  # dense: a sheet per image, the grid alone
     assert bare_context.shape == context.shape
@@ -282,3 +283,29 @@ def test_the_picture_is_never_upsampled_for_the_head_before_it_asks():
     assert resized_side(torch.rand(1, 3, 2048, 2048), 512) == 2048
     same = torch.rand(1, 3, 64, 64)
     assert resized(same, 64, 64) is same
+
+
+def test_the_context_is_the_picture_pooled_and_a_third_that_stays_zero(monkeypatch):
+    monkeypatch.setitem(STAGE_VIEW, "shape512", (16, None))
+    conditioner = Pixal3DConditioner(tower=tiny_tower())
+    image = torch.rand(1, 3, 16, 16)
+
+    with torch.no_grad():
+        seen = conditioner.see(image, sides=(16,))
+        context, _ = conditioner.condition(seen, "shape512", torch.zeros(1, 3), camera(), image,
+                                           batch=torch.zeros(1, dtype=torch.long))
+
+    third = context.shape[-1] // 3
+    view, pooled, quiet = context[..., :third], context[..., third:2 * third], context[..., 2 * third:]
+    assert torch.equal(quiet, torch.zeros_like(view))
+    assert torch.allclose(pooled[0, 0], view[0].mean(0), atol=1e-5)
+
+
+def test_the_negative_blanks_only_the_picture_own_tokens():
+    context = torch.cat([torch.ones(1, 2, 3), torch.full((1, 2, 3), 5.0),
+                         torch.zeros(1, 2, 3)], dim=-1)
+
+    blanked = unconditioned(context)
+
+    assert torch.equal(blanked[..., :3], torch.zeros(1, 2, 3))
+    assert torch.equal(blanked[..., 3:], context[..., 3:])

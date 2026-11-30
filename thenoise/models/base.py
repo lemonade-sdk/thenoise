@@ -381,6 +381,11 @@ class DiffusionModel(LoRASupport, ABC):
         """
         return None
 
+    def mesh_work(self) -> int:
+        """The token count a shape run sizes its memory claim by, when the model fixes the
+        count instead of offering it as a request knob."""
+        raise ValueError(f"{self.name} offers no latents knob and answers no mesh_work()")
+
     def lora_components(self) -> dict[str, torch.nn.Module]:
         """This model's LoRA-able components, by the role a request names them with.
 
