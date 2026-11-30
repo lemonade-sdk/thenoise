@@ -49,7 +49,7 @@ from thenoise.utils.sol_attention import routing_unavailable
 from thenoise.utils.image_tensor import (
     ReferenceSizing, cover_crop, resize_to_short_edge)
 from thenoise.utils.safetensors import Header
-from thenoise.vae import load_h3_audio_vae, load_h3_video_vae
+from thenoise.vae import load_h3_audio_vae, load_h3_video_family_vae
 from thenoise.vae.h3 import CLIP_LENGTH, TemporalPlan, snap_frames
 from thenoise.video.spec import ResolvedVideo, VideoSpec
 
@@ -165,7 +165,8 @@ class H3VideoModel(VideoModel):
         )
 
         logger.info("Loading H3 video VAE from %s", self.vae_path)
-        self.vae = load_h3_video_vae(self.vae_path, device=self._load_target(self.vae_path))
+        self.vae = load_h3_video_family_vae(self.vae_path,
+                                            device=self._load_target(self.vae_path))
 
         audio_path = config.extra_paths["audio_vae"]
         logger.info("Loading H3 audio VAE from %s", audio_path)
