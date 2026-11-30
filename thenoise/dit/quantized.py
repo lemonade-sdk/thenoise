@@ -199,10 +199,10 @@ class QuantizedLinear(nn.Module):
         self._quantized = False
         # The input scale belongs to the quantized layer, not to its loader.
         self.register_buffer("input_scale", None, persistent=False)
-        # Runtime LoRA branch: non-persistent buffers, so they follow the module
-        # across devices and dtype casts but never reach a state_dict.
-        self.register_buffer("_lora_down", None, persistent=False)
-        self.register_buffer("_lora_up", None, persistent=False)
+        # Runtime LoRA branch: a child module, so it follows this one across devices
+        # and dtype casts. Registered empty here: an attribute that only appears later
+        # costs dynamo an extra graph.
+        self.register_module("_lora_branch", None)
 
     def _save_to_state_dict(self, destination, prefix, keep_vars):
         super()._save_to_state_dict(destination, prefix, keep_vars)
@@ -268,24 +268,19 @@ class QuantizedLinear(nn.Module):
             return step.detach().to(torch.float32).reshape(-1)
         return None
 
-    @staticmethod
-    def _bake_ratio(factors: LoraFactors, step: torch.Tensor) -> torch.Tensor:
+    def _bake_ratio(self, factors: LoraFactors, step: torch.Tensor) -> torch.Tensor:
         """How wide a LoRA is against this layer's step: ``rms(delta) / step``.
 
-        Row ``j`` of ``up @ down`` has squared norm ``up_j (down @ down.T) up_j.T``,
-        so the row norms cost two ``[out, r] x [r, r]`` products instead of building
-        the ``[out, in]`` delta. Only rows the delta actually touches are counted: a
-        fused ``qkv``/``gate_up`` receives a partial delta.
+        Only rows the delta actually touches are counted: a fused ``qkv``/``gate_up``
+        receives a partial delta.
 
         NaN (a zero delta) reads as "bake".
         """
-        down = factors.down.to(torch.float32)
-        up = factors.up.to(torch.float32)
-        step = step.to(down.device).reshape(-1)
-        row_sq = ((up @ (down @ down.t())) * up).sum(dim=1).clamp_min_(0)
+        row_sq = factors.row_sq()
+        step = step.to(row_sq.device).reshape(-1)
         keep = (row_sq > 0) & (step > 0)
         rows = keep.sum().clamp_min(1)
-        rms = (row_sq * keep).sum().div(rows).div(down.size(1)).sqrt()
+        rms = (row_sq * keep).sum().div(rows).div(self.in_features).sqrt()
         return rms / (step * keep).sum().div(rows)
 
     def apply_lora(self, factors: LoraFactors) -> LoraMode:
@@ -301,7 +296,7 @@ class QuantizedLinear(nn.Module):
 
         step = self.quant_step()
         if step is not None and self._bake_ratio(factors, step) < self.LORA_BAKE_MIN_RATIO:
-            self.set_runtime_lora(factors.down, factors.up)
+            self.set_runtime_lora(factors)
             return LoraMode.RUNTIME
         self.bake_lora(factors.delta(self.weight.device, self.weight.dtype))
         return LoraMode.BAKED_QUANTIZED
@@ -312,7 +307,7 @@ class QuantizedLinear(nn.Module):
         Dequantizes, adds, and requantizes with this layer's preserved layout
         profile, so the runtime forward stays a single quantized GEMM.
         """
-        if self._lora_down is not None:
+        if self._lora_branch is not None:
             raise RuntimeError(
                 "cannot bake a LoRA into a layer that already has a runtime LoRA"
             )
@@ -320,19 +315,14 @@ class QuantizedLinear(nn.Module):
         weight = qt.dequantize()
         self._set_quantized(qt.requantize_from_float(weight + delta.to(weight.dtype)))
 
-    def set_runtime_lora(self, down: torch.Tensor, up: torch.Tensor) -> None:
-        """Keep a LoRA as a low-rank add-on to the quantized GEMM.
-
-        Costs two rank-sized GEMMs per step and ``r * (in + out)`` of memory, and
-        leaves the weight bit-identical.
-        """
-        self._lora_down = down.detach().to(self.weight.device, self.weight.dtype)
-        self._lora_up = up.detach().to(self.weight.device, self.weight.dtype)
+    def set_runtime_lora(self, factors: LoraFactors) -> None:
+        """Keep a LoRA as an add-on to the quantized GEMM, leaving the weight
+        bit-identical."""
+        self._lora_branch = factors.runtime_branch(self.weight.device, self.weight.dtype)
 
     def clear_runtime_lora(self) -> None:
         """Drop the runtime branch, which restores the layer exactly."""
-        self._lora_down = None
-        self._lora_up = None
+        self._lora_branch = None
 
     def undo_lora(self, checkpoint: Optional[str], raw_key: Optional[str]) -> None:
         """Undo a baked LoRA by reloading this layer's originals from the checkpoint."""
@@ -346,11 +336,6 @@ class QuantizedLinear(nn.Module):
     def _set_quantized(self, qt: QuantizedTensor) -> None:
         """Overwrite the quantized ``weight`` buffer in place (preserving identity)."""
         self.weight.copy_(qt)
-
-    def _lora_branch(self, x: torch.Tensor) -> torch.Tensor:
-        """The runtime branch alone; ``F.linear`` keeps it on the layer's GEMM path."""
-        x = x.to(self._lora_down.dtype)
-        return F.linear(F.linear(x, self._lora_down), self._lora_up)
 
     def _gemm(self, x: torch.Tensor, weight: QuantizedTensor, bias: Optional[torch.Tensor],
               out_dtype: torch.dtype) -> torch.Tensor:
@@ -408,12 +393,12 @@ class QuantizedLinear(nn.Module):
             )
             bias = self.bias.to(compute_dtype) if self.bias is not None else None
             y = self._gemm(qx, weight, bias, compute_dtype)
-            if self._lora_down is not None:
+            if self._lora_branch is not None:
                 y = y + self._lora_branch(flat)
             return y.to(x.dtype).reshape(*original_shape[:-1], self.out_features)
         else:
             y = self._gemm(x, weight, self.bias, weight.params.orig_dtype)
-        if self._lora_down is not None:
+        if self._lora_branch is not None:
             y = y + self._lora_branch(x)
         return y
 
