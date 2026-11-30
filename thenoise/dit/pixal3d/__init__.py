@@ -3,6 +3,7 @@ from .conditioner import (SIDES, STAGE_VIEW, Pixal3DConditioner, Seen,
 from .decode import (PBR_OUT_CHANNELS, SHAPE_OUT_CHANNELS, ShapeDecode,
                    decode_shape, decode_texture, paint, pbr_from_logits)
 from .flow import load_pixal3d_stage
+from .guidance import STAGE_GUIDANCE, Guidance, quiet_at
 from .keys import (
     ADALN_CHUNKS,
     DIT_PREFIX,
@@ -28,6 +29,7 @@ __all__ = [
     "ROPE_THETA",
     "SIDES",
     "SPACES",
+    "STAGE_GUIDANCE",
     "STAGE_VIEW",
     "PBR_OUT_CHANNELS",
     "SHAPE_OUT_CHANNELS",
