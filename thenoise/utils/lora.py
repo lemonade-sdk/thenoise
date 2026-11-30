@@ -9,6 +9,7 @@ from __future__ import annotations
 import enum
 import logging
 import re
+from functools import partial
 from typing import (
     Callable,
     Collection,
@@ -20,6 +21,7 @@ from typing import (
     Optional,
     Sequence,
     Tuple,
+    Union,
 )
 
 import torch
@@ -38,7 +40,7 @@ class LoraMode(enum.Enum):
 
     BAKED = "baked"                      # added to a float weight
     BAKED_QUANTIZED = "baked_quantized"  # requantized into a low-bit weight
-    RUNTIME = "runtime"                  # low-rank branch, weight untouched
+    RUNTIME = "runtime"                  # runtime branch, weight untouched
 
 
 class LoraFactors(NamedTuple):
@@ -115,9 +117,191 @@ class LowRank(NamedTuple):
     def cols(self) -> int:
         return self.down.size(1)
 
+    @property
+    def device(self) -> torch.device:
+        return self.down.device
+
+    def delta(self, device: Optional[torch.device] = None) -> torch.Tensor:
+        """The ``[rows, cols]`` block this adapter adds, in float32."""
+        up = self.up.to(device=device, dtype=torch.float32) * self.scale
+        return up @ self.down.to(device=device, dtype=torch.float32)
+
+    def row_sq(self) -> torch.Tensor:
+        """The squared norm of each row of the block, in float32."""
+        return LoraFactors(self.down, self.up).row_sq() * self.scale**2
+
+
+class Kron(NamedTuple):
+    """A LyCORIS LoKr on a module's rows from ``row`` on: ``scale * kron(w1, w2)``.
+
+    ``w2`` is ``w2_up @ w2_down``, or ``w2_up`` alone when stored whole.
+    """
+
+    row: int
+    w1: torch.Tensor
+    w2_up: torch.Tensor
+    w2_down: Optional[torch.Tensor]
+    scale: float
+
+    @property
+    def rows(self) -> int:
+        return self.w1.size(0) * self.w2_up.size(0)
+
+    @property
+    def cols(self) -> int:
+        w2_cols = (self.w2_up if self.w2_down is None else self.w2_down).size(1)
+        return self.w1.size(1) * w2_cols
+
+    @property
+    def device(self) -> torch.device:
+        return self.w1.device
+
+    def _w2(self, device: Optional[torch.device] = None) -> torch.Tensor:
+        w2 = self.w2_up.to(device=device, dtype=torch.float32)
+        if self.w2_down is not None:
+            w2 = w2 @ self.w2_down.to(device=device, dtype=torch.float32)
+        return w2
+
+    def delta(self, device: Optional[torch.device] = None) -> torch.Tensor:
+        """The ``[rows, cols]`` block this adapter adds, in float32."""
+        w1 = self.w1.to(device=device, dtype=torch.float32)
+        return torch.kron(w1, self._w2(device)) * self.scale
+
+    def row_sq(self) -> torch.Tensor:
+        """The squared norm of each row of the block, in float32.
+
+        Row ``(i, r)`` of ``kron(w1, w2)`` is ``w1[i, j] * w2[r]`` over ``j``, so its
+        squared norm is ``|w1[i]|^2 * |w2[r]|^2``.
+        """
+        w1_sq = self.w1.to(torch.float32).pow(2).sum(dim=1)
+        return torch.outer(w1_sq, self._w2().pow(2).sum(dim=1)).flatten() * self.scale**2
+
+    def runtime_branch(
+        self, out_features: int, device: torch.device, dtype: torch.dtype
+    ) -> nn.Module:
+        """This product as an add-on to a layer's output, without building it.
+
+        A decomposed ``w2`` runs as two GEMMs of rank ``w1 cols * rank(w2)``; a whole
+        ``w2`` has no such pair and holds only ``w1`` and ``w2``.
+        """
+        w1 = self.w1.detach().to(device, torch.float32) * self.scale
+        w2_up = self.w2_up.detach().to(device, torch.float32)
+        if self.w2_down is None:
+            return _KronBranch(self.row, out_features, w2_up.to(dtype), w1=w1.to(dtype))
+        up = torch.kron(w1, w2_up).to(dtype)
+        w2_down = self.w2_down.detach().to(device, dtype)
+        return _KronBranch(self.row, out_features, w2_down, up=up, slices=w1.size(1))
+
+
+class _KronBranch(nn.Module):
+    """``x @ kron(w1, w2).T`` on rows ``[row, row + rows)`` of the output.
+
+    With each row of ``x`` viewed as ``X``, ``[w1 cols, w2 cols]``, that is
+    ``w1 @ X @ w2.T``. A decomposed ``w2 = w2_up @ w2_down`` takes ``X @ w2_down.T``
+    and then one GEMM with ``kron(w1, w2_up)``, which beats contracting a tiny ``w1``;
+    a whole ``w2`` contracts ``w1`` instead.
+    """
+
+    def __init__(
+        self,
+        row: int,
+        out_features: int,
+        w2_in: torch.Tensor,
+        *,
+        w1: Optional[torch.Tensor] = None,
+        up: Optional[torch.Tensor] = None,
+        slices: Optional[int] = None,
+    ) -> None:
+        super().__init__()
+        self.row = row
+        self.out_features = out_features
+        self.slices = w1.size(1) if w1 is not None else slices
+        self.register_buffer("w2_in", w2_in, persistent=False)  # w2 whole, or w2_down
+        self.register_buffer("w1", w1, persistent=False)
+        self.register_buffer("up", up, persistent=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        xs = x.to(self.w2_in.dtype).unflatten(-1, (self.slices, self.w2_in.size(1)))
+        z = F.linear(xs, self.w2_in)
+        y = (self.w1 @ z).flatten(-2) if self.up is None else F.linear(z.flatten(-2), self.up)
+        if y.size(-1) == self.out_features:
+            return y
+        return F.pad(y, (self.row, self.out_features - self.row - y.size(-1)))
+
+
+#: Any adapter a LoRA file can carry.
+Adapter = Union[LowRank, Kron]
 
 #: What a LoRA file carries, by the name of the module each adapter targets.
-Adapters = Dict[str, Tuple[LowRank, ...]]
+Adapters = Dict[str, Tuple[Adapter, ...]]
+
+
+class AdapterSum(NamedTuple):
+    """Every adapter on a target, when they are not all low-rank pairs.
+
+    A Kronecker product has no small ``up @ down``, so this answers what a layer asks
+    of ``LoraFactors`` adapter by adapter, each in its own form.
+    """
+
+    adapters: Tuple[Adapter, ...]
+    out_features: int
+
+    def delta(
+        self,
+        device: Optional[torch.device] = None,
+        dtype: Optional[torch.dtype] = None,
+    ) -> torch.Tensor:
+        """The full ``[out, in]`` weight delta these adapters stand for."""
+        first = self.adapters[0]
+        delta = torch.zeros(self.out_features, first.cols, device=device or first.device)
+        for a in self.adapters:
+            delta[a.row : a.row + a.rows] += a.delta(device)
+        return delta if dtype is None else delta.to(dtype)
+
+    def row_sq(self) -> torch.Tensor:
+        """The squared norm of each row of the delta, in float32.
+
+        Adapters on rows of their own add up row by row; where they overlap, their
+        rows mix, so the dense delta is measured instead.
+        """
+        spans = sorted((a.row, a.row + a.rows) for a in self.adapters)
+        if any(end > start for (_, end), (start, _) in zip(spans, spans[1:])):
+            return self.delta().pow(2).sum(dim=1)
+        row_sq = torch.zeros(self.out_features, device=self.adapters[0].device)
+        for a in self.adapters:
+            row_sq[a.row : a.row + a.rows] += a.row_sq()
+        return row_sq
+
+    def runtime_branch(self, device: torch.device, dtype: torch.dtype) -> nn.Module:
+        """The low-rank adapters as one pair and each product as itself, added."""
+        pairs = [a for a in self.adapters if isinstance(a, LowRank) and a.down.size(0)]
+        branches = [
+            a.runtime_branch(self.out_features, device, dtype)
+            for a in self.adapters
+            if isinstance(a, Kron)
+        ]
+        if pairs:
+            pair = _combine(pairs, self.out_features)
+            branches.append(pair.runtime_branch(device, dtype))
+        return branches[0] if len(branches) == 1 else _BranchSum(branches)
+
+
+class _BranchSum(nn.Module):
+    """Several branches on one layer, added."""
+
+    def __init__(self, branches: Sequence[nn.Module]) -> None:
+        super().__init__()
+        self.branches = nn.ModuleList(branches)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.branches[0](x)
+        for branch in self.branches[1:]:
+            y = y + branch(x)
+        return y
+
+
+#: What a layer is handed: one pair, or adapters that are not all pairs.
+Factors = Union[LoraFactors, AdapterSum]
 
 
 #: PEFT writes ``<target>.lora_A.<adapter>.weight``, with the adapter name
@@ -203,6 +387,59 @@ def _parse_lora(
     return adapters, {k: v for k, v in lora_sd.items() if k not in used}
 
 
+_LOKR = re.compile(r"^(?P<name>.+)\.lokr_(?P<part>\w+)$")
+_LOKR_PARTS = {"w1", "w1_a", "w1_b", "w2", "w2_a", "w2_b"}
+
+
+def _parse_lokr(
+    lora_sd: Dict[str, torch.Tensor],
+) -> Tuple[Adapters, Dict[str, torch.Tensor]]:
+    """Every LoKr module at row 0 with its scale, and the rest.
+
+    The scale is LyCORIS': ``alpha / dim`` when a side is stored decomposed, ``dim``
+    being its rank (``w2``'s if both are), else 1. A module this cannot rebuild
+    exactly (a Tucker ``t2``, DoRA, a factor that is not a matrix, a missing factor)
+    stays in the rest, so it is reported unused rather than applied wrong.
+    """
+    modules: Dict[str, Dict[str, torch.Tensor]] = {}
+    for key, value in lora_sd.items():
+        if (m := _LOKR.match(key)):
+            modules.setdefault(m["name"], {})[m["part"]] = value
+
+    adapters: Adapters = {}
+    used = set()
+    for name, parts in modules.items():
+        complete = ("w1" in parts or {"w1_a", "w1_b"} <= parts.keys()) and (
+            "w2" in parts or {"w2_a", "w2_b"} <= parts.keys()
+        )
+        if (
+            not complete
+            or not parts.keys() <= _LOKR_PARTS
+            or any(t.dim() != 2 for t in parts.values())
+            or f"{name}.dora_scale" in lora_sd
+        ):
+            continue
+        dim = None
+        if "w1" in parts:
+            w1 = parts["w1"]
+        else:
+            dim = parts["w1_b"].size(0)
+            w1 = parts["w1_a"].to(torch.float32) @ parts["w1_b"].to(torch.float32)
+        if "w2" in parts:
+            w2_up, w2_down = parts["w2"], None
+        else:
+            dim = parts["w2_b"].size(0)
+            w2_up, w2_down = parts["w2_a"], parts["w2_b"]
+        scale = _projection_scale(lora_sd, f"{name}.alpha", dim) if dim else 1.0
+        adapters[name] = (Kron(0, w1, w2_up, w2_down, scale),)
+        used |= {f"{name}.lokr_{part}" for part in parts} | {f"{name}.alpha"}
+    return adapters, {k: v for k, v in lora_sd.items() if k not in used}
+
+
+#: Each takes the keys of its format and hands the rest to the next.
+_PARSERS = (_parse_lora, _parse_lokr)
+
+
 def _stack_prefixes(names: Iterable[str], parts: Tuple[str, ...]) -> List[str]:
     """Every prefix of a name in ``names`` that ends in one of ``parts``, separator
     included, sorted.
@@ -255,14 +492,13 @@ def _fuse_stacked(adapters: Adapters, parts: Tuple[str, ...], fused: str) -> Ada
             continue
 
         height, width = next(iter(heights.values())), widths.pop()
-        like = next(iter(present.values()))[0].down
+        zeros = partial(torch.zeros, device=next(iter(present.values()))[0].device)
         offset, stacked = 0, []
         for p in parts:
             if p in present:
                 stacked += [a._replace(row=offset + a.row) for a in placed.pop(f"{prefix}{p}")]
             else:
-                empty = (like.new_zeros(0, width), like.new_zeros(height, 0))
-                stacked.append(LowRank(offset, *empty, 1.0))
+                stacked.append(LowRank(offset, zeros(0, width), zeros(height, 0), 1.0))
             offset += heights.get(p, height)
         placed[f"{prefix}{fused}"] = tuple(stacked)
     return placed
@@ -301,7 +537,15 @@ def _normalize_lora_sd(
     Parse it, apply the model's ``fusions`` (in declaration order), then its
     ``key_map`` (schema renames). The keys no adapter took come back alongside.
     """
-    adapters, rest = _parse_lora(lora_sd)
+    adapters: Adapters = {}
+    rest = lora_sd
+    for parse in _PARSERS:
+        found, rest = parse(rest)
+        for name, group in found.items():
+            if name in adapters:
+                logger.warning("LoRA carries %s in two formats; keeping the first", name)
+            else:
+                adapters[name] = group
     for fused, parts in (fusions or {}).items():
         adapters = _fuse_stacked(adapters, tuple(parts), fused)
     if key_map is not None:
@@ -309,13 +553,16 @@ def _normalize_lora_sd(
     return adapters, list(rest)
 
 
-def _combine(adapters: Sequence[LowRank], out_features: int) -> LoraFactors:
+def _combine(adapters: Sequence[Adapter], out_features: int) -> Factors:
     """The one pair summing every adapter on a target, each on its own rows.
 
     The rank axis is the one the product sums over, so concatenating along it is
     the exact sum of any number of LoRAs; outside an adapter's rows its ``up`` is
     zero. A lone full-height pair at scale 1 reaches the layer bit-identically.
+    Adapters that are not all low-rank stay apart, as an ``AdapterSum``.
     """
+    if not all(isinstance(a, LowRank) for a in adapters):
+        return AdapterSum(tuple(adapters), out_features)
     if len(adapters) == 1:
         (a,) = adapters
         if a.scale == 1.0 and a.row == 0 and a.rows == out_features:
@@ -334,7 +581,7 @@ def _match_adapters(
     out_features: int,
     lora_adapters: List[Adapters],
     multipliers: List[float],
-) -> List[LowRank]:
+) -> List[Adapter]:
     """Every adapter targeting ``model_key``, its strength folded into ``scale``.
 
     Consumes the matched names so they are not reported as unused, and so one LoRA
@@ -362,7 +609,7 @@ def _lora_targets(model: torch.nn.Module):
 
 class _Undo(NamedTuple):
     mode: LoraMode
-    factors: Optional[LoraFactors] = None   # BAKED: the delta is recomputed to undo it
+    factors: Optional[Factors] = None       # BAKED: the delta is recomputed to undo it
     checkpoint: Optional[str] = None        # BAKED_QUANTIZED: the file to reload from
     raw_key: Optional[str] = None           # BAKED_QUANTIZED: and the key to reload
 
@@ -380,9 +627,10 @@ def apply_lora_to_model(
 ) -> LoRAApplyResult:
     """Apply LoRAs to a model in-place, returning the state needed to undo them.
 
-    All the LoRAs hitting one target are folded into a single ``LoraFactors``, so a
-    layer is handed one LoRA and answers with the ``LoraMode`` it used. ``key_map``
-    and ``fusions`` are the model's own naming corrections.
+    All the LoRAs hitting one target are combined into a single ``LoraFactors``, or an
+    ``AdapterSum`` when not all of them are low-rank, so a layer is handed one LoRA
+    and answers with the ``LoraMode`` it used. ``key_map`` and ``fusions`` are the
+    model's own naming corrections.
 
     A baked quantized layer reloads its originals from the file the loader recorded for
     it, not from one the caller names: components share their key names.

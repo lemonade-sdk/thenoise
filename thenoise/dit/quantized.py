@@ -31,7 +31,7 @@ from comfy_kitchen.tensor import (
 from thenoise.utils.device import int_mm_supported
 from thenoise.utils.layout import LAYOUT_PENALTY
 from thenoise.utils.loader import restore_quantized_layer
-from thenoise.utils.lora import LoraFactors, LoraMode
+from thenoise.utils.lora import Factors, LoraMode
 
 #: What a quantized GEMM emits, carried across the op boundary as an index because
 #: ``torch.library`` has no schema type for ``torch.dtype``.
@@ -176,8 +176,8 @@ def pitch_padded(x: torch.Tensor) -> torch.Tensor:
 class QuantizedLinear(nn.Module):
     """Linear projection that runs BF16 (default) or a quantized scheme.
 
-    A LoRA is baked into the weight, or kept as a low-rank branch on top of the
-    quantized GEMM when its delta is finer than this layer's requantization step.
+    A LoRA is baked into the weight, or kept as a branch on top of the quantized GEMM
+    when its delta is finer than this layer's requantization step.
     """
 
     #: Below this delta-RMS / ``quant_step()`` ratio a bake would not survive.
@@ -268,7 +268,7 @@ class QuantizedLinear(nn.Module):
             return step.detach().to(torch.float32).reshape(-1)
         return None
 
-    def _bake_ratio(self, factors: LoraFactors, step: torch.Tensor) -> torch.Tensor:
+    def _bake_ratio(self, factors: Factors, step: torch.Tensor) -> torch.Tensor:
         """How wide a LoRA is against this layer's step: ``rms(delta) / step``.
 
         Only rows the delta actually touches are counted: a fused ``qkv``/``gate_up``
@@ -283,7 +283,7 @@ class QuantizedLinear(nn.Module):
         rms = (row_sq * keep).sum().div(rows).div(self.in_features).sqrt()
         return rms / (step * keep).sum().div(rows)
 
-    def apply_lora(self, factors: LoraFactors) -> LoraMode:
+    def apply_lora(self, factors: Factors) -> LoraMode:
         """Carry a LoRA the best way this layer can, and report which way that was.
 
         Baking is free at every step, so it stays the default; only a delta finer
@@ -315,7 +315,7 @@ class QuantizedLinear(nn.Module):
         weight = qt.dequantize()
         self._set_quantized(qt.requantize_from_float(weight + delta.to(weight.dtype)))
 
-    def set_runtime_lora(self, factors: LoraFactors) -> None:
+    def set_runtime_lora(self, factors: Factors) -> None:
         """Keep a LoRA as an add-on to the quantized GEMM, leaving the weight
         bit-identical."""
         self._lora_branch = factors.runtime_branch(self.weight.device, self.weight.dtype)
