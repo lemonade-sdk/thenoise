@@ -1,7 +1,7 @@
 """The H3 video codec at a reduced width: the frame plan the released clip geometry
 implies, per-frame norm statistics, the causal conv's temporal taps, streaming decode
-against the promised shape, spatial tiling, a block's two halves, the load-time fold of the
-pointwise convs and the loader's geometry sniffing.
+against the promised shape, spatial tiling, a block's two halves and the graph it traces,
+the load-time fold of the pointwise convs and the loader's geometry sniffing.
 """
 from __future__ import annotations
 
@@ -14,13 +14,14 @@ import torch.nn.functional as F
 
 from comfy_kitchen.tensor import QuantizedTensor
 from conftest import h3_bracketed, write_safetensors
+from torch._dynamo.utils import counters
 from torch.testing import assert_close
 from thenoise.vae import AutoencoderKLH3Video, load_h3_video_vae
 from thenoise.dit.h3.layout import FRAME_PER_TOKEN, FRAME_RESCALE, time_spans
 from thenoise.vae.h3 import (
     CLIP_LENGTH, LATENTS_MEAN, LATENTS_STD, TIME_RATIO, TOKEN_DROP, VIDEO_GEOMETRY_SECTION,
     AutoencoderKLH3Image, CausalConv3d, Downsample3D, TemporalIsolatedGroupNorm,
-    TemporalPlan, group_norm_3d,
+    TemporalPlan, TransformerBlock, group_norm_3d,
 )
 
 
@@ -308,6 +309,55 @@ def test_a_block_reads_its_rows_and_writes_them_only_after(tiny_vae):
         attended = block.attend(x, rope)
         assert torch.equal(x, held), "reading a block wrote its residual stream"
         assert torch.equal(block(x, rope), block.post_attention(attended, x))
+
+
+def test_a_block_traces_to_one_graph(monkeypatch, tiny_vae):
+    """The compiled block is the fused unit, so nothing inside it may break the trace.
+
+    The rope is plain arithmetic and a quantized GEMM is a custom op, so both stay nodes
+    rather than breaks. The decorator the class carries is inert under the suite's
+    ``TORCHDYNAMO_DISABLE`` — the variable is read where ``torch.compile`` is applied —
+    so it is applied here instead.
+    """
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    torch._dynamo.reset()
+    counters.clear()
+
+    block = tiny_vae.decoder.transformer_blocks[0]
+    x = torch.randn(1, 96, 64)
+    rope = tiny_vae.decoder.pos_embed(torch.rand(96, 3))
+    try:
+        with torch.no_grad():
+            got = torch.compile(TransformerBlock.forward, fullgraph=True)(block, x, rope)
+            assert counters["stats"]["unique_graphs"] == 1
+            torch.testing.assert_close(got, block(x, rope))
+    finally:
+        torch._dynamo.reset()
+
+
+def test_a_quantized_block_traces_to_the_same_graph(monkeypatch, tmp_path, tiny_vae):
+    """An int8 codec file's GEMMs are opaque nodes, not breaks.
+
+    Worth naming because ``fullgraph`` makes this a hard failure rather than a quiet
+    one: a block that broke would refuse to decode at all, on the file shape whose
+    kernels are least likely to be traced.
+    """
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    torch._dynamo.reset()
+
+    loaded = load_h3_video_vae(
+        write_safetensors(tmp_path / "h3-video-vae-int8.safetensors",
+                          _int8_codec_state(tiny_vae)), device="cpu")
+    block = loaded.decoder.transformer_blocks[0]
+    x = torch.randn(1, 96, 64, dtype=loaded.dtype)
+    rope = loaded.decoder.pos_embed(torch.rand(96, 3))
+
+    try:
+        with torch.no_grad():
+            traced = torch._dynamo.explain(TransformerBlock.forward)(block, x, rope)
+            assert (traced.graph_count, traced.graph_break_count) == (1, 0)
+    finally:
+        torch._dynamo.reset()
 
 
 def test_the_loader_folds_the_convs_into_their_layers(tmp_path, tiny_vae):

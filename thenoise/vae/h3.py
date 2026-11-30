@@ -23,7 +23,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from thenoise.dit.quantized import QuantizedLinear
-from thenoise.utils.attention import eager_attention
+from thenoise.utils.attention import attention
+from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.rms_norm import RMSNorm
 from thenoise.utils.rope import apply_rope_split_half, split_half_rope_axes
 from thenoise.utils.loader import load_codec
@@ -301,7 +302,7 @@ class Attention(nn.Module):
         query = apply_rope_split_half(self.head_norm(query), cos, sin).to(x)
         key = apply_rope_split_half(self.head_norm(key), cos, sin).to(x)
 
-        out = eager_attention([query, key, value])
+        out = attention(query, key, value)
         return torch.nan_to_num(out)
 
     def out(self, attended, residual, residual_scale):
@@ -347,6 +348,7 @@ class TransformerBlock(nn.Module):
         x = self.attn.out(attended, residual=x, residual_scale=self.scale1)
         return self.ff(x, self.norm2, residual=x, residual_scale=self.scale2)
 
+    @torch.compile(fullgraph=True)
     def forward(self, x, rope):
         return self.post_attention(self.attend(x, rope), x)
 
@@ -406,6 +408,10 @@ class ViTDecoder(nn.Module):
         ids = token_ids((frames, height, width)[-axes:], x.device, torch.float32)
         suffix = torch.zeros(1 + self.num_register_tokens, axes, device=ids.device, dtype=ids.dtype)
         rope = self.pos_embed(torch.cat([ids, suffix], dim=0))
+        # Rows per call is the tile grid's, so it varies within one decode and across
+        # resolutions; the rope tables are read at the same rows.
+        mark_token_axis(h, dim=1)
+        mark_token_axis(*rope, dim=-2)
 
         for block in self.transformer_blocks:
             h = block(h, rope)
