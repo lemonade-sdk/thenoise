@@ -12,7 +12,7 @@ import pytest
 import torch
 from PIL import Image
 
-from conftest import write_safetensors
+from conftest import place_lora, write_safetensors
 from thenoise.dit.moss_image.encoder import (
     MAX_SEQUENCE_LENGTH,
     MossImageTextEncoder,
@@ -32,7 +32,7 @@ from thenoise.dit.moss_image.utils import detect_params, load_moss_image_dit
 from thenoise.models import MossImageModel
 from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, SamplingParams
-from thenoise.utils.lora import _combine, _normalize_lora_sd
+from thenoise.utils.lora import _combine
 from thenoise.utils.rope import apply_rope_split_half, split_half_rope_4d
 
 # head_dim 8 is the smallest this architecture accepts (4 rope axes x 2 groups).
@@ -580,7 +580,7 @@ def test_loras_naming_the_separate_projections_land_on_the_fused_one():
         parts[f"layers.0.proj.{proj}.lora_B.weight"] = up
         deltas[proj] = up @ down
 
-    fused, _ = _normalize_lora_sd(parts, None, {"qkv": MossImageModel.lora_fusions["qkv"]})
+    fused = place_lora(parts, ["layers.0.proj.qkv"], MossImageModel.lora_aliases)
 
     assert set(fused) == {"layers.0.proj.qkv"}
     pair = _combine(fused["layers.0.proj.qkv"], 3 * out)

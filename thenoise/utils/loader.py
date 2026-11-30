@@ -347,6 +347,7 @@ def load_selected_state(
     device = torch.device(device)
     weights: dict[str, torch.Tensor] = {}
     origin: dict[str, tuple[str, str]] = {}
+    names: dict[str, str] = {}
     used: list[str] = []
     for path, selected in sources:
         if not selected:
@@ -358,6 +359,9 @@ def load_selected_state(
         for raw, tensor in data.items():
             target = selected[raw]
             weights[target] = tensor
+            native = unwrap_key(raw)
+            if target.endswith(".weight") and native.endswith(".weight") and native != target:
+                names[target[: -len(".weight")]] = native[: -len(".weight")]
             if target.endswith(".weight") and tensor.dtype in _QUANT_DTYPES:
                 origin[target[: -len(".weight")]] = (path, raw)
         # ``weights`` holds them all now, and a relayed store is a copy.
@@ -385,6 +389,7 @@ def load_selected_state(
     # A baked quantized LoRA is undone by reloading this component's originals, and only
     # this route knows the name each weight arrived under in the file it was sliced from.
     model._quantized_restore_map = origin
+    model._checkpoint_names = names
     model.to(device)
 
 
@@ -458,6 +463,7 @@ def _load_into(
                           relay_stores=relay_stores)
         logger.info("Loaded %s from %s", what, header.path)
 
+    model._checkpoint_names = checkpoint_names(header, key_map)
     # Includes buffers (e.g. RoPE) not present in the checkpoint.
     model.to(device)
     return model
@@ -823,6 +829,26 @@ def _submodule(model: torch.nn.Module, module_path: str, key: str) -> torch.nn.M
         raise RuntimeError(
             f"quantized checkpoint key {key!r} does not match the model structure: {e}"
         ) from e
+
+
+def checkpoint_names(
+    checkpoint: Union[str, Header],
+    key_map: Optional[Callable[[str], str]] = None,
+) -> dict[str, str]:
+    """Each module path the checkpoint renames, and the name it stores the module under.
+
+    A LoRA trained against the checkpoint names its layers the checkpoint's way.
+    """
+    names: dict[str, str] = {}
+    if key_map is None:
+        return names
+    for name in as_header(checkpoint).names:
+        if not name.endswith(".weight"):
+            continue
+        mapped = key_map(name)
+        if mapped != name and mapped.endswith(".weight"):
+            names[mapped[: -len(".weight")]] = name[: -len(".weight")]
+    return names
 
 
 def build_quantized_restore_map(

@@ -12,6 +12,7 @@ from typing import Callable, Dict, Iterable, Tuple
 import torch
 
 from thenoise.utils.qk_norm import qk_norm_key_map
+from thenoise.utils.lora_names import renamed
 
 #: The three separate projections, in the fused matrix's row order.
 QKV_PARTS: Tuple[str, ...] = ("to_q", "to_k", "to_v")
@@ -23,6 +24,10 @@ _MODULE_RENAMES: Tuple[Tuple[str, str], ...] = (
     # ``to_out`` is stored as an nn.Sequential.
     ("attention.to_out.0.", "attention.out."),
 )
+
+
+#: LoRAs named after the older generation reach this tree's layers too.
+LORA_ALIASES = renamed(_MODULE_RENAMES)
 
 
 def is_s3dit(keys: Iterable[str]) -> bool:
@@ -117,6 +122,7 @@ StateMap = Callable[[Dict[str, torch.Tensor]], Dict[str, torch.Tensor]]
 
 
 __all__ = [
+    "LORA_ALIASES",
     "QKV_PARTS",
     "StateMap",
     "fuse_qkv",

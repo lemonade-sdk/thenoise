@@ -33,7 +33,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
-from thenoise.utils.lora import FUSE_QKV
+from thenoise.utils.lora_names import QKV, Alias
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
 
@@ -62,16 +62,14 @@ class FluxKleinModel(PixelModel):
 
     LATENT_UPSCALE = UpscalerSpec("sesqui:flux2")
 
-    lora_fusions = FUSE_QKV
-
-    def _lora_key_map(self, key: str) -> str:
-        """Map ComfyUI Flux.2 LoRA names to this repo's Flux.2 schema."""
-        key = key.replace(".attn.to_qkv_mlp_proj", ".linear1")
-        key = key.replace("single_transformer_blocks", "single_blocks")
-        key = key.replace(".attn.", ".img_attn.")
-        key = key.replace("transformer_blocks", "double_blocks")
-        key = key.replace(".to_out.0", ".proj")
-        return key
+    #: Diffusers names for the image stream's attention and the single blocks' input.
+    lora_aliases = (
+        QKV,
+        Alias(r"double_blocks\.(\d+)\.img_attn\.qkv", tuple(
+            rf"transformer_blocks.\1.attn.{p}" for p in ("to_q", "to_k", "to_v"))),
+        Alias(r"double_blocks\.(\d+)\.img_attn\.proj", (r"transformer_blocks.\1.attn.to_out.0",)),
+        Alias(r"single_blocks\.(\d+)\.linear1", (r"single_transformer_blocks.\1.attn.to_qkv_mlp_proj",)),
+    )
 
     SIGNATURE = FLUX2_SIGNATURE
 

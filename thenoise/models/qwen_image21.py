@@ -45,7 +45,7 @@ from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
-from thenoise.utils.lora import FUSE_GATE_UP
+from thenoise.utils.lora_names import GATE_UP
 from thenoise.utils.math import round_up
 from thenoise.vae import load_wan22_vae
 
@@ -105,7 +105,7 @@ class QwenImage21Model(PixelModel):
         )
 
         # A fused-MLP checkpoint needs a LoRA's split SwiGLU names fused onto gate_up.
-        self.lora_fusions = FUSE_GATE_UP if self.params.fused_mlp else {}
+        self.lora_aliases = (GATE_UP,) if self.params.fused_mlp else ()
 
         # Per-run state, filled in by ``prepare_latent``.
         self._seqs: dict[str, QwenImage21Sequence] = {}

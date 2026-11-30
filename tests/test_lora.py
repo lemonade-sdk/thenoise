@@ -11,31 +11,28 @@ import pytest
 import torch
 import torch.nn as nn
 
-from conftest import StubModel, write_safetensors
+from conftest import StubModel, place_lora, write_safetensors
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.errors import ModelReloadNeeded
 from thenoise.models.flux_klein import FluxKleinModel
 from thenoise.utils.lora import (
-    FUSE_GATE_UP,
-    FUSE_QKV,
     AdapterSum,
     Kron,
     LoraMode,
     LowRank,
     _combine,
-    _fuse_stacked,
-    _match_name,
-    _normalize_lora_sd,
     _normalize_lora_suffix,
+    _parse,
     _parse_lora,
+    _place,
     _projection_scale,
     apply_lora_to_model,
     undo_lora_on_model,
 )
+from thenoise.utils.lora_names import GATE_UP, QKV, Alias, Name, lora_names, stacked
 
-def _fuse(lora_sd, spec):
-    """Read a LoRA and place it by a fusion spec (``{fused: parts}``), unrenamed."""
-    return _normalize_lora_sd(lora_sd, None, spec)[0]
+#: MOSS-Image's single-letter parts, whose fused name ends in a part name.
+QKV_LETTERS = stacked("qkv", ("q", "k", "v"))
 
 
 def _pair(adapters, name, out_features):
@@ -178,7 +175,7 @@ def test_normalize_lora_suffix_collapses_a_whole_peft_state_dict():
     }
     adapters, left = _parse_lora(out)
     assert not left
-    assert _match_name("blocks.0.attn.to_q.weight", adapters) == "blocks.0.attn.to_q"
+    assert set(adapters) == {"blocks.0.attn.to_q"}
 
 
 # ---------------------------------------------------------- naming conventions
@@ -191,27 +188,36 @@ NAMING_CONVENTIONS = {
     "underscored-bare": _TARGET.replace(".", "_"),
     "dotted-bare": _TARGET,
     "diffusion_model-prefixed": f"diffusion_model.{_TARGET}",
+    "model.diffusion_model-prefixed": f"model.diffusion_model.{_TARGET}",
     "transformer-prefixed": f"transformer.{_TARGET}",
 }
 
 
 @pytest.mark.parametrize("name", NAMING_CONVENTIONS.values(), ids=NAMING_CONVENTIONS)
-def test_match_name_resolves_every_convention(name):
-    assert _match_name(f"{_TARGET}.weight", {name}) == name
+def test_lora_names_resolve_every_convention(name):
+    assert lora_names([_TARGET])[name][1] == Name(_TARGET)
 
 
-@pytest.mark.parametrize(
-    "key,names",
-    [
-        # Only weights can carry a LoRA.
-        (f"{_TARGET}.bias", {_TARGET}),
-        # A LoRA for a different layer must not be borrowed.
-        (f"{_TARGET}.weight", {"blocks.0.attn.q_proj"}),
-    ],
-    ids=["non-weight-key", "unrelated-layer"],
-)
-def test_match_name_returns_none(key, names):
-    assert _match_name(key, names) is None
+def test_a_lora_for_a_different_layer_is_not_borrowed():
+    assert "blocks.0.attn.q_proj" not in lora_names([_TARGET])
+
+
+def test_a_layer_also_goes_by_its_checkpoint_name_in_every_spelling():
+    names = lora_names([_TARGET], native={_TARGET: "blocks.0.self_attn.k"})
+    assert names["lora_unet_blocks_0_self_attn_k"][1] == Name(_TARGET)
+    assert names["diffusion_model.blocks.0.self_attn.k"][1] == Name(_TARGET)
+
+
+def test_two_layers_sharing_a_name_keep_the_first_and_say_so(caplog):
+    names = lora_names(["a.b_c", "a_b.c"])
+    assert names["a_b_c"][1] == Name("a.b_c")
+    assert caplog.text.count("fits both a.b_c and a_b.c") == 1
+
+
+def test_a_layer_keeps_its_own_name_when_another_layer_aliases_it():
+    names = lora_names(["x.gate_up", "x.proj"], [GATE_UP])
+    assert names["x.proj"][1] == Name("x.proj")
+    assert names["x.gate_layer"][1] == Name("x.gate_up", 0, 2)
 
 
 @pytest.mark.parametrize(
@@ -220,7 +226,7 @@ def test_match_name_returns_none(key, names):
     ids=["lora", "lokr"],
 )
 def test_half_a_factor_pair_is_not_a_lora(half):
-    adapters, left = _normalize_lora_sd(half, None)
+    adapters, left = _parse(half)
     assert adapters == {}
     assert left == list(half)
 
@@ -263,7 +269,7 @@ def test_fuse_qkv_builds_a_pair_whose_delta_is_the_stack_of_the_projections():
     fused projection.
     """
     sd = _qkv_lora()
-    fused = _fuse(sd, FUSE_QKV)
+    fused = place_lora(sd, ["blocks.0.attn.qkv"], [QKV])
 
     assert set(fused) == {"blocks.0.attn.qkv"}
     pair = _pair(fused, "blocks.0.attn.qkv", 18)
@@ -290,7 +296,7 @@ def test_fuse_qkv_folds_each_projection_alpha():
     """
     alphas = {"q": 8.0, "k": 2.0, "v": None}  # rank 2 -> scales 4.0, 1.0, 1.0
     sd = _qkv_lora(alphas=alphas)
-    fused = _fuse(sd, FUSE_QKV)
+    fused = place_lora(sd, ["blocks.0.attn.qkv"], [QKV])
 
     per_projection = [
         _delta(
@@ -304,14 +310,14 @@ def test_fuse_qkv_folds_each_projection_alpha():
     assert torch.allclose(fused_delta, torch.cat(per_projection, dim=0), rtol=1e-6)
 
     # The consumed alphas must not resurface as "unused keys" warnings.
-    assert not _normalize_lora_sd(sd, None, FUSE_QKV)[1]
+    assert not _parse(sd)[1]
 
 
 def test_fuse_qkv_pads_missing_projections_with_zeros():
     """A q-only attention LoRA lands on the q rows instead of raising KeyError."""
     for present, alphas in ((("q",), None), (("k", "v"), {"k": 4.0, "v": 2.0})):
         sd = _qkv_lora(alphas=alphas, present=present)
-        fused = _fuse(sd, FUSE_QKV)
+        fused = place_lora(sd, ["blocks.0.attn.qkv"], [QKV])
         assert max(a.row + a.rows for a in fused["blocks.0.attn.qkv"]) == 18
         pair = _pair(fused, "blocks.0.attn.qkv", 18)
         # down keeps only the trained ranks; up always spans the full fused qkv height.
@@ -341,10 +347,10 @@ def test_fuse_qkv_skips_an_unlayable_subset(caplog):
     """
     sd = _qkv_lora(present=("q", "k"))
     sd["blocks.0.attn.to_k.lora_B.weight"] = torch.ones(3, 2)
-    fused = _fuse(sd, FUSE_QKV)
+    fused = place_lora(sd, ["blocks.0.attn.qkv"], [QKV])
 
-    assert set(fused) == {"blocks.0.attn.to_q", "blocks.0.attn.to_k"}
-    assert "skipping qkv fusion" in caplog.text
+    assert fused == {}
+    assert "skipping that stacking" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -366,7 +372,9 @@ def test_fuse_qkv_is_a_noop_without_qkv_and_does_not_mutate():
         {"blocks.0.ff.net.0.lora_A.weight": torch.ones(2, 4), "blocks.0.ff.net.0.lora_B.weight": torch.ones(6, 2)}
     )
     snapshot = dict(adapters)
-    assert _fuse_stacked(adapters, FUSE_QKV["qkv"], "qkv") is adapters
+    placed, unused = _place(adapters, lora_names(["blocks.0.attn.qkv"], [QKV]))
+    assert placed == {}
+    assert unused == ["blocks.0.ff.net.0"]
     assert adapters == snapshot
 
 
@@ -382,11 +390,10 @@ def test_an_already_fused_projection_is_not_stacked_onto_itself():
         "layers.6.proj.qkv.lora_A.weight": torch.ones(2, 4),
         "layers.6.proj.qkv.lora_B.weight": torch.ones(18, 2),
     }
-    fused = _fuse(sd, {"qkv": ("q", "k", "v")})
+    fused = place_lora(sd, ["layers.6.proj.qkv"], [QKV_LETTERS])
 
     assert set(fused) == {"layers.6.proj.qkv"}
     assert _pair(fused, "layers.6.proj.qkv", 18).up.shape == (18, 2)
-    assert _match_name("layers.6.proj.qkv.weight", fused) == "layers.6.proj.qkv"
 
 
 def test_fusion_reads_parts_at_underscore_boundaries_too():
@@ -396,35 +403,38 @@ def test_fusion_reads_parts_at_underscore_boundaries_too():
         sd[f"lora_unet_layers_6_proj_{which}.lora_A.weight"] = torch.ones(2, 4) * i
         sd[f"lora_unet_layers_6_proj_{which}.lora_B.weight"] = torch.ones(6, 2) * i
 
-    fused = _fuse(sd, {"qkv": ("q", "k", "v")})
+    fused = place_lora(sd, ["layers.6.proj.qkv"], [QKV_LETTERS])
 
-    assert set(fused) == {"lora_unet_layers_6_proj_qkv"}
-    assert _match_name("layers.6.proj.qkv.weight", fused) == "lora_unet_layers_6_proj_qkv"
+    assert set(fused) == {"layers.6.proj.qkv"}
     # The three parts are stacked, not summed: down is rank 3 x in, up is 3 x out tall.
-    pair = _pair(fused, "lora_unet_layers_6_proj_qkv", 18)
+    pair = _pair(fused, "layers.6.proj.qkv", 18)
     assert pair.down.shape == (6, 4)
     assert pair.up.shape == (18, 6)
 
 
-def test_a_lora_carrying_both_spellings_of_a_stacking_is_left_alone(caplog):
+def test_a_lora_naming_a_stacked_layer_whole_and_by_its_blocks_uses_the_whole(caplog):
     """Split *and* fused factors together: restacking one onto the other is a guess."""
     sd = _qkv_lora()
     sd["blocks.0.attn.qkv.lora_A.weight"] = torch.ones(2, 4)
     sd["blocks.0.attn.qkv.lora_B.weight"] = torch.ones(18, 2)
 
-    fused = _fuse(sd, FUSE_QKV)
+    placed, unused = _place(_parse(sd)[0], lora_names(["blocks.0.attn.qkv"], [QKV]))
 
-    assert set(fused) == {f"blocks.0.attn.{p}" for p in ("to_q", "to_k", "to_v", "qkv")}
-    assert "skipping qkv fusion" in caplog.text
+    assert placed["blocks.0.attn.qkv"][0] == "blocks.0.attn.qkv"
+    assert sorted(unused) == [f"blocks.0.attn.{p}" for p in ("to_k", "to_q", "to_v")]
+    assert "whole and by its blocks" in caplog.text
 
 
-def test_a_lora_carrying_two_spellings_the_key_map_folds_together_applies_once(caplog):
-    """Both land on one module after renaming; summing them would double the LoRA."""
+def test_a_lora_spelling_one_layer_two_ways_applies_once(caplog):
+    """Both names reach one layer; summing them would double the LoRA."""
     sd = {**_int_lora("blocks.0.out"), **_int_lora("blocks.0.to_out.0")}
-    adapters, _ = _normalize_lora_sd(sd, lambda k: k.replace(".out.", ".to_out.0."))
+    aliases = [Alias(r"(.*)\.out", (r"\1.to_out.0",))]
 
-    assert len(adapters["blocks.0.to_out.0"]) == 1
-    assert "two spellings" in caplog.text
+    placed, unused = _place(_parse(sd)[0], lora_names(["blocks.0.out"], aliases))
+
+    assert len(placed["blocks.0.out"][1]) == 1
+    assert len(unused) == 1
+    assert "two spellings of blocks.0.out" in caplog.text
 
 
 # ------------------------------------------------------- SwiGLU gate/up fusion
@@ -458,7 +468,7 @@ def _gate_up_lora(
 def test_fuse_gate_up_builds_a_pair_whose_delta_is_the_stack_of_the_halves():
     """Same contract as qkv, on the ``[gate; up]`` SwiGLU layout."""
     sd = _gate_up_lora()
-    fused = _fuse(sd, FUSE_GATE_UP)
+    fused = place_lora(sd, ["blocks.0.img_mlp.gate_up"], [GATE_UP])
 
     assert set(fused) == {"blocks.0.img_mlp.gate_up"}
     pair = _pair(fused, "blocks.0.img_mlp.gate_up", 12)
@@ -477,7 +487,7 @@ def test_fuse_gate_up_folds_each_part_alpha():
     """The fused rank-4 pair must keep the two parts' own ``alpha/rank`` scales."""
     alphas = {"gate_layer": 8.0, "proj": 1.0}  # rank 2 -> scales 4.0 and 0.5
     sd = _gate_up_lora(alphas=alphas)
-    fused = _fuse(sd, FUSE_GATE_UP)
+    fused = place_lora(sd, ["blocks.0.img_mlp.gate_up"], [GATE_UP])
 
     per_part = [
         _delta(
@@ -489,13 +499,13 @@ def test_fuse_gate_up_folds_each_part_alpha():
     ]
     fused_delta = _pair(fused, "blocks.0.img_mlp.gate_up", 12).delta()
     assert torch.allclose(fused_delta, torch.cat(per_part, dim=0), rtol=1e-6)
-    assert not _normalize_lora_sd(sd, None, FUSE_GATE_UP)[1]
+    assert not _parse(sd)[1]
 
 
 def test_fuse_gate_up_pads_a_missing_part_with_zeros():
     """A gate-only LoRA lands on the gate half instead of the whole matrix."""
     sd = _gate_up_lora(present=("gate_layer",))
-    fused = _fuse(sd, FUSE_GATE_UP)
+    fused = place_lora(sd, ["blocks.0.img_mlp.gate_up"], [GATE_UP])
 
     pair = _pair(fused, "blocks.0.img_mlp.gate_up", 12)
     assert pair.down.shape == (2, 4)
@@ -517,17 +527,17 @@ def test_fuse_gate_up_skips_an_unlayable_subset(caplog):
     """Parts disagreeing on the input dim cannot share one fused ``A``."""
     sd = _gate_up_lora()
     sd["blocks.0.img_mlp.proj.lora_A.weight"] = torch.ones(2, 5)
-    fused = _fuse(sd, FUSE_GATE_UP)
+    fused = place_lora(sd, ["blocks.0.img_mlp.gate_up"], [GATE_UP])
 
-    assert set(fused) == {"blocks.0.img_mlp.gate_layer", "blocks.0.img_mlp.proj"}
-    assert "skipping gate_up fusion" in caplog.text
+    assert fused == {}
+    assert "skipping that stacking" in caplog.text
 
 
 def test_fuse_gate_up_is_a_noop_for_qkv_factors_and_vice_versa():
     """The two stackings never touch each other's keys."""
     qkv, gate = _qkv_lora(), _gate_up_lora()
-    assert _fuse(qkv, FUSE_GATE_UP) == _fuse(qkv, {})
-    assert _fuse(gate, FUSE_QKV) == _fuse(gate, {})
+    assert place_lora(qkv, ["blocks.0.attn.gate_up"], [GATE_UP]) == {}
+    assert place_lora(gate, ["blocks.0.img_mlp.qkv"], [QKV]) == {}
 
 
 # ----------------------------------------------------------------- apply/undo
@@ -628,7 +638,7 @@ def test_a_declared_fusion_lands_a_split_lora_on_the_fused_weight():
     original = model.blocks[0].img_mlp.gate_up.weight.clone()
 
     result = apply_lora_to_model(
-        model, [_peft_gate_up_lora()], [1.0], fusions=FUSE_GATE_UP
+        model, [_peft_gate_up_lora()], [1.0], aliases=[GATE_UP]
     )
     assert set(result) == {"blocks.0.img_mlp.gate_up"}
     expected = torch.cat([2 * torch.ones(6, 4), 8 * torch.ones(6, 4)], dim=0)
@@ -679,7 +689,7 @@ def test_a_lora_naming_the_fused_projection_lands_on_it(caplog):
         "diffusion_model.layers.0.proj.qkv.lora_B.weight": torch.ones(12, 2),
     }
 
-    result = apply_lora_to_model(model, [lora], [1.0], fusions={"qkv": ("q", "k", "v")})
+    result = apply_lora_to_model(model, [lora], [1.0], aliases=[QKV_LETTERS])
 
     assert set(result) == {"layers.0.proj.qkv"}
     assert torch.equal(
@@ -696,14 +706,14 @@ def test_a_stack_short_of_the_fused_height_is_refused():
     lora = _qkv_lora(out_f=2, prefix="diffusion_model.layers.0.proj.", present=("k", "v"))
 
     with pytest.raises(ValueError, match="6 rows"):
-        apply_lora_to_model(_FusedQkvNet(), [lora], [1.0], fusions=FUSE_QKV)
+        apply_lora_to_model(_FusedQkvNet(), [lora], [1.0], aliases=[QKV])
 
 
-def test_switch_loras_uses_the_model_fusion_spec(tmp_path):
-    """The adapter's ``lora_fusions`` is what reaches ``apply_lora_to_model``."""
+def test_switch_loras_uses_the_model_aliases(tmp_path):
+    """The adapter's ``lora_aliases`` is what reaches ``apply_lora_to_model``."""
 
     class _FusedModel(StubModel):
-        lora_fusions = FUSE_GATE_UP
+        lora_aliases = (GATE_UP,)
 
     model = _FusedModel(lora_dir=str(tmp_path))
     write_safetensors(tmp_path / "peft.safetensors", _peft_gate_up_lora())
@@ -843,12 +853,12 @@ def test_switch_loras_restores_the_base_weights(switch_model):
     assert torch.equal(dit.proj.weight, original)
 
 
-def test_switch_loras_honours_the_model_key_map(tmp_path):
-    """A ComfyUI-named Flux.2 LoRA lands on this repo's module names."""
+def test_switch_loras_honours_the_model_aliases(tmp_path):
+    """A diffusers-named Flux.2 LoRA lands on this repo's module names."""
 
     class _FluxKeyMapModel(StubModel):
-        # The real Flux Klein schema-rename table.
-        _lora_key_map = FluxKleinModel._lora_key_map
+        # The real Flux Klein aliases.
+        lora_aliases = FluxKleinModel.lora_aliases
 
     model = _FluxKeyMapModel(lora_dir=str(tmp_path))
 
@@ -989,7 +999,7 @@ def test_a_split_lokr_lands_on_its_rows_of_the_fused_projection(present):
     for p in present:
         sd.update(_lokr(f"layers.0.proj.{p}", w1, parts[p]))
 
-    result = apply_lora_to_model(model, [sd], [1.0], fusions={"qkv": ("q", "k", "v")})
+    result = apply_lora_to_model(model, [sd], [1.0], aliases=[QKV_LETTERS])
 
     assert set(result) == {"layers.0.proj.qkv"}
     # A skipped part's rows are left alone.
