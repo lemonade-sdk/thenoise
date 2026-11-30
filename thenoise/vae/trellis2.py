@@ -251,6 +251,19 @@ class StructureDecoder(nn.Module):
         return self.out_layer(h)
 
 
+def structure_occupancy(latent: torch.Tensor, decoder: StructureDecoder,
+                        resolution: Optional[int] = None) -> torch.Tensor:
+    """Which cells of a grid are inside, given a structure latent."""
+    logits = decoder(latent[:, :decoder.latent_channels])
+    edge = logits.shape[-1]
+    if resolution is not None and resolution != edge:
+        if edge % resolution:
+            raise ValueError(f"a {edge} decode cannot be pooled into {resolution} cells; "
+                             f"the edge has to divide it")
+        logits = F.max_pool3d(logits, edge // resolution)
+    return logits > 0
+
+
 def _decoder_state(prefix: str):
     """One decoder's subtree of a file holding several; conv weights come as
     ``[out, x, y, z, in]``, taps before channels, turned to the shape each module asks for.
@@ -301,4 +314,4 @@ def _load(vae_path: str, device: torch.device | str, what: str, prefix: str,
 
 __all__ = ["SlatDecoder", "SparseConvNeXtBlock3d", "StructureDecoder", "SubdivisionUpBlock",
            "dual_grid_fields", "load_trellis2_shape_vae", "load_trellis2_structure_vae",
-           "load_trellis2_texture_vae"]
+           "load_trellis2_texture_vae", "structure_occupancy"]

@@ -6,7 +6,8 @@ from thenoise.utils.safetensors import Header
 from thenoise.utils.norm import ChannelLayerNorm
 from thenoise.vae.trellis2 import (NORM_EPS, SlatDecoder, StructureDecoder,
                                    StructureResBlock3d, StructureUpBlock3d, _decoder_state,
-                                   _geometry, _structure_geometry, dual_grid_fields)
+                                   _geometry, _structure_geometry, dual_grid_fields,
+                                   structure_occupancy)
 
 LATENT = 32
 #: width, MLP hidden, NeXt blocks, landing width of the refinement, per level: as shipped.
@@ -195,6 +196,55 @@ def test_a_structure_decoder_refines_by_two_between_each_width():
 def test_a_structure_latent_of_the_wrong_width_is_refused():
     with pytest.raises(ValueError, match="carries 4 channels"):
         small_structure()(torch.randn(1, 6, 2, 2, 2))
+
+
+class _Answering:
+    """Decoder-shaped: hands back a logit field and records what it was fed."""
+
+    latent_channels = 8
+
+    def __init__(self, logits: torch.Tensor) -> None:
+        self.logits = logits
+        self.fed: torch.Tensor | None = None
+
+    def __call__(self, latent: torch.Tensor) -> torch.Tensor:
+        self.fed = latent
+        return self.logits
+
+
+def test_only_the_leading_channels_of_a_structure_latent_are_decoded():
+    latent = torch.arange(32, dtype=torch.float32).reshape(1, 32, 1, 1, 1)
+    answering = _Answering(torch.zeros(1, 1, 1, 1, 1))
+
+    structure_occupancy(latent, answering)
+
+    assert answering.fed.shape == (1, 8, 1, 1, 1)
+    assert answering.fed[0, 7, 0, 0, 0] == 7.0
+
+
+def test_occupancy_is_inside_at_zero_and_outside_below_it():
+    logits = torch.tensor([[[[[-1.0, -0.5, 0.0, 2.0]]]]])
+
+    occupancy = structure_occupancy(torch.zeros(1, 8, 1, 1, 1), _Answering(logits))
+
+    assert occupancy[0, 0, 0, 0].tolist() == [False, False, False, True]
+
+
+def test_a_coarser_occupancy_keeps_a_cell_whose_voxels_include_a_peak():
+    logits = torch.zeros(1, 1, 4, 4, 4)
+    logits[0, 0, 1, 2, 3] = 4.0
+
+    occupancy = structure_occupancy(torch.zeros(1, 8, 1, 1, 1), _Answering(logits), resolution=2)
+
+    assert occupancy.shape == (1, 1, 2, 2, 2)
+    assert bool(occupancy[0, 0, 0, 1, 1])
+    assert int(occupancy.sum()) == 1
+
+
+def test_an_edge_that_does_not_divide_the_wanted_occupancy_is_refused():
+    with pytest.raises(ValueError, match="cannot be pooled"):
+        structure_occupancy(torch.zeros(1, 8, 1, 1, 1), _Answering(torch.zeros(1, 1, 6, 6, 6)),
+                            resolution=4)
 
 
 def test_a_structure_block_with_dead_convs_passes_its_input_through():
