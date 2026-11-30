@@ -9,18 +9,14 @@ from thenoise.sparse import HashMap, SparseTensor, flat_keys
 
 from .extract import Mesh, empty_mesh
 
-#: The two ways to cut a quad, as corner indices below. The first draws the 0–2 diagonal, the
-#: second the 1–3.
+
 SPLITS = torch.tensor([[0, 1, 2, 0, 2, 3],
                        [0, 1, 3, 1, 2, 3]], dtype=torch.long)
 
 
 def corner_ring(device: torch.device) -> Tensor:
-    """``[3, 4, 3]`` — the voxels around an edge along each axis, in winding order.
-
-    An edge along ``a`` is shared by four voxels: none away along ``a``, a unit square in the
-    other two. Those are ``(a+1, a+2)`` so all three axes wind alike; reorder one and the
-    sheets meet at a ridge inside out, quietly until the mesh is lit.
+    """``[3, 4, 3]`` — the four voxels about an edge along each axis, in winding order: an edge
+    along ``a`` joins the unit square in ``(a+1, a+2)``, which is what makes the axes wind alike.
     """
     ring = torch.zeros(3, 4, 3, dtype=torch.int32)
     square = torch.tensor([[0, 0], [0, 1], [1, 1], [1, 0]], dtype=torch.int32)
@@ -67,15 +63,8 @@ def _cut(quad: Tensor, positions: Tensor, weight: Optional[Tensor]) -> Tensor:
 
 def dual_grid_mesh(lattice: SparseTensor, vertex: Tensor, crossed: Tensor,
                    split: Optional[Tensor] = None, *, bounds: float = 0.5) -> List[Mesh]:
-    """The surface a lattice describes, one mesh per batch entry.
-
-    A voxel crossed along an axis owns the quad around the edge at its own corner, joining the
-    dual vertices of the four voxels there. A position is the cell index plus the in-cell
-    offset read out for it, scaled into ``[-bounds, bounds]``.
-
-    A mesh's vertex *is* a voxel, numbered from zero within its own batch entry, so what a
-    voxel carries — its material — gathers by the same index. That keeps vertices no face
-    uses; pruning them belongs to whoever holds those features too.
+    """One mesh per batch entry. A vertex *is* a voxel, numbered from zero within its entry, so
+    a voxel's own features gather by the same index; unused vertices are kept for that reason.
     """
     coords, shape = lattice.coords, lattice.shape
     if vertex.shape != (len(lattice), 3):

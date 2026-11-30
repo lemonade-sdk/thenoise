@@ -8,10 +8,8 @@ from .maps import MapCache
 
 
 class SparseTensor:
-    """``feats [M, C]`` on ``coords [M, 4]`` of ``(batch, x, y, z)``.
-
-    ``coords`` is never mutated: operations replace ``feats``, which is what lets the maps
-    be shared down a stack of layers.
+    """``feats [M, C]`` on ``coords [M, 4]`` of ``(batch, x, y, z)``; ``coords`` is never
+    mutated, which is what lets the maps be shared down a stack of layers.
     """
 
     def __init__(self, feats: torch.Tensor, coords: torch.Tensor,
@@ -74,9 +72,7 @@ class SparseTensor:
     def from_dense(cls, dense: torch.Tensor, support: Optional[torch.Tensor] = None
                    ) -> "SparseTensor":
         """The cells of a ``[batch, C, W, H, D]`` tensor that ``support`` marks, or all of them.
-
-        Occupancy is decided apart from the features, so it arrives as a parameter rather
-        than being read off a magnitude.
+        Occupancy is decided apart from the features, so it is a parameter, not a magnitude.
         """
         if dense.ndim != 5:
             raise ValueError(f"a dense lattice is [batch, C, W, H, D], got {tuple(dense.shape)}")

@@ -9,7 +9,7 @@ import torch.nn.functional as F
 from thenoise.sparse import SparseChannel2Spatial, SparseTensor, SubmanifoldConv3d
 from thenoise.utils.loader import Header, load_codec
 
-COMPUTE_DTYPE = torch.bfloat16
+COMPUTE_DTYPE = torch.float16
 SUBDIVISION = 2
 NORM_EPS = 1e-6
 
@@ -31,8 +31,8 @@ class SparseConvNeXtBlock3d(nn.Module):
 
 
 class SubdivisionUpBlock(nn.Module):
-    """Refine by two, on this block's own head or one handed in; the head reads the block's
-    raw input and a cell is born where it is positive.
+    """Refine by two, on this block's own head or one handed in; a cell is born where the logit
+    is positive.
     """
 
     def __init__(self, channels: int, out_channels: int, pred_subdiv: bool) -> None:
@@ -70,9 +70,8 @@ class SubdivisionUpBlock(nn.Module):
 
 
 class SlatDecoder(nn.Module):
-    """A run of NeXt blocks per level, each closed by a refinement — ``blocks.<level>`` in
-    the file, refinement last. The layernorm before the read-out has no parameters, hence no
-    weights in the file either.
+    """A run of NeXt blocks per level, each closed by a refinement — ``blocks.<level>``,
+    refinement last. The layernorm before the read-out has no parameters, so no weights either.
     """
 
     compute_dtype = COMPUTE_DTYPE
@@ -114,8 +113,8 @@ class SlatDecoder(nn.Module):
 
 def dual_grid_fields(feats: torch.Tensor, voxel_margin: float = 0.5
                      ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """The 7 channels of a shape read-out: dual-vertex offset within the cell and its margin,
-    which of the three axes the surface crosses, and the weight that splits a quad.
+    """The 7 channels of a shape read-out: dual-vertex offset and its margin, which axes the
+    surface crosses, and the weight that splits a quad.
     """
     vertices = (1 + 2 * voxel_margin) * torch.sigmoid(feats[..., 0:3]) - voxel_margin
     intersected = feats[..., 3:6] > 0
@@ -153,11 +152,8 @@ def _geometry(header: Header, prefix: str) -> dict:
 
 
 def _decoder_state(prefix: str):
-    """One decoder's subtree of a file that holds several.
-
-    A submanifold conv is stored here as ``[out, x, y, z, in]`` — taps before the channels,
-    in the same x-slowest order the neighbour map uses — so a weight is turned to whatever the
-    module asks for rather than renamed by hand.
+    """One decoder's subtree of a file holding several; conv weights come as
+    ``[out, x, y, z, in]``, taps before channels, turned to the shape each module asks for.
     """
 
     def state_map(state_dict: dict, model: nn.Module) -> dict:
@@ -177,13 +173,13 @@ def _decoder_state(prefix: str):
 
 
 def load_trellis2_shape_vae(vae_path: str, device: torch.device | str,
-                       dtype: Optional[torch.dtype] = None) -> SlatDecoder:
+                            dtype: Optional[torch.dtype] = None) -> SlatDecoder:
     """The geometry decoder: it chooses its own subdivision and reads out 7 channels."""
     return _load(vae_path, device, "shape decoder", "shape_dec.", dtype)
 
 
 def load_trellis2_texture_vae(vae_path: str, device: torch.device | str,
-                         dtype: Optional[torch.dtype] = None) -> SlatDecoder:
+                              dtype: Optional[torch.dtype] = None) -> SlatDecoder:
     """The material decoder: 6 channels, and it decodes where the shape decoder went."""
     return _load(vae_path, device, "texture decoder", "txt_dec.", dtype)
 

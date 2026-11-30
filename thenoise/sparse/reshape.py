@@ -11,10 +11,8 @@ from .tensor import SparseTensor
 
 
 def child_offsets(factor: int, device: torch.device) -> torch.Tensor:
-    """``[factor**3, 3]`` child offsets, x fastest: ``dx + dy*factor + dz*factor**2``.
-
-    That is how these checkpoints order a cell's children; the tidier ``dx*factor**2 + ...``
-    would permute every subdivision head and upsampled feature with no shape to complain.
+    """``[factor**3, 3]`` child offsets, x fastest: ``dx + dy*factor + dz*factor**2``, which is
+    how these checkpoints order a cell's children; the tidier form would permute every head.
     """
     return torch.tensor([(i, j, k) for k in range(factor) for j in range(factor)
                          for i in range(factor)], device=device, dtype=torch.int32)
@@ -42,10 +40,8 @@ def pixel_shuffle_3d(dense: torch.Tensor, factor: int) -> torch.Tensor:
 
 
 class SparseChannel2Spatial(nn.Module):
-    """Every voxel becomes ``factor**3`` of them, splitting its channels between them.
-
-    ``subdivision`` says which children are born: ``[M]`` keeps or drops a whole voxel,
-    ``[M, factor**3]`` — what a subdivision head predicts — keeps the cells it marks.
+    """Every voxel becomes ``factor**3`` of them, splitting its channels between them. Which
+    children are born comes from ``subdivision``: ``[M]`` per voxel, ``[M, factor**3]`` per cell.
     """
 
     def __init__(self, factor: int = 2) -> None:
@@ -56,10 +52,8 @@ class SparseChannel2Spatial(nn.Module):
 
     def plan(self, x: SparseTensor, subdivision: Optional[torch.Tensor] = None
              ) -> Tuple[SparseTensor, torch.Tensor]:
-        """The finer lattice, and the parent split row each of its cells came from.
-
-        An index into ``x.feats.reshape(M, factor**3, -1)``: a residual climbing through the
-        refinement gathers along it rather than finding its parent by coordinate again.
+        """The finer lattice, and the parent split row each of its cells came from — an index
+        into ``x.feats.reshape(M, factor**3, -1)``, which is what a residual gathers along.
         """
         factor = self.factor
         voxels, channels = x.feats.shape
@@ -91,9 +85,8 @@ class SparseChannel2Spatial(nn.Module):
 
 
 class SparseSpatial2Channel(nn.Module):
-    """``factor**3`` children become their parent, their channels concatenated.
-
-    A parent missing a child is refused rather than filled in with an invented zero.
+    """``factor**3`` children become their parent, channels concatenated; a parent missing a
+    child is refused rather than filled in with an invented zero.
     """
 
     def __init__(self, factor: int = 2) -> None:

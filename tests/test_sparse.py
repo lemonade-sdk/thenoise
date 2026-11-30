@@ -107,6 +107,30 @@ def test_a_convolution_leaves_the_lattice_alone():
     assert torch.equal(out.coords, x.coords) and out.shape == x.shape
 
 
+def test_the_conv_does_not_care_how_the_gather_is_chunked(monkeypatch):
+    from thenoise.sparse import conv as conv_module
+
+    x = lattice(channels=5, seed=3)
+    conv = SubmanifoldConv3d(5, 7, kernel_size=3).eval()
+    with torch.no_grad():
+        whole = conv(x).feats
+        monkeypatch.setattr(conv_module, "GATHER_BYTES", 1)
+        one_row_at_a_time = conv(x).feats
+    # Not torch.equal: the BLAS picks a kernel per GEMM shape, which costs an ulp. What must
+    # hold is that chunking is a memory decision and not a semantic one.
+    assert torch.allclose(whole, one_row_at_a_time, atol=1e-6)
+
+
+def test_a_convolution_leaves_the_cached_map_alone():
+    x = lattice(channels=4, seed=1)
+    conv = SubmanifoldConv3d(4, 3, kernel_size=3).eval()
+    before = x.maps.neighbor((3, 3, 3), 1)
+    assert (before < 0).any(), "a lattice this small should have empty neighbourhoods"
+    with torch.no_grad():
+        conv(x)
+    assert torch.equal(before, x.maps.neighbor((3, 3, 3), 1))
+
+
 def test_an_empty_neighbourhood_reads_only_its_own_cell():
     x = SparseTensor(torch.ones(1, 3), torch.tensor([[0, 2, 2, 2]]), (1, 5, 5, 5))
     conv = SubmanifoldConv3d(3, 2, kernel_size=3).eval()
