@@ -157,7 +157,7 @@ def test_flux2_attention_matches_upstream():
     rather than the channel count.
     """
     torch.manual_seed(0)
-    block = _AttnBlock(32).eval().requires_grad_(False)
+    block = _AttnBlock(32, fused=False).eval().requires_grad_(False)
     x = torch.randn(1, 32, 5, 3)  # 15 positions, 32 channels
 
     def upstream(x):
@@ -167,11 +167,12 @@ def test_flux2_attention_matches_upstream():
                    for op in (block.q, block.k, block.v))
         return F.scaled_dot_product_attention(q, k, v).squeeze(1).transpose(1, 2).reshape(x.shape)
 
+    plain = lambda tensor: block.attention(tensor, fused=False)  # noqa: E731
     with torch.no_grad():
-        out = block.attention(x)
+        out = plain(x)
         assert torch.allclose(out, upstream(x), atol=1e-6)
 
         perm = torch.randperm(15)
         shuffled = x.flatten(2)[..., perm].reshape(x.shape)
-        assert torch.allclose(block.attention(shuffled),
+        assert torch.allclose(plain(shuffled),
                               out.flatten(2)[..., perm].reshape(x.shape), atol=1e-6)

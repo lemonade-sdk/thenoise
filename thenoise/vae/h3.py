@@ -94,18 +94,10 @@ class CausalConv3d(nn.Conv3d):
     At ``T = 1`` everything padded in front is zero, so the frame is convolved with the
     kernel's last temporal tap rather than with a padded video built to convolve.
 
-    Where kitchen is available its ``group_norm_silu_pad3d`` does the norm, the activation and
-    the pad — it reflects spatially and zeroes the front, which is this conv's pad, and takes
-    its statistics one frame at a time, which the codec's norm does too — and ``fp16_conv3d``
-    folds the convolution. Every conv, a temporal stride included: at the tile the encoder
-    runs, that is the faster conv at every stride on both APUs tried, and leaving any of them
-    to MIOpen is worse than leaving all of them, because a channels-last MIOpen conv is three
-    times its own NCHW one. Half-fusing a walk buys nothing.
-
-    That layout is a one-way door: a 5D activation can be made channels-last at tens of
-    gigabytes a second, and made back again at a couple. So nothing here converts anything back
-    — not the pad (torch's reflects a channels-last video by transposing it first), and not a
-    stage handing its result on.
+    Where kitchen is available it does every part of this: its pad reflects spatially and
+    zeroes the front, and its statistics are per frame, which is this conv's pad and this
+    codec's norm. No conv of the walk is left behind, whatever its stride, and no layout is
+    converted back — the rules of a fused walk are :mod:`thenoise.vae.fused`.
     """
 
     def __init__(self, in_channels, out_channels, kernel_size, stride=1, padding=0):
@@ -242,8 +234,7 @@ class EncoderFCN3D(nn.Module):
 
     def forward(self, x):
         if fused_available(x.device, x.dtype):
-            # Laid out once, here, for every kitchen conv downstream: it is the cheap
-            # direction, and this is the last moment the clip is three channels wide.
+            # Once, while the clip is three channels wide: the cheap direction.
             x = x.contiguous(memory_format=torch.channels_last_3d)
         h = self.conv_in(x)
         for i_level, level in enumerate(self.down):

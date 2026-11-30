@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 class _ResnetBlock(FusedResnetMixin, nn.Module):
     """Resnet block with ComfyUI / Flux-VAE key naming (``norm1/conv1/norm2/conv2/nin_shortcut``)."""
 
-    def __init__(self, in_channels, out_channels, norm_num_groups, act_fn="silu", fused=False):
+    def __init__(self, in_channels, out_channels, norm_num_groups, act_fn="silu", *, fused: bool):
         super().__init__()
         self.in_channels = in_channels
         self.out_channels = out_channels
@@ -64,7 +64,7 @@ class _ResnetBlock(FusedResnetMixin, nn.Module):
 class _Attention(nn.Module):
     """Single-head spatial attention with QKV 1x1 convs (``norm/q/k/v/proj_out``)."""
 
-    def __init__(self, channels, norm_num_groups, fused=False):
+    def __init__(self, channels, norm_num_groups, *, fused: bool):
         super().__init__()
         self.fused = fused
         self.norm = nn.GroupNorm(norm_num_groups, channels, eps=1e-6, affine=True)
@@ -110,7 +110,7 @@ class _Attention(nn.Module):
 class _Upsample(nn.Module):
     """Nearest 2x upsampler followed by a 3x3 conv (``upsample.conv``)."""
 
-    def __init__(self, channels, fused=False):
+    def __init__(self, channels, *, fused: bool):
         super().__init__()
         self.fused = fused
         self.conv = nn.Conv2d(channels, channels, kernel_size=3, padding=1)
@@ -123,7 +123,7 @@ class _Upsample(nn.Module):
 
 
 class _MidBlock(nn.Module):
-    def __init__(self, channels, norm_num_groups, act_fn, add_attention=True, fused=False):
+    def __init__(self, channels, norm_num_groups, act_fn, add_attention=True, *, fused: bool):
         super().__init__()
         self.block_1 = _ResnetBlock(channels, channels, norm_num_groups, act_fn, fused=fused)
         self.attn_1 = _Attention(channels, norm_num_groups, fused=fused) if add_attention else nn.Identity()
@@ -137,7 +137,7 @@ class _MidBlock(nn.Module):
 
 class _UpBlock(nn.Module):
     def __init__(self, num_layers, in_channels, out_channels, norm_num_groups, act_fn,
-                 add_upsampling, fused=False):
+                 add_upsampling, *, fused: bool):
         super().__init__()
         blocks = []
         for i in range(num_layers):

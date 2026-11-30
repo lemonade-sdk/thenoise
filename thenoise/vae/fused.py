@@ -14,21 +14,22 @@ Strips let a residual block update its input in place, so a decoder allocates no
 full-size buffer: one, the size of its largest feature map, each level writing over the
 front while reading the previous level from the back (:func:`region`).
 
-The walk is all or nothing, because a layout change is a one-way door: an fp16 activation can
-be made channels-last at tens of GB/s and made back at ~1 GB/s, torch's reflect pad transposes
-a channels-last tensor before padding it, and MIOpen takes a channels-last conv at three times
-its own NCHW time. So every conv of a fused region goes to kitchen and nothing converts back,
-which leaves the flips at the tensor ends — where the channel count is three and they cost
-nothing. Half-fusing is worse than either extreme, and the shape to measure a fusion at is the
-one the codec actually runs, not one an isolated op fits in: kitchen's conv has cliffs, and at
-small grids it loses convs it wins by two and a half times at working sizes.
+The walk is all or nothing. Channels-last is a one-way door — made back into NCHW some thirty
+times dearer than the way in, torch's reflect pad transposing a channels-last tensor first and
+MIOpen taking a channels-last conv at three times its own NCHW time — so every conv of a
+fused region goes to kitchen, nothing converts back, and the only flips are at the tensor ends
+where three channels cost nothing. Measure a fusion at the shape the codec runs rather than one
+an isolated op fits in: kitchen's conv has cliffs.
 
 1x1s go to :func:`pointwise` — a GEMM over the channel rows channels-last already lays
 out — because MIOpen costs more for a channels-last 1x1 than that does. And
 :func:`strip_apply` is the walk without the kernels: any chain of torch convolutions, given
 only how many of them there are to read context for.
 
-Opt-in per VAE (``fused=True``) and only where :func:`fused_available` agrees.
+Which codec walks this is each codec's own business — a ``fused`` flag threaded from the
+constructor, or nothing — but none of it runs unless :func:`fused_available` agrees, and the
+conv is declined again on its own by :func:`_conv_weight`, which is why a BF16 family gets the
+norm and pad kernels and keeps MIOpen's conv.
 """
 from __future__ import annotations
 
