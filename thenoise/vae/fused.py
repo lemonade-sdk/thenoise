@@ -14,6 +14,15 @@ Strips let a residual block update its input in place, so a decoder allocates no
 full-size buffer: one, the size of its largest feature map, each level writing over the
 front while reading the previous level from the back (:func:`region`).
 
+The walk is all or nothing, because a layout change is a one-way door: an fp16 activation can
+be made channels-last at tens of GB/s and made back at ~1 GB/s, torch's reflect pad transposes
+a channels-last tensor before padding it, and MIOpen takes a channels-last conv at three times
+its own NCHW time. So every conv of a fused region goes to kitchen and nothing converts back,
+which leaves the flips at the tensor ends — where the channel count is three and they cost
+nothing. Half-fusing is worse than either extreme, and the shape to measure a fusion at is the
+one the codec actually runs, not one an isolated op fits in: kitchen's conv has cliffs, and at
+small grids it loses convs it wins by two and a half times at working sizes.
+
 1x1s go to :func:`pointwise` — a GEMM over the channel rows channels-last already lays
 out — because MIOpen costs more for a channels-last 1x1 than that does. And
 :func:`strip_apply` is the walk without the kernels: any chain of torch convolutions, given

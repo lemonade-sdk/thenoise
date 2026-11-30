@@ -5,7 +5,9 @@ the load-time fold of the pointwise convs and the loader's geometry sniffing.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+from typing import Iterator
 
 import pytest
 import torch
@@ -17,6 +19,7 @@ from conftest import h3_bracketed, write_safetensors
 from torch._dynamo.utils import counters
 from torch.testing import assert_close
 from thenoise.vae import AutoencoderKLH3Video, load_h3_video_vae
+from thenoise.vae import h3 as h3_module
 from thenoise.dit.h3.layout import FRAME_PER_TOKEN, FRAME_RESCALE, time_spans
 from thenoise.vae.h3 import (
     CLIP_LENGTH, LATENTS_MEAN, LATENTS_STD, TIME_RATIO, TOKEN_DROP, VIDEO_GEOMETRY_SECTION,
@@ -282,6 +285,123 @@ def test_encode_is_the_mean_so_it_repeats(tiny_vae):
     with torch.no_grad():
         assert torch.equal(tiny_vae.encode_pixels_to_latents(pixels),
                            tiny_vae.encode_pixels_to_latents(pixels))
+
+
+# --- the fused encoder --------------------------------------------------------
+
+
+@contextlib.contextmanager
+def _kitchen() -> Iterator[list[dict]]:
+    """Send every causal conv down the fused path, recording what the kernels were handed.
+
+    kitchen has a CPU implementation of the norm-activation-pad kernel, so the ported walk can
+    be checked against the plain one with no GPU. Its conv there is torch's own, so what a CPU
+    run can prove is the plumbing — which pad, which activation, which conv stays away.
+    """
+    calls: list[dict] = []
+    real = (h3_module.group_norm_silu_pad3d, h3_module.fp16_conv3d, h3_module.fused_available)
+
+    def pad(x, weight, bias, groups, eps, pad, silu, *rest, **kwargs):
+        calls.append({"pad": tuple(pad), "silu": silu, "normless": weight is None,
+                      "stats": kwargs.get("stats") is not None,
+                      "channels_last": x.is_contiguous(memory_format=torch.channels_last_3d)})
+        return real[0](x, weight, bias, groups, eps, pad, silu, *rest, **kwargs)
+
+    def conv(x, weight, bias, residual, stride, *rest, **kwargs):
+        calls[-1].update(weight=tuple(weight.shape), residual=residual is not None,
+                         stride=tuple(stride))
+        return real[1](x, weight, bias, residual, stride, *rest, **kwargs)
+
+    h3_module.group_norm_silu_pad3d, h3_module.fp16_conv3d = pad, conv
+    h3_module.fused_available = lambda device, dtype: True
+    try:
+        yield calls
+    finally:
+        h3_module.group_norm_silu_pad3d, h3_module.fp16_conv3d, h3_module.fused_available = real
+
+
+@pytest.mark.parametrize(("norm", "residual"), [(True, False), (True, True), (False, False)])
+def test_a_fused_conv_matches_the_plain_one(norm, residual):
+    torch.manual_seed(0)
+    conv = CausalConv3d(32, 32, 3, padding=1).eval().requires_grad_(False)
+    hidden = group_norm_3d(32).eval().requires_grad_(False)
+    x = torch.randn(1, 32, 4, 6, 5)
+    add = torch.randn(1, 32, 4, 6, 5) if residual else None
+    with torch.no_grad():
+        want = conv(x, pre_norm=hidden if norm else None, residual=add)
+        with _kitchen() as calls:
+            got = conv(x, pre_norm=hidden if norm else None, residual=add)
+
+    assert len(calls) == 1
+    assert calls[0]["silu"] is norm and calls[0]["stats"] is norm
+    assert calls[0]["residual"] is residual
+    assert_close(got, want, atol=1e-5, rtol=1e-5)
+
+
+def test_a_fused_frame_stands_in_for_a_clip_the_same_way():
+    """One frame has nothing to be causal about, so the front pad disappears with the taps
+    that would have read it.
+    """
+    torch.manual_seed(0)
+    conv = CausalConv3d(32, 32, 3, padding=1).eval().requires_grad_(False)
+    hidden = group_norm_3d(32).eval().requires_grad_(False)
+    x = torch.randn(1, 32, 1, 6, 5)
+    with torch.no_grad():
+        want = conv(x, pre_norm=hidden)
+        with _kitchen() as calls:
+            got = conv(x, pre_norm=hidden)
+
+    assert calls[0]["pad"] == (1, 1, 1, 1, 0)
+    assert calls[0]["weight"] == (32, 32, 1, 3, 3)
+    assert_close(got, want, atol=1e-5, rtol=1e-5)
+
+
+@pytest.mark.parametrize(("space_stride", "time_stride"), [(2, 1), (1, 2), (2, 2)])
+def test_a_downsample_is_fused_whatever_the_stride(space_stride, time_stride):
+    torch.manual_seed(0)
+    down = Downsample3D(32, 32, space_stride=space_stride, time_stride=time_stride)
+    down = down.eval().requires_grad_(False)
+    x = torch.randn(1, 32, 5, 8, 6)
+    with torch.no_grad():
+        want = down(x)
+        with _kitchen() as calls:
+            got = down(x)
+
+    assert calls, "a conv was handed back to MIOpen"
+    # An odd spatial edge is kept by padding one side; a stride that is only temporal needs
+    # no such care.
+    edge = (0, 1, 0, 1) if space_stride == 2 else (0, 0, 0, 0)
+    assert calls[0]["pad"] == (*edge, 2)
+    assert calls[0]["stride"] == (time_stride, space_stride, space_stride)
+    assert calls[0]["normless"], "a downsample was normalised"
+    assert_close(got, want, atol=1e-5, rtol=1e-5)
+
+
+def test_the_fused_encoder_walks_channels_last_and_hands_out_an_ordinary_tensor(tiny_vae):
+    torch.manual_seed(0)
+    pixels = torch.randn(1, 3, 5, 32, 48)
+    with torch.no_grad():
+        want = tiny_vae.encoder(pixels)
+        with _kitchen() as calls:
+            got = tiny_vae.encoder(pixels)
+
+    assert got.is_contiguous(), "the encoder handed out the layout its walk happens to use"
+    assert_close(got, want, atol=1e-5, rtol=1e-5)
+    assert all(c["channels_last"] for c in calls)
+    convs = [m for m in tiny_vae.encoder.modules() if isinstance(m, CausalConv3d)]
+    assert len(calls) == len(convs), f"{len(calls)} of {len(convs)} convs went fused"
+
+
+def test_a_fused_encode_matches_the_plain_one(tiny_vae):
+    """The whole encode, so the latent statistics and the walk's layout both have to hold."""
+    torch.manual_seed(0)
+    pixels = torch.randn(1, 3, 22, 32, 48)
+    with torch.no_grad():
+        want = tiny_vae.encode_pixels_to_latents(pixels)
+        with _kitchen():
+            got = tiny_vae.encode_pixels_to_latents(pixels)
+    assert got.shape == want.shape == (1, 24, 7, 2, 3)
+    assert_close(got, want, atol=1e-5, rtol=1e-5)
 
 
 # --- the load-time fold -------------------------------------------------------

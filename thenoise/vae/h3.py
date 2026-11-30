@@ -9,6 +9,7 @@ from typing import Callable, Iterator, Optional, Tuple, Union
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from comfy_kitchen import fp16_conv3d, group_norm_silu_pad3d, group_norm_stats3d
 
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import attention
@@ -18,6 +19,7 @@ from thenoise.utils.rope import apply_rope_split_half, split_half_rope_axes
 from thenoise.utils.loader import load_codec
 from thenoise.utils.safetensors import Header, Signature, read_header
 from thenoise.utils.setup_logging import setup_logging
+from .fused import fused_available
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -91,6 +93,19 @@ class CausalConv3d(nn.Conv3d):
 
     At ``T = 1`` everything padded in front is zero, so the frame is convolved with the
     kernel's last temporal tap rather than with a padded video built to convolve.
+
+    Where kitchen is available its ``group_norm_silu_pad3d`` does the norm, the activation and
+    the pad — it reflects spatially and zeroes the front, which is this conv's pad, and takes
+    its statistics one frame at a time, which the codec's norm does too — and ``fp16_conv3d``
+    folds the convolution. Every conv, a temporal stride included: at the tile the encoder
+    runs, that is the faster conv at every stride on both APUs tried, and leaving any of them
+    to MIOpen is worse than leaving all of them, because a channels-last MIOpen conv is three
+    times its own NCHW one. Half-fusing a walk buys nothing.
+
+    That layout is a one-way door: a 5D activation can be made channels-last at tens of
+    gigabytes a second, and made back again at a couple. So nothing here converts anything back
+    — not the pad (torch's reflects a channels-last video by transposing it first), and not a
+    stage handing its result on.
     """
 
     def __init__(self, in_channels, out_channels, kernel_size, stride=1, padding=0):
@@ -101,6 +116,8 @@ class CausalConv3d(nn.Conv3d):
         pad_t, pad_h, pad_w = self.causal_padding
         if spatial_pad is None:
             spatial_pad = (pad_w, pad_w, pad_h, pad_h)
+        if fused_available(x.device, x.dtype):
+            return self._kitchen(x, pre_norm, spatial_pad, residual)
         if pre_norm is not None:
             x = F.silu(pre_norm(x))
         if any(spatial_pad):
@@ -113,6 +130,21 @@ class CausalConv3d(nn.Conv3d):
                 x = F.pad(x, (0, 0, 0, 0, 2 * pad_t, 0))
         out = F.conv3d(x, weight, self.bias, self.stride)
         return out if residual is None else out.add_(residual)
+
+    def _kitchen(self, x, pre_norm, spatial_pad, residual):
+        """This conv as kitchen does it: one kernel to normalise and pad, one to fold."""
+        groups, eps = (1, 0.0) if pre_norm is None else (pre_norm.num_groups, pre_norm.eps)
+        gamma = None if pre_norm is None else pre_norm.weight
+        beta = None if pre_norm is None else pre_norm.bias
+        front = 2 * self.causal_padding[0]
+        weight = self.weight
+        if front and x.shape[2] == 1:
+            weight, front = weight[:, :, -1:], 0
+        padded = group_norm_silu_pad3d(
+            x, gamma, beta, groups, eps, (*spatial_pad, front), gamma is not None,
+            stats=None if gamma is None else group_norm_stats3d(x, groups, eps))
+        return fp16_conv3d(padded, weight.contiguous(memory_format=torch.channels_last_3d),
+                           self.bias, residual, tuple(self.stride))
 
 
 class TemporalIsolatedGroupNorm(nn.GroupNorm):
@@ -209,13 +241,17 @@ class EncoderFCN3D(nn.Module):
         self.conv_out = CausalConv3d(block_mid[-1], 2 * z_channels, kernel_size=3, padding=1)
 
     def forward(self, x):
+        if fused_available(x.device, x.dtype):
+            # Laid out once, here, for every kitchen conv downstream: it is the cheap
+            # direction, and this is the last moment the clip is three channels wide.
+            x = x.contiguous(memory_format=torch.channels_last_3d)
         h = self.conv_in(x)
         for i_level, level in enumerate(self.down):
             for block in level.block:
                 h = block(h)
             if hasattr(level, "downsample"):
                 h = level.downsample(h)
-        return self.conv_out(h, pre_norm=self.norm_out)
+        return self.conv_out(h, pre_norm=self.norm_out).contiguous()
 
 
 # --------------------------------------------------------------------------- decoder
