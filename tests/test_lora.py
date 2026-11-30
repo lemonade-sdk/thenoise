@@ -809,6 +809,29 @@ def test_an_undo_that_runs_out_of_memory_refuses_the_model_too(switch_model, mon
         model.switch_loras(["pose.safetensors:1.0"], dit)
 
 
+@pytest.mark.parametrize(
+    "bad,error",
+    [("missing.safetensors:1.0", FileNotFoundError), ("tall.safetensors:1.0", ValueError)],
+)
+def test_a_failed_switch_does_not_leave_a_stale_record(switch_model, tmp_path, bad, error):
+    """A switch that fails after undoing the previous set leaves the record matching the
+    weights: that set is applied again when asked for, and never undone twice."""
+    model, _ = switch_model
+    write_safetensors(tmp_path / "tall.safetensors", _int_lora("proj", out_f=8))
+    dit = _TinyNet()
+    original = dit.proj.weight.clone()
+
+    model.switch_loras(["style.safetensors:1.0"], dit)
+    styled = dit.proj.weight.clone()
+    with pytest.raises(error):
+        model.switch_loras([bad], dit)
+
+    model.switch_loras(["style.safetensors:1.0"], dit)
+    assert torch.equal(dit.proj.weight, styled)
+    model.switch_loras(None, dit)
+    assert torch.equal(dit.proj.weight, original)
+
+
 def test_switch_loras_restores_the_base_weights(switch_model):
     model, _ = switch_model
     dit = _TinyNet()

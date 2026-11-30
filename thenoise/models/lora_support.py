@@ -96,6 +96,8 @@ class LoRASupport:
             if active is not None and active[1] is not None:
                 logger.debug("Undoing previous LoRA config on '%s'", role)
                 undo_lora_on_model(module, active[1])
+            # Undone, so a failure from here on must not leave this set on record.
+            self._active_loras.pop(role, None)
 
             if lora_specs and self.lora_dir is not None:
                 lora_sds = []
