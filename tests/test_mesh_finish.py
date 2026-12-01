@@ -29,6 +29,12 @@ from thenoise.postprocess.options import PostprocessOptions
 from thenoise.utils.options import options_schema
 
 
+def painted(mesh: Mesh) -> Mesh:
+    """A colour per vertex, made of the vertex's own position: no filter can invent one."""
+    low, high = mesh.vertices.amin(0), mesh.vertices.amax(0)
+    return mesh.with_colors((mesh.vertices - low) / (high - low))
+
+
 def pieces(mesh: Mesh) -> int:
     """Counted by hand, so the filter is not measured with its own algorithm."""
     parent = {}
@@ -137,6 +143,18 @@ def test_every_filter_runs_and_the_declared_order_is_kept(monkeypatch):
                 (observer := _NothingAsked()).check, observer.progress)
     assert seen == ["floaters", "simplify", "smooth"]
     assert observer.stages == ["finish"] * 3
+
+
+def test_the_paint_survives_the_whole_pane():
+    """The pane's three filters in one go, on a cut that has a piece to lose and a colour."""
+    cut = painted(beside_the_shape(sphere_cut(48), tetra()))
+
+    finished = finish_mesh(cut, MeshFinishOptions(floaters=0.01, triangles=0.5, smooth=0.4),
+                           (observer := _NothingAsked()).check, observer.progress)
+
+    assert finished.colors is not None
+    assert len(finished.faces) < len(cut.faces)
+    assert torch.isin(finished.colors, cut.colors).all()
 
 
 # ---------------------------------------------------------------- floaters
@@ -322,6 +340,19 @@ def test_a_fraction_that_rounds_up_to_the_cut_still_asks_for_less(keep):
     assert 0 < len(reduced.faces) <= len(cut.faces)
 
 
+def test_a_reduced_surface_keeps_the_colour_of_the_vertex_that_stayed():
+    cut = painted(sphere_cut(64))
+
+    reduced = reduce_to(cut, 0.25)
+
+    assert reduced.colors is not None
+    assert torch.isin(reduced.colors, cut.colors).all()
+
+
+def test_a_reduction_of_an_uncoloured_cut_invents_no_colour():
+    assert reduce_to(sphere_cut(32), 0.5).colors is None
+
+
 def test_the_mesh_comes_back_the_kind_the_cut_was():
     """The library works in float64 on the host; the writers see what they saw before."""
     cut = sphere_cut(32)
@@ -426,6 +457,15 @@ def test_the_surface_it_was_handed_is_left_as_it_was():
     points = wobbling.vertices.clone()
     relax_surface(wobbling, 1.0, _nothing_asked)
     assert torch.equal(wobbling.vertices, points)
+
+
+def test_an_eased_surface_keeps_every_colour_it_was_handed():
+    cut = painted(roughen(sphere_cut(32)))
+
+    eased = relax_surface(cut, 1.0, _nothing_asked)
+
+    assert torch.equal(eased.colors, cut.colors)
+    assert not torch.equal(eased.vertices, cut.vertices)
 
 
 def test_zero_asks_for_the_very_mesh():
