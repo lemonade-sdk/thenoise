@@ -42,6 +42,17 @@ def test_a_painted_mesh_carries_its_colour(tmp_path):
     assert written == pytest.approx(painted().colors.reshape(-1).tolist())
 
 
+def test_the_material_the_writer_names_is_diffuse(tmp_path):
+    path = tmp_path / "shape.glb"
+    write_glb(painted(), path)
+
+    document = gltf(path)[0]
+    assert document["meshes"][0]["primitives"][0]["material"] == 0
+    rough = document["materials"][0]["pbrMetallicRoughness"]
+    assert rough["metallicFactor"] == 0.0
+    assert rough["baseColorFactor"] == [1.0, 1.0, 1.0, 1.0]
+
+
 def test_a_painted_mesh_with_an_alpha_says_so(tmp_path):
     path = tmp_path / "alpha.glb"
     write_glb(triangle().with_colors(torch.ones(3, 4)), path)

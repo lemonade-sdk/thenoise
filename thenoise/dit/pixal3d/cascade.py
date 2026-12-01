@@ -25,6 +25,9 @@ STAGE_STEPS: Dict[str, int] = {"structure": 12, "shape512": 20, "shape": 12, "te
 
 CASCADE_STEPS = sum(STAGE_STEPS.values())
 
+PASS_LADDER: Dict[str, str] = {"structure": "normal", "shape512": "normal",
+                               "shape": "simple", "texture": "normal"}
+
 
 @dataclass(frozen=True)
 class Pass:
@@ -138,6 +141,7 @@ def positions(pass_: Pass, mesh_scale: torch.Tensor
     return voxel_world(pass_.slat.coords, pass_.resolution, mesh_scale)
 
 
-__all__ = ["CASCADE_STEPS", "REFINED_GRID", "SHAPE_GRID", "STAGE_STEPS", "STRUCTURE_GRID",
-           "UPSAMPLE_ROUNDS", "VOXELS_PER_LATENT", "Pass", "lattice_pass",
-           "positions", "quantise", "refine_pass", "scaled_steps", "shape_pass", "structure_pass"]
+__all__ = ["CASCADE_STEPS", "PASS_LADDER", "REFINED_GRID", "SHAPE_GRID", "STAGE_STEPS",
+           "STRUCTURE_GRID", "UPSAMPLE_ROUNDS", "VOXELS_PER_LATENT", "Pass", "lattice_pass",
+           "positions", "quantise", "refine_pass", "scaled_steps", "shape_pass",
+           "structure_pass"]

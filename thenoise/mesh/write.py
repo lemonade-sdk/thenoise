@@ -59,11 +59,7 @@ def write_obj(mesh: Mesh, path: str | Path) -> Mesh:
 
 
 def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
-    """One mesh, one primitive, no materials; glTF demands a POSITION min and max.
-
-    A painted mesh carries ``COLOR_0``, which a viewer multiplies into the material's base
-    colour — and there is no material, so the vertex colour is what shows.
-    """
+    """One primitive under a diffuse material: a metal default renders vertex colour black."""
     local = _host(mesh)
     # The body is written in this order, so the header's offsets cannot drift from the bytes.
     arrays = {"POSITION": local.vertices.to(torch.float32).contiguous(),
@@ -95,7 +91,11 @@ def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
         "nodes": [{"mesh": 0}],
         "meshes": [{"primitives": [{"attributes": {name: place
                                                    for place, name in enumerate(arrays)},
+                                    "material": 0,
                                     "indices": len(accessors) - 1}]}],
+        "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                                                "metallicFactor": 0.0,
+                                                "roughnessFactor": 1.0}}],
         "buffers": [{"byteLength": body}],
         "bufferViews": views,
         "accessors": accessors,

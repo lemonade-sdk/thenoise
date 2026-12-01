@@ -20,11 +20,14 @@ from thenoise.dit.pixal3d import (
 )
 from thenoise.dit.pixal3d.cascade import (
     CASCADE_STEPS,
+    PASS_LADDER,
     SHAPE_GRID,
     STRUCTURE_GRID,
+    VOXELS_PER_LATENT,
     Pass,
     lattice_pass,
     positions,
+    refine_pass,
     scaled_steps,
     shape_pass,
     structure_pass,
@@ -59,7 +62,7 @@ BACKGROUND = (0, 0, 0)
 STRUCTURE_SHIFT = 5.0
 MODEL_SHIFT = 3.0
 
-PASSES = ("structure", "shape512", "texture")
+PASSES = ("structure", "shape512", "shape", "texture")
 
 CAPTURE = os.environ.get("PIXAL3D_CAPTURE", "")
 
@@ -216,27 +219,26 @@ class Pixal3DModel(DiffusionModel):
         view: View = cond.cond
         steps = scaled_steps(params.steps, PASSES)
         keep("condition_image", view.image)
-        volume = latents
-        shape = None
+        volume, shape, texture = latents, None, None
         for name in PASSES:
             token.check()
-            one = self._started(name, volume if name != "texture" else shape, steps[name])
-            solved = self._run_pass(one, view, shape, params.seed, token, progress)
-            if name == "structure":
+            one = self._started(name, volume if name in ("structure", "shape512") else shape,
+                                steps[name])
+            solved = self._run_pass(one, view, shape if name == "texture" else None,
+                                    params.seed, token, progress)
+            if one.dense:
                 volume = solved
                 keep("structure_latent", {"samples": volume, "type": "trellis2"})
                 if CAPTURE:
                     keep("structure_voxel",
                          structure_occupancy(volume, self.structure, SHAPE_GRID))
-                continue
-            if name == "shape512":
-                shape = one.with_latents(solved).slat_now()
-                keep("shape_slat_512", shape.record())
-            else:
+            elif name == "texture":
                 texture = one.with_latents(solved).slat_now()
                 keep("texture_slat", texture.record())
-                return Craft(shape=shape, texture=texture)
-        raise AssertionError("the cascade ended without a texture pass")
+            else:
+                shape = one.with_latents(solved).slat_now()
+                keep(f"shape_slat_{one.resolution * VOXELS_PER_LATENT}", shape.record())
+        return Craft(shape=shape, texture=texture)
 
     def _started(self, name: str, carried, steps: int) -> Pass:
         """Where a pass starts: a volume, the occupied cells, or the shape's own lattice."""
@@ -246,6 +248,8 @@ class Pixal3DModel(DiffusionModel):
             return shape_pass(carried, self.structure,
                               self.stages[name].params.out_channels, steps,
                               dtype=self.dtype)
+        if name == "shape":
+            return refine_pass(carried, self.shape_vae, steps, dtype=self.dtype)
         if name == "texture":
             return lattice_pass(name, carried.coords,
                                 self.stages[name].params.out_channels, steps,
@@ -274,7 +278,7 @@ class Pixal3DModel(DiffusionModel):
                                 guidance=guidance,
                                 concat=None if shape is None else one.unfold(shape.feats))
         sampler = create_sampler(self.pref("sampler"), self)
-        ladder = self._schedule(one.steps, self.shift(one))
+        ladder = self._schedule(one.steps, self.shift(one), PASS_LADDER[one.stage])
         return sampler.sample(one.latents, ladder,
                               Conditioning(cond=view, null=None), guidance.cfg, seed,
                               desc=one.stage,
@@ -322,8 +326,8 @@ class Pixal3DModel(DiffusionModel):
     def shift(one: Pass) -> float:
         return STRUCTURE_SHIFT if one.stage == "structure" else MODEL_SHIFT
 
-    def _schedule(self, steps: int, shift: float) -> List[Step]:
-        return sigma_steps(normal_ladder(steps, shift), torch.device(self.device),
+    def _schedule(self, steps: int, shift: float, ladder: str = "normal") -> List[Step]:
+        return sigma_steps(LADDERS[ladder](steps, shift), torch.device(self.device),
                            torch.float32)
 
     # ------------------------------------------------------------ the surface and its colour
@@ -339,6 +343,18 @@ def normal_ladder(steps: int, shift: float) -> List[float]:
     floor = time_shift(1.0 / TIMESTEP_SCALE, shift) * TIMESTEP_SCALE
     moments = torch.linspace(TIMESTEP_SCALE, floor, steps, dtype=torch.float32)
     return [time_shift(float(t) / TIMESTEP_SCALE, shift) for t in moments] + [0.0]
+
+
+def simple_ladder(steps: int, shift: float) -> List[float]:
+    """The reference's ``simple`` ladder: the shifted curve read back from its far end."""
+    edge = int(TIMESTEP_SCALE)
+    sigmas = torch.tensor([time_shift(moment, shift)
+                           for moment in torch.linspace(1.0 / edge, 1.0, edge)])
+    stride = edge / steps
+    return [float(sigmas[edge - 1 - int(x * stride)]) for x in range(steps)] + [0.0]
+
+
+LADDERS = {"normal": normal_ladder, "simple": simple_ladder}
 
 
 def framed(image, side: int = REFERENCE_SIDE, pad: float = CROP_PAD,
@@ -378,4 +394,4 @@ def grid_positions(resolution: int, device) -> torch.Tensor:
 
 __all__ = ["BACKGROUND", "CROP_PAD", "PASSES", "REFERENCE_SIDE", "STRUCTURE_SHIFT",
            "TIMESTEP_SCALE", "Craft", "Pixal3DModel", "View", "framed", "grid_positions",
-           "normal_ladder", "pixels_of", "tokens_of"]
+           "normal_ladder", "pixels_of", "simple_ladder", "tokens_of"]

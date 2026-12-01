@@ -4,9 +4,10 @@ import pytest
 import torch
 from PIL import Image
 
-from thenoise.dit.pixal3d import STAGE_GUIDANCE, Pixal3DStageParams
-from thenoise.dit.pixal3d.cascade import (CASCADE_STEPS, SHAPE_GRID as SHAPE_LATENT,
-                                          STAGE_STEPS, STRUCTURE_GRID, lattice_pass,
+from thenoise.dit.pixal3d import SHAPE_MEAN, STAGE_GUIDANCE, Pixal3DStageParams
+from thenoise.dit.pixal3d.cascade import (CASCADE_STEPS, PASS_LADDER, REFINED_GRID,
+                                          SHAPE_GRID as SHAPE_LATENT, STAGE_STEPS,
+                                          STRUCTURE_GRID, UPSAMPLE_ROUNDS, lattice_pass,
                                           scaled_steps, shape_pass, structure_pass)
 from thenoise.dit.pixal3d.keys import STAGE_PREFIXES
 from thenoise.mesh.spec import DEFAULT_MESH_SCALE, KNOB_PREFS, MeshSpec, knob_menu
@@ -24,9 +25,10 @@ from thenoise.models.pixal3d import (
     grid_positions,
     normal_ladder,
     pixels_of,
+    simple_ladder,
     tokens_of,
 )
-from thenoise.vae.trellis2 import StructureDecoder
+from thenoise.vae.trellis2 import SlatDecoder, StructureDecoder
 
 
 #: The workflow's ``normal`` ladders, read off the reference, for the two guided passes.
@@ -39,6 +41,12 @@ REFERENCE_LADDERS = {
 }
 
 
+#: The refine pass runs on a ``simple`` ladder, which spaces the model's sigma table instead
+#: of its timesteps: the same twelve steps land elsewhere on the curve.
+REFERENCE_SIMPLE = [1.0, 0.9707, 0.9378, 0.9, 0.8573, 0.8081, 0.75, 0.6821, 0.6007, 0.5,
+                    0.3756, 0.2158]
+
+
 def test_the_ladder_spaces_timesteps_rather_than_sigmas():
     for shift, (steps, sigmas) in REFERENCE_LADDERS.items():
         ladder = normal_ladder(steps, shift)
@@ -46,6 +54,20 @@ def test_the_ladder_spaces_timesteps_rather_than_sigmas():
         assert len(ladder) == steps + 1
         assert ladder[-1] == 0.0
         assert ladder[:-1] == pytest.approx(sigmas, abs=1e-4)
+
+
+def test_the_refine_pass_samples_the_sigma_table_rather_than_the_timesteps():
+    assert simple_ladder(len(REFERENCE_SIMPLE), MODEL_SHIFT) == pytest.approx(
+        REFERENCE_SIMPLE + [0.0], abs=1e-4)
+
+
+def test_every_pass_is_scheduled_on_the_ladder_it_is_named_for():
+    model = cascade_model()
+
+    refine = [float(one.t) for one in model._schedule(len(REFERENCE_SIMPLE), MODEL_SHIFT,
+                                                      PASS_LADDER["shape"])]
+
+    assert refine == pytest.approx(REFERENCE_SIMPLE, abs=1e-4)
 
 
 def test_only_the_structure_pass_leaves_the_ladder_the_file_describes():
@@ -203,6 +225,7 @@ STAGE_MINI = Pixal3DStageParams(hidden_size=12, depth=1, heads=2, head_dim=6, ml
 #: The structure volume the fake decoder reads, and the grid its answer marks.
 VOLUME = 4
 MARKED = 32
+SLAT = len(SHAPE_MEAN)
 
 
 class Stage(torch.nn.Module):
@@ -248,6 +271,13 @@ class Conditioner:
                 torch.full((1, world.shape[0], self.params.proj_channels), 0.5))
 
 
+def shape_decoder(levels: int = UPSAMPLE_ROUNDS) -> SlatDecoder:
+    """Deep enough to refine a lattice ``levels`` times, narrow enough to run in a test."""
+    return SlatDecoder(latent_channels=SLAT, channels=(8,) * levels, mlp_hidden=(8,) * levels,
+                       level_blocks=(1,) * levels, up_channels=(8,) * levels, out_channels=6,
+                       pred_subdiv=True)
+
+
 def cascade_model():
     model = object.__new__(Pixal3DModel)
     model.device = "cpu"
@@ -257,13 +287,17 @@ def cascade_model():
     model.conditioner = Conditioner(STAGE_MINI)
     calls: list = []
     model.calls = calls
-    texture = Pixal3DStageParams(**{**STAGE_MINI.__dict__, "in_channels": 8})
+    lattice = Pixal3DStageParams(**{**STAGE_MINI.__dict__, "in_channels": SLAT,
+                                    "out_channels": SLAT})
+    texture = Pixal3DStageParams(**{**STAGE_MINI.__dict__, "in_channels": 2 * SLAT})
     model.stages = {
         "structure": Stage(STAGE_MINI, calls, "structure"),
-        "shape512": Stage(STAGE_MINI, calls, "shape512"),
+        "shape512": Stage(lattice, calls, "shape512"),
+        "shape": Stage(lattice, calls, "shape"),
         "texture": Stage(texture, calls, "texture"),
     }
     model.structure = StructureVolumes()
+    model.shape_vae = shape_decoder()
     return model
 
 
@@ -280,11 +314,12 @@ def test_the_cascade_asks_each_stage_in_its_own_turn():
 
     run_cascade(model)
 
-    assert model.conditioner.stages_seen == ["structure", "shape512", "texture"]
+    assert model.conditioner.stages_seen == list(PASSES)
     steps = scaled_steps(5, PASSES)
     counts = {name: sum(1 for one in model.calls if one[0] == name) for name in PASSES}
     # A guided step reads its stage twice, since the negative pass is not batched with it.
     assert counts["structure"] == 2 * steps["structure"]  # its quiet point is past the end
+    assert counts["shape"] == 2 * steps["shape"]
     assert counts["texture"] == steps["texture"]  # it does not guide at all
     assert steps["shape512"] < counts["shape512"] <= 2 * steps["shape512"]
 
@@ -292,18 +327,31 @@ def test_the_cascade_asks_each_stage_in_its_own_turn():
 def test_the_cascade_ends_with_a_shape_latent_and_a_texture_latent_on_one_lattice():
     craft = run_cascade(cascade_model())
 
-    assert craft.shape.resolution == craft.texture.resolution == SHAPE_LATENT
+    assert craft.shape.resolution == craft.texture.resolution == REFINED_GRID
     assert torch.equal(craft.shape.coords, craft.texture.coords)
-    assert len(craft.shape) == 2
+    assert craft.shape.feats.shape[-1] == SLAT
     assert craft.texture.feats.shape[-1] == STAGE_MINI.out_channels
 
 
-def test_the_shape_stage_starts_on_the_cells_the_structure_volume_marks():
+def test_the_shape_pass_starts_on_the_cells_the_structure_volume_marks():
+    model = cascade_model()
+
+    one = model._started("shape512", torch.zeros(1, 4, *(MARKED,) * 3), 2)
+
+    assert one.resolution == SHAPE_LATENT
+    assert one.slat.coords[:, 1:].tolist() == [[1, 2, 3], [4, 5, 6]]
+
+
+def test_the_refine_pass_deepens_the_lattice_the_texture_then_runs_on():
     model = cascade_model()
 
     craft = run_cascade(model)
 
-    assert craft.shape.coords[:, 1:].tolist() == [[1, 2, 3], [4, 5, 6]]
+    refine = [one for one in model.calls if one[0] == "shape"][0]
+    assert refine[1] == SLAT
+    assert refine[2] == -1                      # the refine stage reads no second latent
+    assert len(craft.shape) > 2
+    assert craft.shape.resolution == REFINED_GRID
 
 
 def test_the_texture_pass_reads_the_shape_latent_alongside_its_noise():
@@ -313,7 +361,7 @@ def test_the_texture_pass_reads_the_shape_latent_alongside_its_noise():
 
     texture = [one for one in model.calls if one[0] == "texture"][0]
     assert texture[1] == STAGE_MINI.out_channels
-    assert texture[2] == STAGE_MINI.out_channels
+    assert texture[2] == SLAT
     # Concatenated on channels, so the shape latent has to carry a batch entry like the noise.
     assert texture[3] is True
 
