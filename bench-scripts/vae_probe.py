@@ -47,7 +47,7 @@ from comfy_kitchen.registry import registry
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from vae_bench import DTYPES, FIXTURES, Ctx, Res, env_info  # noqa: E402
 
-PLAIN, FUSED = "plain", "fused"
+PLAIN, FUSED, AGAIN = "plain", "fused", "again"
 #: The module classes a codec's cost is usually discussed in. ``--match`` narrows or widens it.
 DEFAULT_MATCH = r"Block|Attention|Resample|Patch|Pack|Upsample|Downsample|Midblock|MidBlock"
 
@@ -64,6 +64,7 @@ def arm(fused: bool):
     would time the other arm.
     """
     saved, latched = [], []
+    switched = []
     for module in list(sys.modules.values()):
         name = getattr(module, "__name__", "")
         if not name.startswith("thenoise."):
@@ -72,17 +73,47 @@ def arm(fused: bool):
         if callable(function):
             saved.append((module, function))
             module.fused_available = lambda *_a, **_k: fused
+            switched.append(name)
         if callable(getattr(module, "_fused_at", None)):
             latched.append(module)
     for module in latched:
         module._fused_at.cache_clear()
     try:
-        yield
+        yield switched
     finally:
         for module, function in saved:
             module.fused_available = function
         for module in latched:
             module._fused_at.cache_clear()
+
+
+def consults_gate(case) -> bool:
+    """Does this codec ask ``fused_available`` while it runs?
+
+    Deciding the arm from the module tree instead: a codec can hold the symbol imported and
+    unused, and then the second arm is the same code twice, whose difference is machine drift
+    wearing a gain's clothes — which is how a Wan table once showed +10% on a norm.
+    """
+    seen = []
+    with arm(True) as switched:
+        if not switched:
+            return False
+        real = {name: sys.modules[name].fused_available for name in switched}
+
+        def counting(*args, **kwargs):
+            seen.append(True)
+            return True
+
+        for name in switched:
+            sys.modules[name].fused_available = counting
+        try:
+            case.run()
+        except Exception:                   # a shape the box refuses says nothing either way
+            pass
+        finally:
+            for name, function in real.items():
+                sys.modules[name].fused_available = function
+    return bool(seen)
 
 
 # ------------------------------------------------------------------------ backends
@@ -389,7 +420,14 @@ def main() -> None:
     spy = Spy()
     spy.install()
     try:
-        results = measure_arms(case.run, ctx, [PLAIN, FUSED])
+        # An arm needs something to switch. Where the codec never consults the gate, the second
+        # run is the same code again, and its difference is drift — say so rather than calling
+        # it a loss.
+        names = [PLAIN, FUSED if consults_gate(case) else AGAIN]
+        if names[1] is AGAIN:
+            print("  this codec has no fused path on this box: the second arm is the same code "
+                  "again, so its difference is machine drift")
+        results = measure_arms(case.run, ctx, names)
     finally:
         spy.remove()
 
