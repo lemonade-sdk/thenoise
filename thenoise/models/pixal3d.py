@@ -35,9 +35,10 @@ from thenoise.dit.pixal3d.keys import PIXAL_SIGNATURE, stages_in
 from thenoise.dit.pixal3d.slat import Slat
 from thenoise.dit.pixal3d.sparse import lattice_plan, routing_blocked
 from thenoise.mesh.extract import Mesh
-from thenoise.mesh.knobs import DEFAULT_MESH_SCALE, Knob, SHARED
+from thenoise.mesh.knobs import Knob, SHARED
 from thenoise.jobs import stepping
 from thenoise.models.base import Conditioning, DiffusionModel, VISION_REF_METHOD
+from thenoise.models.mesh_base import MeshModel
 from thenoise.models.config import EncodePromptArgs, MeshSamplingParams
 from thenoise.samplers import Step, create_sampler, sigma_steps
 from thenoise.utils.loader import parameter_dtype
@@ -94,25 +95,20 @@ class _Running:
                         guidance=self.guidance, concat=self.concat)
 
 
-class Pixal3DModel(DiffusionModel):
+class Pixal3DModel(MeshModel):
     name = "pixal3d"
 
-    MEDIUM = "mesh"
     REQUIRED_COMPONENTS = ("vae",)
     COMPONENT_ROLES = ("texture_vae", "image_encoder")
     REF_METHODS = (VISION_REF_METHOD,)
-    CAPABILITIES = {**DiffusionModel.CAPABILITIES, "mesh": {"i2d": True, "t2d": False}}
+    CAPABILITIES = {**MeshModel.CAPABILITIES, "mesh": {"i2d": True, "t2d": False}}
     SIGNATURE = PIXAL_SIGNATURE
     ATTENTION_METHODS = (*DiffusionModel.ATTENTION_METHODS, "optimized")
 
     DEFAULT_PREFS = {
-        **DiffusionModel.DEFAULT_PREFS,
+        **MeshModel.DEFAULT_PREFS,
         "steps": CASCADE_STEPS,
         "guidance_scale": 7.5,
-        "sampler": "euler",
-        "negative_prompt": "",
-        "output_format": "glb",
-        "scale": DEFAULT_MESH_SCALE,
         "triangles": 200_000,
         "detail": 0,
     }

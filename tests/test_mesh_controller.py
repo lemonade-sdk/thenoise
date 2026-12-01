@@ -14,6 +14,7 @@ from thenoise.mesh.finish.chain import finish_mesh
 from thenoise.mesh.knobs import Knob, SHARED
 from thenoise.mesh.spec import MeshSpec
 from thenoise.models.base import Conditioning, DiffusionModel
+from thenoise.models.mesh_base import MeshModel
 from thenoise.utils.attention import ATTENTION_METHODS
 
 PNG = io.BytesIO()
@@ -123,7 +124,7 @@ class FakeShapeModel:
 
     def mesh_sampling_params(self, spec):
         from dataclasses import replace
-        return replace(DiffusionModel.mesh_sampling_params(self, spec),
+        return replace(MeshModel.mesh_sampling_params(self, spec),
                        num_latents=spec.knobs["latents"])
 
     def mesh_work(self, knobs):

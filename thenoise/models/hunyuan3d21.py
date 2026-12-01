@@ -19,7 +19,7 @@ from thenoise.dit.hunyuan3d21 import (
     shape_params,
 )
 from thenoise.mesh.extract import Mesh, extract_surface
-from thenoise.mesh.knobs import DEFAULT_MESH_SCALE, Knob, SHARED
+from thenoise.mesh.knobs import Knob, SHARED
 from thenoise.mesh.octree import CHUNK, sample_sdf
 from thenoise.models.base import (
     Conditioning,
@@ -27,6 +27,7 @@ from thenoise.models.base import (
     Step,
     VISION_REF_METHOD,
 )
+from thenoise.models.mesh_base import MeshModel
 from thenoise.models.config import (
     EncodePromptArgs,
     MeshSamplingParams,
@@ -42,28 +43,22 @@ REFERENCE_SIDE = 518
 NEAR_BAND = 0.95
 
 
-class Hunyuan3D21ShapeModel(DiffusionModel):
+class Hunyuan3D21ShapeModel(MeshModel):
     name = "hunyuan3d21"
 
-    MEDIUM = "mesh"
     REQUIRED_COMPONENTS = ()
     REF_METHODS = (VISION_REF_METHOD,)
 
-    CAPABILITIES = {**DiffusionModel.CAPABILITIES,
-                    "mesh": {"i2d": True, "t2d": False}}
+    CAPABILITIES = {**MeshModel.CAPABILITIES, "mesh": {"i2d": True, "t2d": False}}
 
     DEFAULT_PREFS = {
-        **DiffusionModel.DEFAULT_PREFS,
+        **MeshModel.DEFAULT_PREFS,
         "steps": 30,
         "guidance_scale": 5.0,
-        "sampler": "euler",
-        "negative_prompt": "",
-        "output_format": "glb",
         "num_latents": 4096,
         "octree_resolution": 384,
         "bounds": 1.01,
         "mc_level": 1 / 512,
-        "scale": DEFAULT_MESH_SCALE,
     }
 
     #: The octree's own three, which mean nothing to a model that does not sample an SDF.
