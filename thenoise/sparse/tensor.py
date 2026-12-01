@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional, Sequence
+from typing import Sequence
 
 import torch
 
@@ -53,13 +53,6 @@ class SparseTensor:
         """The voxels a mask or an index keeps: a new lattice, so new maps."""
         return SparseTensor(self.feats[selection], self.coords[selection], self.shape)
 
-    def concat(self, other: "SparseTensor") -> "SparseTensor":
-        """One lattice holding both voxel sets; repeated coordinates stay repeated."""
-        if self.shape != other.shape:
-            raise ValueError(f"cannot join grid {self.shape} with {other.shape}")
-        return SparseTensor(torch.cat([self.feats, other.feats]),
-                            torch.cat([self.coords, other.coords]), self.shape)
-
     def to_dense(self) -> torch.Tensor:
         """``[batch, C, W, H, D]`` with each voxel scattered into its cell, rest zero."""
         batch, width, height, depth = self.shape
@@ -67,26 +60,6 @@ class SparseTensor:
         cells[self.coords[:, 0].long(), self.coords[:, 1].long(), self.coords[:, 2].long(),
               self.coords[:, 3].long()] = self.feats
         return cells.permute(0, 4, 1, 2, 3).contiguous()
-
-    @classmethod
-    def from_dense(cls, dense: torch.Tensor, support: Optional[torch.Tensor] = None
-                   ) -> "SparseTensor":
-        """The cells of a ``[batch, C, W, H, D]`` tensor that ``support`` marks, or all of them.
-        Occupancy is decided apart from the features, so it is a parameter, not a magnitude.
-        """
-        if dense.ndim != 5:
-            raise ValueError(f"a dense lattice is [batch, C, W, H, D], got {tuple(dense.shape)}")
-        batch, channels, width, height, depth = dense.shape
-        cells = dense.permute(0, 2, 3, 4, 1).reshape(-1, channels)
-        if support is None:
-            index = torch.arange(cells.shape[0], device=dense.device)
-        else:
-            index = support.reshape(-1).nonzero(as_tuple=False).squeeze(1)
-        coords = torch.stack((index // (width * height * depth),
-                              (index // (height * depth)) % width,
-                              (index // depth) % height,
-                              index % depth), dim=1)
-        return cls(cells[index], coords, (batch, width, height, depth))
 
     def __repr__(self) -> str:
         return (f"SparseTensor({len(self)} voxels, {self.feats.shape[1]} channels, "

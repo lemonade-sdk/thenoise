@@ -16,8 +16,8 @@ from conftest import beside_the_shape, edge_multiplicity, sphere_cut, tetra
 from test_mesh_controller import DEFAULTS, FakeShapeModel
 
 from thenoise.mesh.extract import Mesh, extract_surface
-from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_NAMES,
-                                  MeshFinishOptions, filter_specs, finish_mesh,
+from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_NAMES, MeshFinishOptions,
+                                  finish, finish_apart, filter_specs, finish_mesh,
                                   flat_options)
 from thenoise.mesh.finish import cleanup
 from thenoise.mesh.finish.cleanup import drop_islands
@@ -557,3 +557,40 @@ def test_every_filter_knob_lands_where_a_slider_can_put_it():
             for value in (entry["default"], low, entry.get("ui_max", entry["max"])):
                 assert abs(value * ticks - round(value * ticks)) < 1e-9, (
                     f"{holder.__name__}.{entry['name']} cannot be ticked to {value}")
+
+
+def test_the_chooser_keeps_a_small_cut_in_this_process(monkeypatch):
+    """A child process pays for its imports, so it is only worth one filter's worth of work."""
+    from thenoise.mesh.finish import separate
+
+    def no_child(*args, **kwargs):
+        raise AssertionError("a child process for a cut this small")
+
+    monkeypatch.setattr(separate, "finish_apart", no_child)
+    cut = sphere_cut(32)
+    assert finish(cut, MeshFinishOptions(triangles=len(cut.faces) // 2),
+                  lambda: None, lambda *a: None).faces.shape[0] < cut.faces.shape[0]
+
+
+def test_a_big_chain_gives_the_same_answer_from_the_other_process():
+    cut = painted(beside_the_shape(sphere_cut(48), tetra()))
+    options = MeshFinishOptions(floaters=0.01, triangles=len(cut.faces) // 2, smooth=0.4)
+    here = finish_mesh(cut, options, lambda: None, lambda *a: None)
+
+    observer = _NothingAsked()
+    apart = finish_apart(cut, options, observer.check, observer.progress)
+
+    assert apart.faces.shape == here.faces.shape
+    assert apart.colors.shape == here.colors.shape
+    assert observer.stages == ["finish"] * 3
+
+
+def test_a_canceled_run_does_not_wait_for_the_child():
+    from thenoise.jobs import Cancellation, JobCancelled
+
+    token = Cancellation()
+    token.cancel()
+    cut = sphere_cut(32)
+    with pytest.raises(JobCancelled):
+        finish_apart(cut, MeshFinishOptions(triangles=len(cut.faces) // 2), token.check,
+                     lambda *a: None)

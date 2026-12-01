@@ -84,9 +84,6 @@ def scaled_steps(total: int, stages: Optional[Sequence[str]] = None) -> Dict[str
 
 def structure_pass(noise: torch.Tensor, steps: int) -> Pass:
     """The dense volume the cascade starts from."""
-    if noise.ndim != 5:
-        raise ValueError(f"the structure stage answers a volume per batch entry, got "
-                         f"{tuple(noise.shape)}")
     return Pass(stage="structure", steps=steps, latents=noise)
 
 
@@ -105,9 +102,6 @@ def lattice_pass(stage: str, coords: torch.Tensor, channels: int, steps: int, gr
                  dtype: torch.dtype = torch.float32,
                  feats: Optional[torch.Tensor] = None) -> Pass:
     """A fresh lattice of noise, or one carrying what the pass before it left."""
-    if coords.ndim != 2 or coords.shape[1] != 4:
-        raise ValueError(f"a lattice is built on (batch, x, y, z) rows, got "
-                         f"{tuple(coords.shape)}")
     blank = (torch.randn((len(coords), channels), device=coords.device, dtype=dtype)
              if feats is None else feats)
     return Pass(stage=stage, steps=steps, latents=blank,
@@ -126,8 +120,6 @@ def refine_pass(slat: Slat, decoder: SlatDecoder, steps: int, grid: int = REFINE
 
 def quantise(coords: torch.Tensor, voxels: int, grid: int) -> torch.Tensor:
     """Voxel coordinates onto a coarser lattice by cell centre, keeping each cell once."""
-    if grid < 2:
-        raise ValueError(f"a lattice of {grid} has no cell centres")
     spatial = ((coords[:, 1:].to(torch.float32) + 0.5) * (grid - 1) / voxels).round()
     return torch.cat([coords[:, :1], spatial.to(coords.dtype)], dim=1).unique(dim=0)
 
@@ -135,9 +127,9 @@ def quantise(coords: torch.Tensor, voxels: int, grid: int) -> torch.Tensor:
 def positions(pass_: Pass, mesh_scale: torch.Tensor
               ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
     """Where the pass's tokens are in the camera's frame, and whose object they belong to."""
-    batch = pass_.latents.shape[0] if pass_.dense else None
     if pass_.dense:
-        return dense_world(pass_.resolution, mesh_scale, batch, pass_.latents.device), None
+        return dense_world(pass_.resolution, mesh_scale, pass_.latents.shape[0],
+                           pass_.latents.device), None
     return voxel_world(pass_.slat.coords, pass_.resolution, mesh_scale)
 
 

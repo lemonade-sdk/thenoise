@@ -1,7 +1,6 @@
 """DINOv3 ViT/16: the picture reader every Pixal3D stage conditions on."""
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from typing import Optional, Tuple, Union
 
@@ -11,6 +10,8 @@ import torch.nn.functional as F
 
 from thenoise.utils.attention import attention
 from thenoise.utils.loader import load_codec
+from thenoise.utils.rope import rotate_half
+from .angles import grid_angles
 from thenoise.utils.safetensors import Header, as_header
 
 IMAGE_MEAN = (0.485, 0.456, 0.406)
@@ -58,11 +59,6 @@ def vision_params(checkpoint: Union[str, Header]) -> VisionParams:
                         patch=conv[-1], channels=conv[1])
 
 
-def rotate_halves(x: torch.Tensor) -> torch.Tensor:
-    first, second = x.chunk(2, dim=-1)
-    return torch.cat([-second, first], dim=-1)
-
-
 def preprocess(pixels: torch.Tensor) -> torch.Tensor:
     """``[B, 3, H, W]`` in 0…1 to what the tower expects."""
     mean = torch.tensor(IMAGE_MEAN, device=pixels.device, dtype=pixels.dtype).view(1, 3, 1, 1)
@@ -95,14 +91,7 @@ class PatchRope(nn.Module):
 
     def forward(self, height: int, width: int, like: torch.Tensor
                 ) -> Tuple[torch.Tensor, torch.Tensor]:
-        patches_h, patches_w = height // self.patch, width // self.patch
-        across = torch.arange(0.5, patches_h, device=like.device, dtype=torch.float32) / patches_h
-        down = torch.arange(0.5, patches_w, device=like.device, dtype=torch.float32) / patches_w
-        coords = torch.stack(torch.meshgrid(across, down, indexing="ij"), dim=-1).flatten(0, 1)
-        coords = coords * 2.0 - 1.0
-        angles = (2 * math.pi * coords[:, :, None]
-                  * self.inv_freq.to(like.device)[None, None, :]).flatten(1, 2).tile(2)
-        return torch.cos(angles).to(like.dtype), torch.sin(angles).to(like.dtype)
+        return grid_angles(height // self.patch, width // self.patch, self.inv_freq, like)
 
 
 def rotate_patches(query: torch.Tensor, key: torch.Tensor, prefix: int,
@@ -111,7 +100,7 @@ def rotate_patches(query: torch.Tensor, key: torch.Tensor, prefix: int,
     turned = []
     for tensor in (query, key):
         before, patches = tensor.split((prefix, tensor.shape[-2] - prefix), dim=-2)
-        turned.append(torch.cat([before, (patches * cos) + (rotate_halves(patches) * sin)],
+        turned.append(torch.cat([before, (patches * cos) + (rotate_half(patches) * sin)],
                                 dim=-2))
     return turned[0], turned[1]
 
@@ -234,4 +223,4 @@ def load_pixal3d_vision(checkpoint: Union[str, Header], device,
 __all__ = ["HEADS_BY_WIDTH", "IMAGE_MEAN", "IMAGE_STD", "LayerScale", "NORM_EPS",
            "PatchEmbeddings", "PatchRope", "ROPE_THETA", "VisionAttention", "VisionBlock",
            "VisionMlp", "VisionParams", "VisionTower", "load_pixal3d_vision", "preprocess",
-           "rotate_halves", "rotate_patches", "vision_params"]
+           "rotate_patches", "vision_params"]

@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import torch
@@ -23,7 +21,6 @@ from thenoise.dit.pixal3d.cascade import (
     CASCADE_STEPS,
     PASS_LADDER,
     REFINED_GRID,
-    SHAPE_GRID,
     STRUCTURE_GRID,
     VOXELS_PER_LATENT,
     Pass,
@@ -35,7 +32,7 @@ from thenoise.dit.pixal3d.cascade import (
     structure_pass,
 )
 from thenoise.dit.pixal3d.decode import decode_shape, decode_texture, paint
-from thenoise.dit.pixal3d.keys import PIXAL_SIGNATURE
+from thenoise.dit.pixal3d.keys import PIXAL_SIGNATURE, stages_in
 from thenoise.dit.pixal3d.slat import Slat
 from thenoise.mesh.extract import Mesh
 from thenoise.mesh.knobs import DEFAULT_MESH_SCALE, Knob, SHARED
@@ -47,12 +44,8 @@ from thenoise.utils.device import elapsed
 from thenoise.utils.loader import parameter_dtype
 from thenoise.utils.image_tensor import pil_to_pixels
 from thenoise.utils.math import time_shift
-from thenoise.vae.trellis2 import (
-    load_trellis2_shape_vae,
-    load_trellis2_structure_vae,
-    load_trellis2_texture_vae,
-    structure_occupancy,
-)
+from thenoise.vae.trellis2 import (load_trellis2_shape_vae, load_trellis2_structure_vae,
+                                   load_trellis2_texture_vae)
 
 logger = logging.getLogger(__name__)
 
@@ -66,21 +59,6 @@ STRUCTURE_SHIFT = 5.0
 MODEL_SHIFT = 3.0
 
 PASSES = ("structure", "shape512", "shape", "texture")
-
-CAPTURE = os.environ.get("PIXAL3D_CAPTURE", "")
-
-
-def keep(name: str, saved) -> None:
-    if not CAPTURE:
-        return
-    where = Path(CAPTURE)
-    where.mkdir(parents=True, exist_ok=True)
-    if torch.is_tensor(saved):
-        torch.save(saved.detach().cpu(), where / f"{name}.pt")
-    else:
-        torch.save({key: (value.detach().cpu() if torch.is_tensor(value) else value)
-                    for key, value in saved.items()}, where / f"{name}.pt")
-    logger.info("pixal3d: kept the %s answer at %s", name, where)
 
 
 @dataclass(frozen=True)
@@ -116,21 +94,6 @@ class _Running:
                         guidance=self.guidance, concat=self.concat)
 
 
-def watching(stage: str, ladder: List[Step], next_):
-    """One line per step while a capture runs; a converged pass ends under the noise it started."""
-    if not CAPTURE:
-        return next_
-
-    def watched(x: torch.Tensor, index: int, total: int) -> torch.Tensor:
-        step = ladder[index - 1]
-        t = float(step.t.reshape(-1)[0])
-        logger.info("pixal3d %s step %d/%d  sigma %.4f as timestep %.1f  x.std %.4f",
-                    stage, index, total, t, t * TIMESTEP_SCALE, float(x.float().std()))
-        return next_(x, index, total)
-
-    return watched
-
-
 class Pixal3DModel(DiffusionModel):
     name = "pixal3d"
 
@@ -149,9 +112,8 @@ class Pixal3DModel(DiffusionModel):
         "negative_prompt": "",
         "output_format": "glb",
         "scale": DEFAULT_MESH_SCALE,
-        # The reference decimates too: 22 M triangles is a file nobody opens, not detail.
         "triangles": 200_000,
-        "detail": REFINED_GRID * VOXELS_PER_LATENT,
+        "detail": 0,
     }
 
     MESH_KNOBS = {
@@ -160,7 +122,8 @@ class Pixal3DModel(DiffusionModel):
                        "each rung is eight times the read of the one below, and 0 runs no "
                        "refine pass at all", whole=True,
                        step=VOXELS_PER_LATENT, block="surface", stage="sampling",
-                       rungs=(("off", 0), (None, 1 / 3), (None, 2 / 3), (None, 1))),
+                       relative=False,
+                       rungs=(("off", 0), (None, 512), (None, 1024), (None, 1536))),
     }
 
     def mesh_work(self, knobs: Mapping[str, Any]) -> int:
@@ -175,6 +138,11 @@ class Pixal3DModel(DiffusionModel):
         super().__init__(config=config)
         header = config.header()
         target = self._load_target(config.dit_path)
+        present = stages_in(header)
+        missing = [one for one in PASSES if one not in present]
+        if missing:
+            raise ValueError(f"{config.dit_path} carries {', '.join(present) or 'no'} of the "
+                             f"{', '.join(PASSES)} stages the cascade runs")
         self.stages: Dict[str, Pixal3DStage] = {}
         for stage in PASSES:
             logger.info("Loading the Pixal3D %s stage", stage)
@@ -233,7 +201,6 @@ class Pixal3DModel(DiffusionModel):
         detail = spec.knobs["detail"]
         run = tuple(one for one in PASSES if one != "shape" or detail)
         steps = scaled_steps(params.steps, run)
-        keep("condition_image", view.image)
         volume, shape, texture = latents, None, None
         for name in run:
             token.check()
@@ -243,16 +210,10 @@ class Pixal3DModel(DiffusionModel):
                                     params.seed, token, progress)
             if one.dense:
                 volume = solved
-                keep("structure_latent", {"samples": volume, "type": "trellis2"})
-                if CAPTURE:
-                    keep("structure_voxel",
-                         structure_occupancy(volume, self.structure, SHAPE_GRID))
             elif name == "texture":
                 texture = one.with_latents(solved).slat_now()
-                keep("texture_slat", texture.record())
             else:
                 shape = one.with_latents(solved).slat_now()
-                keep(f"shape_slat_{one.resolution * VOXELS_PER_LATENT}", shape.record())
         return Craft(shape=shape, texture=texture)
 
     def _started(self, name: str, carried, steps: int, detail: int) -> Pass:
@@ -284,13 +245,6 @@ class Pixal3DModel(DiffusionModel):
                              f"channels and {want.proj_channels} projected ones, the conditioner "
                              f"brought {context.shape[-1]} and {projection.shape[-1]}")
         guidance = STAGE_GUIDANCE[one.stage]
-        keep(f"{one.stage}_conditioning", {"context": context, "projection": projection})
-        if CAPTURE:
-            dead = projection.float().abs().amax(dim=-1) == 0
-            logger.info("pixal3d %s conditioning: %d rows, context std %.4f, projection std "
-                        "%.4f, dead rows %.3f",
-                        one.stage, len(projection), float(context.float().std()),
-                        float(projection.float().std()), float(dead.float().mean()))
         self.running = _Running(pass_=one, context=context, projection=projection,
                                 guidance=guidance,
                                 concat=None if shape is None else one.unfold(shape.feats))
@@ -300,10 +254,8 @@ class Pixal3DModel(DiffusionModel):
         solved = sampler.sample(one.latents, ladder,
                                 Conditioning(cond=view, null=None), guidance.cfg, seed,
                                 desc=one.stage,
-                                step_callback=watching(one.stage,
-                                                       ladder,
-                                                       stepping(token, progress, one.stage, 0,
-                                                                one.steps)))
+                                step_callback=stepping(token, progress, one.stage, 0,
+                                                       one.steps))
         logger.info("pixal3d %s: %s, %d steps, %.1f s", one.stage, tuple(one.latents.shape),
                     one.steps, elapsed(since))
         return solved

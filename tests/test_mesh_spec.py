@@ -159,7 +159,7 @@ def test_the_scale_offered_is_the_ones_the_model_runs_at():
 def test_a_knob_the_model_has_no_figure_for_is_offered_nowhere():
     assert pane_menu(KNOBS, {"num_latents": 4096})["menus"] == {
         "latents": pane_menu(KNOBS, DEFAULTS)["menus"]["latents"]}
-    assert pane_menu(SHARED, {}) == {"menus": {}, "blocks": {}}
+    assert pane_menu(SHARED, {}) == {"menus": {}, "blocks": {}, "labels": {}}
 
 
 def test_every_ladder_step_is_legal_and_reaches_the_run():

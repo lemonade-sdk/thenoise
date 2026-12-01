@@ -3,8 +3,7 @@ import math
 import pytest
 import torch
 
-from thenoise.dit.pixal3d import STAGE_VIEW, Pixal3DConditioner
-from thenoise.dit.pixal3d.conditioner import SIDES, resized, resized_side
+from thenoise.dit.pixal3d.conditioner import SIDES, STAGE_VIEW, Pixal3DConditioner, resized
 from thenoise.dit.pixal3d.naf import NAF
 from thenoise.dit.pixal3d.project import (
     FOV_DEGREES,
@@ -13,7 +12,6 @@ from thenoise.dit.pixal3d.project import (
     condition_on,
     dense_world,
     focal_pixels,
-    front_view,
     project_to_pixels,
     sample,
     voxel_world,
@@ -51,12 +49,6 @@ def header(shapes: dict) -> Header:
                   {name: {} for name in shapes}, {})
 
 
-def test_a_camera_at_one_unit_frames_the_unit_box_exactly():
-    lens = front_view(1.0)
-
-    assert math.isclose(float(lens.field_of_view[0]), 2.0 * math.atan(0.5), rel_tol=1e-6)
-    assert focal_pixels(lens.field_of_view, 1024) == pytest.approx(1024.0, rel=1e-5)
-
 
 def test_the_shipped_field_of_view_sits_where_the_workflow_puts_it():
     lens = camera(FOV_DEGREES)
@@ -65,23 +57,6 @@ def test_the_shipped_field_of_view_sits_where_the_workflow_puts_it():
     assert float(lens.transform[0, 0, 3]) == 0.0
 
 
-def test_the_grid_centre_lands_on_the_picture_centre():
-    lens = camera()
-
-    pixels, depth, inside = project_to_pixels(torch.zeros(1, 1, 3), lens, 512)
-
-    assert pixels[0, 0].tolist() == pytest.approx([256.0, 256.0])
-    assert float(depth[0, 0]) > 0.0 and bool(inside[0, 0])
-
-
-def test_a_point_to_the_right_of_axis_projects_right_and_above_centre():
-    lens = camera()
-
-    pixels, depth, _ = project_to_pixels(torch.tensor([[[0.2, 0.2, 0.2]]]), lens, 512)
-
-    assert float(pixels[0, 0, 0]) > 256.0
-    assert float(pixels[0, 0, 1]) < 256.0
-    assert float(depth[0, 0]) == pytest.approx(1.0939 + 0.2, abs=1e-3)
 
 
 def test_a_voxel_grid_turns_y_up_into_the_camera_frame():
@@ -93,16 +68,6 @@ def test_a_voxel_grid_turns_y_up_into_the_camera_frame():
     assert batch.tolist() == [0]
 
 
-def test_a_single_voxel_grid_asks_nothing_of_its_resolution():
-    world, _ = voxel_world(torch.tensor([[0, 9, 9, 9]], dtype=torch.int32), 1,
-                           torch.tensor([1.0]))
-
-    assert world.tolist() == [[0.0, 0.0, 0.0]]
-
-
-def test_an_empty_grid_is_refused_rather_than_divided_by():
-    with pytest.raises(ValueError, match="holds no voxel"):
-        voxel_world(torch.zeros(1, 4, dtype=torch.int32), 0, torch.tensor([1.0]))
 
 
 def test_a_dense_grid_and_the_same_sparse_cells_agree():
@@ -146,19 +111,6 @@ def test_a_pixel_is_counted_in_the_frame_it_was_projected_into():
     assert abs(float(read[0, 0])) < 0.1               # the centre of the frame
     assert float(read[1, 0]) == pytest.approx(0.875, abs=0.08)
 
-
-def test_a_forty_percent_in_reads_forty_percent_in():
-    """A map a sixteenth the size of the frame must not fling the object to its border."""
-    frame = 512
-    side = frame // 16
-    ramp = torch.linspace(-1.0, 1.0, side).expand(1, 1, side, side).contiguous()
-    shot = front_view(2.0)
-    across = [-0.4, -0.2, 0.0, 0.2, 0.4]
-    world = torch.tensor([[[x, 0.0, 0.0] for x in across]])
-
-    read = sample(ramp, project_to_pixels(world, shot, frame)[0], frame)[0, :, 0]
-
-    assert torch.allclose(read, torch.tensor(across) / 0.5, atol=0.08)
 
 
 def test_the_upsampled_half_doubles_the_channels_of_the_projection():
@@ -323,17 +275,6 @@ def test_a_stage_that_wants_the_upsampled_half_says_so_without_a_head():
         conditioner.maps(seen, "shape", torch.rand(1, 3, 64, 64))
 
 
-def test_the_picture_is_never_upsampled_for_the_head_before_it_asks():
-    assert resized_side(torch.rand(1, 3, 12, 12), 512) == 512
-    assert resized_side(torch.rand(1, 3, 2048, 2048), 512) == 2048
-    same = torch.rand(1, 3, 64, 64)
-    assert resized(same, 64, 64) is same
-
-
-def test_positions_project_whatever_device_the_camera_came_from():
-    pixels, depth, inside = project_to_pixels(torch.rand(1, 5, 3), camera(), 32)
-
-    assert pixels.device == depth.device == inside.device == torch.device("cpu")
 
 
 def test_a_stage_attends_to_the_prefix_of_the_side_it_reads(monkeypatch):

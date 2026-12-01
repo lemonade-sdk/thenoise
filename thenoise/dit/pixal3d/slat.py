@@ -53,12 +53,6 @@ class Slat:
         if self.coords.shape[0] != self.feats.shape[0]:
             raise ValueError(f"{self.coords.shape[0]} coordinates on {self.feats.shape[0]} "
                              f"voxels of features")
-        if self.resolution < 1:
-            raise ValueError(f"a grid edge of {self.resolution} holds no voxel")
-        outside = self.coords[:, 1:] >= self.resolution
-        if bool(outside.any()):
-            raise ValueError(f"{int(outside.sum())} coordinates fall outside a grid of "
-                             f"{self.resolution}")
 
     def __len__(self) -> int:
         return self.feats.shape[0]
@@ -136,14 +130,7 @@ class Slat:
 
 def cells(occupancy: torch.Tensor) -> torch.Tensor:
     """`(batch, x, y, z)` of every cell the occupancy marks, in the order the grid unwinds."""
-    if occupancy.ndim not in (4, 5):
-        raise ValueError(f"occupancy is a grid per batch entry, got {occupancy.ndim} dimensions")
-    grid = occupancy
-    if occupancy.ndim == 5:
-        if occupancy.shape[1] != 1:
-            raise ValueError(f"occupancy answers one channel per grid, got {occupancy.shape[1]}")
-        grid = occupancy[:, 0]
-    return (grid > 0).nonzero().to(torch.int32)
+    return (occupancy[:, 0] > 0).nonzero().to(torch.int32)
 
 
 __all__ = ["SHAPE_MEAN", "SHAPE_STD", "SPACES", "Slat", "TEXTURE_MEAN", "TEXTURE_STD", "UP_FRAME",

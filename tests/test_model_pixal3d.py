@@ -4,7 +4,9 @@ import pytest
 import torch
 from PIL import Image
 
-from thenoise.dit.pixal3d import SHAPE_MEAN, STAGE_GUIDANCE, Pixal3DStageParams
+from thenoise.dit.pixal3d.guidance import STAGE_GUIDANCE
+from thenoise.dit.pixal3d.keys import Pixal3DStageParams
+from thenoise.dit.pixal3d.slat import SHAPE_MEAN
 from thenoise.dit.pixal3d.cascade import (CASCADE_STEPS, PASS_LADDER, REFINED_GRID,
                                           SHAPE_GRID as SHAPE_LATENT, STAGE_STEPS,
                                           STRUCTURE_GRID, UPSAMPLE_ROUNDS,
@@ -109,7 +111,12 @@ def test_only_the_lattice_the_refine_pass_reaches_is_a_knob():
     assert [one["name"] for one in pane["menus"]["detail"]] == ["off", "512", "1024", "1536"]
     assert [one["value"] for one in pane["menus"]["detail"]] == [0, 512, 1024, 1536]
     assert pane["blocks"] == {"surface": [{"name": "detail", "label": "Surface detail",
-                                           "default": 1536}]}
+                                           "default": 0}]}
+
+
+def test_the_refine_pass_ships_off():
+    """A minute and a half for a lattice most pictures do not need: the request asks."""
+    assert Pixal3DModel.DEFAULT_PREFS["detail"] == 0
 
 
 def test_a_detail_lattice_reaches_the_refine_pass_as_latent_rows():
@@ -118,6 +125,15 @@ def test_a_detail_lattice_reaches_the_refine_pass_as_latent_rows():
     craft = run_cascade(model, spec=request(detail=512))
 
     assert craft.shape.resolution == 512 // VOXELS_PER_LATENT
+
+
+def test_a_plain_request_never_refines():
+    model = cascade_model()
+
+    craft = run_cascade(model)
+
+    assert "shape" not in [one[0] for one in model.calls]
+    assert craft.shape.resolution == craft.texture.resolution == SHAPE_LATENT
 
 
 def test_a_run_can_decline_the_refine_pass():
@@ -269,6 +285,7 @@ STAGE_MINI = Pixal3DStageParams(hidden_size=12, depth=1, heads=2, head_dim=6, ml
 VOLUME = 4
 MARKED = 32
 SLAT = len(SHAPE_MEAN)
+REFINED_LATTICE = REFINED_GRID * VOXELS_PER_LATENT
 
 
 class Stage(torch.nn.Module):
@@ -361,7 +378,7 @@ def run_cascade(model, steps=5, spec=None):
 def test_the_cascade_asks_each_stage_in_its_own_turn():
     model = cascade_model()
 
-    run_cascade(model)
+    run_cascade(model, spec=request(detail=REFINED_LATTICE))
 
     assert model.conditioner.stages_seen == list(PASSES)
     steps = scaled_steps(5, PASSES)
@@ -374,7 +391,8 @@ def test_the_cascade_asks_each_stage_in_its_own_turn():
 
 
 def test_the_cascade_ends_with_a_shape_latent_and_a_texture_latent_on_one_lattice():
-    craft = run_cascade(cascade_model())
+    craft = run_cascade(cascade_model(),
+                        spec=request(detail=REFINED_LATTICE))
 
     assert craft.shape.resolution == craft.texture.resolution == REFINED_GRID
     assert torch.equal(craft.shape.coords, craft.texture.coords)
@@ -395,7 +413,7 @@ def test_the_shape_pass_starts_on_the_cells_the_structure_volume_marks():
 def test_the_refine_pass_deepens_the_lattice_the_texture_then_runs_on():
     model = cascade_model()
 
-    craft = run_cascade(model)
+    craft = run_cascade(model, spec=request(detail=REFINED_LATTICE))
 
     refine = [one for one in model.calls if one[0] == "shape"][0]
     assert refine[1] == SLAT

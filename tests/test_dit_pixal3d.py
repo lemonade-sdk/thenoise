@@ -5,17 +5,10 @@ import torch
 import torch.nn as nn
 from safetensors.torch import save_file
 
-from thenoise.dit.pixal3d import (
-    PIXAL_SIGNATURE,
-    Pixal3DStage,
-    Pixal3DStageParams,
-    load_pixal3d_stage,
-    rope_matrices,
-    stage_params,
-    stage_prefix,
-    stages_in,
-)
-from thenoise.dit.pixal3d.flow import CrossAttention, SelfAttention
+from thenoise.dit.pixal3d.flow import (CrossAttention, Pixal3DStage, SelfAttention,
+                            load_pixal3d_stage, rope_matrices)
+from thenoise.dit.pixal3d.keys import (PIXAL_SIGNATURE, Pixal3DStageParams, stage_params,
+                           stage_prefix, stages_in)
 from thenoise.utils.rope import apply_rope
 from thenoise.utils.safetensors import as_header
 

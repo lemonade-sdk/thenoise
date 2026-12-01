@@ -184,12 +184,11 @@ function fillAttention(methods) {
   }
 }
 
-function knobLabel(knob, value) {
-  if (knob === 'mc_level' && value > 0) {
-    const over = 1 / value;
-    if (over > 1 && Math.abs(over - Math.round(over)) < 1e-6) return '1/' + Math.round(over);
-  }
-  return String(value);
+const knobLabels = {};
+const knobWords = {};
+
+function knobWord(knob, value) {
+  return (knobWords[knob] || {})[String(value)] || String(value);
 }
 function fillRungs(sel, rungs) {
   const words = new Map(rungs.map(rung => [String(rung.value), rung.name]));
@@ -201,6 +200,10 @@ function fillRungs(sel, rungs) {
 
 function fillKnobs(knobs) {
   const menus = (knobs && knobs.menus) || {};
+  Object.assign(knobLabels, (knobs && knobs.labels) || {});
+  for (const [name, rungs] of Object.entries(menus)) {
+    knobWords[name] = Object.fromEntries(rungs.map(r => [String(r.value), r.name]));
+  }
   for (const field of document.querySelectorAll('[data-knob]')) {
     const sel = $('mesh_' + field.dataset.knob);
     field.classList.toggle('hidden', !menus[field.dataset.knob] || !sel);

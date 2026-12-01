@@ -15,6 +15,7 @@ class Knob:
     why: str
     whole: bool = False
     rungs: Tuple[Tuple[Optional[str], float], ...] = ()
+    relative: bool = True
     pref: Optional[str] = None
     step: int = 1
     stage: Optional[str] = None
@@ -46,7 +47,8 @@ def rung_values(knob: Knob, own: float) -> list[dict]:
     for left out whole. A rung with no word is called by the number it gives."""
     offered = []
     for word, ratio in knob.rungs:
-        value = round(own * ratio) if knob.whole else round(own * ratio, 10)
+        figure = own * ratio if knob.relative else ratio
+        value = round(figure) if knob.whole else round(figure, 10)
         if knob.low <= value <= knob.high and value not in [one["value"] for one in offered]:
             offered.append({"value": value, "name": word or str(value)})
     return offered
@@ -67,7 +69,8 @@ def pane_menu(knobs: Mapping[str, Knob], prefs: Mapping[str, Any]) -> dict:
         if knob.block:
             blocks.setdefault(knob.block, []).append({"name": name, "label": knob.label,
                                                       "default": own})
-    return {"menus": menus, "blocks": blocks}
+    return {"menus": menus, "blocks": blocks,
+            "labels": {name: knobs[name].label for name in menus}}
 
 
 def values_of(request: Any, knobs: Mapping[str, Knob],

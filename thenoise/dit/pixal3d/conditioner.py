@@ -58,9 +58,9 @@ class Pixal3DConditioner(nn.Module):
         globals_, patches = {}, {}
         for side in sides:
             # The reference resamples with Lanczos, which torch has no kernel for.
-            resized = F.interpolate(image, size=(side, side), mode="bicubic", antialias=True)
+            square = F.interpolate(image, size=(side, side), mode="bicubic", antialias=True)
             with torch.no_grad():
-                every, grid = self.tower(preprocess(resized.to(self.dtype)), affine=False)
+                every, grid = self.tower(preprocess(square.to(self.dtype)), affine=False)
             globals_[side], patches[side] = every, grid
         return Seen(globals=globals_, patches=patches)
 
@@ -76,10 +76,9 @@ class Pixal3DConditioner(nn.Module):
         if self.head is None:
             raise ValueError(f"stage {stage!r} needs the NAF-upsampled half of its projection "
                              f"features and this conditioner has no head")
-        source = resized_side(image, target)
+        source = resized(image, target)
         return StageMaps(patches=patches,
-                         upsampled=self.head(resized(image, source, source), patches,
-                                              (target, target)),
+                         upsampled=self.head(source, patches, (target, target)),
                          image_resolution=side)
 
     def condition(self, seen: Seen, stage: str, world: torch.Tensor, camera: Camera,
@@ -92,15 +91,12 @@ class Pixal3DConditioner(nn.Module):
         return seen.globals[side], projection
 
 
-def resized_side(image: torch.Tensor, target: int) -> int:
-    """The side the picture is resampled to, never below what the head must produce."""
-    return max(target, min(image.shape[-1], image.shape[-2]))
-
-
-def resized(image: torch.Tensor, height: int, width: int) -> torch.Tensor:
-    if (image.shape[-2], image.shape[-1]) == (height, width):
+def resized(image: torch.Tensor, target: int) -> torch.Tensor:
+    """The picture at the side the head must produce, never resampled below it."""
+    side = max(target, min(image.shape[-1], image.shape[-2]))
+    if (image.shape[-2], image.shape[-1]) == (side, side):
         return image
-    return F.interpolate(image, size=(height, width), mode="bicubic", antialias=True)
+    return F.interpolate(image, size=(side, side), mode="bicubic", antialias=True)
 
 
 def load_pixal3d_conditioner(checkpoint: Union[str, Header], device,
@@ -119,4 +115,4 @@ def load_pixal3d_conditioner(checkpoint: Union[str, Header], device,
 
 
 __all__ = ["SIDES", "STAGE_VIEW", "Pixal3DConditioner", "Seen", "load_pixal3d_conditioner",
-           "resized", "resized_side"]
+           "resized"]

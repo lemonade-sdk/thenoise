@@ -148,7 +148,6 @@ _QUANT_HEADER_DTYPES = {header for header, _ in _QUANT_FORMATS.values()}
 # FP8 is the only scheme exported with a calibrated activation scale, because its
 # range (not its precision) is what the scale buys.
 _FP8_DTYPES = tuple(dtype for dtype in _QUANT_FORMATS if dtype is not torch.int8)
-_FP8_HEADER_DTYPES = {_QUANT_FORMATS[dtype][0] for dtype in _FP8_DTYPES}
 
 
 def _strip_suffix(key: str, suffixes: tuple[str, ...]) -> Optional[str]:

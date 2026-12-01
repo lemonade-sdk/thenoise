@@ -2,12 +2,9 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from thenoise.sparse import (HashMap, SparseChannel2Spatial, SparseSpatial2Channel,
-                             SparseTensor, SubmanifoldConv3d, channel_to_cells,
-                             child_offsets, flat_keys,
-                             kernel_offsets, maps as sparse_maps, pixel_shuffle_3d,
-                             pixel_unshuffle_3d, sparse_mean_pool3d,
-                             sparse_upsample3d_nearest)
+from thenoise.sparse import (HashMap, SparseTensor, SubmanifoldConv3d, channel_to_cells,
+                             child_offsets, flat_keys, kernel_offsets,
+                             maps as sparse_maps, subdivide)
 
 GRID = (1, 7, 6, 5)
 BOX = (1, 4, 4, 4)
@@ -141,52 +138,20 @@ def test_an_empty_neighbourhood_reads_only_its_own_cell():
                               atol=1e-6)
 
 
-def test_mean_pooling_averages_the_cells_that_share_a_parent():
-    x = full_lattice(2)
-    pooled, index = sparse_mean_pool3d(x, 2)
-    batch, width, height, depth = x.shape
-    assert pooled.shape == (batch, -(-width // 2), -(-height // 2), -(-depth // 2))
-
-    sums = pooled.feats.new_zeros(pooled.feats.shape)
-    sums.index_add_(0, index, x.feats)
-    counts = torch.zeros(len(pooled), 1)
-    counts.index_add_(0, index, torch.ones(len(x), 1))
-    assert torch.allclose(pooled.feats, sums / counts, atol=1e-6)
 
 
-def test_nearest_upsample_returns_each_child_to_its_own_parent():
-    x = full_lattice(2)
-    pooled, index = sparse_mean_pool3d(x, 2)
-    assert torch.equal(sparse_upsample3d_nearest(pooled.feats, index), pooled.feats[index])
-    assert len(sparse_upsample3d_nearest(pooled.feats, index)) == len(x)
-
-
-def test_channel_to_spatial_is_a_pixel_shuffle_on_a_full_lattice():
-    x = full_lattice(8, BOX)
-    up = SparseChannel2Spatial(2)(x)
-    dense = pixel_shuffle_3d(x.to_dense(), 2)
-    assert len(up) == len(x) * 8 and up.feats.shape[1] == 1
-    assert torch.allclose(at(dense, up.coords).reshape(-1), up.feats.reshape(-1))
-
-
-def test_spatial_to_channel_is_a_pixel_unshuffle_on_a_full_lattice():
-    x = full_lattice(1, BOX)
-    down = SparseSpatial2Channel(2)(x)
-    dense = pixel_unshuffle_3d(x.to_dense(), 2)
-    assert len(down) * 8 == len(x) and down.feats.shape[1] == 8
-    assert torch.allclose(at(dense, down.coords), down.feats)
 
 
 def test_a_childs_channel_block_is_x_fastest():
-    """Their sparse ``SparseChannel2Spatial`` shifts axis ``i`` by ``subidx // factor**i %
-    factor``, so x fastest; the dense stage pairs them the other way."""
+    """The sparse subdivision shifts axis ``i`` by ``subidx // factor**i % factor``, so x
+    fastest; the dense stage pairs them the other way."""
     offsets = child_offsets(2, torch.device("cpu"))
     assert offsets[1].tolist() == [1, 0, 0] and offsets[2].tolist() == [0, 1, 0]
     assert offsets[4].tolist() == [0, 0, 1]
 
 
 def test_the_dense_upsample_pairs_channels_the_other_way_round():
-    """Their dense ``pixel_shuffle_3d`` permutes ``(0, 1, 5, 2, 6, 3, 7, 4)``: z fastest, an
+    """The reference's dense upsample permutes ``(0, 1, 5, 2, 6, 3, 7, 4)``: z fastest, an
     x/z mirror of the sparse order, and both are trained into weights."""
     reference = torch.tensor([(0, 0, 0), (0, 0, 1), (0, 1, 0), (0, 1, 1),
                               (1, 0, 0), (1, 0, 1), (1, 1, 0), (1, 1, 1)])
@@ -200,20 +165,12 @@ def test_the_dense_upsample_pairs_channels_the_other_way_round():
         probe[0, channel] = 0.0
 
 
-def test_channel_to_spatial_and_spatial_to_channel_are_inverses():
-    x = full_lattice(8)
-    up = SparseChannel2Spatial(2)(x)
-    assert up.shape == (1, x.shape[1] * 2, x.shape[2] * 2, x.shape[3] * 2)
-    assert len(up) == len(x) * 8
-    back = SparseSpatial2Channel(2)(up)
-    assert torch.equal(back.coords, x.coords) and torch.equal(back.feats, x.feats)
-
 
 def test_a_subdivision_mask_keeps_exactly_the_cells_it_marks():
     x = full_lattice(8)
     keep = torch.zeros(len(x), 8, dtype=torch.bool)
     keep[::3, 0], keep[1::3, 5] = True, True
-    up = SparseChannel2Spatial(2)(x, keep)
+    up = subdivide(x, 2, keep)[0]
     assert len(up) == int(keep.sum())
 
     scale = torch.tensor([1, 2, 2, 2], dtype=torch.int32)
@@ -228,34 +185,14 @@ def test_a_subdivision_mask_keeps_exactly_the_cells_it_marks():
     assert torch.equal(sorted_rows(up.coords), sorted_rows(expect))
 
 
-def test_an_incomplete_parent_is_refused_rather_than_invented():
-    up = SparseChannel2Spatial(2)(full_lattice(8))
-    one_short = torch.ones(len(up), dtype=torch.bool)
-    one_short[-1] = False
-    with pytest.raises(ValueError, match="children"):
-        SparseSpatial2Channel(2)(up.subset(one_short))
-
-
-def test_pixel_shuffle_and_unshuffle_round_trip():
-    dense = torch.randn(2, 3, 6, 4, 8)
-    assert torch.equal(pixel_shuffle_3d(pixel_unshuffle_3d(dense, 2), 2), dense)
 
 
 def test_a_refinement_hands_back_the_parent_split_row_it_used():
     x = full_lattice(16)
-    born, source = SparseChannel2Spatial(2).plan(x)
+    born, source = subdivide(x, 2)
     split = x.feats.reshape(len(x) * 8, -1)
     assert torch.equal(born.feats, split[source])
     assert born.shape == (1, x.shape[1] * 2, x.shape[2] * 2, x.shape[3] * 2)
     assert len(born) == len(x) * 8
 
 
-def test_a_lattice_round_trips_through_a_dense_grid():
-    x = lattice(channels=3)
-    again = SparseTensor.from_dense(x.to_dense(), support=None)
-    assert len(again) == x.shape[1] * x.shape[2] * x.shape[3]
-
-    kept = SparseTensor.from_dense(x.to_dense(),
-                                   support=x.to_dense().abs().sum(dim=1) > 0)
-    assert torch.equal(sorted_rows(kept.coords.int()), sorted_rows(x.coords))
-    assert torch.allclose(kept.feats.reshape(-1), x.feats.reshape(-1), atol=1e-6)

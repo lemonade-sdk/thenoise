@@ -1,7 +1,6 @@
 """The image-guided upsampler of Pixal3D's conditioning, ported from valeoai/NAF (Apache-2.0)."""
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from typing import Optional, Tuple, Union
 
@@ -10,6 +9,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from thenoise.utils.loader import load_codec
+from thenoise.utils.rope import rotate_half
+from .angles import grid_angles
 from thenoise.utils.safetensors import Header, as_header
 
 WINDOW = 9
@@ -63,11 +64,6 @@ def neighborhood_attention(query: torch.Tensor, key: torch.Tensor, value: torch.
     return out
 
 
-def _rotate_halves(x: torch.Tensor) -> torch.Tensor:
-    first, second = x.chunk(2, dim=-1)
-    return torch.cat([-second, first], dim=-1)
-
-
 class RoPE(nn.Module):
     """Positions for the conv features; the periods come out of the checkpoint."""
 
@@ -85,21 +81,11 @@ class RoPE(nn.Module):
         batch, channels, height, width = x.shape
         channels = x.view(batch, self.heads, self.head_dim, height, width).permute(
             0, 1, 3, 4, 2).reshape(batch, self.heads, height * width, self.head_dim)
-        angles = self._angles(height, width, x)
-        channels = (channels * angles[0]) + (_rotate_halves(channels) * angles[1])
+        angles = grid_angles(height, width, 1.0 / self.periods.to(x.device, torch.float32), x)
+        channels = (channels * angles[0]) + (rotate_half(channels) * angles[1])
         channels = channels.view(batch, self.heads, height, width, self.head_dim).permute(
             0, 1, 4, 2, 3).reshape(batch, self.heads * self.head_dim, height, width)
         return channels
-
-    def _angles(self, height: int, width: int, like: torch.Tensor):
-        periods = self.periods.to(like.device, torch.float32)
-        across = torch.arange(0.5, height, device=like.device, dtype=torch.float32) / height
-        down = torch.arange(0.5, width, device=like.device, dtype=torch.float32) / width
-        coords = torch.stack(torch.meshgrid(across, down, indexing="ij"), dim=-1).flatten(0, 1)
-        coords = coords * 2.0 - 1.0
-        angles = 2 * math.pi * coords[:, :, None] / periods[None, None, :]
-        angles = angles.flatten(1, 2).tile(2)
-        return torch.cos(angles).to(like.dtype), torch.sin(angles).to(like.dtype)
 
 
 class FilterBlock(nn.Module):

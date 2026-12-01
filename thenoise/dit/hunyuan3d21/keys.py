@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Callable, Mapping, Tuple, Union
+from typing import Mapping, Tuple, Union
 
 from thenoise.utils.loader import DIT_PREFIX, take_prefix
 from thenoise.utils.qk_norm import qk_norm_key_map

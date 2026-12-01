@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import math
-from typing import Optional, Tuple
+from typing import Optional
 
 import torch
 import torch.nn as nn
 
-from .maps import flat_keys
 from .tensor import SparseTensor
 
 GATHER_BYTES = 1 << 26
@@ -68,35 +67,4 @@ def submanifold_conv(feats: torch.Tensor, neighbor: torch.Tensor,
     return out
 
 
-def sparse_mean_pool3d(x: SparseTensor, size: int = 2
-                       ) -> Tuple[SparseTensor, torch.Tensor]:
-    """Coarsen by ``size``, averaging the voxels in each new cell. The second answer maps every
-    old voxel to its new row, which the nearest upsample and any residual walk back along.
-    """
-    if size < 1:
-        raise ValueError(f"a pool size below 1 is not a lattice: {size}")
-    batch, width, height, depth = x.shape
-    coords = x.coords.clone()
-    coords[:, 1] = torch.div(coords[:, 1], size, rounding_mode="floor")
-    coords[:, 2] = torch.div(coords[:, 2], size, rounding_mode="floor")
-    coords[:, 3] = torch.div(coords[:, 3], size, rounding_mode="floor")
-    grid = (batch, -(-width // size), -(-height // size), -(-depth // size))
-    keys = flat_keys(coords, grid)
-    unique, inverse = torch.unique(keys, return_inverse=True)
-    feats = x.feats.new_zeros((unique.numel(), x.feats.shape[1]))
-    feats.index_add_(0, inverse, x.feats)
-    counts = feats.new_zeros((unique.numel(), 1))
-    counts.index_add_(0, inverse, feats.new_ones((len(x), 1)))
-    first = torch.full((unique.numel(),), len(x), dtype=torch.long, device=x.device)
-    first.scatter_reduce_(0, inverse, torch.arange(len(x), device=x.device), reduce="amin",
-                          include_self=False)
-    return SparseTensor(feats / counts, coords[first], grid), inverse
-
-
-def sparse_upsample3d_nearest(feats: torch.Tensor, pool_index: torch.Tensor) -> torch.Tensor:
-    """Every child takes its parent's features, along the index the pool handed back."""
-    return feats[pool_index.long()]
-
-
-__all__ = ["SubmanifoldConv3d", "sparse_mean_pool3d",
-           "sparse_upsample3d_nearest", "submanifold_conv"]
+__all__ = ["SubmanifoldConv3d", "submanifold_conv"]

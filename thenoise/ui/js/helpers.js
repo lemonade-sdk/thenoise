@@ -461,8 +461,6 @@ const FIELD_LABELS = {
   mode: 'Mode', frame_count: 'Frames', fps: 'FPS', duration: 'Duration',
   references: 'References', attention: 'Attention',
   flow_shift: 'Flow shift', output_format: 'Output',
-  latents: 'Detail level', octree_resolution: 'Voxel resolution',
-  bounds: 'Bounding volume', mc_level: 'Surface offset', scale: 'Export scale',
   picture: 'Reference image',
 };
 
@@ -685,22 +683,18 @@ async function errorMessage(res) {
 
 async function fetchOrGone(url, init, patience = 0) {
   const ctl = patience ? new AbortController() : null;
+  const began = Date.now();
   const deadline = ctl && setTimeout(() => ctl.abort(), patience);
   try {
     return await fetch(url, { ...init, signal: ctl ? ctl.signal : undefined });
   } catch (e) {
-    throw new Error('the server is not answering — is it still running?', { cause: e });
+    const stalled = ctl && Date.now() - began >= patience - 250;
+    throw Object.assign(
+      new Error(stalled ? 'the server has not answered yet'
+                        : 'the server is not answering — is it still running?', { cause: e }),
+      { stalled });
   } finally {
     if (deadline) clearTimeout(deadline);
-  }
-}
-
-async function serverGone() {
-  try {
-    await fetchOrGone('/health', undefined, PATIENCE);
-    return false;
-  } catch (e) {
-    return true;
   }
 }
 
@@ -725,12 +719,14 @@ async function postJSONData(url, body) {
 }
 
 const JOB_POLL_MS = 500;
-const JOB_POLL_RETRIES = 5;
+const JOB_BUSY_MS = 5 * 60 * 1000;
+const TRANSFER_MS = 2 * 60 * 1000;
 
 const STAGE_WORDS = {
   queued: 'in line', loading: 'starting', conditioning: 'understanding the request',
   sampling: 'working', cutting: 'cutting the surface', decoding: 'finishing the pixels',
   encoding: 'writing the frames', upscaling: 'upscaling', postprocessing: 'polishing',
+  busy: 'the server is busy — still waiting',
   finish: 'tidying up', completed: 'done', canceled: 'canceled', failed: 'failed',
 };
 
@@ -750,21 +746,23 @@ async function fetchJob(id) {
   return await res.json();
 }
 
-async function pollJob(id, onProgress) {
-  let misses = 0;
+async function pollJob(id, onProgress, onSilence) {
+  let silent = 0;
   for (;;) {
     await waitVisible();
     await sleep(JOB_POLL_MS);
     let status;
     try {
       status = await fetchJob(id);
+      silent = 0;
     } catch (e) {
-      if (await serverGone()) throw e;
-      if (++misses >= JOB_POLL_RETRIES) throw e;
+      if (!e.stalled) throw e;
+      silent += PATIENCE + JOB_POLL_MS;
+      if (silent >= JOB_BUSY_MS) throw e;
+      if (onSilence) onSilence(silent);
       continue;
     }
     if (status === null) throw new Error('the server no longer knows this job');
-    misses = 0;
     onProgress(status.progress || {});
     if (status.status !== 'queued' && status.status !== 'running') return status;
   }
@@ -817,12 +815,13 @@ async function runQueuedJob({ job, submit, body, btn, cancelBtn, overlay,
       job.id = (await postJSONData(submit, body)).id;
       cancelBtn.disabled = false;
       setProgress(progress, { stage: 'queued' });
-      const status = await pollJob(job.id, (p) => setProgress(progress, p));
+      const status = await pollJob(job.id, (p) => setProgress(progress, p),
+                                   () => setProgress(progress, { stage: 'busy' }));
       if (status.status === 'canceled') return { state: 'error', text: STAGE_WORDS.canceled };
       if (status.status !== 'completed') {
         throw new Error(status.error || STAGE_WORDS[status.status] || status.status);
       }
-      const res = await fetchOrGone('/jobs/' + job.id + '/content', undefined, PATIENCE);
+      const res = await fetchOrGone('/jobs/' + job.id + '/content', undefined, TRANSFER_MS);
       if (!res.ok) throw new Error('downloading the result failed: ' + await errorMessage(res));
       await onArtifact(await res.blob(), status);
       return { state: 'done', text: elapsed() };
@@ -858,6 +857,21 @@ function validateDims(prefix) {
     }
   }
   return true;
+}
+
+function declaredKnobs() {
+  return [...document.querySelectorAll('[data-knob]')]
+    .filter(field => !field.closest('.hidden'))
+    .map(field => field.dataset.knob);
+}
+
+// Whatever the loaded model declared, in the unit its declaration says it in.
+function addDeclaredNumbers(body, prefix) {
+  for (const name of declaredKnobs()) {
+    const el = $(prefix + name);
+    if (el && el.value !== '') body[name] = Number(el.value);
+  }
+  return body;
 }
 
 function addNumbers(body, prefix, ints, floats) {

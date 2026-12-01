@@ -26,7 +26,7 @@ def reduce_to(mesh: Mesh, budget: int) -> Mesh:
     *_, collapsed = fast_simplification.simplify(
         points, triangles, target_count=max(TETRAHEDRON, budget),
         return_collapses=True)
-    
+
     points, faces, landing = fast_simplification.replay_simplification(points, triangles,
                                                                         collapsed)
     return Mesh(

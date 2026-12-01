@@ -6,8 +6,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from thenoise.sparse import (SparseChannel2Spatial, SparseTensor, SubmanifoldConv3d,
-                             channel_to_cells)
+from thenoise.sparse import (SparseTensor, SubmanifoldConv3d, channel_to_cells, subdivide)
 from thenoise.utils.loader import Header, load_codec
 from thenoise.utils.norm import ChannelLayerNorm
 
@@ -52,7 +51,6 @@ class SubdivisionUpBlock(nn.Module):
         self.conv1 = SubmanifoldConv3d(channels, out_channels * self.factor ** 3, 3)
         self.conv2 = SubmanifoldConv3d(out_channels, out_channels, 3)
         self.to_subdiv = (nn.Linear(channels, self.factor ** 3) if pred_subdiv else None)
-        self.updown = SparseChannel2Spatial(self.factor)
 
     def forward(self, x: SparseTensor, subdiv: Optional[torch.Tensor] = None
                 ) -> Tuple[SparseTensor, Optional[torch.Tensor]]:
@@ -61,7 +59,7 @@ class SubdivisionUpBlock(nn.Module):
         keep = None if logits is None else (logits.reshape(len(x), self.factor ** 3) > 0)
 
         h = self.conv1(x.replace(F.silu(self.norm1(x.feats))))
-        born, source = self.updown.plan(h, keep)
+        born, source = subdivide(h, self.factor, keep)
         carried = x.feats.reshape(len(x) * self.factor ** 3, self.per_child)[source]
 
         h = self.conv2(born.replace(F.silu(self.norm2(born.feats))))

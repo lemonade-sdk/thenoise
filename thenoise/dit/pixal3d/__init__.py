@@ -1,72 +1,8 @@
-from .conditioner import (SIDES, STAGE_VIEW, Pixal3DConditioner, Seen,
-                         load_pixal3d_conditioner)
-from .decode import ShapeDecode, base_colour, decode_shape, decode_texture, paint
-from .flow import load_pixal3d_stage
+"""Pixal3D: what the adapter needs; every layer's own API is its module."""
+from .conditioner import Seen, load_pixal3d_conditioner
+from .flow import Pixal3DStage, load_pixal3d_stage
 from .guidance import STAGE_GUIDANCE, Guidance
-from .keys import (
-    ADALN_CHUNKS,
-    DIT_PREFIX,
-    PIXAL_SIGNATURE,
-    ROPE_AXES,
-    ROPE_THETA,
-    STAGE_PREFIXES,
-    Pixal3DStageParams,
-    pixal3d_key_map,
-    stage_params,
-    stage_prefix,
-    stages_in,
-)
-from .flow import Pixal3DStage, rope_matrices
-from .project import (Camera, FOV_DEGREES, GRID_ROTATION, StageMaps, at_home,
-                     camera,
-                     condition_on, dense_world, focal_pixels, front_view, voxel_world)
-from .slat import (SPACES, SHAPE_MEAN, SHAPE_STD, TEXTURE_MEAN, TEXTURE_STD, UP_FRAME, Slat,
-                   cells)
+from .project import camera
 
-__all__ = [
-    "ADALN_CHUNKS",
-    "Camera",
-    "DIT_PREFIX",
-    "FOV_DEGREES",
-    "GRID_ROTATION",
-    "Guidance",
-    "PIXAL_SIGNATURE",
-    "ROPE_AXES",
-    "ROPE_THETA",
-    "SIDES",
-    "SPACES",
-    "STAGE_GUIDANCE",
-    "STAGE_VIEW",
-    "STAGE_PREFIXES",
-    "SHAPE_MEAN",
-    "SHAPE_STD",
-    "TEXTURE_MEAN",
-    "TEXTURE_STD",
-    "UP_FRAME",
-    "Pixal3DStage",
-    "Pixal3DConditioner",
-    "Pixal3DStageParams",
-    "Seen",
-    "ShapeDecode",
-    "Slat",
-    "StageMaps",
-    "at_home",
-    "camera",
-    "condition_on",
-    "dense_world",
-    "focal_pixels",
-    "front_view",
-    "pixal3d_key_map",
-    "cells",
-    "decode_shape",
-    "decode_texture",
-    "paint",
-    "base_colour",
-    "load_pixal3d_conditioner",
-    "load_pixal3d_stage",
-    "rope_matrices",
-    "stage_params",
-    "stage_prefix",
-    "stages_in",
-    "voxel_world",
-]
+__all__ = ["Guidance", "Pixal3DStage", "STAGE_GUIDANCE", "Seen",
+           "camera", "load_pixal3d_conditioner", "load_pixal3d_stage"]

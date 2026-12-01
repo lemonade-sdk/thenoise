@@ -1,7 +1,8 @@
 import pytest
 import torch
 
-from thenoise.dit.pixal3d import Slat, base_colour, decode_shape, decode_texture, paint
+from thenoise.dit.pixal3d.decode import base_colour, decode_shape, decode_texture, paint
+from thenoise.dit.pixal3d.slat import Slat
 from thenoise.vae.trellis2 import SlatDecoder
 
 CHANNELS = 32

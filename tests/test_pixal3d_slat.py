@@ -2,7 +2,8 @@ import pytest
 import torch
 from conftest import cuda_only
 
-from thenoise.dit.pixal3d import SPACES, Slat, cells, decode_shape
+from thenoise.dit.pixal3d.decode import decode_shape
+from thenoise.dit.pixal3d.slat import SPACES, Slat, cells
 from thenoise.vae.trellis2 import SlatDecoder
 
 CHANNELS = 32
