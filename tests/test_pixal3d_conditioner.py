@@ -2,8 +2,10 @@ import math
 
 import pytest
 import torch
+import torch.nn.functional as F
 
-from thenoise.dit.pixal3d.conditioner import SIDES, STAGE_VIEW, Pixal3DConditioner, resized
+from thenoise.dit.pixal3d.conditioner import (SIDES, STAGE_VIEW, Pixal3DConditioner,
+                                              Seen, resampled)
 from thenoise.dit.pixal3d.naf import NAF
 from thenoise.dit.pixal3d.project import (
     FOV_DEGREES,
@@ -42,6 +44,17 @@ def tiny_tower() -> VisionTower:
 def tiny_head() -> NAF:
     torch.manual_seed(1)
     return NAF(dim=16, heads_attention=2, heads_rope=4, kernel=3, layers=1).eval()
+
+
+class RecordingHead:
+    """The head's shape contract, keeping the frame it was handed."""
+
+    def __init__(self) -> None:
+        self.sides: list[int] = []
+
+    def __call__(self, image: torch.Tensor, features: torch.Tensor, target) -> torch.Tensor:
+        self.sides.append(image.shape[-1])
+        return torch.zeros(features.shape[0], features.shape[1], *target)
 
 
 def header(shapes: dict) -> Header:
@@ -268,11 +281,40 @@ def test_a_stage_that_wants_the_upsampled_half_says_so_without_a_head():
     monkeypatched = dict(STAGE_VIEW)
     assert monkeypatched["shape"][1] is not None
     conditioner = Pixal3DConditioner(tower=tiny_tower(), head=None)
-    from thenoise.dit.pixal3d.conditioner import Seen
     seen = Seen(globals={1024: torch.zeros(1, 2, 16)}, patches={1024: torch.zeros(1, 16, 8, 8)})
 
     with pytest.raises(ValueError, match="NAF-upsampled half"):
         conditioner.maps(seen, "shape", torch.rand(1, 3, 64, 64))
+
+
+def test_the_head_is_fed_the_frame_at_its_stage_own_side(monkeypatch):
+    """A head given a frame wider than its target reads the object at half the scale it was
+    fit at, which is what the side and the target being different numbers is for."""
+    monkeypatch.setitem(STAGE_VIEW, "shape512", (16, 8))
+    head = RecordingHead()
+    conditioner = Pixal3DConditioner(tower=tiny_tower(), head=head)
+    seen = Seen(globals={16: torch.zeros(1, 2, 16)}, patches={16: torch.zeros(1, 16, 4, 4)})
+
+    maps = conditioner.maps(seen, "shape512", torch.rand(1, 3, 32, 32))
+
+    assert head.sides == [16]
+    assert maps.upsampled.shape == (1, 16, 8, 8)
+    assert maps.image_resolution == 16
+
+
+def test_a_frame_is_resampled_with_lanczos():
+    """The reference resamples the frame with Lanczos through PIL; torch's nearest filter is
+    not the same picture, so a stage would be conditioned on pixels nobody trained on."""
+    image = torch.rand(1, 3, 32, 32)
+
+    square = resampled(image, 16)
+
+    assert square.shape == (1, 3, 16, 16)
+    assert square.dtype == image.dtype
+    assert 0.0 <= float(square.min()) and float(square.max()) <= 1.0
+    assert torch.equal(resampled(square, 16), square)
+    assert not torch.allclose(square, F.interpolate(image, size=(16, 16), mode="bicubic",
+                                                    antialias=True))
 
 
 

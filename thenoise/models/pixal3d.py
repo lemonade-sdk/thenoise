@@ -86,9 +86,10 @@ class _Running:
     concat: Optional[torch.Tensor] = None
 
     def blank(self) -> "_Running":
-        """The unconditional read: the reference zeroes the prefix only, never the projection."""
+        """The unconditional read: the reference zeroes the prefix and the projected picture,
+        so guidance measures a run with no image in it at all."""
         return _Running(pass_=self.pass_, context=torch.zeros_like(self.context),
-                        projection=self.projection,
+                        projection=torch.zeros_like(self.projection),
                         guidance=self.guidance, concat=self.concat)
 
 

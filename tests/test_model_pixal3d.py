@@ -452,7 +452,7 @@ def test_a_pass_outside_the_cascade_is_refused():
         model.denoise_step(torch.zeros(1, 4, 8), torch.tensor(0.5), None, 1.0, 0)
 
 
-def test_the_negative_drops_the_prefix_and_keeps_the_picture_projected():
+def test_the_negative_drops_the_prefix_and_the_projected_picture():
     one = structure_pass(torch.zeros(1, 4, 2, 2, 2), 2)
     reads = _Running(pass_=one, context=torch.full((1, 3, 4), 2.0),
                      projection=torch.full((1, 5, 6), 3.0),
@@ -462,6 +462,6 @@ def test_the_negative_drops_the_prefix_and_keeps_the_picture_projected():
     blank = reads.blank()
 
     assert torch.equal(blank.context, torch.zeros_like(reads.context))
-    assert blank.projection is reads.projection      # both branches read the same picture
+    assert torch.equal(blank.projection, torch.zeros_like(reads.projection))
     assert blank.concat is reads.concat
     assert blank.pass_ is one

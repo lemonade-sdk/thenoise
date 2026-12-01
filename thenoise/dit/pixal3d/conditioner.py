@@ -4,9 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Optional, Sequence, Tuple, Union
 
+import numpy as np
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 from thenoise.utils.loader import parameter_dtype
 from thenoise.utils.safetensors import Header, as_header
@@ -54,8 +54,7 @@ class Pixal3DConditioner(nn.Module):
         """``[B, 3, H, W]`` in 0…1, framed square, read at each side."""
         globals_, patches = {}, {}
         for side in sides:
-            # The reference resamples with Lanczos, which torch has no kernel for.
-            square = F.interpolate(image, size=(side, side), mode="bicubic", antialias=True)
+            square = resampled(image, side)
             with torch.no_grad():
                 every, grid = self.tower(preprocess(square.to(self.dtype)), affine=False)
             globals_[side], patches[side] = every, grid
@@ -73,7 +72,7 @@ class Pixal3DConditioner(nn.Module):
         if self.head is None:
             raise ValueError(f"stage {stage!r} needs the NAF-upsampled half of its projection "
                              f"features and this conditioner has no head")
-        source = resized(image, target)
+        source = resampled(image, side)
         return StageMaps(patches=patches,
                          upsampled=self.head(source, patches, (target, target)),
                          image_resolution=side)
@@ -88,12 +87,21 @@ class Pixal3DConditioner(nn.Module):
         return seen.globals[side], projection
 
 
-def resized(image: torch.Tensor, target: int) -> torch.Tensor:
-    """The picture at the side the head must produce, never resampled below it."""
-    side = max(target, min(image.shape[-1], image.shape[-2]))
+def resampled(image: torch.Tensor, side: int) -> torch.Tensor:
+    """Each entry of a 0…1 frame at ``side``. The reference resamples with Lanczos, which torch
+    has no kernel for, so the frame round-trips eight-bit PIL here exactly as it does there."""
+    from PIL import Image
+
     if (image.shape[-2], image.shape[-1]) == (side, side):
         return image
-    return F.interpolate(image, size=(side, side), mode="bicubic", antialias=True)
+    frames = []
+    for entry in image:
+        eight = (entry.detach().to(torch.float32).clamp(0.0, 1.0).mul(255.0).round()
+                 .permute(1, 2, 0).to(torch.uint8).cpu().numpy())
+        square = Image.fromarray(eight).resize((side, side), Image.LANCZOS)
+        frames.append(torch.from_numpy(np.asarray(square, dtype=np.float32))
+                      .permute(2, 0, 1).div(255.0).to(image))
+    return torch.stack(frames)
 
 
 def load_pixal3d_conditioner(checkpoint: Union[str, Header], device,
@@ -108,4 +116,4 @@ def load_pixal3d_conditioner(checkpoint: Union[str, Header], device,
 
 
 __all__ = ["SIDES", "STAGE_VIEW", "Pixal3DConditioner", "Seen", "load_pixal3d_conditioner",
-           "resized"]
+           "resampled"]
