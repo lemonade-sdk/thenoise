@@ -421,13 +421,15 @@ def test_postprocess_describes_every_knob_of_the_chain():
 def test_postprocess_describes_the_shape_filters_of_a_shape_model():
     """A shape has no pixels to colour, so the same route describes its finish chain."""
     runtime = _runtime()
-    runtime._model = type("Model", (), {"MEDIUM": "mesh"})()
+    runtime._model = type("Model", (), {"MEDIUM": "mesh",
+                                        "default_prefs": {"triangles": 50_000}})()
     described = {entry["name"]: entry
                  for entry in _endpoint(create_app(runtime), "/postprocess")()["options"]}
 
     assert list(described) == ["floaters", "triangles", "smooth"]
-    assert all(entry["type"] == "number" and entry["max"] == 1.0 for entry in described.values())
-    assert described["triangles"]["default"] == 1.0
+    assert {one["type"] for one in described.values()} == {"number", "integer"}
+    # A shape's own budget is the number the pane starts on, not the class's "keep all".
+    assert described["triangles"]["default"] == 50_000
 
 
 # ----------------------------------------------------------------- /text2image

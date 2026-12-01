@@ -201,7 +201,7 @@ one refuses the second picture.
 | `mc_level` | number | The field value the surface is cut at |
 | `scale` | number | Multiply the written coordinates; no mesh format carries a unit |
 | `floaters` | number | Drop pieces spreading less than this fraction of the widest piece; `0` keeps everything |
-| `triangles` | number | Keep this fraction of the surface detail |
+| `triangles` | integer | Cut the surface down to about this many triangles; `0` keeps every one |
 | `smooth` | number | Ease out the roughness the cut leaves, holding creases |
 | `lora_specs` | string[] \| object | Optional LoRAs, as `name:weight`, looked up in `--lora-dir` |
 | `output_format` | string | `glb`, `obj` or `stl` (model default when omitted) |
@@ -465,8 +465,8 @@ is cleaned with. With nothing loaded it describes the pixel filters. For a shape
   "options": [
     {"name": "floaters", "label": "Clean up junk", "type": "number",
      "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05},
-    {"name": "triangles", "label": "Level of detail", "type": "number",
-     "default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05},
+    {"name": "triangles", "label": "Triangle budget", "type": "integer",
+     "default": 0, "min": 0, "max": 20000000, "step": 10000, "ui_max": 4000000},
     {"name": "smooth", "label": "Smooth the surface", "type": "number",
      "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05}
   ]

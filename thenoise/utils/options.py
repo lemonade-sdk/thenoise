@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field, fields
+from collections.abc import Mapping
 from typing import Any, Dict, Optional, Sequence, Tuple, get_type_hints
 
 #: The JSON type the web UI builds each knob's control from.
@@ -245,8 +246,10 @@ def validate(options) -> None:
             )
 
 
-def options_schema(cls: type) -> list:
-    """One class's knobs as a form description: label, control, default, bounds."""
+def options_schema(cls: type, prefs: Optional[Mapping[str, Any]] = None) -> list:
+    """One class's knobs as a form description: label, control, default, bounds. A knob
+    ``prefs`` names is described with the model's default, not the class's.
+    """
     hints = get_type_hints(cls)
     described = []
     for entry in fields(cls):
@@ -255,7 +258,7 @@ def options_schema(cls: type) -> list:
             "name": entry.name,
             "label": meta.get("label", entry.name),
             "type": _JSON_TYPE[hints[entry.name]],
-            "default": entry.default,
+            "default": (prefs or {}).get(entry.name, entry.default),
         }
         for key, wire in _WIRE_KEYS:
             if key in meta:

@@ -148,6 +148,8 @@ class Pixal3DModel(DiffusionModel):
         "negative_prompt": "",
         "output_format": "glb",
         "scale": DEFAULT_MESH_SCALE,
+        # The reference decimates too: 22 M triangles is a file nobody opens, not detail.
+        "triangles": 200_000,
     }
 
     def mesh_work(self) -> int:

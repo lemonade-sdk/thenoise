@@ -16,16 +16,16 @@ class MeshFinishOptions:
              "0 keeps everything",
         filter="floaters", stage=FINISH)
 
-    triangles: float = option(
-        1.0, label="Level of detail", ge=0.001, le=1.0, step=0.01, ui_min=0.01,
-        help="keep this fraction of the surface detail; less gives a smaller file and a "
-             "coarser shape",
+    triangles: int = option(
+        0, label="Triangle budget", ge=0, le=20_000_000, step=10_000, ui_max=4_000_000,
+        help="cut the surface down to about this many triangles; 0 keeps every one of them, "
+             "which on a fine lattice is a file few viewers open",
         filter="simplify", stage=FINISH)
 
     smooth: float = option(
         0.0, label="Smooth the surface", ge=0.0, le=1.0, step=0.01,
-        help="ease out the roughness a cut leaves, holding creases, on whatever the detail "
-             "level has left by then",
+        help="ease out the roughness a cut leaves, holding creases, on whatever the "
+             "budget has left by then",
         filter="smooth", stage=FINISH)
 
     def __post_init__(self) -> None:

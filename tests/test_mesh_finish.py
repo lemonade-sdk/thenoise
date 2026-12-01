@@ -90,7 +90,7 @@ def test_the_knobs_a_filter_reads_are_the_ones_it_declared():
 
 
 def test_a_knob_outside_its_own_range_is_refused_by_name():
-    for knob, bad in [("triangles", 1.5), ("triangles", 0.0), ("floaters", 2.0)]:
+    for knob, bad in [("triangles", -1), ("triangles", 20_000_001), ("floaters", 2.0)]:
         with pytest.raises(ValueError, match=knob):
             MeshFinishOptions(**{knob: bad})
 
@@ -108,11 +108,10 @@ def test_the_declaration_needs_no_compiled_library_to_build_the_flags():
 def test_the_pane_is_told_how_to_build_each_control():
     described = {entry["name"]: entry for entry in options_schema(MeshFinishOptions)}
     assert set(described) == set(FINISH_NAMES)
-    # The floor a request may ask for stays under the floor the slider starts at, so the
-    # slider's steps land on 1.0 instead of stopping at 0.991.
-    assert described["triangles"]["ui_min"] > described["triangles"]["min"]
+    # The slider stops short of twenty million; a request can still name a figure there.
+    assert described["triangles"]["ui_max"] < described["triangles"]["max"]
     for entry in described.values():
-        assert entry["label"] and entry["type"] == "number", entry
+        assert entry["label"] and entry["type"] in ("number", "integer"), entry
         assert entry["min"] <= entry["default"] <= entry["max"], entry["name"]
         assert 0 < entry["step"] < entry["max"] - entry["min"], entry["name"]
 
@@ -139,7 +138,8 @@ def test_every_filter_runs_and_the_declared_order_is_kept(monkeypatch):
     for name in FILTERS:
         monkeypatch.setitem(FILTERS, name, record(name))
     cut = sphere_cut(32)
-    finish_mesh(cut, MeshFinishOptions(floaters=0.01, triangles=0.5, smooth=0.4),
+    finish_mesh(cut, MeshFinishOptions(floaters=0.01, triangles=len(cut.faces) // 2,
+                                       smooth=0.4),
                 (observer := _NothingAsked()).check, observer.progress)
     assert seen == ["floaters", "simplify", "smooth"]
     assert observer.stages == ["finish"] * 3
@@ -149,7 +149,8 @@ def test_the_paint_survives_the_whole_pane():
     """The pane's three filters in one go, on a cut that has a piece to lose and a colour."""
     cut = painted(beside_the_shape(sphere_cut(48), tetra()))
 
-    finished = finish_mesh(cut, MeshFinishOptions(floaters=0.01, triangles=0.5, smooth=0.4),
+    finished = finish_mesh(cut, MeshFinishOptions(floaters=0.01,
+                                                  triangles=len(cut.faces) // 2, smooth=0.4),
                            (observer := _NothingAsked()).check, observer.progress)
 
     assert finished.colors is not None
@@ -304,39 +305,40 @@ def _reaches(labels: torch.Tensor) -> torch.Tensor:
 
 
 def test_the_budget_is_met_and_the_surface_stays_closed():
-    cut, keep = sphere_cut(64), 0.25
-    reduced = reduce_to(cut, keep)
-    assert len(reduced.faces) == max(4, round(len(cut.faces) * keep))
+    cut = sphere_cut(64)
+    budget = len(cut.faces) // 4
+    reduced = reduce_to(cut, budget)
+    assert len(reduced.faces) == budget
     assert torch.equal(edge_multiplicity(reduced.faces),
                        torch.full_like(edge_multiplicity(reduced.faces), 2))
     assert float(reduced.signed_volume()) == pytest.approx(float(cut.signed_volume()), rel=0.01)
 
 
-def test_a_hundredth_of_the_triangles_still_holds_a_closed_shape():
+def test_a_hundredth_of_the_cut_still_holds_a_closed_shape():
     """The floor of the ladder: a million triangles to ten thousand still encloses."""
     cut = sphere_cut(128)
-    reduced = reduce_to(cut, 0.01)
+    reduced = reduce_to(cut, len(cut.faces) // 100)
     assert torch.equal(edge_multiplicity(reduced.faces),
                        torch.full_like(edge_multiplicity(reduced.faces), 2))
     assert float(reduced.signed_volume()) == pytest.approx(float(cut.signed_volume()), rel=0.05)
 
 
 def test_keeping_everything_hands_back_the_very_mesh():
+    """No budget is 0, and a cut already under its budget is no reason to touch it."""
     cut = sphere_cut(32)
-    assert reduce_to(cut, 1.0) is cut
+    assert reduce_to(cut, 0) is cut
+    assert reduce_to(cut, len(cut.faces)) is cut
 
 
 def test_a_tetrahedron_is_the_least_a_closed_shape_can_be():
     """Every collapse opens it, so the smallest closed piece is handed back whole."""
     cut = tetra()
-    assert reduce_to(cut, 0.01) is cut
+    assert reduce_to(cut, 1) is cut
 
 
-@pytest.mark.parametrize("keep", [0.9, 0.95, 0.99])
-def test_a_fraction_that_rounds_up_to_the_cut_still_asks_for_less(keep):
-    """Eight triangles and a fraction near one round back to eight, which is refused."""
+def test_a_budget_below_the_least_a_shape_can_be_still_hands_back_a_shape():
     cut = beside_the_shape(tetra(), tetra((4.0, 4.0, 4.0)))
-    reduced = reduce_to(cut, keep)
+    reduced = reduce_to(cut, 2)
     assert 0 < len(reduced.faces) <= len(cut.faces)
 
 
@@ -505,8 +507,16 @@ def test_a_canceled_request_stops_at_the_next_round():
 
 
 def test_the_finish_knobs_come_in_flat_and_leave_as_one_object():
-    resolved = MeshSpec(image=b"x", floaters=0.01, triangles=0.25).resolve(DEFAULTS)
-    assert resolved.finish == MeshFinishOptions(floaters=0.01, triangles=0.25)
+    resolved = MeshSpec(image=b"x", floaters=0.01, triangles=25_000).resolve(DEFAULTS)
+    assert resolved.finish == MeshFinishOptions(floaters=0.01, triangles=25_000)
+
+
+def test_a_model_that_names_its_own_budget_is_held_to_it():
+    """What a surface cut weighs is the model's business; a request that writes 0 still
+    means keep everything, so only a knob the request never carried falls back."""
+    own = {**DEFAULTS, "triangles": 50_000}
+    assert MeshSpec(image=b"x").resolve(own).finish.triangles == 50_000
+    assert MeshSpec(image=b"x", triangles=0).resolve(own).finish.triangles == 0
 
 
 def test_a_request_that_said_nothing_leaves_the_mesh_alone():
@@ -517,16 +527,16 @@ def test_a_number_the_field_cannot_hold_is_refused_before_anything_loads():
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
-        MeshSpec(image=b"x", triangles=3.0)
+        MeshSpec(image=b"x", triangles=-1)
 
 
 def test_the_knobs_read_off_anything_that_carries_them():
     class Holder:
         floaters = 0.02
-        triangles = 0.4
+        triangles = 120_000
         smooth = 0.5
 
-    assert flat_options(Holder()) == {"floaters": 0.02, "triangles": 0.4, "smooth": 0.5}
+    assert flat_options(Holder()) == {"floaters": 0.02, "triangles": 120_000, "smooth": 0.5}
     assert set(FINISH_NAMES) == {"floaters", "triangles", "smooth"}
 
 

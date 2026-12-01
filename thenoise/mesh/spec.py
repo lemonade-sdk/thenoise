@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Annotated, Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
-from thenoise.mesh.finish.options import MeshFinishOptions, options_from
+from thenoise.mesh.finish.options import FINISH_NAMES, MeshFinishOptions, options_from
 from thenoise.utils.lora_roles import LoraSpecs, lora_specs_by_role
 from thenoise.utils.options import wire_fields
 
@@ -66,6 +66,15 @@ def knob_menu(defaults: Mapping[str, Any]) -> dict[str, list[dict]]:
                 offered.append({"value": value, "name": name})
         menu[knob] = offered
     return menu
+
+
+def finish_of(request: "_MeshBody", defaults: Mapping[str, Any]) -> MeshFinishOptions:
+    """The finish knobs: the request's, with whatever it never sent taken from the model.
+    """
+    asked = options_from(request)
+    own = {one: value for one, value in defaults.items()
+           if one in FINISH_NAMES and one not in request.model_fields_set}
+    return replace(asked, **own) if own else asked
 
 
 def mode_of(images: tuple[bytes, ...]) -> str:
@@ -200,7 +209,7 @@ class _MeshBody(BaseModel):
             output_format=output_format, octree_resolution=octree_resolution,
             bounds=bounds, mc_level=mc_level, scale=scale,
             lora_specs=lora_specs_by_role(self.lora_specs),
-            finish=options_from(self),
+            finish=finish_of(self, defaults),
         )
 
 

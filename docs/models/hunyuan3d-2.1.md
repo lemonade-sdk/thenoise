@@ -77,20 +77,20 @@ Serve over HTTP with the web UI (open <http://localhost:8000/>):
 ## After the cut
 
 Nothing is trimmed on the way out: the default 384³ cut of one real subject left 4.3 million
-triangles and a 102 MB `.glb`. Three settings — clean-up, level of detail and smoothing — let
+triangles and a 102 MB `.glb`. Three settings — clean-up, a triangle budget and smoothing — let
 you change that afterwards.
 
 ```bash
 ./thenoise.sh mesh \
   --dit ./models/hunyuan3d-2.1/hunyuan_3d_v2.1.safetensors \
-  --image chair.png --out chair.glb --floaters 0.05 --triangles 0.25 --smooth 0.4
+  --image chair.png --out chair.glb --floaters 0.05 --triangles 250000 --smooth 0.4
 ```
 
 - `--floaters 0.05` throws away every piece spreading less than 5 % as wide as the biggest
   one: the specks and shells a cut sometimes leaves hanging on. `0` — the default — keeps
   everything, which is what you want while judging the shape itself.
-- `--triangles 0.25` keeps a quarter of the triangles, and roughly a quarter of the file: 25 MB
-  rather than 102. Enough for a preview, and usually enough for a print.
+- `--triangles 250000` cuts 4.3 million triangles to a quarter of a million, and the 102 MB
+  along with them: bytes go with triangles. Enough for a preview, and usually enough for a print.
 - `--smooth 0.4` eases out the bumpiness a cut leaves. Corners are held, so a hard edge stays
   hard instead of rounding off.
 

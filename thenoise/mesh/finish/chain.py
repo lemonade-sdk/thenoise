@@ -19,7 +19,7 @@ def _floaters(mesh, ask: Ask, *, floaters: float):
     return drop_islands(mesh, floaters)
 
 
-def _simplify(mesh, ask: Ask, *, triangles: float):
+def _simplify(mesh, ask: Ask, *, triangles: int):
     from .simplify import reduce_to
     return reduce_to(mesh, triangles)
 
@@ -41,10 +41,6 @@ def _asked(spec, ask: Ask):
 
 def finish_mesh(mesh, options, check: Callable[[], None], progress: Callable[..., None]):
     """What the request asked of the cut, in declared order; the mesh itself if nothing.
-
-    Every filter works where the mesh already is. The reducer is the one that needs the
-    host, and it takes it for itself, so nothing here is handed over wholesale - which is
-    what left the piece rule and the relaxation running on the CPU beside a free GPU.
     """
     stages = filter_specs(FINISH)
     ask = Ask(check=check)

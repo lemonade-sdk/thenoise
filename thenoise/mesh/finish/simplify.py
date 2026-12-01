@@ -10,11 +10,12 @@ from ..extract import Mesh
 TETRAHEDRON = 4
 
 
-def reduce_to(mesh: Mesh, keep: float) -> Mesh:
-    """``mesh`` with ``keep`` of its triangles."""
+def reduce_to(mesh: Mesh, budget: int) -> Mesh:
+    """``mesh`` within ``budget`` triangles; 0 is no budget, and a mesh already under one
+    is handed back rather than touched."""
     cut = mesh.faces.shape[0]
-    
-    if keep >= 1.0 or cut <= TETRAHEDRON:
+
+    if budget <= 0 or budget >= cut or cut <= TETRAHEDRON:
         return mesh
 
     import fast_simplification
@@ -23,8 +24,7 @@ def reduce_to(mesh: Mesh, keep: float) -> Mesh:
     points = local.vertices.to(torch.float64).numpy()
     triangles = local.faces.to(torch.int32).numpy()
     *_, collapsed = fast_simplification.simplify(
-        points, triangles,
-        target_count=min(cut - 1, max(TETRAHEDRON, round(cut * keep))),
+        points, triangles, target_count=max(TETRAHEDRON, budget),
         return_collapses=True)
     
     points, faces, landing = fast_simplification.replay_simplification(points, triangles,
