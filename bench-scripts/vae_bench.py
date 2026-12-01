@@ -220,11 +220,17 @@ def seed_of(key: str) -> int:
     return zlib.crc32(key.encode()) & 0x7FFF_FFFF
 
 
-def new_vae(ctx: Ctx, name: str, cls, *args, **kwargs):
-    """Seeded random weights, on device, in the codec's own dtype, eval — as loaded."""
+def new_vae(ctx: Ctx, name: str, cls, *args, dtype=None, **kwargs):
+    """Seeded random weights, on device, in the codec's own dtype, eval — as loaded.
+
+    ``compute_dtype`` is a class attribute on most codecs and an instance property on the
+    ones configured by an object; ``dtype`` overrides both where a codec has no single
+    answer, since the point of ``auto`` is the width a load would leave it in.
+    """
     torch.manual_seed(seed_of(name))
     with torch.device(ctx.device):
-        vae = cls(*args, **kwargs).to(ctx.dtype or cls.compute_dtype).eval()
+        vae = cls(*args, **kwargs)
+        vae.to(dtype or ctx.dtype or vae.compute_dtype).eval()
     vae.requires_grad_(False)
     return vae
 
@@ -352,6 +358,42 @@ def vae_video_case(ctx: Ctx, vae, name: str, res: Res, frames: int, op: str,
     return Case(run, res.mpx * frames, vae.dtype, latent, detail, weight_gib(vae))
 
 
+def clip_case(ctx: Ctx, vae, name: str, res: Res, frames: int, op: str, note: str, *,
+              comp: int, ratio_t: int, z_dim: int, pixels: int,
+              encode_dtype: torch.dtype | None = None) -> Case:
+    """One op of a causal-conv clip codec, whose temporal ladder is ``1 + ratio_t * k``.
+
+    :func:`vae_video_case` is H3's, where a clip length and a token drop decide the ladder;
+    these codecs have no such state, so a count off the ladder is snapped upward the way an
+    unaligned resolution is. The ratios are arguments rather than attributes because the two
+    codecs that need this spell them differently — ``spatial_compression`` and
+    ``spatial_compression_ratio`` — and neither is renamed for a bench script. So is
+    ``encode_dtype``, for the codec whose two halves run at different widths: each op records
+    its own.
+    """
+    res = res.align(comp)
+    steps = max(0, -(-(frames - 1) // ratio_t))
+    frames, latent_t = 1 + ratio_t * steps, 1 + steps
+    lh, lw = res.h // comp, res.w // comp
+    seed_inputs(name, op, res, frames)
+
+    if op == ENCODE:
+        x = rand_pixels(ctx, vae.dtype, res, pixels, frames)
+
+        def run():
+            return vae.encode_pixels_to_latents(x)
+    elif op == DECODE:
+        x = randn(ctx, vae.dtype, 1, z_dim, latent_t, lh, lw)
+
+        def run():
+            return vae.decode_to_pixels(x)
+    else:
+        raise ValueError(f"unknown op {op!r} for a clip codec")
+    dtype = encode_dtype if op == ENCODE and encode_dtype else vae.dtype
+    return Case(run, res.mpx * frames, dtype, f"{z_dim}x{latent_t}x{lh}x{lw}",
+                f"{pixels}ch px {res}x{frames}f; {note}", weight_gib(vae))
+
+
 # --------------------------------------------------------------------- fixtures
 # The knobs below are the ones the loaders pass, not measurements of the checkpoints:
 # ``_WAN21_FAMILY_ARCH`` is that loader's own constant, and the Wan 2.2 family numbers
@@ -396,6 +438,41 @@ def qwen_image21_vae(ctx: Ctx, res: Res, op: str) -> Case:
 
     vae = new_vae(ctx, "qwen_image21", AutoencoderKLWan22, **QI21_ARCH)
     return vae_case(ctx, vae, "qwen_image21", res, op, "64ch/16x rgba")
+
+
+@fixture("wan21", BOTH, temporal=True)
+def wan21_video_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
+    """The Wan 2.1 video codec: 16ch latent at 8x spatial and 4x temporal, RGB.
+
+    Its decoder caches and streams a latent frame at a time, so the peak is a clip's tail
+    rather than a clip. MIOpen keeps its convolutions: fused, the kernel wins every block and
+    the walk between them loses more — ``vae_probe.py wan21 --blocks eager,fused`` shows it on
+    ``_Resample``, at +121% per call.
+    """
+    from thenoise.vae.wan_video import AutoencoderKLWanVideo, _comfy_vae_config, _wan21_vae_config
+
+    vae = new_vae(ctx, "wan21", AutoencoderKLWanVideo, _comfy_vae_config(_wan21_vae_config()))
+    return clip_case(ctx, vae, "wan21", res, frames, op, "16ch/8x4 rgb, streaming decoder",
+                     comp=vae.spatial_compression, ratio_t=vae.temporal_compression,
+                     z_dim=vae.z_dim, pixels=vae.pixel_channels)
+
+
+@fixture("ltx_video", BOTH, temporal=True)
+def ltx_video_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
+    """The LTX 2.x video codec: 128ch latent at 32x spatial and 8x temporal, RGB.
+
+    Read at the checkpoint's BF16 and then split: the decoder takes FP16 where the fused conv
+    exists, which is also the accuracy win, and the encoder keeps BF16 because its activations
+    do not fit in less. Each op therefore records its own width — decode reads fp16 on a box
+    with the kernels and bf16 without them, encode always bf16.
+    """
+    from thenoise.vae.ltx_video import LTXVideoVAE, use_fused_decode
+
+    vae = new_vae(ctx, "ltx_video", LTXVideoVAE)
+    use_fused_decode(vae, ctx.tdev)
+    return clip_case(ctx, vae, "ltx_video", res, frames, op, "128ch/32x8 rgb, whole clip",
+                     comp=vae.spatial_compression_ratio, ratio_t=vae.temporal_compression_ratio,
+                     z_dim=vae.latent_channels, pixels=3, encode_dtype=vae.encode_dtype)
 
 
 @fixture("wan22", FEATURED)

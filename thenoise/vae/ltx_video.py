@@ -318,6 +318,10 @@ class LTXVideoVAE(nn.Module):
     thing trained on it -- the spatial upscaler.
     """
 
+    #: What LTX components are read at, which is the encoder's width and the decoder's until
+    #: :func:`use_fused_decode` says otherwise.
+    compute_dtype = torch.bfloat16
+
     def __init__(self, *, in_channels: int = 3, out_channels: int = 3,
                  latent_channels: int = 128,
                  block_out_channels: tuple[int, ...] = (256, 512, 1024, 1024),
