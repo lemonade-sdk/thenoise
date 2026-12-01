@@ -25,9 +25,12 @@ def _add_model_paths(p: argparse.ArgumentParser, required: bool = True) -> None:
 
 
 def _add_mesh_paths(p: argparse.ArgumentParser) -> None:
-    """A shape release ships transformer, picture encoder and codec in one file."""
+    """A shape release ships transformer, picture encoder and codec in one file, or in three."""
     p.add_argument("--dit", required=True, default="", metavar="PATH",
                    help="shape model checkpoint (.safetensors)")
+    p.add_argument("--vae", default="", metavar="PATH",
+                   help="latent codec checkpoint, for a shape release whose codec does not "
+                        "ride in the --dit file")
     p.add_argument("--lora-dir", default="", metavar="PATH",
                    help="directory containing LoRA .safetensors files "
                         "(subdirectories allowed)")
@@ -230,6 +233,9 @@ def _add_mesh_args(p: argparse.ArgumentParser) -> None:
                         "carries no unit, so a print sizes itself here "
                         "(default: 1.0, the sampled volume itself)")
     add_flags(p, MeshFinishOptions, bounds=True)
+    p.add_argument("--detail", type=int, metavar="N",
+                   help="voxel lattice a model's refine pass densifies to (default: that "
+                        "model's own answer, which is off where refining is a choice)")
     p.add_argument("--output-format", choices=["glb", "obj", "stl"],
                    help="container; --out's extension is taken when this is left out")
     p.add_argument("--lora", action="append", default=[], metavar="FILE[:WEIGHT]",

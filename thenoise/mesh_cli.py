@@ -33,6 +33,7 @@ def run_mesh(args) -> None:
             output_format=container_of(args.out, args.output_format, OUTPUT_FORMATS),
             octree_resolution=args.octree_resolution, bounds=args.bounds,
             mc_level=args.mc_level, scale=args.scale, lora_specs=args.lora or None,
+            **({"detail": args.detail} if args.detail is not None else {}),
             **flat_options(args),
         )
     except ValidationError as e:

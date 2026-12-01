@@ -33,6 +33,7 @@ from thenoise.dit.pixal3d.cascade import (
 from thenoise.dit.pixal3d.decode import decode_shape, decode_texture, paint
 from thenoise.dit.pixal3d.keys import PIXAL_SIGNATURE, stages_in
 from thenoise.dit.pixal3d.slat import Slat
+from thenoise.dit.pixal3d.sparse import lattice_plan, routing_blocked
 from thenoise.mesh.extract import Mesh
 from thenoise.mesh.knobs import DEFAULT_MESH_SCALE, Knob, SHARED
 from thenoise.jobs import stepping
@@ -102,6 +103,7 @@ class Pixal3DModel(DiffusionModel):
     REF_METHODS = (VISION_REF_METHOD,)
     CAPABILITIES = {**DiffusionModel.CAPABILITIES, "mesh": {"i2d": True, "t2d": False}}
     SIGNATURE = PIXAL_SIGNATURE
+    ATTENTION_METHODS = (*DiffusionModel.ATTENTION_METHODS, "optimized")
 
     DEFAULT_PREFS = {
         **DiffusionModel.DEFAULT_PREFS,
@@ -276,6 +278,10 @@ class Pixal3DModel(DiffusionModel):
                                      self._velocity(running, rows, coords, t,
                                                     running.blank()), t, scale))
 
+    def attention_routing_blocked(self):
+        return routing_blocked(self.device, self.dtype,
+                               self.stages["structure"].params.head_dim)
+
     def _velocity(self, running: _Running, rows: torch.Tensor, coords: torch.Tensor,
                   t, reads: _Running) -> torch.Tensor:
         """A stage answers at its weights' dtype; the solver keeps its own, so both edges cast."""
@@ -286,7 +292,10 @@ class Pixal3DModel(DiffusionModel):
         concat = reads.concat
         solved = stage(rows.to(want), coords, moment, reads.context.to(want),
                        reads.projection.to(want),
-                       concat=None if concat is None else concat.to(want))
+                       concat=None if concat is None else concat.to(want),
+                       plan=lattice_plan(tokens=rows.shape[1], sigma=float(t),
+                                         method=self.pref("attention"), device=rows.device,
+                                         dtype=want, width=stage.params.head_dim))
         return solved.to(rows.dtype)
 
     @staticmethod

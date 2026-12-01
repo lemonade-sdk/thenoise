@@ -25,6 +25,9 @@ from .keys import (
     stage_prefix,
 )
 from thenoise.utils.safetensors import Header, as_header
+from thenoise.utils.sol_attention import SolAttention, sol_attention
+
+from .sparse import widened
 
 #: The gain divides by the head's own norm; the checkpoint has no epsilon.
 HEAD_NORM_EPS = 1e-12
@@ -68,11 +71,20 @@ class SelfAttention(nn.Module):
                               norm=partial(RMSNorm, heads=params.heads))
         self.to_out = QuantizedLinear(width, width)
 
-    def forward(self, feats: torch.Tensor, rope: torch.Tensor) -> torch.Tensor:
+    def forward(self, feats: torch.Tensor, rope: torch.Tensor,
+                plan: Optional[SolAttention] = None) -> torch.Tensor:
         q, k, v = _split(self.to_qkv(feats), 3, self.heads)
         q, k = self.qk_norm(q, k)
-        q, k = apply_rope(_heads(q), _heads(k), rope)
-        return self.to_out(attention(q, k, _heads(v)))
+        if plan is None:
+            q, k = apply_rope(_heads(q), _heads(k), rope)
+            return self.to_out(attention(q, k, _heads(v)))
+        q, k = apply_rope(q, k, rope, head_axis=2)
+        room = widened(q.shape[-1]) - q.shape[-1]
+        # the kernel's width, filled with zeros: a padded value answers zeros, so the
+        # padding is sliced back off before the heads are flattened
+        read = sol_attention(F.pad(q, (0, room)), F.pad(k, (0, room)), F.pad(v, (0, room)),
+                             plan)
+        return self.to_out(read[..., :q.shape[-1]].flatten(2, 3))
 
 
 class CrossAttention(nn.Module):
@@ -137,13 +149,14 @@ class StageBlock(nn.Module):
         self.mlp = BlockFeedForward(params)
         self.modulation = nn.Parameter(torch.zeros(ADALN_CHUNKS * width))
 
-    @torch.compile(fullgraph=True)
+    @torch.compile(fullgraph=False)
     def forward(self, feats: torch.Tensor, rope: torch.Tensor, timestep: torch.Tensor,
-                context: torch.Tensor, projection: torch.Tensor) -> torch.Tensor:
+                context: torch.Tensor, projection: torch.Tensor,
+                plan: Optional[SolAttention] = None) -> torch.Tensor:
         shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = (
             part.unsqueeze(1) for part in (self.modulation + timestep).chunk(ADALN_CHUNKS, dim=1))
         feats = feats + self.self_attn(
-            self.norm1(feats) * (1 + scale_msa) + shift_msa, rope) * gate_msa
+            self.norm1(feats) * (1 + scale_msa) + shift_msa, rope, plan) * gate_msa
         feats = feats + self.cross_attn(self.norm2(feats), context, projection)
         feats = feats + self.mlp(
             self.norm3(feats) * (1 + scale_mlp) + shift_mlp) * gate_mlp
@@ -168,14 +181,15 @@ class Pixal3DStage(nn.Module):
 
     def forward(self, feats: torch.Tensor, coords: torch.Tensor, timestep: torch.Tensor,
                 context: torch.Tensor, projection: torch.Tensor,
-                concat: Optional[torch.Tensor] = None) -> torch.Tensor:
+                concat: Optional[torch.Tensor] = None,
+                plan: Optional[SolAttention] = None) -> torch.Tensor:
         if concat is not None:
             feats = torch.cat([feats, concat], dim=-1)
         feats = self.input_layer(feats)
         rope = rope_matrices(coords, self.params.head_dim)
         modulated = self.adaLN_modulation(self.t_embedder(timestep))
         for block in self.blocks:
-            feats = block(feats, rope, modulated, context, projection)
+            feats = block(feats, rope, modulated, context, projection, plan)
         feats = F.layer_norm(feats, feats.shape[-1:])
         return self.out_layer(feats)
 

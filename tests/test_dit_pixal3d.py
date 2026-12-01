@@ -3,7 +3,12 @@ import copy
 import pytest
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from safetensors.torch import save_file
+
+from conftest import cuda_only
+from thenoise.dit.pixal3d.sparse import (lattice_plan, routing_blocked, widened)
+from thenoise.utils.sol_attention import (HEAD_DIM, MIN_TOKENS, SolAttention)
 
 from thenoise.dit.pixal3d.flow import (CrossAttention, Pixal3DStage, SelfAttention,
                             load_pixal3d_stage, rope_matrices)
@@ -139,3 +144,62 @@ def test_loading_one_stage_out_of_a_shared_file(tmp_path):
                                           torch.rand(1), torch.randn(1, 4, MINI.cond_channels),
                                           torch.randn(1, 3, MINI.proj_channels))))
     assert out.dtype == torch.bfloat16 and out.shape == (1, 3, 4)
+
+
+# ---------------------------------------------------------------- how a narrow head routes
+def test_padding_a_head_leaves_its_dot_product_alone():
+    q, k = (torch.randn(2, 5, 3, 64, dtype=torch.float64) for _ in range(2))
+    room = HEAD_DIM - 64
+    padded = F.pad(q, (0, room)) @ F.pad(k, (0, room)).transpose(-1, -2)
+    assert torch.equal(padded, q @ k.transpose(-1, -2))
+
+
+def test_a_head_reaches_the_kernel_at_the_tile_above_it():
+    assert widened(64) == HEAD_DIM
+    assert widened(HEAD_DIM) == HEAD_DIM
+
+
+def test_a_head_wider_than_the_tile_is_refused_by_name():
+    reason = routing_blocked("cpu", torch.bfloat16, 2 * HEAD_DIM)
+    assert reason is not None and f"{2 * HEAD_DIM}" in reason and f"{HEAD_DIM}" in reason
+
+
+def test_a_narrow_head_is_never_the_reason_routing_is_blocked():
+    reason = routing_blocked("cpu", torch.bfloat16, 64)
+    assert reason is None or "wide head" not in reason
+
+
+def test_a_short_lattice_and_a_full_request_both_stay_dense():
+    for method, tokens in (("full", 10 * MIN_TOKENS), ("auto", MIN_TOKENS // 10)):
+        assert lattice_plan(tokens=tokens, sigma=0.9, method=method, device="cuda",
+                            dtype=torch.bfloat16, width=64) is None \
+            or not torch.cuda.is_available()
+
+
+@cuda_only
+def test_a_long_lattice_routes_when_it_is_asked_to():
+    assert lattice_plan(tokens=MIN_TOKENS // 10, sigma=0.9, method="optimized",
+                        device="cuda", dtype=torch.bfloat16, width=64) is not None
+
+
+def test_a_head_that_cannot_be_padded_up_is_given_no_plan():
+    assert lattice_plan(tokens=10 * MIN_TOKENS, sigma=0.9, method="optimized",
+                        device="cuda", dtype=torch.bfloat16, width=2 * HEAD_DIM) is None
+
+
+@cuda_only
+def test_a_routed_stage_answers_the_dense_question():
+    wide = stage("shape", heads=2, head_dim=64, hidden_size=128, mlp_dim=256)
+    wide = wide.to("cuda", torch.bfloat16).eval()
+    feats = torch.randn(1, 200, MINI.in_channels, device="cuda", dtype=torch.bfloat16)
+    rows = coords(200).to("cuda")
+    moment = (torch.rand(1, device="cuda") * 0.001).to(torch.bfloat16)
+    context = torch.randn(1, 5, MINI.cond_channels, device="cuda", dtype=torch.bfloat16)
+    # the projection is per voxel, like the rows it is added to
+    projection = torch.randn(1, 200, MINI.proj_channels, device="cuda", dtype=torch.bfloat16)
+    with torch.no_grad():
+        exact = wide(feats, rows, moment, context, projection)
+        routed = wide(feats, rows, moment, context, projection, plan=SolAttention(tau=1.3))
+    assert routed.shape == exact.shape and torch.isfinite(routed).all()
+    drift = (routed.float() - exact.float()).abs().mean() / exact.float().abs().mean()
+    assert drift < 0.05, drift

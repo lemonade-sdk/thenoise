@@ -15,7 +15,9 @@ from thenoise.dit.pixal3d.cascade import (CASCADE_STEPS, PASS_LADDER, REFINED_GR
 from thenoise.dit.pixal3d.keys import STAGE_PREFIXES
 from thenoise.mesh.knobs import DEFAULT_MESH_SCALE, pane_menu
 from thenoise.mesh.spec import MeshSpec
+import thenoise.models.pixal3d as pixal3d_module
 from thenoise.models.base import Conditioning
+from thenoise.utils.sol_attention import SolAttention
 from thenoise.models.pixal3d import (
     MODEL_SHIFT,
     PASSES,
@@ -297,8 +299,11 @@ class Stage(torch.nn.Module):
         self.calls = calls
         self.name = name
         self.weight = torch.nn.Parameter(torch.zeros(1))
+        self.plans: list = []
 
-    def __call__(self, feats, coords, timestep, context, projection, concat=None):
+    def __call__(self, feats, coords, timestep, context, projection, concat=None,
+                 plan=None):
+        self.plans.append(plan)
         self.calls.append((self.name, feats.shape[-1], -1 if concat is None else concat.shape[-1],
                            None if concat is None else feats.ndim == concat.ndim,
                            tuple(context.shape), tuple(projection.shape)))
@@ -465,3 +470,43 @@ def test_the_negative_drops_the_prefix_and_the_projected_picture():
     assert torch.equal(blank.projection, torch.zeros_like(reads.projection))
     assert blank.concat is reads.concat
     assert blank.pass_ is one
+
+
+# ------------------------------------------------------------------ routed self-attention
+def test_a_decided_plan_reaches_every_stage_that_runs(monkeypatch):
+    model = cascade_model()
+    decided = SolAttention(tau=1.3)
+    monkeypatch.setattr(pixal3d_module, "lattice_plan", lambda **_: decided)
+    run_cascade(model, spec=request(detail=512))
+    for name, stage in model.stages.items():
+        assert stage.plans and stage.plans[-1] is decided, name
+
+
+def test_a_dense_run_hands_the_stages_no_plan():
+    model = cascade_model()
+    run_cascade(model, spec=request(detail=512))
+    for name, stage in model.stages.items():
+        assert stage.plans and set(stage.plans) == {None}, name
+
+
+def test_a_plan_is_asked_for_with_this_step_place_in_the_schedule(monkeypatch):
+    model = cascade_model()
+    asked: list = []
+    monkeypatch.setattr(pixal3d_module, "lattice_plan",
+                        lambda **kwargs: asked.append(kwargs) or None)
+    run_cascade(model)
+    assert asked, "no step asked"
+    assert {one["method"] for one in asked} == {"auto"}
+    assert all(0.0 < one["sigma"] <= 1.0 for one in asked)
+    # a step reads twice, guided and unguided, at the same place in the schedule
+    assert len({(one["tokens"], one["sigma"]) for one in asked}) * 2 == len(asked)
+    assert len({one["tokens"] for one in asked}) > 1
+
+
+def test_the_lossy_path_is_offered_exactly_where_routing_runs():
+    model = cascade_model()
+    blocked = model.attention_routing_blocked()
+    assert ("optimized" in model.attention_methods()) == (blocked is None)
+    if blocked is not None:
+        with pytest.raises(ValueError, match="optimized attention"):
+            model.resolve_attention("optimized")
