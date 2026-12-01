@@ -145,18 +145,20 @@ class Fixture:
     ops: tuple[str, ...]
     build: Callable[...]
     temporal: bool = False   # the op moves a clip, so ``--frames`` is an axis for it
+    spatial: bool = True     # False: a spectrogram, for whom the rung means nothing
 
 
 FIXTURES: list[Fixture] = []
 
 
-def register(model: str, ops: tuple[str, ...], build, temporal: bool = False) -> None:
-    FIXTURES.append(Fixture(model, ops, build, temporal))
+def register(model: str, ops: tuple[str, ...], build, temporal: bool = False,
+             spatial: bool = True) -> None:
+    FIXTURES.append(Fixture(model, ops, build, temporal, spatial))
 
 
-def fixture(model: str, ops: tuple[str, ...], temporal: bool = False):
+def fixture(model: str, ops: tuple[str, ...], temporal: bool = False, spatial: bool = True):
     def deco(fn):
-        register(model, ops, fn, temporal)
+        register(model, ops, fn, temporal, spatial)
         return fn
     return deco
 
@@ -475,6 +477,41 @@ def ltx_video_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
                      z_dim=vae.latent_channels, pixels=3, encode_dtype=vae.encode_dtype)
 
 
+@fixture("ltx_audio", BOTH, temporal=True, spatial=False)
+def ltx_audio_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
+    """The LTX audio codec: 8ch latent, fourfold in mel and in time, sized off a clip.
+
+    No constructor arguments, because the class defaults and ``make_audio_vae``'s config are the
+    same numbers. Length arrives in video frames because that is how the stream asks for audio —
+    25 tokens a second at the pipeline's 24 fps — and ``--res`` asks nothing of a spectrogram, so
+    the throughput column counts megamel for this row rather than pixels. Loaded BF16 as every
+    component is; the fused 3D conv wants FP16, which makes this a dtype decision as much as a
+    kernel one, and its ``_PixelNorm`` squares in the storage width.
+    """
+    from thenoise.vae.ltx_audio import LATENT_TOKENS_PER_SECOND, LTXAudioVAE
+
+    vae = new_vae(ctx, "ltx_audio", LTXAudioVAE, dtype=torch.bfloat16)
+    tokens = max(1, round(frames / 24 * LATENT_TOKENS_PER_SECOND))
+    bins, mel_bins = vae.latent_bins, 64      # mel_bins // 2**(len(ch_mult) - 1) == latent_bins
+    seed_inputs("ltx_audio", op, res, frames)
+    mel = 4 * tokens                          # the codec compresses time fourfold too
+    megamel = 2 * mel_bins * mel / 1e6
+    if op == DECODE:
+        x = randn(ctx, vae.dtype, 1, vae.latent_channels, tokens, bins)
+
+        def run():
+            return vae.decode(x)
+    elif op == ENCODE:
+        x = randn(ctx, vae.dtype, 1, 2, mel, mel_bins)
+
+        def run():
+            return vae.encoder(x)
+    else:
+        raise ValueError(f"unknown op {op!r} for the audio codec")
+    return Case(run, megamel, vae.dtype, f"{vae.latent_channels}x{tokens}x{bins}",
+                f"2ch x {mel}x{mel_bins} mel (throughput is megamel)", weight_gib(vae))
+
+
 @fixture("wan22", FEATURED)
 def wan22_vae(ctx: Ctx, res: Res, op: str) -> Case:
     """The stock Wan 2.2 codec (48ch at 16x, RGB) the same module serves.
@@ -721,9 +758,11 @@ def case_list(fixtures: list[Fixture], ladder: list[Res], ops: tuple[str, ...],
     Rungs go up by pixel count, so the ladder reads as one machine getting hotter rather
     than as three unrelated tables. The frame axis is inner, so a codec's frames sit
     together within a rung; and it is an axis only where a codec moves a clip, which is
-    why a still codec appears once per rung however many frames were asked for.
+    why a still codec appears once per rung however many frames were asked for. A codec with no
+    spatial axis at all appears once, at the lowest rung, since every rung is the same case.
     """
-    return [(f, res, op, n) for res in ladder for f in fixtures for op in f.ops
+    return [(f, res, op, n) for res in ladder for f in fixtures
+            if f.spatial or res == ladder[0] for op in f.ops
             if op in ops for n in (frames if f.temporal else (1,))]
 
 

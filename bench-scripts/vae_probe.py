@@ -35,13 +35,16 @@ import argparse
 import contextlib
 import inspect
 import re
+import statistics
 import sys
 from collections import Counter
+from typing import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
 
 import torch
+import torch.nn as nn
 from comfy_kitchen.registry import registry
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -298,6 +301,232 @@ def report_blocks(passes: dict, limit: int) -> None:
         print(f"  {key:<26} " + " ".join(cells) + f"   {passes[named[0]].calls[key]}")
 
 
+
+# --------------------------------------------------------------------------- micro
+#: A candidate for one module class: ``fn(state, module, x)``, where ``state`` lives as long as
+#: this shape's measurement and holds what must not be rebuilt per call — a transposed weight —
+#: ``module`` is the live one with its real weights, and ``x`` is what the module was fed.
+Substitute = Callable[[dict, nn.Module, torch.Tensor], torch.Tensor]
+
+
+def wan_conv(state: dict, module, x: torch.Tensor) -> torch.Tensor:
+    """Wan's causal 3D conv, padded and convolved by the fused kernel.
+
+    ``_CausalConv3D`` pads ``(0,0,0,0,2p,0)`` with zeros, which is what the fused pad does with
+    ``zero_pad`` set: no reflect, and no numerics change beyond the accumulation width.
+    """
+    from thenoise.vae.fused import pad_conv3d
+
+    left, right, top, bottom, front, back = module._causal_padding
+    assert back == 0, "a causal conv that pads the future is not what this candidate describes"
+    return pad_conv3d(x, module.weight, module.bias, stride=tuple(module.stride),
+                      pad=(left, right, top, bottom, front), zero_pad=True)
+
+
+def audio_conv(state: dict, module, x: torch.Tensor) -> torch.Tensor:
+    """The audio codec's Conv2d through the same kernel, which reads 5D.
+
+    Its causal padding is ``(left, right, top, bottom)`` — asymmetric, and exactly the tuple the
+    fused pad takes — with zeros, so the shape needs no approximating. The 5D weight is made once
+    into ``state``: converted per call it would be timed as part of the conv.
+    """
+    from thenoise.vae.fused import fp16_conv3d, group_norm_silu_pad3d
+
+    conv = getattr(module, "conv", module)
+    weight = state.get("weight")
+    if weight is None:
+        weight = conv.weight.unsqueeze(2).contiguous(memory_format=torch.channels_last_3d)
+        state["weight"] = weight
+    padded = group_norm_silu_pad3d(x.unsqueeze(2), None, None, 1, 0.0, (*pad4(module), 0), False,
+                                   zero_pad=True)
+    stride = (1, *conv.stride)      # the kernel's axes are (T, H, W); this codec's are (H, W)
+    return fp16_conv3d(padded, weight, conv.bias, None, stride).squeeze(2)
+
+
+def pad4(module) -> tuple:
+    """The module's padding as ``(left, right, top, bottom)``.
+
+    The codec's own causal wrapper spells all four and leaves them asymmetric; a plain
+    ``nn.Conv2d`` gives ``(h, w)``, symmetric, and says nothing about which edge.
+    """
+    pad = getattr(module, "padding", (1, 1))
+    if isinstance(pad, int):
+        pad = (pad, pad)
+    if len(pad) == 2:
+        return (pad[1], pad[1], pad[0], pad[0])
+    return tuple(pad)
+
+
+#: What to try, per codec and module class. A codec absent from here has no candidate, which is
+#: an answer only for the shapes it runs — see the research notes for the ones measured flat.
+SUBSTITUTES: dict[str, dict[str, Substitute]] = {
+    "wan21": {"_CausalConv3D": wan_conv},
+    "ltx_audio": {"_CausalConv2d": audio_conv, "Conv2d": audio_conv},
+}
+
+
+@dataclass
+class Shape:
+    """One module class at one input geometry, seen in a shipped pass."""
+
+    cls: str
+    module: nn.Module
+    shape: tuple
+    dtype: torch.dtype
+    ms: float = 0.0
+    calls: int = 0
+    #: Some call site took a second argument — a feature cache the pass carried in. The
+    #: candidate gets only what ``forward``'s first argument got, so it would be measured against
+    #: a production arm doing extra work, which flatters it.
+    stateful: bool = False
+
+
+def capture(case, pattern: str) -> tuple[list[Shape], float]:
+    """Every matched module's calls in one shipped pass, each with its own time and geometry.
+
+    An event pair per call with a sync after it, which serialises the pass: fine here, where the
+    output is a shape table to micro rather than a wall time. The module is kept so the candidate
+    meets the weights it will really get; the activation is not, so a table of hundreds of shapes
+    costs nothing.
+    """
+    root = codec_module(case)
+    # A causal wrapper and the ``Conv2d`` inside it can both match, and timing both counts every
+    # convolution twice — and the inner one sees a padded tensor, which the candidate then pads
+    # again. Only the outermost match is a call site.
+    matched = [m for m in root.modules() if re.fullmatch(pattern, type(m).__name__)]
+    inside = {id(child) for m in matched for child in m.modules() if child is not m}
+    found: dict[tuple, Shape] = {}
+    stateful: set[int] = set()
+    open_call: dict[int, torch.cuda.Event] = {}
+    handles = []
+    for module in matched:
+        if id(module) in inside:
+            continue
+
+        def pre(target, args, **_kw):
+            if not isinstance(args[0], torch.Tensor):
+                return
+            if len(args) > 1 and args[1] is not None:
+                stateful.add(id(target))
+            start = torch.cuda.Event(True)
+            start.record()
+            open_call[id(target)] = start
+
+        def post(target, args, output, **_kw):
+            start = open_call.pop(id(target), None)
+            if start is None or not isinstance(output, torch.Tensor):
+                return
+            stop = torch.cuda.Event(True)
+            stop.record()
+            stop.synchronize()
+            key = (type(target).__name__, tuple(args[0].shape), str(args[0].dtype))
+            seen = found.setdefault(key, Shape(type(target).__name__, target, tuple(args[0].shape),
+                                               args[0].dtype))
+            seen.ms += start.elapsed_time(stop)
+            seen.calls += 1
+            seen.stateful |= id(target) in stateful
+
+        handles.append(module.register_forward_pre_hook(pre))
+        handles.append(module.register_forward_hook(post))
+    wall = _pass(case)
+    for handle in handles:
+        handle.remove()
+    return list(found.values()), wall
+
+
+@torch.no_grad()
+def _pass(case) -> float:
+    start = perf_counter()
+    case.run()
+    torch.cuda.synchronize()
+    return (perf_counter() - start) * 1000
+
+
+def _once(fn) -> float:
+    start, stop = torch.cuda.Event(True), torch.cuda.Event(True)
+    start.record()
+    fn()
+    stop.record()
+    stop.synchronize()
+    return start.elapsed_time(stop)
+
+
+def micro(case, model: str, top: int, rounds: int) -> None:
+    """Each shape a shipped pass hit, against its candidate, one shape at a time.
+
+    The activation is rebuilt from the captured geometry with fresh noise, so what is measured is
+    the shape and not one tensor's values; the weights are the module's own, and the production
+    arm is the module's own ``forward`` — pad included, so a candidate that pads and convolves is
+    compared against a module that pads and convolves. Then alternately, median of the paired
+    rounds, with the spread. The weighted line is the only one that decides anything: a codec
+    spends its time in proportion to calls, not to how interesting a shape looks.
+    """
+    table = SUBSTITUTES.get(model)
+    if not table:
+        print(f"  no candidate registered for {model!r}. Either add one to SUBSTITUTES, or use "
+              f"the arms: a codec already fused has its candidate in production, and the gate "
+              f"switches it off to show what it is worth.")
+        return
+    shapes, wall = capture(case, "|".join(table))
+    if not shapes:
+        print("  nothing matched: this op ran no module of that class")
+        return
+    shapes.sort(key=lambda item: -item.ms)   # Shape.ms is already the pass's sum
+    print(f"\n  captured {len(shapes)} shapes over {sum(item.calls for item in shapes)} calls, "
+          f"{sum(item.ms for item in shapes) / 1000:.2f} s of a {wall:.0f} ms pass\n")
+    print(f"    {'shape':<26} {'calls':>5} {'prod':>8} {'cand':>8} {'gain':>9} "
+          f"{'spread':>7} {'max rel':>9}")
+    totals = {"prod": 0.0, "cand": 0.0, "calls": 0}
+    covered, skipped = 0, 0
+    for item in shapes[:top]:
+        if item.stateful:
+            print(f"    {str(item.shape):<26} {item.calls:>5}  skipped: this call site takes a "
+                  f"second argument the candidate cannot reproduce")
+            skipped += item.calls
+            continue
+        sample = torch.randn(item.shape, device="cuda", dtype=torch.float32).to(item.dtype)
+        production = lambda: item.module(sample)          # noqa: E731
+        state: dict = {}
+        candidate = lambda: table[item.cls](state, item.module, sample)  # noqa: E731
+        try:
+            ref, got = production(), candidate()
+            rel = ((ref.float() - got.float()).abs()
+                   / ref.float().abs().clamp_min(1e-2)).max().item()
+            for _ in range(2):                            # both arms' find passes
+                _once(production), _once(candidate)
+            prod_ms, cand_ms = [], []
+            for _ in range(rounds):
+                prod_ms.append(_once(production))
+                cand_ms.append(_once(candidate))
+        except Exception as error:
+            print(f"    {str(item.shape):<26} {item.calls:>5}  declined: "
+                  f"{type(error).__name__}: {str(error)[:60]}")
+            del sample
+            torch.cuda.empty_cache()
+            continue
+        prod_ms, cand_ms = sorted(prod_ms), sorted(cand_ms)
+        pair = [(a - b) / a * 100 for a, b in zip(prod_ms, cand_ms)]
+        prod, cand = prod_ms[len(prod_ms) // 2], cand_ms[len(cand_ms) // 2]
+        totals["prod"] += prod * item.calls
+        totals["cand"] += cand * item.calls
+        totals["calls"] += item.calls
+        covered += item.calls
+        print(f"    {str(item.shape):<26} {item.calls:>5} {prod:>7.2f} {cand:>7.2f} "
+              f"{statistics.median(pair):>+8.1f}% ±{max(pair) - min(pair):5.1f} {rel:>9.1e}")
+        del sample, state
+        torch.cuda.empty_cache()
+    hit = sum(item.ms for item in shapes[:top] if not item.stateful)
+    total = sum(item.ms for item in shapes)
+    if totals["cand"]:
+        gain = (totals["prod"] - totals["cand"]) / totals["prod"] * 100
+        print(f"\n    these {covered} calls weighted by their calls: {totals['prod']:.0f} ms -> "
+              f"{totals['cand']:.0f} ms ({gain:+.1f}%), out of a {wall:.0f} ms pass. Weighted gain "
+              f"below the pass's own spread is not a win.")
+    print(f"    coverage: {covered} of {covered + skipped} calls, "
+          f"{100 * hit / max(total, 1e-9):.0f}% of the pass's conv time"
+          + (". A codec that streams its cache hides its dominant call sites from this screen: "
+             "the line above is what it covers, not what the codec would do." if skipped else "."))
+
 # -------------------------------------------------------------------------- timing
 def measure_arms(run, ctx: Ctx, wanted: list[str]) -> dict:
     """Alternate the arms, one timed group each per repeat.
@@ -395,6 +624,14 @@ def main() -> None:
     ap.add_argument("--check", action="store_true",
                     help="compare the arms' answers first: an arm that is not the same codec "
                          "times something else and prints a confident number for it")
+    ap.add_argument("--micro", action="store_true",
+                    help="time every shape a shipped pass hits against a registered candidate, "
+                         "then stop: this asks whether a kernel is worth porting, where the arms "
+                         "ask what the codec did")
+    ap.add_argument("--micro-top", type=int, default=10,
+                    help="shapes to micro, most expensive first (default 10)")
+    ap.add_argument("--micro-rounds", type=int, default=5,
+                    help="alternating rounds per shape (default 5)")
     args = ap.parse_args()
 
     model, op = args.models.strip(), args.ops.split(",")[0].strip()
@@ -416,6 +653,10 @@ def main() -> None:
 
     if args.check:
         check(case.run, [PLAIN, FUSED])
+
+    if args.micro:
+        micro(case, model, args.micro_top, args.micro_rounds)
+        return
 
     spy = Spy()
     spy.install()
