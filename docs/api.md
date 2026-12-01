@@ -201,12 +201,13 @@ one refuses the second picture.
 | `mc_level` | number | The field value the surface is cut at |
 | `scale` | number | Multiply the written coordinates; no mesh format carries a unit |
 | `floaters` | number | Drop pieces spreading less than this fraction of the widest piece; `0` keeps everything |
+| `holes` | number | Bridge an opening up to this fraction of the shape's widest span; `0` leaves every one as it was cut |
 | `triangles` | integer | Cut the surface down to about this many triangles; `0` keeps every one |
 | `smooth` | number | Ease out the roughness the cut leaves, holding creases |
 | `lora_specs` | string[] \| object | Optional LoRAs, as `name:weight`, looked up in `--lora-dir` |
 | `output_format` | string | `glb`, `obj` or `stl` (model default when omitted) |
 
-`floaters`, `triangles` and `smooth` are described with their labels, defaults and bounds
+`floaters`, `holes`, `triangles` and `smooth` are described with their labels, defaults and bounds
 by `GET /postprocess`, which describes a shape's finish chain while a shape model is
 loaded.
 
@@ -465,6 +466,8 @@ is cleaned with. With nothing loaded it describes the pixel filters. For a shape
   "options": [
     {"name": "floaters", "label": "Clean up junk", "type": "number",
      "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05},
+    {"name": "holes", "label": "Close holes", "type": "number",
+     "default": 0.05, "min": 0.0, "max": 1.0, "step": 0.01},
     {"name": "triangles", "label": "Triangle budget", "type": "integer",
      "default": 0, "min": 0, "max": 20000000, "step": 10000, "ui_max": 4000000},
     {"name": "smooth", "label": "Smooth the surface", "type": "number",
@@ -473,7 +476,7 @@ is cleaned with. With nothing loaded it describes the pixel filters. For a shape
 }
 ```
 
-The three are described as one dial each: they run in list order, so a request cannot
+The four are described as one dial each: they run in list order, so a request cannot
 say how much to smooth before saying how many triangles to keep, and the pane reads
 the order off this payload rather than repeating it.
 

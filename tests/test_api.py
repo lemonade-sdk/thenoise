@@ -436,7 +436,7 @@ def test_postprocess_describes_the_shape_filters_of_a_shape_model():
     described = {entry["name"]: entry
                  for entry in _endpoint(create_app(runtime), "/postprocess")()["options"]}
 
-    assert list(described) == ["floaters", "triangles", "smooth"]
+    assert list(described) == ["floaters", "holes", "triangles", "smooth"]
     assert {one["type"] for one in described.values()} == {"number", "integer"}
     # A shape's own budget is the number the pane starts on, not the class's "keep all".
     assert described["triangles"]["default"] == 50_000
