@@ -144,12 +144,10 @@ class Wan22Model(VideoModel):
     """
 
     name = "wan22"
-    # A clip is made bigger by being generated bigger, not by upscaling a latent.
-    CAPABILITIES = {**VideoModel.CAPABILITIES, "upscale": False,
+    CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {**VideoModel.CAPABILITIES["video"], "t2v": True}}
-    # The answer for the variants that say nothing: the conditioned I2V frame is
-    # denoised at timestep zero, which is what the edit contract calls
-    # `index_timestep_zero`.
+
+    LATENT_UPSCALE = None
     DEFAULT_PREFS = {**VideoModel.DEFAULT_PREFS, "ref_method": "index_timestep_zero"}
     ATTENTION_METHODS = (*VideoModel.ATTENTION_METHODS, "optimized")
 
@@ -241,10 +239,6 @@ class Wan22Model(VideoModel):
         self.memory.register("vae", self.vae)
         logger.info("Wan 2.2 %s loaded (%s)", self.variant.name,
                  "two experts" if self.low_dit is not None else "one transformer")
-
-    # ------------------------------------------------------------ latent upscaler
-    def _create_upscaler(self):
-        raise NotImplementedError(f"{self.name} has no latent upscaler")
 
     def lora_components(self) -> dict[str, torch.nn.Module]:
         """Each expert takes its own LoRAs, by the name `Segment.stage` answers for it.

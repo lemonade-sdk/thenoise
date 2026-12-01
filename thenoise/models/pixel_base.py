@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from abc import abstractmethod
-from typing import TYPE_CHECKING, Callable, ClassVar, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, List, Optional, Sequence, Tuple
 
 import torch
 
 from thenoise.models.base import DiffusionModel
 from thenoise.models.config import ModelConfig
-from thenoise.upscale import DEFAULT_REFINE, LatentUpscaler, Refine
+from thenoise.upscale import LatentUpscaler, UpscalerSpec
 
 if TYPE_CHECKING:  # pragma: no cover - only for annotations
     from PIL import Image
@@ -22,15 +21,19 @@ class PixelModel(DiffusionModel):
                      "ref_method": "index"}
 
     CAPABILITIES = {**DiffusionModel.CAPABILITIES,
-                    "image": {"t2i": True, "i2i": False},
-                    "upscale": True}
+                    "image": {"t2i": True, "i2i": False}}
 
-    UPSCALE_SCALE = 2
-    REFINE: ClassVar[Refine] = DEFAULT_REFINE
+    #: The latent pass this model can run, or ``None``.
+    LATENT_UPSCALE: ClassVar[Optional[UpscalerSpec]] = None
 
     def __init__(self, *, config: ModelConfig):
         super().__init__(config=config)
         self._upscaler: Optional[LatentUpscaler] = None
+        # `/health` reports `CAPABILITIES` verbatim, so the latent pass is written into
+        # it from the declaration: a bare `true` could not tell a trained 2x transcoder
+        # from a lossy round trip through the model's own codec.
+        self.CAPABILITIES = {**self.CAPABILITIES,
+                             "upscale": self._upscale_capability()}
 
     # ------------------------------------------------------------ size
     def resolve_size(self, width: int, height: int) -> tuple[int, int]:
@@ -132,16 +135,34 @@ class PixelModel(DiffusionModel):
         return None
 
     # ------------------------------------------------------- latent upscaler
+    def _upscale_capability(self) -> Any:
+        """The declared pass as a client sees it, or ``False``.
+
+        A list, because a temporal pass beside a spatial one is the shape this grows
+        into and a client reading a list needs no notice when that happens.
+        """
+        spec = self.LATENT_UPSCALE
+        return False if spec is None else {"passes": [spec.describe()]}
+
     def get_upscaler(self) -> LatentUpscaler:
-        """This model's latent upscaler, built once on first use (under the lock)."""
+        """This model's latent transform, built once on first use (under the lock)."""
         if self._upscaler is None:
-            self._upscaler = self._create_upscaler()
+            self._upscaler = self.latent_spec().build(self)
         return self._upscaler
 
-    @abstractmethod
-    def _create_upscaler(self) -> LatentUpscaler:
-        """Build this model's latent upscaler."""
-        ...
+    @property
+    def upscale_scale(self) -> int:
+        """What the declared pass is worth. A request is checked before its weights are
+        staged, so the gain it is measured against comes off the declaration."""
+        return self.latent_spec().resolved_scale
+
+    def latent_spec(self) -> UpscalerSpec:
+        """The declared pass. Absence is this one value, so the refusal says which model
+        declared nothing."""
+        spec = self.LATENT_UPSCALE
+        if spec is None:
+            raise NotImplementedError(f"{self.name} has no latent upscaler")
+        return spec
 
     # ------------------------------------------------------------ pixel format
     @property

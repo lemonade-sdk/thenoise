@@ -12,12 +12,12 @@ import logging
 import pytest
 import torch
 
-from conftest import StubLatentUpscaler, StubModel, TrackedModule
+from conftest import StubModel, TrackedModule
 from thenoise.memory import MemoryManager
 from thenoise.models.config import GenerateRequest, SamplingParams
 from thenoise.postprocess import FILTERS, POSTPROCESS_NAMES, PostprocessOptions
 from thenoise.pipeline import PipelineController, _normalize_sigmas
-from thenoise.upscale import Refine
+from thenoise.upscale import Refine, UpscalerSpec
 from thenoise.upscale.pixel import PixelUpscalerManager
 from thenoise.utils.png import build_pnginfo
 
@@ -88,11 +88,11 @@ def test_resolve_upscale_flag_without_factor_uses_the_latent_scale():
     """``upscale=True`` with the 1.0 default factor means "the model's 2x"."""
     model = StubModel()
     r = _controller(model)._resolve_pipeline(_request(upscale=True), is_edit=False)
-    assert r.factor == float(model.UPSCALE_SCALE)
+    assert r.factor == float(model.upscale_scale)
     assert r.refined is True
     assert (r.target_width, r.target_height) == (
-        r.width * model.UPSCALE_SCALE,
-        r.height * model.UPSCALE_SCALE,
+        r.width * model.upscale_scale,
+        r.height * model.upscale_scale,
     )
 
 
@@ -249,8 +249,7 @@ def test_decode_key_changes_when_refined():
     assert refined == (
         "decode_refined",
         sampling_key,
-        model.UPSCALE_SCALE,
-        model.REFINE,
+        model.latent_spec(),
     )
 
 
@@ -258,20 +257,11 @@ def test_decode_key_changes_when_refined():
 
 
 class _RefineSpyModel(StubModel):
-    """Stub with a mock latent upscaler injected; logs the refine's inputs.
-
-    The upscaler is the plain ``LatentUpscaler`` mock from conftest: what the
-    pipeline does with a real strategy is that strategy's own test, these are
-    about the refine.
-    """
+    """Stub that logs the refine's inputs, on the mock transform the stub declares."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.upscaler = StubLatentUpscaler(self.UPSCALE_SCALE)
         self.refine_inputs = []
-
-    def _create_upscaler(self):
-        return self.upscaler
 
     def prepare_latent(self, latents, cond, params, ref=None, ref_method="index"):
         self.refine_inputs.append((latents.clone(), params))
@@ -291,7 +281,8 @@ def test_upscale_and_refine(refine_steps, refine_denoise):
     follows ComfyUI's CONST scaling ``σ·noise + (1-σ)·z``.
     """
     model = _RefineSpyModel()
-    model.REFINE = Refine(ladder=(refine_denoise, 0.0), steps=refine_steps)
+    model.LATENT_UPSCALE = UpscalerSpec(
+        "test:mock", refine=Refine(ladder=(refine_denoise, 0.0), steps=refine_steps))
     controller = _controller(model)
 
     params = SamplingParams(
@@ -302,7 +293,7 @@ def test_upscale_and_refine(refine_steps, refine_denoise):
 
     # The pipeline's whole share of the upscale: ask the model's upscaler once and
     # take its canonical output (8x8 -> 16x16 latent) at face value.
-    assert model.upscaler.calls == 1
+    assert model.get_upscaler().calls == 1
     assert out.shape == (1, model.LATENT_CHANNELS, 16, 16)
 
     refine_params = model.refine_inputs[0][1]
@@ -357,13 +348,14 @@ def test_refine_hands_denoise_step_a_timestep_tensor():
     )
 
     assert out.shape == (1, model.LATENT_CHANNELS, 16, 16)
-    assert model.calls["denoise_step"] == model.REFINE.count
+    assert model.calls["denoise_step"] == model.LATENT_UPSCALE.refine.count
 
 
 def test_refine_steps_zero_opts_out_of_the_refine():
     """A model may skip the refine and keep the raw upscaled latent."""
     model = _RefineSpyModel()
-    model.REFINE = Refine(ladder=(0.25, 0.0), steps=0)
+    model.LATENT_UPSCALE = UpscalerSpec(
+        "test:mock", refine=Refine(ladder=(0.25, 0.0), steps=0))
     controller = _controller(model)
 
     params = SamplingParams(
@@ -560,12 +552,13 @@ def test_same_sigma_grid_twice_reuses_the_cached_latents():
 def test_sigmas_do_not_leak_into_the_refine():
     """The refine keeps its own strength and step count next to a custom grid."""
     model = _RefineSpyModel()
-    model.REFINE = Refine(ladder=(0.25, 0.0), steps=3)
+    model.LATENT_UPSCALE = UpscalerSpec(
+        "test:mock", refine=Refine(ladder=(0.25, 0.0), steps=3))
     controller = _controller(model)
     controller.generate(_request(sigmas=[1.0, 0.5], upscale=True))
 
-    assert model.calls["denoise_step"] == 2 + model.REFINE.count
-    assert model.refine_inputs[-1][1].steps == model.REFINE.count
+    assert model.calls["denoise_step"] == 2 + model.LATENT_UPSCALE.refine.count
+    assert model.refine_inputs[-1][1].steps == model.LATENT_UPSCALE.refine.count
 
 
 def test_finalize_records_custom_sigmas_in_the_metadata():
@@ -592,8 +585,8 @@ def test_generate_with_upscale_refines_and_decodes_the_larger_latent():
 
     model = controller.model
     assert image.size == (128, 128)  # 64 * latent 2x
-    assert model.upscaler.calls == 1  # upscaled once, not once per refine step
-    assert model.calls["denoise_step"] == 2 + model.REFINE.count
+    assert model.get_upscaler().calls == 1  # upscaled once, not once per refine step
+    assert model.calls["denoise_step"] == 2 + model.LATENT_UPSCALE.refine.count
     assert model.calls["decode"] == 1
     assert model.calls["schedule"] == 1  # only the main run asks the model
 
@@ -604,7 +597,6 @@ def test_generate_without_upscale_never_touches_the_upscaler():
     controller = _controller(model)
     controller.generate(_request(steps=2))
 
-    assert model.upscaler.calls == 0
     assert model._upscaler is None  # the plain path never asked the model for one
 
 
@@ -1153,7 +1145,7 @@ def test_a_stage_sizes_its_room_by_the_pixels_it_moves(monkeypatch):
     memory.stage = spy
     _controller(model).generate(_request(width=64, height=64, upscale=True))
 
-    scale = model.UPSCALE_SCALE
+    scale = model.upscale_scale
     target = (64 * scale) ** 2
     assert asked == [(("text_encoder",), 0),
                      (("dit",), 64 * 64),

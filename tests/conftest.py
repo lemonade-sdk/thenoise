@@ -31,7 +31,8 @@ os.environ["TORCHDYNAMO_DISABLE"] = "1"
 import pytest  # noqa: E402
 
 from thenoise.dit.quantized import QuantizedLinear  # noqa: E402
-from thenoise.upscale import Refine  # noqa: E402
+from thenoise.upscale import (  # noqa: E402
+    STRATEGIES, Refine, Strategy, UpscalerSpec)
 from thenoise.utils.safetensors import Header  # noqa: E402
 from thenoise.models import (  # noqa: E402
     MODEL_CATALOG,
@@ -1048,9 +1049,6 @@ class StubVideo(VideoModel):
     def detect(_checkpoint):
         return False
 
-    def _create_upscaler(self):
-        raise NotImplementedError(f"{self.name} has no latent upscaler")
-
     def _clear_weights(self):
         self.dit = None
 
@@ -1084,6 +1082,12 @@ class StubVideo(VideoModel):
                               latents.shape[4] * self.SCALE)
 
 
+# A transform for the stubs to name, so a stub reaches its mock by the road an
+# adapter takes rather than by overriding it.
+STRATEGIES["test:mock"] = Strategy(
+    2, lambda model, spec: StubLatentUpscaler(spec.resolved_scale))
+
+
 class StubModel(PixelModel):
     """A fully functional weight-free adapter for pipeline/sampler tests.
 
@@ -1106,8 +1110,8 @@ class StubModel(PixelModel):
     LATENT_CHANNELS = 4
     _VAE_SCALE = 8
     REF_METHODS = LATENT_REF_METHODS
-    UPSCALE_SCALE = 2
-    REFINE = Refine(ladder=(0.1, 0.0))
+    LATENT_UPSCALE = UpscalerSpec("test:mock",
+                                 refine=Refine(ladder=(0.1, 0.0)))
 
     def __init__(
         self,
@@ -1188,9 +1192,6 @@ class StubModel(PixelModel):
         self.calls["switch_loras"] += 1
         self.lora_switches.append(list(lora_specs) if lora_specs else None)
         return super().switch_loras(lora_specs, module, role)
-
-    def _create_upscaler(self) -> LatentUpscaler:
-        return StubLatentUpscaler(self.UPSCALE_SCALE)
 
 
 class EditingStubModel(StubModel):

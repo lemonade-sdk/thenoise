@@ -616,7 +616,7 @@ def test_upscaling_is_the_trained_flux2_transcoder():
 
     assert isinstance(upscaler, SesquiLSRUpscaler)
     assert upscaler.format == "flux2"
-    assert upscaler.scale == Fibo2Model.UPSCALE_SCALE
+    assert upscaler.scale == Fibo2Model.LATENT_UPSCALE.resolved_scale
     assert upscaler(torch.randn(1, 128, 8, 8)).shape == (1, 128, 16, 16)
 
 

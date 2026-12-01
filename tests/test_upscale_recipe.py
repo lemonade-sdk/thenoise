@@ -7,20 +7,20 @@ from __future__ import annotations
 import pytest
 
 from thenoise.models.moss_image import MossImageModel
-from thenoise.models.pixel_base import PixelModel
-from thenoise.upscale import DEFAULT_REFINE, Refine
+from thenoise.upscale import DEFAULT_REFINE, Refine, UpscalerSpec
 
 
-def test_the_default_refine_is_one_value_the_base_class_carries():
-    assert PixelModel.REFINE is DEFAULT_REFINE
+def test_the_default_refine_is_one_value_no_spec_restates():
+    assert UpscalerSpec("test:mock").refine is DEFAULT_REFINE
     assert DEFAULT_REFINE.sigma == 0.25
     assert DEFAULT_REFINE.count == 1
 
 
 def test_a_release_that_names_a_weaker_cleaning_says_so():
-    """MOSS cleans at a tenth of noise; the base default must not creep onto it."""
-    assert MossImageModel.REFINE != DEFAULT_REFINE
-    assert MossImageModel.REFINE.sigma < DEFAULT_REFINE.sigma
+    """MOSS cleans at a tenth of noise; the default must not creep onto it."""
+    refine = MossImageModel.LATENT_UPSCALE.refine
+    assert refine != DEFAULT_REFINE
+    assert refine.sigma < DEFAULT_REFINE.sigma
 
 
 @pytest.mark.parametrize("sigma", [0.25, 0.1, 0.4, 1.0 / 3, 0.909375])

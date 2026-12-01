@@ -554,7 +554,7 @@ def test_upscaling_is_the_trained_flux2_transcoder():
     upscaler = model.get_upscaler()
     assert isinstance(upscaler, SesquiLSRUpscaler)
     assert upscaler.format == "flux2"
-    assert upscaler.scale == MageFlowModel.UPSCALE_SCALE
+    assert upscaler.scale == MageFlowModel.LATENT_UPSCALE.resolved_scale
 
     assert upscaler(torch.randn(1, 128, 8, 8)).shape == (1, 128, 16, 16)
 

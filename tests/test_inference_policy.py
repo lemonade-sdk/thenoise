@@ -11,6 +11,7 @@ from thenoise.memory import MemoryManager
 from thenoise.models.config import GenerateRequest
 from thenoise.pipeline import PipelineController
 from thenoise.runtime import ModelPaths, Runtime, Settings
+from thenoise.upscale import Strategy, UpscalerSpec, STRATEGIES
 from thenoise.upscale.pixel import PixelUpscalerManager
 from thenoise.upscale_controller import PixelUpscaleController
 
@@ -26,8 +27,14 @@ class _SpyingUpscaler(StubLatentUpscaler):
         return super().__call__(latents)
 
 
+STRATEGIES["test:spying"] = Strategy(
+    2, lambda model, spec: _SpyingUpscaler(spec.resolved_scale, model))
+
+
 class _SpyingModel(StubModel):
     """Stub adapter that records the grad mode each of its kernels runs in."""
+
+    LATENT_UPSCALE = UpscalerSpec("test:spying")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -60,9 +67,6 @@ class _SpyingModel(StubModel):
     def decode(self, latents):
         self.spy("decode", latents)
         return super().decode(latents)
-
-    def _create_upscaler(self):
-        return _SpyingUpscaler(self.UPSCALE_SCALE, self)
 
 
 class _SpyingController(PipelineController):

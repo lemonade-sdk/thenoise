@@ -34,6 +34,7 @@ from thenoise.models.pixel_base import PixelModel
 from thenoise.samplers import check_sampler, create_sampler, sigma_steps
 from thenoise.samplers.euler import EulerSampler
 from thenoise.stages import Stages
+from thenoise.upscale import Refine
 from thenoise.upscale.pixel import PixelUpscalerManager
 from thenoise.utils.pipeline_cache import PipelineCache, content_digest
 from thenoise.utils.image_tensor import (
@@ -264,12 +265,13 @@ class PipelineController:
         """Cache key for the VAE decode stage.
 
         Embeds the sampling key so any upstream change cascades. A refined run
-        produces different latents at 2x, so the gain and the recipe that cleaned them
-        join the key.
+        produces different latents at the pass's own gain, so the declared pass joins
+        the key -- transform and recipe together, since either one on its own changes
+        what the codec is handed.
         """
         if not refined:
             return ("decode", sampling_key)
-        return ("decode_refined", sampling_key, self.model.UPSCALE_SCALE, self.model.REFINE)
+        return ("decode_refined", sampling_key, self.model.latent_spec())
 
     # ------------------------------------------------------------ pipeline
     def generate(self, request: GenerateRequest) -> Image.Image:
@@ -572,7 +574,7 @@ class PipelineController:
             pixel_upscaler = None
         upscale_factor = request.upscale_factor
         if request.upscale and upscale_factor == 1.0:
-            upscale_factor = float(model.UPSCALE_SCALE)
+            upscale_factor = float(model.upscale_scale)
         factor, upscale_type = self._resolve_upscale(
             upscale_factor, request.upscale_type, pixel_upscaler
         )
@@ -689,7 +691,7 @@ class PipelineController:
         if not 0.0 < factor <= 8.0:
             raise ValueError("upscale_factor must be in (0.0, 8.0]")
         scale = self._pixel_upscalers.scale(pixel_upscaler)
-        model_scale = self.model.UPSCALE_SCALE
+        model_scale = self.model.upscale_scale
         if scale == 0:
             # No pixel upscaler: only ``refined`` factors up to the latent 2x work.
             if factor > model_scale:
@@ -738,7 +740,7 @@ class PipelineController:
             return 0
         if upscale_type == "no-refiner":
             return scale
-        return scale if factor > self.model.UPSCALE_SCALE else 0
+        return scale if factor > self.model.upscale_scale else 0
 
     # ------------------------------------------------------- latent upscale
     def _upscale_and_refine(
@@ -747,15 +749,18 @@ class PipelineController:
         cond: Conditioning,
         params: SamplingParams,
     ) -> torch.Tensor:
-        """Hand the DiT's latent to the model's latent upscaler, then refine it.
+        """Hand the DiT's latent to the model's latent transform, then refine it.
 
-        The upscaler takes the canonical latent at the DiT's resolution and returns
-        the canonical latent at ``UPSCALE_SCALE`` times it; what is left here is the
-        short low-strength refine whose output feeds ``decode``.
+        The transform takes the canonical latent at the DiT's resolution and returns the
+        canonical latent at its own gain -- read off the built transform rather than off
+        the declaration, since what the crop below has to agree with is the latents that
+        came back. What is left here is the short low-strength refine whose output feeds
+        ``decode``.
         """
         model = self.model
-        z_up = model.get_upscaler()(latents)
-        scale = model.UPSCALE_SCALE
+        upscaler = model.get_upscaler()
+        z_up = upscaler(latents)
+        scale = upscaler.scale
 
         # Only the size is forwarded: the refine brings its own sigma and steps.
         up_params = replace(
@@ -763,17 +768,17 @@ class PipelineController:
             height=scale * params.height,
             width=scale * params.width,
         )
-        return self._refine(z_up, cond, up_params)
+        return self._refine(z_up, cond, up_params, model.latent_spec().refine)
 
     def _refine(
         self,
         z: torch.Tensor,
         cond: Conditioning,
         params: SamplingParams,
+        refine: Refine,
     ) -> torch.Tensor:
         """A short low-strength refine denoise on an already-clean latent."""
         model = self.model
-        refine = model.REFINE
         steps = refine.count
         sigma = refine.sigma
         if steps <= 0:

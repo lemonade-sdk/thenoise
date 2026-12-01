@@ -80,9 +80,8 @@ def test_every_released_variant_answers_every_request_preference():
 
 
 def test_an_adapter_declines_the_features_it_does_not_implement():
-    """The vocabulary is answered per model: `upscale` False is Wan's own declaration,
-    not something the video medium answers for it, because `_create_upscaler` is
-    abstract and a model has to say what it built.
+    """The vocabulary is answered per model: `upscale` False is Wan's, not something
+    the video medium answers on its behalf.
     """
     model = wan_adapter()
     assert model.capability("video")["t2v"]

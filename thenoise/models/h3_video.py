@@ -125,9 +125,11 @@ class H3VideoModel(VideoModel):
         "sampler": "euler", "ref_method": "index_timestep_zero",
     }
 
-    CAPABILITIES = {**VideoModel.CAPABILITIES, "upscale": False,
+    CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
                                   "ref2v": True}}
+
+    LATENT_UPSCALE = None
 
     #: What the canvas means to a reference: an area to fit into, never a frame to crop
     #: to. ``guide_fit`` restates the cap as the run's own canvas.
@@ -490,12 +492,6 @@ class H3VideoModel(VideoModel):
         plan = TemporalPlan.of(1)
         return spec.width * spec.height * (plan.chunk_tokens
                                            + plan.overlap_tokens) * plan.ratio_t
-
-    def _create_upscaler(self):
-        raise NotImplementedError(
-            "no upscaler has been released for this codec; the canvas a request names is "
-            "the canvas the clip is sampled and decoded on"
-        )
 
     def audio_components(self) -> tuple:
         return ("audio_vae",)

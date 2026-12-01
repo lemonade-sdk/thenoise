@@ -16,7 +16,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.math import round_up
 from thenoise.utils.safetensors import Signature
@@ -41,6 +41,8 @@ class Krea2Model(PixelModel):
     # The single-stream DiT has no way to carry reference tokens, so a reference is
     # read by the Qwen3-VL conditioner it already ships with and nothing else.
     REF_METHODS = (VISION_REF_METHOD,)
+
+    LATENT_UPSCALE = UpscalerSpec("sesqui:wan21")
 
     # One merged vision token per 32 px, and about 144 of them per picture at this
     # area: the conditioner's text window is 512, so a reference is a hint by design.
@@ -240,6 +242,3 @@ class Krea2Model(PixelModel):
         t = 1.0 - percent
         mu = self.DEFAULT_MU
         return math.exp(mu) / (math.exp(mu) + (1.0 / t - 1.0))
-
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("wan21", device=self.device, dtype=self.dtype)

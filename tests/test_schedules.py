@@ -37,6 +37,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.wan_video import VARIANTS
 from thenoise.models.config import VideoSamplingParams
+from thenoise.upscale import STRATEGIES, Strategy
 from thenoise.utils.math import round_up
 
 
@@ -307,18 +308,16 @@ def test_base_fuse_text_and_prepare_latent_are_identities():
     assert DiffusionModel.prepare_latent(model, latents, cond, _params()) is latents
 
 
-def test_get_upscaler_is_lazy_and_cached():
-    """``_create_upscaler`` loads weights: building twice would load twice, and
-    building eagerly would tax every plain generation.
+def test_get_upscaler_is_lazy_and_cached(monkeypatch):
+    """A transform loads weights, so building it twice loads twice and building it
+    eagerly taxes every plain generation.
     """
     built = []
+    monkeypatch.setitem(
+        STRATEGIES, "sesqui:wan21",
+        Strategy(2, lambda model, spec: built.append(model) or "upscaler"))
 
-    class _Spy(AnimaModel):
-        def _create_upscaler(self):
-            built.append(self)
-            return "upscaler"
-
-    model = _bare(_Spy, _upscaler=None)
+    model = _bare(AnimaModel, _upscaler=None)
     assert built == []  # constructing the adapter loads nothing
     assert model.get_upscaler() == "upscaler"
     assert model.get_upscaler() == "upscaler"

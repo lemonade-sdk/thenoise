@@ -31,7 +31,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.latents import pack_latents, unpack_latents
 from thenoise.utils.math import round_up
 from thenoise.utils.safetensors import Header
@@ -63,6 +63,8 @@ class QwenImageModel(PixelModel):
     # Qwen2.5-VL was built multimodal, so the same reference can be read by the
     # conditioner instead of encoded: a hint rather than a canvas to repaint.
     REF_METHODS = LATENT_REF_METHODS + (VISION_REF_METHOD,)
+
+    LATENT_UPSCALE = UpscalerSpec("sesqui:wan21")
 
     SIGNATURE = QWEN_IMAGE_FAMILY_SIGNATURE
 
@@ -301,9 +303,6 @@ class QwenImageModel(PixelModel):
             )
         dev = torch.device(self.device)
         return pack_latents(latents.to(device=dev, dtype=self.dtype)), None
-
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("wan21", device=self.device, dtype=self.dtype)
 
 
 __all__ = ["QwenImageModel"]

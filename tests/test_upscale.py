@@ -25,7 +25,7 @@ def _make_controller(upscaler_scales=None):
     from thenoise.pipeline import PipelineController
 
     class _Model:
-        UPSCALE_SCALE = 2
+        upscale_scale = 2
 
     mgr = _make_manager(upscaler_scales)
     return PipelineController(_Model(), mgr)
@@ -61,7 +61,7 @@ def _make_controller(upscaler_scales=None):
 def test_pixel_upscaler_scale_mapping(model_scale, upscaler_scale, factor, upscale_type, expected):
     scales = {} if not upscaler_scale else {"up": upscaler_scale}
     controller = _make_controller(scales)
-    controller.model.UPSCALE_SCALE = model_scale
+    controller.model.upscale_scale = model_scale
     name = "up" if upscaler_scale else None
     assert controller._pixel_upscaler_scale_for(factor, upscale_type, name) == expected
 

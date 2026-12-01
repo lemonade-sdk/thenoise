@@ -35,7 +35,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.math import round_up
 from thenoise.utils.positions import grid_positions
@@ -63,6 +63,8 @@ class MageFlowModel(PixelModel):
     # The Qwen3-VL conditioner is multimodal already, so a reference can be read by it
     # instead of encoded: no alignment, and no reference tokens in the sequence.
     REF_METHODS = LATENT_REF_METHODS + (VISION_REF_METHOD,)
+
+    LATENT_UPSCALE = UpscalerSpec("sesqui:flux2")
 
     # Upstream caps a reference's longest side instead of normalising its area.
     REFERENCE_SIZING = ReferenceSizing(fit="long_edge", cap=1024, align=16)
@@ -251,10 +253,6 @@ class MageFlowModel(PixelModel):
             device=dev,
         ).unsqueeze(0)
         return tokens, pe
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("flux2", device=self.device, dtype=self.dtype)
 
 
 __all__ = ["MageFlowModel"]

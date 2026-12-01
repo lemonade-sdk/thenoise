@@ -14,7 +14,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.math import round_up
 from thenoise.utils.text_encoder import load_qwen3_text_encoder, load_t5_tokenizer
 from thenoise.vae import load_qwen_vae
@@ -34,6 +34,8 @@ class AnimaModel(PixelModel):
     DEFAULT_FLOW_SHIFT = 3.0
 
     SIGNATURE = anima_utils.ANIMA_SIGNATURE
+
+    LATENT_UPSCALE = UpscalerSpec("sesqui:wan21")
 
     def __init__(
         self,
@@ -177,6 +179,3 @@ class AnimaModel(PixelModel):
         t = 1.0 - percent
         shift = self.DEFAULT_FLOW_SHIFT
         return (shift * t) / (1.0 + (shift - 1.0) * t)
-
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("wan21", device=self.device, dtype=self.dtype)

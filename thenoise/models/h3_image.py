@@ -33,7 +33,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.samplers import Step, sigma_ladder
-from thenoise.upscale import LatentUpscaler, VAEPixelUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing, resize_to_short_edge
 from thenoise.utils.text_encoder import PICTURE_LABEL
 from thenoise.utils.math import round_up
@@ -78,6 +78,8 @@ class H3ImageModel(PixelModel):
     )
 
     REF_METHODS = ("index_timestep_zero", VISION_REF_METHOD)
+
+    LATENT_UPSCALE = UpscalerSpec("vae-round-trip", scale=2)
 
     SIGNATURE = H3_IMAGE_SIGNATURE
 
@@ -245,11 +247,6 @@ class H3ImageModel(PixelModel):
     # ------------------------------------------------------------ editing
     def encode_reference(self, pixels: torch.Tensor) -> torch.Tensor:
         return self.vae.encode_pixels_to_latents(pixels.unsqueeze(0))
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        """Weight-free VAE round trip: no latent upscaler has been trained for 24 channels."""
-        return VAEPixelUpscaler(self.vae, scale=self.UPSCALE_SCALE)
 
 
 def _as_list(value) -> list:

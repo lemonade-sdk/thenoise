@@ -34,7 +34,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import cover_crop
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
@@ -64,6 +64,8 @@ class Fibo2Model(PixelModel):
     KV_CACHED_SLICE = "suffix"
 
     REF_METHODS = ("index_timestep_zero", VISION_REF_METHOD)
+
+    LATENT_UPSCALE = UpscalerSpec("sesqui:flux2")
 
     #: Fused sub-projections a LoRA may train apart, in each fused matrix's row order.
     lora_fusions = {
@@ -254,10 +256,6 @@ class Fibo2Model(PixelModel):
     def percent_to_sigma(self, percent: float) -> float:
         """Percent -> sigma under the model's flow shift (ER-SDE needs sigma_0 < 1)."""
         return shift(1.0 - percent)
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("flux2", device=self.device, dtype=self.dtype)
 
 
 __all__ = ["Fibo2Model"]

@@ -88,7 +88,7 @@ def test_the_adapter_upscales_with_the_trained_transcoder(monkeypatch):
 
     assert isinstance(upscaler, Qwen21TranscodeUpscaler)
     assert upscaler.vae is model.vae  # conditioned on the model's own decoder
-    assert upscaler.scale == QwenImage21Model.UPSCALE_SCALE
+    assert upscaler.scale == QwenImage21Model.LATENT_UPSCALE.resolved_scale
     assert loaded == [(torch.device("cpu"), torch.float32)]
     assert model.get_upscaler() is upscaler  # built once, then cached
 

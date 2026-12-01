@@ -117,9 +117,12 @@ class LTXVideo(VideoModel):
     version: ClassVar[str]
     COMPONENT_ROLES: ClassVar[tuple[str, ...]] = ("audio_vae", "upscaler",
                                                   "text_projection")
-    CAPABILITIES = {**VideoModel.CAPABILITIES, "upscale": False,
+    CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
                                   "ref2v": False}}
+    # LTX's second stage doubles the clip from inside its own trunk, at the span
+    # boundary; it is not a pass the request can ask for or decline yet.
+    LATENT_UPSCALE = None
     DEFAULT_PREFS = {
         **VideoModel.DEFAULT_PREFS,
         "width": 768, "height": 512, "frames": 33, "fps": 24,
@@ -163,9 +166,6 @@ class LTXVideo(VideoModel):
             self.memory.register(role, getattr(self, role))
         self.memory.register("dit", self.dit)
         logger.info("LTX %s loaded with shared MemoryManager residency", self.version)
-
-    def _create_upscaler(self):
-        raise NotImplementedError("LTX uses an internal AV refinement stage")
 
     def _clear_weights(self):
         self.dit = self.vae = self.text_encoder = self.tokenizer = None

@@ -224,7 +224,9 @@ curl -fS http://127.0.0.1:8000/mesh -H 'content-type: application/json' \
 {"status": "ok", "models": ["qwen_image"], "medium": "image",
   "samplers": ["er_sde", "euler", "unipc"],
   "capabilities": {"image": {"t2i": true, "i2i": true}, "kv_cache": true,
-                   "upscale": true, "ref_methods": ["index", "index_timestep_zero", "vision"],
+                   "upscale": {"passes": [{"strategy": "sesqui:wan21", "scale": 2,
+                                           "refine": {"steps": 1, "denoise": 0.25}}]},
+                   "ref_methods": ["index", "index_timestep_zero", "vision"],
                    "attention_methods": ["auto", "full"]}}
 ```
 
@@ -254,8 +256,11 @@ adapter's own `CAPABILITIES` dict plus the two lists a request chooses from:
 
 The request modes sit under their medium: `t2i` and `i2i` under `image`, `t2v`, `i2v`,
 `flf2v` and `ref2v` under `video`. A model answers the other medium with `null`.
-`kv_cache` and `upscale` are not modes, so they stay at the top; either medium
-can use them.
+`kv_cache` is not a mode, so it stays at the top; either medium can use it.
+
+`upscale` says what the pass is, one record per pass. Each pass names its `strategy`, 
+the `scale` a latent grows by, and the `refine` that follows it — `denoise` being 
+the sigma it starts from. A model with no upscale answers `false`.
 
 `ref2v` is whether the loaded model has anywhere in its packing for a picture the clip is
 asked to resemble — as opposed to the frames it starts or ends on, which are `i2v` and

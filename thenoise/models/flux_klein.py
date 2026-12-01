@@ -32,7 +32,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.lora import FUSE_QKV
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
@@ -59,6 +59,8 @@ class FluxKleinModel(PixelModel):
     REF_METHODS = LATENT_REF_METHODS
     # Per-reference t-axis offset.
     REF_INDEX = 10
+
+    LATENT_UPSCALE = UpscalerSpec("sesqui:flux2")
 
     lora_fusions = FUSE_QKV
 
@@ -303,9 +305,6 @@ class FluxKleinModel(PixelModel):
         # The packed latent already is the DiT's grid: one 16x16 pixel cell per token.
         align = self.vae.spatial_compression
         return round_up(width, align), round_up(height, align)
-
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("flux2", device=self.device, dtype=self.dtype)
 
     def percent_to_sigma(self, percent: float) -> float:
         """Percent -> sigma (ER-SDE needs sigma_0 < 1)."""

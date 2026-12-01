@@ -23,7 +23,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.lora import FUSE_QKV
 from thenoise.utils.math import round_up
 from thenoise.utils.safetensors import Header
@@ -44,6 +44,8 @@ class ZImageModel(PixelModel):
     }
 
     MAX_SEQUENCE_LENGTH = 512
+
+    LATENT_UPSCALE = UpscalerSpec("sesqui:flux")
 
     lora_fusions = FUSE_QKV
 
@@ -190,9 +192,6 @@ class ZImageModel(PixelModel):
         # Pixel dims must be a multiple of the VAE compression * DiT patch size.
         align = self.vae.spatial_compression * self.dit.patch_size
         return round_up(width, align), round_up(height, align)
-
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("flux", device=self.device, dtype=self.dtype)
 
     def percent_to_sigma(self, percent: float) -> float:
         """Percent -> sigma (ER-SDE needs sigma_0 < 1)."""
