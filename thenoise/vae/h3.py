@@ -9,8 +9,6 @@ from typing import Callable, Iterator, Optional, Tuple, Union
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from comfy_kitchen import fp16_conv3d, group_norm_silu_pad3d, group_norm_stats3d
-
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import attention
 from thenoise.utils.dynamo import mark_token_axis
@@ -19,7 +17,7 @@ from thenoise.utils.rope import apply_rope_split_half, split_half_rope_axes
 from thenoise.utils.loader import load_codec
 from thenoise.utils.safetensors import Header, Signature, read_header
 from thenoise.utils.setup_logging import setup_logging
-from .fused import fused_available
+from .fused import fused_available, pad_conv3d
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -109,7 +107,7 @@ class CausalConv3d(nn.Conv3d):
         if spatial_pad is None:
             spatial_pad = (pad_w, pad_w, pad_h, pad_h)
         if fused_available(x.device, x.dtype):
-            return self._kitchen(x, pre_norm, spatial_pad, residual)
+            return self._fused(x, pre_norm, spatial_pad, residual)
         if pre_norm is not None:
             x = F.silu(pre_norm(x))
         if any(spatial_pad):
@@ -123,20 +121,14 @@ class CausalConv3d(nn.Conv3d):
         out = F.conv3d(x, weight, self.bias, self.stride)
         return out if residual is None else out.add_(residual)
 
-    def _kitchen(self, x, pre_norm, spatial_pad, residual):
-        """This conv as kitchen does it: one kernel to normalise and pad, one to fold."""
-        groups, eps = (1, 0.0) if pre_norm is None else (pre_norm.num_groups, pre_norm.eps)
-        gamma = None if pre_norm is None else pre_norm.weight
-        beta = None if pre_norm is None else pre_norm.bias
+    def _fused(self, x, pre_norm, spatial_pad, residual):
+        """One kernel to normalise and pad, one to fold."""
         front = 2 * self.causal_padding[0]
         weight = self.weight
         if front and x.shape[2] == 1:
             weight, front = weight[:, :, -1:], 0
-        padded = group_norm_silu_pad3d(
-            x, gamma, beta, groups, eps, (*spatial_pad, front), gamma is not None,
-            stats=None if gamma is None else group_norm_stats3d(x, groups, eps))
-        return fp16_conv3d(padded, weight.contiguous(memory_format=torch.channels_last_3d),
-                           self.bias, residual, tuple(self.stride))
+        return pad_conv3d(x, weight, self.bias, stride=self.stride,
+                          pad=(*spatial_pad, front), norm=pre_norm, residual=residual)
 
 
 class TemporalIsolatedGroupNorm(nn.GroupNorm):

@@ -433,3 +433,20 @@ def test_flux_leaves_the_pixels_alone_when_the_gate_says_no():
             got = fused.decode_to_pixels(latents)
     assert not calls
     assert torch.equal(got, want)
+
+
+def test_the_kernel_weight_is_made_once_and_remade_when_the_weight_refills():
+    """A weight's channels-last copy is made once, and remade when the weight is refilled in
+    place — fifty-odd megabytes is not something to copy per conv.
+    """
+    from thenoise.vae.fused import kernel_weight
+
+    weight = torch.randn(8, 4, 3, 3, 3)
+    first = kernel_weight(weight)
+    assert first.is_contiguous(memory_format=torch.channels_last_3d)
+    assert kernel_weight(weight) is first
+
+    with torch.no_grad():
+        weight.copy_(torch.randn_like(weight))
+    assert not torch.equal(kernel_weight(weight), first)
+    assert kernel_weight(first) is first          # already in the layout the kernel reads

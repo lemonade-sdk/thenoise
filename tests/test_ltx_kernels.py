@@ -295,3 +295,60 @@ def test_native_video_vae_meta_layout_and_frame_grid():
             decoded = small.decode(latent)
             assert decoded.shape == pixels.shape
             assert torch.isfinite(decoded).all()
+
+
+def test_pixel_norm_outlives_the_range_the_decoder_reaches():
+    """An FP16 square of the decoder's finest level passes 65 504, the quotient becomes a
+    silent zero, and the pixels still read finite.
+    """
+    from thenoise.vae.ltx_video import _PixelNorm
+
+    out = _PixelNorm()(torch.full((1, 4, 2, 3, 3), 800.0, dtype=torch.float16))
+    assert torch.isfinite(out).all()
+    assert out.abs().amax().item() > 0.5
+
+
+def test_the_two_halves_of_the_codec_keep_their_own_dtype():
+    """One codec, two widths, each entry point casting to its own half."""
+    vae = tiny_ltx_video_vae()
+    vae.encoder.to(torch.bfloat16)
+    vae.decoder.to(torch.float16)
+    assert (vae.encode_dtype, vae.dtype) == (torch.bfloat16, torch.float16)
+    with torch.inference_mode():
+        latents = vae.encode_pixels_to_latents(torch.randn(1, 3, 5, 16, 16))
+        pixels = vae.decode_to_pixels(torch.randn(1, 8, 2, 2, 2))
+    assert (latents.dtype, pixels.dtype) == (torch.bfloat16, torch.float16)
+
+
+def test_the_fused_decoder_is_offered_only_where_the_conv_is():
+    from thenoise.vae.ltx_video import use_fused_decode
+
+    vae = tiny_ltx_video_vae()
+    assert use_fused_decode(vae, torch.device("cpu")) is False
+    assert vae.decoder.conv_in.conv.weight.dtype == torch.float32
+    assert vae.encoder.conv_in.conv.weight.dtype == torch.float32
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="the fused pair is a GPU kernel")
+def test_the_fused_conv_is_the_conv(monkeypatch):
+    """The kernel pair against the codec's own conv, same weights and input, and which layout
+    each left its answer in.
+    """
+    from thenoise.vae import ltx_video
+
+    if not ltx_video.fused_available(torch.device("cuda"), torch.float16):
+        pytest.skip("no kitchen conv for FP16 on this device")
+    conv = ltx_video._Conv3d(4, 6, spatial_padding_mode="zeros").to(
+        device="cuda", dtype=torch.float16).eval()
+    x = torch.randn(1, 4, 5, 16, 16, device="cuda", dtype=torch.float16)
+    try:
+        with torch.inference_mode():
+            fused = conv(x, causal=False)
+            monkeypatch.setattr(ltx_video, "fused_available", lambda *_a: False)
+            ltx_video._fused_at.cache_clear()
+            eager = conv(x, causal=False)
+    finally:
+        ltx_video._fused_at.cache_clear()
+    assert fused.is_contiguous(memory_format=torch.channels_last_3d)
+    assert not eager.is_contiguous(memory_format=torch.channels_last_3d)
+    torch.testing.assert_close(fused.float(), eager.float(), rtol=2e-2, atol=2e-2)

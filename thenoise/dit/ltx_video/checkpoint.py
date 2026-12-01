@@ -298,13 +298,17 @@ def load_original_components(
                        for name, paths in sorted(sources.items())))
 
     for name, module in modules.items():
+        target = device_for(sum(header_of[path].stored_bytes(selected)
+                                for path, selected in claims[name].items()))
         load_selected_state(
             module, [(str(path), selected) for path, selected in claims[name].items()],
-            dtype=dtype,
-            device=device_for(sum(header_of[path].stored_bytes(selected)
-                                  for path, selected in claims[name].items())),
+            dtype=dtype, device=target,
             what=f"LTX {name}", relay_stores=(name in RELAY_STORES))
         module.eval()
+        if name == "vae":
+            from thenoise.vae.ltx_video import use_fused_decode
+
+            use_fused_decode(module, target)
     return modules, {name: paths[0] for name, paths in sources.items()}
 
 
