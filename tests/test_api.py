@@ -154,29 +154,33 @@ def test_health_reports_the_loaded_model():
 def test_health_publishes_the_shape_knobs_of_the_loaded_model():
     """A shape model's menus are its own values scaled, so a second one answers with its
     own numbers and the page changes not at all."""
-    from thenoise.mesh.spec import knob_menu
+    from thenoise.mesh.knobs import pane_menu
+    from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
 
+    declared = Hunyuan3D21ShapeModel.MESH_KNOBS
     hunyuan = {"num_latents": 4096, "octree_resolution": 384, "bounds": 1.01,
                "mc_level": 1 / 512, "scale": 1.0}
     runtime = _runtime()
-    runtime._model = type("M", (), {"MEDIUM": "mesh", "default_prefs": hunyuan,
-                                    "CAPABILITIES": {"mesh": {"i2d": True}},
-                                    "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
-                                    "attention_methods": lambda self: self.ATTENTION_METHODS})()
+    runtime._model = _shape_model(hunyuan, declared)
     knobs = _endpoint(create_app(runtime), "/health")()["knobs"]
 
-    assert knobs == knob_menu(hunyuan)
+    assert knobs == pane_menu(declared, hunyuan)
 
-    # Another model, another set of numbers: same code path, different trained values.
+    # Another model, another set of numbers: same code path, different trained values, and
+    # a knob it ships no figure for is offered nowhere.
     second = {"num_latents": 3072, "octree_resolution": 256, "bounds": 1.0,
               "mc_level": 1 / 256}
-    runtime._model = type("M", (), {"MEDIUM": "mesh", "default_prefs": second,
-                                    "CAPABILITIES": {"mesh": {"i2d": True}},
-                                    "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
-                                    "attention_methods": lambda self: self.ATTENTION_METHODS})()
+    runtime._model = _shape_model(second, declared)
     knobs = _endpoint(create_app(runtime), "/health")()["knobs"]
-    assert knobs == knob_menu(second)
-    assert "scale" not in knobs
+    assert knobs == pane_menu(declared, second)
+    assert "scale" not in knobs["menus"]
+
+
+def _shape_model(prefs, knobs):
+    return type("M", (), {"MEDIUM": "mesh", "default_prefs": prefs, "MESH_KNOBS": knobs,
+                          "CAPABILITIES": {"mesh": {"i2d": True}},
+                          "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
+                          "attention_methods": lambda self: self.ATTENTION_METHODS})()
 
 
 def test_health_with_nothing_loaded():
@@ -280,8 +284,7 @@ def test_ui_scripts_only_look_up_ids_the_page_has():
 
 
 @pytest.mark.parametrize("menu", ["sampler", "edit_sampler", "video_sampler",
-                                  "mesh_sampler", "mesh_latents", "mesh_octree_resolution",
-                                  "mesh_bounds", "mesh_mc_level", "mesh_scale"])
+                                  "mesh_sampler", "mesh_latents", "mesh_scale"])
 def test_ui_menus_hold_no_list_of_their_own(menu):
     """A menu like this is the server's to fill — solver names, or a shape knob's realistic
     range, which is the loaded model's own values scaled. The markup keeps ``auto`` and
@@ -318,10 +321,15 @@ def _pane(page: str, view: str) -> str:
 def test_ui_divides_the_shape_pane_by_what_a_knob_changes():
     """The shape, the cut and the file are decided in three different places, and a knob
     sits under the heading of the one it moves: density cannot change a shape, and a
-    different seed is not a finer mesh."""
+    different seed is not a finer mesh.
+
+    The surface block is empty markup: what a model puts in it is its own, so a shape is
+    never shown another shape's surface, and only the shared fields are marked as knobs
+    the page itself draws.
+    """
     shape = {"mesh_latents", "mesh_steps", "mesh_guidance_scale", "mesh_sampler",
              "mesh_seed"}
-    surface = {"mesh_octree_resolution", "mesh_bounds", "mesh_mc_level"}
+    surface = {"mesh_surface_knobs"}
     file_out = {"mesh_scale", "mesh_output_format"}
     finish = {"mesh_finish_controls"}
 
@@ -337,7 +345,9 @@ def test_ui_divides_the_shape_pane_by_what_a_knob_changes():
                                           else len(mesh)]))
                 for i, (name, start) in enumerate(marks)}
     assert sections["Shape"] == shape, sections
+    assert sections["Surface"] == surface, sections
     assert not shape & surface and not surface & finish and not finish & file_out
+    assert set(re.findall(r'data-knob="([a-z_]+)"', page)) == {"latents", "scale"}
     assert sections["Surface"] == surface, sections
     assert sections["Finish"] == finish, sections
     assert file_out <= sections["File"], sections

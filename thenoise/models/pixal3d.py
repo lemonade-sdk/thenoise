@@ -6,7 +6,7 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import torch
 
@@ -37,10 +37,10 @@ from thenoise.dit.pixal3d.decode import decode_shape, decode_texture, paint
 from thenoise.dit.pixal3d.keys import PIXAL_SIGNATURE
 from thenoise.dit.pixal3d.slat import Slat
 from thenoise.mesh.extract import Mesh
-from thenoise.mesh.spec import DEFAULT_MESH_SCALE
+from thenoise.mesh.knobs import DEFAULT_MESH_SCALE, SHARED
 from thenoise.jobs import stepping
 from thenoise.models.base import Conditioning, DiffusionModel, VISION_REF_METHOD
-from thenoise.models.config import EncodePromptArgs, MeshDecodeParams, MeshSamplingParams
+from thenoise.models.config import EncodePromptArgs, MeshSamplingParams
 from thenoise.samplers import Step, create_sampler, sigma_steps
 from thenoise.utils.device import elapsed
 from thenoise.utils.loader import parameter_dtype
@@ -152,7 +152,9 @@ class Pixal3DModel(DiffusionModel):
         "triangles": 200_000,
     }
 
-    def mesh_work(self) -> int:
+    MESH_KNOBS = {**SHARED}
+
+    def mesh_work(self, knobs: Mapping[str, Any]) -> int:
         """The structure volume: the widest read the cascade makes, and never a request knob."""
         return STRUCTURE_GRID ** 3
 
@@ -339,7 +341,7 @@ class Pixal3DModel(DiffusionModel):
                            torch.float32)
 
     # ------------------------------------------------------------ the surface and its colour
-    def decode_mesh(self, latents: Craft, params: MeshDecodeParams) -> Mesh:
+    def decode_mesh(self, latents: Craft, knobs: Mapping[str, Any]) -> Mesh:
         cut = decode_shape(latents.shape, self.shape_vae)
         if latents.texture is None:
             return cut.meshes[0]

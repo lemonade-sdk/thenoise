@@ -1,4 +1,3 @@
-"""CLI mesh: one model, one shape."""
 from __future__ import annotations
 
 import logging
@@ -11,8 +10,10 @@ logger = logging.getLogger(__name__)
 
 
 def _summary(resolved) -> str:
-    return (f"{resolved.latents} tokens, {resolved.steps} {resolved.sampler} steps, "
-            f"volume {resolved.octree_resolution}, seed {resolved.seed}")
+    """The run in the words its own knobs allow, so no model's part is named from here."""
+    knobs = ", ".join(f"{name} {value:g}" for name, value in resolved.knobs.items())
+    return (f"{resolved.steps} {resolved.sampler} steps, seed {resolved.seed}"
+            + (f"; {knobs}" if knobs else ""))
 
 
 def run_mesh(args) -> None:

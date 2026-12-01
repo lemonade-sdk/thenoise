@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Mapping, Optional, Tuple
 
 import torch
 
@@ -18,7 +18,8 @@ from thenoise.utils.device_patches import apply_device_patches
 from thenoise.utils.attention import ATTENTION_METHODS as ATTENTION_WORDS
 from thenoise.utils.attention import DEFAULT_ATTENTION, LOSSY_ATTENTION
 from thenoise.utils.dynamo import apply_recompile_limit
-from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
+from thenoise.models.config import (EncodePromptArgs, MeshSamplingParams,
+                                ModelConfig, SamplingParams)
 from thenoise.utils.image_tensor import ReferenceSizing, flatten_alpha
 from thenoise.samplers import Step
 
@@ -81,6 +82,8 @@ class DiffusionModel(LoRASupport, ABC):
 
     #: Features ``/health`` reports verbatim; a medium nests its own under its name.
     CAPABILITIES: ClassVar[Dict[str, Any]] = {"kv_cache": False}
+
+    MESH_KNOBS: ClassVar[Mapping[str, Any]] = {}
 
     #: How this model can use a reference picture, best first; empty means none.
     REF_METHODS: ClassVar[Tuple[str, ...]] = ()
@@ -381,10 +384,15 @@ class DiffusionModel(LoRASupport, ABC):
         """
         return None
 
-    def mesh_work(self) -> int:
-        """The token count a shape run sizes its memory claim by, when the model fixes the
-        count instead of offering it as a request knob."""
-        raise ValueError(f"{self.name} offers no latents knob and answers no mesh_work()")
+    def mesh_sampling_params(self, spec) -> MeshSamplingParams:
+        """The run a resolved shape request asks for; a model adds its own knob values."""
+        return MeshSamplingParams(height=0, width=0, steps=spec.steps, seed=spec.seed,
+                                  guidance_scale=spec.guidance_scale,
+                                  sampler=spec.sampler, attention=spec.attention)
+
+    def mesh_work(self, knobs: Mapping[str, Any]) -> int:
+        """What one shape run is worth, for the memory claim."""
+        raise ValueError(f"{self.name} varies no shape size and answers no mesh_work()")
 
     def lora_components(self) -> dict[str, torch.nn.Module]:
         """This model's LoRA-able components, by the role a request names them with.

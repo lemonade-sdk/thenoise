@@ -861,12 +861,16 @@ function validateDims(prefix) {
 }
 
 function addNumbers(body, prefix, ints, floats) {
+  const read = (name) => {
+    const el = $(prefix + name);
+    return el && !el.closest('.hidden') ? el.value : '';
+  };
   for (const f of ints) {
-    const v = $(prefix + f).value;
+    const v = read(f);
     if (v !== '') body[f] = parseInt(v, 10);
   }
   for (const f of floats) {
-    const v = $(prefix + f).value;
+    const v = read(f);
     if (v !== '') body[f] = parseFloat(v);
   }
   return body;

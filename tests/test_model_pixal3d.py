@@ -10,7 +10,8 @@ from thenoise.dit.pixal3d.cascade import (CASCADE_STEPS, PASS_LADDER, REFINED_GR
                                           STRUCTURE_GRID, UPSAMPLE_ROUNDS, lattice_pass,
                                           scaled_steps, shape_pass, structure_pass)
 from thenoise.dit.pixal3d.keys import STAGE_PREFIXES
-from thenoise.mesh.spec import DEFAULT_MESH_SCALE, KNOB_PREFS, MeshSpec, knob_menu
+from thenoise.mesh.knobs import DEFAULT_MESH_SCALE, pane_menu
+from thenoise.mesh.spec import MeshSpec
 from thenoise.models.base import Conditioning
 from thenoise.models.pixal3d import (
     MODEL_SHIFT,
@@ -100,27 +101,30 @@ def test_what_the_pipeline_is_told_matches_the_workflows_total():
 
 
 def test_nothing_about_the_shape_is_a_knob_because_the_cascade_fixes_it():
-    offered = {one for one in ("latents", "octree_resolution", "bounds", "mc_level")
-               if KNOB_PREFS.get(one, one) in Pixal3DModel.DEFAULT_PREFS}
+    pane = pane_menu(Pixal3DModel.MESH_KNOBS, Pixal3DModel.DEFAULT_PREFS)
 
-    assert offered == set()
-    assert set(knob_menu(Pixal3DModel.DEFAULT_PREFS)) == {"scale"}
+    assert set(pane["menus"]) == {"scale"}
+    assert pane["blocks"] == {}
 
 
-def test_a_request_for_a_shape_knob_is_refused_rather_than_ignored():
-    with pytest.raises(ValueError, match="octree_resolution is not a knob of this model"):
-        MeshSpec(image=b"png", octree_resolution=384).resolve(Pixal3DModel.DEFAULT_PREFS)
+def test_a_request_for_a_shape_knob_the_cascade_fixes_is_ignored():
+    resolved = MeshSpec(image=b"png", octree_resolution=384).resolve(
+        Pixal3DModel.DEFAULT_PREFS, Pixal3DModel.MESH_KNOBS)
+
+    assert "octree_resolution" not in resolved.knobs
+    assert "octree_resolution" not in resolved.public()
 
 
 def test_a_plain_request_carries_no_shape_knob_at_all():
-    resolved = MeshSpec(image=b"png").resolve(Pixal3DModel.DEFAULT_PREFS)
+    resolved = MeshSpec(image=b"png").resolve(Pixal3DModel.DEFAULT_PREFS,
+                                              Pixal3DModel.MESH_KNOBS)
 
-    assert (resolved.latents, resolved.octree_resolution, resolved.bounds) == (None, None, None)
-    assert resolved.scale == DEFAULT_MESH_SCALE
+    assert set(resolved.knobs) == {"scale"}
+    assert resolved.knobs["scale"] == DEFAULT_MESH_SCALE
 
 
 def test_the_cascade_claims_the_structure_volume_it_denoises():
-    assert object.__new__(Pixal3DModel).mesh_work() == STRUCTURE_GRID ** 3
+    assert object.__new__(Pixal3DModel).mesh_work({}) == STRUCTURE_GRID ** 3
 
 
 def test_the_extra_files_a_pixal3d_release_ships_have_roles():

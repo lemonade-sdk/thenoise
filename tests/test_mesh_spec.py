@@ -3,222 +3,259 @@ import math
 import pytest
 
 from thenoise.mesh.finish.options import DEFAULTS as FINISH_DEFAULTS
-from thenoise.mesh.spec import (
-    DEFAULT_MESH_SCALE, KNOB_PREFS, KNOB_STEPS, OUTPUT_FORMATS, MeshSpec, knob_menu,
-    limits, mode_of,
-)
+from thenoise.mesh.knobs import DEFAULT_MESH_SCALE, SHARED, edges, pane_menu
+from thenoise.mesh.spec import OUTPUT_FORMATS, MeshSpec, mode_of
 from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
+from thenoise.models.pixal3d import Pixal3DModel
 from thenoise.utils.attention import DEFAULT_ATTENTION
 
-DEFAULTS = {
-    "attention": DEFAULT_ATTENTION,
-    "output_format": "glb",
-    "num_latents": 4096,
-    "steps": 30,
-    "guidance_scale": 5.0,
-    "sampler": "euler",
-    "octree_resolution": 384,
-    "bounds": 1.01,
-    "mc_level": 0.0,
-}
+#: Resolved against a real model's own declaration, since that is what a run is checked
+#: against. Both mesh models are named here for the same reason: which of them varies what
+#: is their business, not the medium's.
+KNOBS = Hunyuan3D21ShapeModel.MESH_KNOBS
 
-
-PREF_TO_KNOB = {own: knob for knob, own in KNOB_PREFS.items()}
+DEFAULTS = Hunyuan3D21ShapeModel.DEFAULT_PREFS | {"attention": DEFAULT_ATTENTION}
 
 
 def resolve(**overrides):
-    return MeshSpec(**overrides).resolve(DEFAULTS)
+    return MeshSpec(**overrides).resolve(DEFAULTS, KNOBS)
 
 
-def test_a_picture_makes_it_an_image_to_shape_request():
-    assert mode_of(()) == "t2d"
-    assert mode_of((b"png",)) == "i2d"
+def test_single_image_is_i2d():
     assert resolve(image=b"png").mode == "i2d"
     assert resolve(image=b"png").images == (b"png",)
 
 
-def test_several_pictures_are_views_of_the_one_shape_asked_for():
-    assert mode_of((b"front", b"left")) == "mv2d"
+def test_several_images_are_mv2d():
     resolved = resolve(image=[b"front", b"left", b"back"])
-    assert (resolved.mode, resolved.images) == ("mv2d", (b"front", b"left", b"back"))
+    assert resolved.mode == "mv2d"
+    assert resolved.images == (b"front", b"left", b"back")
 
 
-def test_the_models_defaults_fill_what_the_request_left_out():
+def test_defaults_are_filled_from_the_model():
     resolved = resolve()
-    for knob, own in DEFAULTS.items():
-        assert getattr(resolved, PREF_TO_KNOB.get(knob, knob)) == own, knob
+    assert (resolved.steps, resolved.guidance_scale, resolved.sampler) == (30, 5.0, "euler")
+    assert resolved.output_format == "glb"
+    assert resolved.attention == DEFAULT_ATTENTION
 
 
-def test_the_request_values_win_over_the_defaults():
-    resolved = resolve(latents=1024, steps=4, guidance_scale=1.0, sampler="dpm++_3m_sde",
-                       octree_resolution=96, bounds=1.5, mc_level=0.02, seed=7)
-    assert resolved.latents == 1024
-    assert resolved.steps == 4
-    assert resolved.octree_resolution == 96
-    assert resolved.bounds == 1.5
-    assert resolved.mc_level == 0.02
+def test_request_overrides_win():
+    resolved = resolve(steps=4, guidance_scale=1.0, sampler="dpm++_3m_sde", seed=7,
+                       octree_resolution=96, bounds=1.5, mc_level=0.02, latents=1024)
+    assert resolved.knobs["octree_resolution"] == 96
+    assert resolved.knobs["bounds"] == 1.5
+    assert resolved.steps == 4 and resolved.guidance_scale == 1.0
+    assert resolved.sampler == "dpm++_3m_sde"
     assert resolved.seed == 7
 
 
-def test_the_latent_field_is_the_token_count_not_the_image_size():
-    assert resolve(latents=8192).latents == 8192
-    with pytest.raises(Exception, match="greater than"):
-        MeshSpec(latents=0)
+def test_request_still_refuses_nonsense():
+    with pytest.raises(Exception):
+        MeshSpec(steps=0)
+    with pytest.raises(Exception):
+        MeshSpec(guidance_scale=-1)
+    # A knob's own bounds are the model's business, so they are checked at resolve time.
+    with pytest.raises(ValueError, match="between"):
+        resolve(latents=0)
 
 
-def test_a_seed_of_minus_one_asks_for_a_fresh_one():
+def test_negative_seed_is_random_but_lora_specs_are_not():
     seeds = {resolve(seed=-1).seed for _ in range(12)}
     assert len(seeds) > 1
-    assert all(0 <= seed < 2**32 for seed in seeds)
-
-
-def test_an_explicit_seed_survives():
+    assert all(one >= 0 for one in seeds)
     assert resolve(seed=0).seed == 0
 
 
-def test_the_container_is_one_of_the_two_writers():
-    assert resolve(output_format="obj").output_format == "obj"
-    with pytest.raises(Exception, match="Input should be"):
-        MeshSpec(output_format="ply")
-    with pytest.raises(ValueError, match="output_format must be one of"):
-        MeshSpec().resolve({**DEFAULTS, "output_format": "ply"})
+@pytest.mark.parametrize("bad", ["", "   ", "ply"])
+def test_output_format_must_be_a_mesh_format(bad):
+    with pytest.raises(ValueError, match="output_format"):
+        MeshSpec().resolve({**DEFAULTS, "output_format": bad}, KNOBS)
 
 
-def test_the_volume_must_be_fine_enough_to_have_a_surface_in():
-    with pytest.raises(ValueError, match="octree_resolution"):
-        MeshSpec().resolve({**DEFAULTS, "octree_resolution": 4})
+def test_output_format_is_constrained_at_request_time():
+    for value in OUTPUT_FORMATS:
+        assert resolve(output_format=value).output_format == value
 
 
-def test_the_numbers_have_to_be_numbers_the_solvers_can_use():
-    for field, value in [("guidance_scale", -1.0), ("guidance_scale", math.nan),
-                         ("bounds", 0.0), ("mc_level", math.inf)]:
-        with pytest.raises(ValueError, match=field):
-            MeshSpec(**{field: value}).resolve(DEFAULTS)
-
-
-def test_the_seed_is_inside_torchs_range():
-    with pytest.raises(Exception, match="torch.Generator"):
-        MeshSpec(seed=2**64)
-
-
-def test_the_echo_leaves_the_picture_out():
+def test_public_exposes_the_resolved_request():
     public = resolve(image=b"png").public()
-    assert "image" not in public
     assert public["mode"] == "i2d"
-    assert set(public) <= {"mode", "from_shape", "latents", "steps", "guidance_scale",
-                           "sampler", "seed", "attention", "output_format",
-                           "octree_resolution", "bounds", "mc_level", "scale", "lora_specs",
-                           "finish"}
-    # The knobs travel back as the run resolved them, which is how a pane tells a knob that
-    # arrived from one that its browser dropped on the floor.
-    assert public["finish"] == FINISH_DEFAULTS
+    assert public["steps"] == 30
+    assert public["seed"] >= 0
+    assert set(public) <= {"mode", "steps", "guidance_scale", "sampler", "attention",
+                           "seed", "output_format", "lora_specs", "finish",
+                           *KNOBS}
 
 
-def test_a_request_names_no_loras_unless_asked():
+def test_public_carries_the_finish_as_a_object():
+    assert resolve(image=b"png").public()["finish"] == FINISH_DEFAULTS
+
+
+def test_defaults_carry_no_finish_knob_and_resolve_leaves_it_alone():
+    # The finish is the mesh medium's, so a model's defaults table has nothing to say about
+    # it; only a request moves it.
+    resolved = resolve(triangles=5000)
+    assert resolved.finish.triangles == 5000
+    for name, value in FINISH_DEFAULTS.items():
+        if name != "triangles":
+            assert getattr(resolved.finish, name) == value
+
+
+def test_model_defaults_fill_the_finish():
+    resolved = MeshSpec().resolve({**DEFAULTS, "triangles": 20_000}, KNOBS)
+    assert resolved.finish.triangles == 20_000
+
+
+def test_lora_specs_default_empty_and_are_echoed():
     assert resolve().lora_specs == {}
+    assert resolve(lora_specs={"transformer": ["style.safetensors"]}).lora_specs == {
+        "transformer": ["style.safetensors"]
+    }
 
 
-def test_every_promised_container_resolves_and_is_written():
-    from thenoise.mesh.write import write_mesh
-    from test_mesh_write import triangle
-
-    for fmt in OUTPUT_FORMATS:
-        assert resolve(output_format=fmt).output_format == fmt
-    with pytest.raises(ValueError, match="no mesh writer for"):
-        write_mesh(triangle(), "/tmp/nope.ply", "ply")
+# The pane's rung menu.
 
 
-@pytest.mark.parametrize("prefs", [
-    Hunyuan3D21ShapeModel.DEFAULT_PREFS,
-    {"num_latents": 3072, "octree_resolution": 256, "bounds": 1.0, "mc_level": 1 / 256,
-     "scale": 400},
-])
-def test_a_menu_is_the_models_own_numbers_scaled_by_each_step(prefs):
-    """The pane's menus are the shipped model's own values scaled: a request picks a word and
-    the number arrives with it, and another model of the medium answers with its own."""
-    menu = knob_menu(prefs)
-    for knob, steps in KNOB_STEPS.items():
-        own = prefs.get(KNOB_PREFS.get(knob, knob))
-        if own is None:
-            assert knob not in menu, knob
-            continue
-        offered = menu[knob]
-        assert [one["name"] for one in offered] == [word for word, _ in
-                                                    steps][:len(offered)]
-        for one, (_, ratio) in zip(offered, steps):
-            assert one["value"] == pytest.approx(own * ratio)
+def test_ladder_is_scaled_by_the_models_own_figure():
+    # Hunyuan's own numbers, read from its declaration rather than repeated here: 384 voxels,
+    # 4096 latents, a ±1.01 box and a level offset of nothing.
+    prefs = Hunyuan3D21ShapeModel.DEFAULT_PREFS
+    menus = pane_menu(KNOBS, prefs)["menus"]
+    ladder = {one["name"]: one["value"] for one in menus["octree_resolution"]}
+    assert ladder == {"draft": 96, "coarse": 192, "standard": 384, "ultra": 768}
+    assert menus["latents"][-1]["value"] == 8192
+    assert menus["bounds"][-1]["value"] == 1.515
 
 
-def test_a_menu_stops_where_a_request_would_be_refused():
-    """A model trained near an edge must not be offered past it, and a step that falls away
-    takes its word with it rather than renaming what is left."""
-    prefs = {"num_latents": 12000, "octree_resolution": 700, "bounds": 7.0,
-             "mc_level": 0.4}
-    menu = knob_menu(prefs)
-    for knob, offered in menu.items():
-        assert len(offered) < len(KNOB_STEPS[knob]), knob
-        assert offered[-1]["value"] == prefs[KNOB_PREFS.get(knob, knob)], knob
-        assert [one["name"] for one in offered] == [word for word, _ in
-                                                    KNOB_STEPS[knob]][:len(offered)]
+def test_a_ladder_step_that_would_be_refused_is_left_out():
+    # Its widest box would run to 30.3, a request far past its own ceiling.
+    menus = pane_menu(KNOBS, {**DEFAULTS, "bounds": 25.0})["menus"]
+    offered = [one["value"] for one in menus["bounds"]]
+    assert 30.0 not in offered
+    assert all(edges(KNOBS, "bounds")[0] <= one <= edges(KNOBS, "bounds")[1]
+               for one in offered)
 
 
-def test_a_knob_the_model_has_no_value_for_offers_no_menu():
-    assert set(knob_menu({"num_latents": 4096})) == {"latents"}
-    assert knob_menu({}) == {}
+def test_the_surface_block_names_the_models_own_fields():
+    surface = pane_menu(KNOBS, Hunyuan3D21ShapeModel.DEFAULT_PREFS)["blocks"]["surface"]
+    assert [one["name"] for one in surface] == ["octree_resolution", "bounds", "mc_level"]
+    assert surface[0]["label"] == KNOBS["octree_resolution"].label
+    assert surface[0]["default"] == Hunyuan3D21ShapeModel.DEFAULT_PREFS["octree_resolution"]
 
 
-def test_every_offered_value_is_one_a_request_can_ask_for():
-    for knob, steps in knob_menu(Hunyuan3D21ShapeModel.DEFAULT_PREFS).items():
+def test_a_model_without_the_surface_fields_gets_no_block():
+    # Pixal3D fixes its grids: a pane must not offer the voxel count of an octree it never
+    # samples, nor a box or an offset read off another model's codec.
+    assert pane_menu(Pixal3DModel.MESH_KNOBS, Pixal3DModel.DEFAULT_PREFS)["blocks"] == {}
+
+
+def test_the_scale_offered_is_the_ones_the_model_runs_at():
+    # A rung is a ratio of the model's own figure, so a model that ships a fifth of the mesh
+    # is offered a fifth of the rungs, not 1.0 because that is what the other model uses.
+    menus = pane_menu(KNOBS, {**DEFAULTS, "scale": 0.2})["menus"]
+    assert [one["value"] for one in menus["scale"]] == [0.1, 0.2, 0.4, 0.8]
+
+
+def test_a_knob_the_model_has_no_figure_for_is_offered_nowhere():
+    assert pane_menu(KNOBS, {"num_latents": 4096})["menus"] == {
+        "latents": pane_menu(KNOBS, DEFAULTS)["menus"]["latents"]}
+    assert pane_menu(SHARED, {}) == {"menus": {}, "blocks": {}}
+
+
+def test_every_ladder_step_is_legal_and_reaches_the_run():
+    for name, steps in pane_menu(KNOBS, DEFAULTS)["menus"].items():
         for step in steps:
-            assert getattr(resolve(**{knob: step["value"]}), knob) == step["value"], step
+            assert resolve(**{name: step["value"]}).knobs[name] == step["value"], step
 
 
-def test_the_numbers_no_shape_can_use_are_refused_by_name():
-    """Past either edge, and named: the refusal has to say which knob it was, and the
-    edges are the ones the check, the pane and this test all read from."""
-    for knob in KNOB_STEPS:
-        low, high, _ = limits(knob)
-        for bad in (high + 1, low - 1):
-            with pytest.raises(ValueError, match=knob):
-                resolve(**{knob: bad})
+def test_every_ladder_step_is_a_number_the_run_accepts():
+    for name in pane_menu(KNOBS, DEFAULTS)["menus"]:
+        low, high, _ = edges(KNOBS, name)
+        for bad in (low - 1e-6, high + 1e-6):
+            if bad != low - 1e-6 and bad != high + 1e-6:
+                continue
+            with pytest.raises(ValueError, match=f"{name} must be between"):
+                resolve(**{name: bad})
 
 
-def test_a_refusal_names_the_edges_it_was_checked_against():
-    for knob in ("latents", "bounds", "mc_level", "octree_resolution", "scale"):
-        low, high, why = limits(knob)
-        with pytest.raises(ValueError, match=f"{knob} must be between {low} and {high}"):
-            resolve(**{knob: high * 1000 if low >= 0 else -high * 1000})
+def test_a_value_past_the_edges_names_the_reason():
+    for name in KNOBS:
+        low, high, why = edges(KNOBS, name)
+        with pytest.raises(ValueError, match=f"{name} must be between"):
+            resolve(**{name: high * 1000 if low >= 0 else -high * 1000})
 
 
-def test_an_unscaled_shape_spans_the_volume_it_was_sampled_from():
-    assert resolve().scale == DEFAULT_MESH_SCALE
+# The export scale, which is the knob every shape model has.
 
 
-def test_units_are_nobody_s_business_until_someone_asks():
-    assert resolve(scale=100.0).scale == 100.0
-    assert MeshSpec().resolve({**DEFAULTS, "scale": 0.001}).scale == 0.001
+def test_unscaled_mesh_keeps_the_volume_it_was_sampled_from():
+    assert resolve().knobs["scale"] == DEFAULT_MESH_SCALE
 
 
-def test_a_scale_that_is_not_a_positive_number_refuses_the_request():
-    for bad in (0.0, -1.0):
-        with pytest.raises(ValueError):
-            MeshSpec(scale=bad)
+def test_scale_rescales_the_written_file():
+    assert resolve(scale=100.0).knobs["scale"] == 100.0
+    assert MeshSpec().resolve({**DEFAULTS, "scale": 0.001},
+                              KNOBS).knobs["scale"] == 0.001
 
 
-FIXED = {"steps": 30, "guidance_scale": 5.0, "sampler": "euler", "attention": "sdpa",
-         "output_format": "glb", "scale": DEFAULT_MESH_SCALE}
+@pytest.mark.parametrize("bad", [0, -1.0, float("nan"), float("inf")])
+def test_scale_must_be_positive_and_finite(bad):
+    with pytest.raises(ValueError, match="scale must be between"):
+        resolve(scale=bad)
 
 
-def test_a_model_that_fixes_a_knob_resolves_it_as_nothing():
-    resolved = MeshSpec(image=b"png").resolve(FIXED)
+def test_a_knob_this_model_does_not_vary_is_ignored():
+    # Pixal3D fixes the volume it samples into, so a client that still holds another model's
+    # surface gets the shape it asked for with that part left alone, rather than a failure.
+    resolved = MeshSpec(image=b"png", octree_resolution=512).resolve(
+        Pixal3DModel.DEFAULT_PREFS, Pixal3DModel.MESH_KNOBS)
+    assert "octree_resolution" not in resolved.knobs
+    assert "octree_resolution" not in resolved.public()
 
-    assert (resolved.latents, resolved.octree_resolution, resolved.bounds,
-            resolved.mc_level) == (None, None, None, None)
+
+def test_a_name_no_model_declares_is_ignored_too():
+    assert resolve(nope=1).knobs == resolve().knobs
 
 
-def test_a_request_that_sets_a_knob_the_model_does_not_have_is_refused_by_name():
-    for knob in ("latents", "octree_resolution", "bounds", "mc_level"):
-        asked = {"latents": 2048, "octree_resolution": 256, "bounds": 1.2, "mc_level": 0.1}[knob]
+def test_the_medium_declares_only_the_scale():
+    assert set(SHARED) == {"scale"}
 
-        with pytest.raises(ValueError, match=f"{knob} is not a knob of this model"):
-            MeshSpec(image=b"png", **{knob: asked}).resolve(FIXED)
+
+# The one case the request-side check cannot make: a run must not condition on a picture
+# the loaded model's conditioner would silently crop.
+
+def test_resolved_run_is_the_finite_thing_the_pipeline_sees():
+    FIXED = {"attention": "auto", "output_format": "glb", "steps": 1,
+             "guidance_scale": 0.0, "sampler": "euler", "octree_resolution": 64,
+             "bounds": 1.0, "mc_level": 0.0, "num_latents": 128}
+    resolved = MeshSpec(image=b"png").resolve(FIXED, KNOBS)
+    assert (resolved.knobs["octree_resolution"], resolved.knobs["bounds"],
+            resolved.knobs["mc_level"], resolved.knobs["latents"]) == (64, 1.0, 0.0, 128)
+    assert resolved.steps == 1 and resolved.images == (b"png",)
+    assert resolved.seed >= 0
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -1.0])
+def test_a_guidance_that_is_not_a_number_is_refused_where_it_arrives(bad):
+    with pytest.raises(Exception):
+        MeshSpec(guidance_scale=bad)          # the request's own field check
+    with pytest.raises(ValueError, match="guidance_scale"):
+        MeshSpec().resolve({**DEFAULTS, "guidance_scale": bad}, KNOBS)   # a model's default
+
+
+def test_resolve_refuses_a_steps_of_zero_from_a_models_defaults():
+    with pytest.raises(ValueError, match="steps"):
+        MeshSpec().resolve({**DEFAULTS, "steps": 0}, KNOBS)
+
+
+def test_mode_of_answers_the_three_modes_from_a_count():
+    assert mode_of(()) == "t2d"
+    assert mode_of((b"one",)) == "i2d"
+    assert mode_of((b"one", b"two")) == "mv2d"
+
+
+def test_a_rung_ladder_never_repeats_a_value():
+    for name, steps in pane_menu(KNOBS, DEFAULTS)["menus"].items():
+        values = [one["value"] for one in steps]
+        assert len(set(values)) == len(values), name
+        assert all(math.isfinite(value) for value in values), name

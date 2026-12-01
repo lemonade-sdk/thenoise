@@ -15,6 +15,7 @@ from thenoise.generate import run_edit, run_generate
 from thenoise.controlmap.manager import ControlMapManager
 from thenoise.controlmap_cli import run_controlmap
 from thenoise.jobs import Uncancellable
+from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
 from thenoise.runtime import ModelPaths, Settings
 from thenoise.upscale_cli import run_upscale
 from thenoise.utils.paths import ensure_png_extension
@@ -102,6 +103,7 @@ class _FakeVideo:
 class _FakeShape:
     """A mesh controller with fixed model defaults, keeping the render it was handed."""
 
+    KNOBS = Hunyuan3D21ShapeModel.MESH_KNOBS
     DEFAULTS = {"output_format": "glb", "num_latents": 64,
                 "steps": 12, "guidance_scale": 5.0, "sampler": "euler",
                 "attention": DEFAULT_ATTENTION,
@@ -113,7 +115,7 @@ class _FakeShape:
 
     def resolve(self, spec):
         self.spec = spec
-        return spec.resolve(self.DEFAULTS)
+        return spec.resolve(self.DEFAULTS, self.KNOBS)
 
     def render(self, spec, token, progress, output):
         progress("sampling", spec.steps, spec.steps)
@@ -487,8 +489,9 @@ def test_mesh_wires_the_picture_the_tokens_and_the_volume(mesh_runtime, tmp_path
     rendered = rt.pipeline.rendered
     spec = rendered["spec"]
     assert spec.images == (b"png bytes",)
-    assert (spec.latents, spec.steps, spec.octree_resolution) == (1024, 6, 96)
-    assert (spec.bounds, spec.mc_level, spec.seed) == (1.2, 0.01, 7)
+    assert (spec.knobs["latents"], spec.steps,
+                spec.knobs["octree_resolution"]) == (1024, 6, 96)
+    assert (spec.knobs["bounds"], spec.knobs["mc_level"], spec.seed) == (1.2, 0.01, 7)
     assert spec.lora_specs == {"dit": ["style:0.7"]}
     assert rendered["output"].suffix == ".glb"
     assert rendered["output"].read_bytes() == b"glTF"

@@ -507,7 +507,7 @@
     <div class="label">Shape</div>
     <div class="group">
       <div class="row">
-        <div class="field">
+        <div class="field" data-knob="latents">
           <label class="label" for="mesh_latents">Detail level</label>
           <select id="mesh_latents">
             <option value="">auto</option>
@@ -539,31 +539,11 @@
   </div>
   </div>
 
-  <div class="divider"></div>
+  <div class="knob-block hidden" id="block_surface">
+    <div class="divider"></div>
 
-  <div class="label">Surface</div>
-  <div class="group">
-    <div class="row">
-      <div class="field">
-        <label class="label" for="mesh_octree_resolution">Voxel resolution</label>
-        <select id="mesh_octree_resolution">
-          <option value="">auto</option>
-        </select>
-      </div>
-      <div class="field">
-        <label class="label" for="mesh_bounds">Bounding volume</label>
-        <select id="mesh_bounds">
-          <option value="">auto</option>
-        </select>
-      </div>
-    </div>
-
-    <div class="field">
-      <label class="label" for="mesh_mc_level">Surface offset</label>
-      <select id="mesh_mc_level">
-        <option value="">auto</option>
-      </select>
-    </div>
+    <div class="label">Surface</div>
+    <div class="group" id="mesh_surface_knobs"></div>
   </div>
 
   <div class="divider"></div>
@@ -574,7 +554,7 @@
   <div class="divider"></div>
 
   <div class="label">File</div>
-  <div class="field">
+  <div class="field" data-knob="scale">
     <label class="label" for="mesh_scale">Export scale</label>
     <select id="mesh_scale">
       <option value="">auto</option>

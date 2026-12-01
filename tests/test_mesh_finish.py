@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 import torch
 from conftest import beside_the_shape, edge_multiplicity, sphere_cut, tetra
-from test_mesh_controller import DEFAULTS
+from test_mesh_controller import DEFAULTS, FakeShapeModel
 
 from thenoise.mesh.extract import Mesh, extract_surface
 from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_NAMES,
@@ -507,7 +507,9 @@ def test_a_canceled_request_stops_at_the_next_round():
 
 
 def test_the_finish_knobs_come_in_flat_and_leave_as_one_object():
-    resolved = MeshSpec(image=b"x", floaters=0.01, triangles=25_000).resolve(DEFAULTS)
+    resolved = MeshSpec(image=b"x", floaters=0.01,
+                               triangles=25_000).resolve(DEFAULTS,
+                                                    FakeShapeModel.MESH_KNOBS)
     assert resolved.finish == MeshFinishOptions(floaters=0.01, triangles=25_000)
 
 
@@ -515,12 +517,14 @@ def test_a_model_that_names_its_own_budget_is_held_to_it():
     """What a surface cut weighs is the model's business; a request that writes 0 still
     means keep everything, so only a knob the request never carried falls back."""
     own = {**DEFAULTS, "triangles": 50_000}
-    assert MeshSpec(image=b"x").resolve(own).finish.triangles == 50_000
-    assert MeshSpec(image=b"x", triangles=0).resolve(own).finish.triangles == 0
+    assert MeshSpec(image=b"x").resolve(own, FakeShapeModel.MESH_KNOBS).finish.triangles == 50_000
+    assert MeshSpec(image=b"x", triangles=0).resolve(own,
+                                FakeShapeModel.MESH_KNOBS).finish.triangles == 0
 
 
 def test_a_request_that_said_nothing_leaves_the_mesh_alone():
-    assert MeshSpec(image=b"x").resolve(DEFAULTS).finish == MeshFinishOptions()
+    assert MeshSpec(image=b"x").resolve(DEFAULTS,
+                         FakeShapeModel.MESH_KNOBS).finish == MeshFinishOptions()
 
 
 def test_a_number_the_field_cannot_hold_is_refused_before_anything_loads():

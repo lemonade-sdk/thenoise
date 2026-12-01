@@ -46,8 +46,8 @@ def _video_routes(app, jobs, runtime):
 
 
 def _mesh_knobs(model):
-    from .mesh.spec import knob_menu
-    return knob_menu(model.default_prefs)
+    from .mesh.knobs import pane_menu
+    return pane_menu(model.MESH_KNOBS, model.default_prefs)
 
 
 def _mesh_tail():

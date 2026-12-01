@@ -11,6 +11,7 @@ from thenoise.jobs import Cancellation, JobCancelled
 from thenoise.mesh.controller import MeshPipelineController
 from thenoise.mesh.extract import Mesh
 from thenoise.mesh.finish.chain import finish_mesh
+from thenoise.mesh.knobs import Knob, SHARED
 from thenoise.mesh.spec import MeshSpec
 from thenoise.models.base import Conditioning, DiffusionModel
 from thenoise.utils.attention import ATTENTION_METHODS
@@ -69,6 +70,19 @@ class FakeMemory:
 class FakeShapeModel:
     name = "fake-shape"
     MEDIUM = "mesh"
+    #: A stand-in that varies a surface the way an octree model does, since that is the
+    #: shape of request the controller has to survive.
+    MESH_KNOBS = {
+        **SHARED,
+        "latents": Knob("Detail level", 1, 16384, "quadratic attention", whole=True,
+                        pref="num_latents"),
+        "octree_resolution": Knob("Voxel resolution", 8, 768, "eight times the read",
+                                  whole=True, block="surface", stage="decode"),
+        "bounds": Knob("Bounding volume", 0.05, 8.0, "a shape fills about ±1",
+                       block="surface", stage="decode"),
+        "mc_level": Knob("Surface offset", -0.5, 0.5, "the field crosses near zero",
+                         block="surface", stage="decode"),
+    }
     ATTENTION_METHODS = ATTENTION_METHODS
     resolve_attention = DiffusionModel.resolve_attention
     attention_routing_blocked = staticmethod(lambda: None)
@@ -106,6 +120,14 @@ class FakeShapeModel:
         self.events.append("encode")
         self.seen_args.append(args)
         return Conditioning(cond=torch.zeros(1, 4, 8), null=torch.ones(1, 4, 8))
+
+    def mesh_sampling_params(self, spec):
+        from dataclasses import replace
+        return replace(DiffusionModel.mesh_sampling_params(self, spec),
+                       num_latents=spec.knobs["latents"])
+
+    def mesh_work(self, knobs):
+        return knobs["latents"]
 
     def init_latents(self, params):
         self.events.append("init")
@@ -166,9 +188,9 @@ def test_the_three_components_are_brought_in_the_order_the_pipeline_needs_them()
 def test_a_resolved_request_reaches_the_volume_knobs():
     model = FakeShapeModel()
     render(model, octree_resolution=48, bounds=1.25, mc_level=0.01)
-    assert model.decode_params[0].octree_resolution == 48
-    assert model.decode_params[0].bounds == 1.25
-    assert model.decode_params[0].mc_level == 0.01
+    assert model.decode_params[0]["octree_resolution"] == 48
+    assert model.decode_params[0]["bounds"] == 1.25
+    assert model.decode_params[0]["mc_level"] == 0.01
 
 
 def test_the_pictures_reach_the_conditioner_as_one_request():
@@ -340,7 +362,7 @@ def test_a_finer_grid_cuts_again_from_the_latents_it_already_has():
     model = FakeShapeModel()
     events = renders(model, {}, {"octree_resolution": 32})
     assert events.count("step") == 1, "the solver's work does not depend on the grid"
-    assert [one.octree_resolution for one in model.decode_params] == [16, 32]
+    assert [one["octree_resolution"] for one in model.decode_params] == [16, 32]
 
 
 @pytest.mark.parametrize("knob", [{"bounds": 0.5}, {"mc_level": 0.1}])

@@ -227,12 +227,19 @@ def test_a_controller_refusal_is_a_bad_request_not_a_crash(tmp_path):
         queue.close()
 
 
-def test_a_field_nobody_offers_is_refused_rather_than_ignored(tmp_path):
+def test_a_field_nobody_offers_is_ignored_rather_than_refused(tmp_path):
+    """A client holding another medium's surface gets the shape it asked for; the echo of
+    the run is what says which parts of the request were used."""
     queue = JobQueue(tmp_path)
     try:
         with _client(_controller(), queue) as client:
-            answer = client.post("/mesh", json={"image": _b64(), "num_frames": 4})
-            assert answer.status_code == 422
+            answer = client.post("/jobs/mesh", json={"image": _b64(), "num_frames": 4})
+            assert answer.status_code == 202
+            ident = answer.json()["id"]
+            until(lambda: client.get(f"/jobs/{ident}").json()["status"] == "completed")
+            resolved = client.get(f"/jobs/{ident}").json()["resolved"]
+            assert "num_frames" not in resolved
+            assert resolved["octree_resolution"] == DEFAULTS["octree_resolution"]
     finally:
         queue.close()
 
