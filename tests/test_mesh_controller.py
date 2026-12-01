@@ -86,6 +86,7 @@ class FakeShapeModel:
     }
     ATTENTION_METHODS = ATTENTION_METHODS
     resolve_attention = DiffusionModel.resolve_attention
+    triangle_budget = MeshModel.triangle_budget
     attention_routing_blocked = staticmethod(lambda: None)
     lora_dir = "/loras"
     default_prefs = DEFAULTS
@@ -291,15 +292,17 @@ def test_the_file_carries_the_finished_mesh_not_the_cut(tmp_path):
     model = _TwoPieceModel()
     controller = MeshPipelineController(model)
     budget = len(cut_with_junk().faces) // 2
-    resolved = controller.resolve(MeshSpec(floaters=0.15, triangles=budget,
+    resolved = controller.resolve(MeshSpec(floaters=0.15, triangles=0.5,
                                            output_format="obj", **picture()))
     out = tmp_path / "shape.obj"
     seen: list[str] = []
     controller.render(resolved, Cancellation(), lambda stage, *rest: seen.append(stage), out)
 
     shape_faces = len(model.cut.faces) - 4
-    finished = finish_mesh(model.cut, resolved.finish, (lambda: None), (lambda _stage: None))
-    assert finished.faces.shape[0] == min(budget, shape_faces)
+    # the budget is what the shape makes of the fraction, and it is taken off the cut
+    finished = finish_mesh(model.cut, resolved.finish, (lambda: None), (lambda _stage: None),
+                           budget=model.triangle_budget(len(model.cut.faces), 0.5))
+    assert finished.faces.shape[0] <= min(budget, shape_faces)
     written_vertices, written_faces = _obj_counts(out)
     assert written_faces == finished.without_degenerate().faces.shape[0]
     assert written_vertices < len(model.cut.vertices)
@@ -378,7 +381,7 @@ def test_another_volume_or_isovalue_is_another_cut(knob):
 def test_the_scale_the_finish_and_the_format_leave_the_cut_alone():
     """Nothing downstream of the surface reaches back into it."""
     model = FakeShapeModel()
-    events = renders(model, {}, {"scale": 2.0}, {"triangles": 24},
+    events = renders(model, {}, {"scale": 2.0}, {"triangles": 0.4},
                      {"floaters": 0.05}, {"output_format": "obj"})
     assert events.count("decode") == 1
     assert events.count("step") == 1

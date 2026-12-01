@@ -109,7 +109,8 @@ class Pixal3DModel(MeshModel):
         **MeshModel.DEFAULT_PREFS,
         "steps": CASCADE_STEPS,
         "guidance_scale": 7.5,
-        "triangles": 200_000,
+        "triangles": 0.25,
+        "holes": 0.05,
         "detail": 0,
     }
 
@@ -122,6 +123,19 @@ class Pixal3DModel(MeshModel):
                        relative=False,
                        rungs=(("off", 0), (None, 512), (None, 1024), (None, 1536))),
     }
+
+   TRIANGLE_FLOOR = 200_000
+
+    def triangle_budget(self, cut: int, fraction: float) -> int:
+        """The dial read between the floor and the cut, geometrically.
+
+        A cascade spans decades between its two ends, so a linear dial would spend its
+        whole travel on the coarse one and never reach the fine.
+        """
+        if fraction >= 1.0:
+            return 0
+        floor = min(self.TRIANGLE_FLOOR, cut)
+        return round(floor * (cut / floor) ** fraction)
 
     def mesh_work(self, knobs: Mapping[str, Any]) -> int:
         """The structure volume: the widest read the cascade makes, and never a request knob."""

@@ -2,11 +2,14 @@
 fills them, since a voxel where the decoder predicted no crossing simply has no face."""
 from __future__ import annotations
 
+import logging
 from typing import List, Optional, Sequence, Tuple
 
 import torch
 
 from ..extract import Mesh
+
+logger = logging.getLogger(__name__)
 
 #: A rim needs three positions to bound anything.
 MINIMUM_RIM = 3
@@ -26,13 +29,18 @@ def fill_holes(mesh: Mesh, limit: float) -> Mesh:
         return mesh
     widest = _span(mesh.vertices)
     added: List[Sequence[int]] = []
+    closed = 0
     for rim in rims:
         if _span(mesh.vertices[list(rim)]) > limit * widest:
             continue
-        added.extend(_bridge(mesh, rim))
+        bridge = _bridge(mesh, rim)
+        if bridge:
+            closed += 1
+            added.extend(bridge)
     if not added:
         return mesh
     caps = mesh.faces.new_tensor(added)
+    logger.info("closed %d of %d openings with %d triangles", closed, len(rims), len(added))
     return Mesh(mesh.vertices, torch.cat([mesh.faces, caps]), mesh.colors)
 
 

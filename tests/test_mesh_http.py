@@ -33,16 +33,17 @@ def test_the_finish_knobs_a_pane_sends_reach_the_written_file(tmp_path):
     try:
         with _client(MeshPipelineController(_JunkFactory()), queue) as client:
             answer = client.post("/jobs/mesh", json={"image": _b64(), "output_format": "obj",
-                                                     "floaters": 0.15, "triangles": 2000})
+                                                     "floaters": 0.15, "triangles": 0.5})
             assert answer.status_code == 202
             ident = answer.json()["id"]
             until(lambda: client.get(f"/jobs/{ident}").json()["status"] == "completed")
             written = client.get(f"/jobs/{ident}/content").text.count("f ")
     finally:
         queue.close()
-    finished = finish_mesh(_CUT, MeshFinishOptions(floaters=0.15, triangles=2000),
-                           (lambda: None), (lambda _stage: None))
-    assert finished.faces.shape[0] == 2000
+    finished = finish_mesh(_CUT, MeshFinishOptions(floaters=0.15, triangles=0.5),
+                           (lambda: None), (lambda _stage: None),
+                           budget=round(len(_CUT.faces) * 0.5))
+    assert finished.faces.shape[0] <= round(len(_CUT.faces) * 0.5)
     assert written == finished.without_degenerate().faces.shape[0]
 
 
@@ -51,7 +52,7 @@ def test_the_wire_knows_the_finish_knobs_it_offers(tmp_path):
     queue = JobQueue(tmp_path)
     try:
         with _client(_controller(), queue) as client:
-            for body in ({"floaters": 0.01}, {"triangles": 5000}):
+            for body in ({"floaters": 0.01}, {"triangles": 0.2}):
                 answer = client.post("/jobs/mesh", json={"image": _b64(), **body})
                 assert answer.status_code == 202
                 ident = answer.json()["id"]

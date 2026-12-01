@@ -202,7 +202,7 @@ one refuses the second picture.
 | `scale` | number | Multiply the written coordinates; no mesh format carries a unit |
 | `floaters` | number | Drop pieces spreading less than this fraction of the widest piece; `0` keeps everything |
 | `holes` | number | Bridge an opening up to this fraction of the shape's widest span; `0` leaves every one as it was cut |
-| `triangles` | integer | Cut the surface down to about this many triangles; `0` keeps every one |
+| `triangles` | number | Keep this fraction of the surface detail; what the end of the dial is worth belongs to the shape |
 | `smooth` | number | Ease out the roughness the cut leaves, holding creases |
 | `lora_specs` | string[] \| object | Optional LoRAs, as `name:weight`, looked up in `--lora-dir` |
 | `output_format` | string | `glb`, `obj` or `stl` (model default when omitted) |
@@ -465,20 +465,22 @@ is cleaned with. With nothing loaded it describes the pixel filters. For a shape
 {
   "options": [
     {"name": "floaters", "label": "Clean up junk", "type": "number",
-     "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05},
+     "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01},
     {"name": "holes", "label": "Close holes", "type": "number",
-     "default": 0.05, "min": 0.0, "max": 1.0, "step": 0.01},
-    {"name": "triangles", "label": "Triangle budget", "type": "integer",
-     "default": 0, "min": 0, "max": 20000000, "step": 10000, "ui_max": 4000000},
+     "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01},
+    {"name": "triangles", "label": "Level of detail", "type": "number",
+     "default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01, "ui_min": 0.01},
     {"name": "smooth", "label": "Smooth the surface", "type": "number",
-     "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05}
+     "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01}
   ]
 }
 ```
 
 The four are described as one dial each: they run in list order, so a request cannot
-say how much to smooth before saying how many triangles to keep, and the pane reads
-the order off this payload rather than repeating it.
+say how much to smooth before saying how much detail to keep, and the pane reads the
+order off this payload rather than repeating it. Defaults here are the chain's own
+neutrals - a model names the level and the hole size its releases want, and those are
+what `/health` and a pane show for it.
 
 ## `GET /controlmaps`
 

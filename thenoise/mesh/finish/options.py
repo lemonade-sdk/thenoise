@@ -17,15 +17,15 @@ class MeshFinishOptions:
         filter="floaters", stage=FINISH)
 
     holes: float = option(
-        0.05, label="Close holes", ge=0.0, le=1.0, step=0.01,
+        0.0, label="Close holes", ge=0.0, le=1.0, step=0.01,
         help="bridge an opening up to this fraction of the shape's widest span; 0 leaves "
              "every one as it was cut",
         filter="holes", stage=FINISH)
 
-    triangles: int = option(
-        0, label="Triangle budget", ge=0, le=20_000_000, step=10_000, ui_max=4_000_000,
-        help="cut the surface down to about this many triangles; 0 keeps every one of them, "
-             "which on a fine lattice is a file few viewers open",
+    triangles: float = option(
+        1.0, label="Level of detail", ge=0.0, le=1.0, step=0.01, ui_min=0.01,
+        help="keep this fraction of the surface detail; less gives a smaller file and a "
+             "coarser shape, and how coarse the end of the dial is belongs to the shape",
         filter="simplify", stage=FINISH)
 
     smooth: float = option(

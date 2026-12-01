@@ -96,7 +96,8 @@ class MeshPipelineController:
             )
             cut = mesh.faces.shape[0]
             mesh = finish(mesh.scaled(spec.knobs.get("scale", DEFAULT_MESH_SCALE)),
-                          spec.finish, token.check, progress)
+                          spec.finish, token.check, progress,
+                          budget=model.triangle_budget(cut, spec.finish.triangles))
             drawn = write_mesh(mesh, output, spec.output_format)
             logger.info("shape: %d triangles cut, %d written (%s)",
                         cut, drawn.faces.shape[0], spec.finish)

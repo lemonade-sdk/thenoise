@@ -35,3 +35,11 @@ class MeshModel(DiffusionModel):
     def mesh_work(self, knobs: Mapping[str, Any]) -> int:
         """What one shape run is worth, for the memory claim."""
         raise ValueError(f"{self.name} varies no shape size and answers no mesh_work()")
+
+    def triangle_budget(self, cut: int, fraction: float) -> int:
+        """How many triangles a request asking for ``fraction`` of a ``cut`` keeps.
+
+        The dial is a fraction because that is what a shape means by detail; what its ends
+        are worth is the shape's own affair, so a model overrides this rather than the dial.
+        """
+        return round(cut * fraction)

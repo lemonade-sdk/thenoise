@@ -10,8 +10,12 @@ from .options import DEFAULTS, FINISH, filter_specs
 
 @dataclass(frozen=True)
 class Ask:
-    """What a filter is asked with, beyond its knobs: how to stop."""
+    """What a filter is asked with, beyond its knobs: how to stop, and - since only the
+    shape knows how many triangles its own fraction is worth - the budget its run resolved
+    to, where 0 leaves a fraction to be taken at face value."""
+
     check: Callable[[], None]
+    budget: int = 0
 
 
 def _floaters(mesh, ask: Ask, *, floaters: float):
@@ -24,9 +28,9 @@ def _holes(mesh, ask: Ask, *, holes: float):
     return fill_holes(mesh, holes)
 
 
-def _simplify(mesh, ask: Ask, *, triangles: int):
+def _simplify(mesh, ask: Ask, *, triangles: float):
     from .simplify import reduce_to
-    return reduce_to(mesh, triangles)
+    return reduce_to(mesh, ask.budget or round(mesh.faces.shape[0] * triangles))
 
 
 def _smooth(mesh, ask: Ask, *, smooth: float):
@@ -44,11 +48,12 @@ def _asked(spec, ask: Ask):
     return run
 
 
-def finish_mesh(mesh, options, check: Callable[[], None], progress: Callable[..., None]):
+def finish_mesh(mesh, options, check: Callable[[], None], progress: Callable[..., None],
+                budget: int = 0):
     """What the request asked of the cut, in declared order; the mesh itself if nothing.
     """
     stages = filter_specs(FINISH)
-    ask = Ask(check=check)
+    ask = Ask(check=check, budget=budget)
     return apply_chain(mesh, options, stages,
                        {spec.name: _asked(spec, ask) for spec in stages}, DEFAULTS,
                        check=check,

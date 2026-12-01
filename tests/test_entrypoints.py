@@ -502,10 +502,10 @@ def test_the_finish_knobs_reach_the_request_flat(mesh_runtime, tmp_path):
     picture.write_bytes(b"png bytes")
     run_mesh(_parse([
         "mesh", *MESH_PATHS, "--image", str(picture), "--floaters", "0.01",
-        "--triangles", "120000", "--out", str(tmp_path / "chair"),
+        "--triangles", "0.4", "--out", str(tmp_path / "chair"),
     ]))
     finish = mesh_runtime[0].pipeline.rendered["spec"].finish
-    assert (finish.floaters, finish.triangles) == (0.01, 120000)
+    assert (finish.floaters, finish.triangles) == (0.01, 0.4)
 
 
 def test_a_finish_number_out_of_its_range_is_named_and_refused(mesh_runtime, tmp_path,
@@ -514,8 +514,8 @@ def test_a_finish_number_out_of_its_range_is_named_and_refused(mesh_runtime, tmp
     picture.write_bytes(b"png bytes")
     with pytest.raises(SystemExit):
         run_mesh(_parse(["mesh", *MESH_PATHS, "--image", str(picture),
-                         "--triangles", "25000000", "--out", str(tmp_path / "chair")]))
-    assert "triangles must be in [0, 20000000], got 25000000" in capsys.readouterr().err
+                         "--triangles", "1.5", "--out", str(tmp_path / "chair")]))
+    assert "triangles must be in [0.0, 1.0], got 1.5" in capsys.readouterr().err
     assert mesh_runtime == []
 
 

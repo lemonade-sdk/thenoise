@@ -94,16 +94,16 @@ def test_public_carries_the_finish_as_a_object():
 def test_defaults_carry_no_finish_knob_and_resolve_leaves_it_alone():
     # The finish is the mesh medium's, so a model's defaults table has nothing to say about
     # it; only a request moves it.
-    resolved = resolve(triangles=5000)
-    assert resolved.finish.triangles == 5000
+    resolved = resolve(triangles=0.5)
+    assert resolved.finish.triangles == 0.5
     for name, value in FINISH_DEFAULTS.items():
         if name != "triangles":
             assert getattr(resolved.finish, name) == value
 
 
 def test_model_defaults_fill_the_finish():
-    resolved = MeshSpec().resolve({**DEFAULTS, "triangles": 20_000}, KNOBS)
-    assert resolved.finish.triangles == 20_000
+    resolved = MeshSpec().resolve({**DEFAULTS, "triangles": 0.2}, KNOBS)
+    assert resolved.finish.triangles == 0.2
 
 
 def test_lora_specs_default_empty_and_are_echoed():

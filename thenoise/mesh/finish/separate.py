@@ -21,7 +21,7 @@ def _host(mesh: Mesh) -> Mesh:
     return mesh.cpu()
 
 
-def _child(pipe, mesh: Mesh, options: MeshFinishOptions) -> None:
+def _child(pipe, mesh: Mesh, options: MeshFinishOptions, budget: int) -> None:
     writes = threading.Lock()
 
     def say(message: tuple) -> None:
@@ -38,7 +38,8 @@ def _child(pipe, mesh: Mesh, options: MeshFinishOptions) -> None:
     pulse.start()
     try:
         finished = finish_mesh(mesh, options, lambda: None,
-                               lambda stage, step=0, of=0: say(("stage", stage, step, of)))
+                               lambda stage, step=0, of=0: say(("stage", stage, step, of)),
+                               budget)
         say(("mesh", _host(finished)))
         pipe.poll(ACK_TIMEOUT)
     except Exception as error:
@@ -49,7 +50,7 @@ def _child(pipe, mesh: Mesh, options: MeshFinishOptions) -> None:
 
 
 def finish_apart(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], None],
-                 progress: Callable[..., None]) -> Mesh:
+                 progress: Callable[..., None], budget: int = 0) -> Mesh:
     """``finish_mesh`` one process over, with its stage reports piped back.
 
     ``fast_simplification`` does not release the GIL: a collapse from twelve million triangles
@@ -58,7 +59,7 @@ def finish_apart(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], Non
     part-way through a filter, which no in-process finish can offer.
     """
     parent, child = START.Pipe()
-    run = START.Process(target=_child, args=(child, mesh.cpu(), options),
+    run = START.Process(target=_child, args=(child, mesh.cpu(), options, budget),
                         name="thenoise-finish", daemon=True)
     run.start()
     child.close()
@@ -82,11 +83,11 @@ def finish_apart(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], Non
 
 
 def finish(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], None],
-           progress: Callable[..., None]) -> Mesh:
+           progress: Callable[..., None], budget: int = 0) -> Mesh:
     """What the request asked of the cut, in the other process once the cut is big."""
     if mesh.faces.shape[0] < MIN_FACES:
-        return finish_mesh(mesh, options, check, progress)
-    return finish_apart(mesh, options, check, progress)
+        return finish_mesh(mesh, options, check, progress, budget)
+    return finish_apart(mesh, options, check, progress, budget)
 
 
 __all__ = ["MIN_FACES", "finish", "finish_apart"]

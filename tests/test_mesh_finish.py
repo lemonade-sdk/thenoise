@@ -110,8 +110,8 @@ def test_the_declaration_needs_no_compiled_library_to_build_the_flags():
 def test_the_pane_is_told_how_to_build_each_control():
     described = {entry["name"]: entry for entry in options_schema(MeshFinishOptions)}
     assert set(described) == set(FINISH_NAMES)
-    # The slider stops short of twenty million; a request can still name a figure there.
-    assert described["triangles"]["ui_max"] < described["triangles"]["max"]
+    # The slider stops short of erasing the shape; a request can still name 0.
+    assert described["triangles"]["ui_min"] > described["triangles"]["min"]
     for entry in described.values():
         assert entry["label"] and entry["type"] in ("number", "integer"), entry
         assert entry["min"] <= entry["default"] <= entry["max"], entry["name"]
@@ -140,8 +140,7 @@ def test_every_filter_runs_and_the_declared_order_is_kept(monkeypatch):
     for name in FILTERS:
         monkeypatch.setitem(FILTERS, name, record(name))
     cut = sphere_cut(32)
-    finish_mesh(cut, MeshFinishOptions(floaters=0.01, triangles=len(cut.faces) // 2,
-                                       smooth=0.4),
+    finish_mesh(cut, MeshFinishOptions(floaters=0.01, triangles=0.5, smooth=0.4),
                 (observer := _NothingAsked()).check, observer.progress)
     assert seen == ["floaters", "simplify", "smooth"]
     assert observer.stages == ["finish"] * 3
@@ -151,8 +150,7 @@ def test_the_paint_survives_the_whole_pane():
     """The pane's three filters in one go, on a cut that has a piece to lose and a colour."""
     cut = painted(beside_the_shape(sphere_cut(48), tetra()))
 
-    finished = finish_mesh(cut, MeshFinishOptions(floaters=0.01,
-                                                  triangles=len(cut.faces) // 2, smooth=0.4),
+    finished = finish_mesh(cut, MeshFinishOptions(floaters=0.01, triangles=0.5, smooth=0.4),
                            (observer := _NothingAsked()).check, observer.progress)
 
     assert finished.colors is not None
@@ -510,16 +508,15 @@ def test_a_canceled_request_stops_at_the_next_round():
 
 def test_the_finish_knobs_come_in_flat_and_leave_as_one_object():
     resolved = MeshSpec(image=b"x", floaters=0.01,
-                               triangles=25_000).resolve(DEFAULTS,
-                                                    FakeShapeModel.MESH_KNOBS)
-    assert resolved.finish == MeshFinishOptions(floaters=0.01, triangles=25_000)
+                               triangles=0.25).resolve(DEFAULTS, FakeShapeModel.MESH_KNOBS)
+    assert resolved.finish == MeshFinishOptions(floaters=0.01, triangles=0.25)
 
 
-def test_a_model_that_names_its_own_budget_is_held_to_it():
-    """What a surface cut weighs is the model's business; a request that writes 0 still
-    means keep everything, so only a knob the request never carried falls back."""
-    own = {**DEFAULTS, "triangles": 50_000}
-    assert MeshSpec(image=b"x").resolve(own, FakeShapeModel.MESH_KNOBS).finish.triangles == 50_000
+def test_a_model_that_names_its_own_level_is_held_to_it():
+    """What the detail dial is worth is the model's business, so it arrives wherever the
+    request said nothing - and an end of the dial named by a request is taken literally."""
+    own = {**DEFAULTS, "triangles": 0.25}
+    assert MeshSpec(image=b"x").resolve(own, FakeShapeModel.MESH_KNOBS).finish.triangles == 0.25
     assert MeshSpec(image=b"x", triangles=0).resolve(own,
                                 FakeShapeModel.MESH_KNOBS).finish.triangles == 0
 
@@ -540,10 +537,10 @@ def test_the_knobs_read_off_anything_that_carries_them():
     class Holder:
         floaters = 0.02
         holes = 0.1
-        triangles = 120_000
+        triangles = 0.6
         smooth = 0.5
 
-    assert flat_options(Holder()) == {"floaters": 0.02, "holes": 0.1, "triangles": 120_000,
+    assert flat_options(Holder()) == {"floaters": 0.02, "holes": 0.1, "triangles": 0.6,
                                       "smooth": 0.5}
     assert set(FINISH_NAMES) == {"floaters", "holes", "triangles", "smooth"}
 
@@ -572,13 +569,13 @@ def test_the_chooser_keeps_a_small_cut_in_this_process(monkeypatch):
 
     monkeypatch.setattr(separate, "finish_apart", no_child)
     cut = sphere_cut(32)
-    assert finish(cut, MeshFinishOptions(triangles=len(cut.faces) // 2),
+    assert finish(cut, MeshFinishOptions(triangles=0.5),
                   lambda: None, lambda *a: None).faces.shape[0] < cut.faces.shape[0]
 
 
 def test_a_big_chain_gives_the_same_answer_from_the_other_process():
     cut = painted(beside_the_shape(sphere_cut(48), tetra()))
-    options = MeshFinishOptions(floaters=0.01, triangles=len(cut.faces) // 2, smooth=0.4)
+    options = MeshFinishOptions(floaters=0.01, triangles=0.5, smooth=0.4)
     here = finish_mesh(cut, options, lambda: None, lambda *a: None)
 
     observer = _NothingAsked()
@@ -596,7 +593,7 @@ def test_a_canceled_run_does_not_wait_for_the_child():
     token.cancel()
     cut = sphere_cut(32)
     with pytest.raises(JobCancelled):
-        finish_apart(cut, MeshFinishOptions(triangles=len(cut.faces) // 2), token.check,
+        finish_apart(cut, MeshFinishOptions(triangles=0.5), token.check,
                      lambda *a: None)
 
 
@@ -662,15 +659,18 @@ def test_the_knob_is_the_widest_opening_worth_closing():
     assert nothing.faces.shape == both.faces.shape
 
 
-def test_the_default_closes_the_gaps_a_cut_leaves_and_no_other():
-    """One default for both: a gap of a few voxel edges goes, an opening of a fifth of the
-    shape does not, and nobody has to know the knob exists for that."""
+def test_the_size_a_shape_asks_for_closes_a_cut_gap_and_no_more():
+    """A gap of a few voxel edges goes at the size Pixal3D asks for, an opening of a fifth
+    of the shape does not, and nobody has to know the knob exists for that."""
+    from thenoise.models.pixal3d import Pixal3DModel
+
+    asked = Pixal3DModel.DEFAULT_PREFS["holes"]
     whole = sphere_cut()
     small = punched(whole, ((0.0, 0.0, 0.4), 0.02))
-    assert (edge_multiplicity(fill_holes(small, MeshFinishOptions().holes).faces) == 2).all()
+    assert (edge_multiplicity(fill_holes(small, asked).faces) == 2).all()
 
     big = punched(whole, ((0.0, 0.0, 0.4), 0.2))
-    assert fill_holes(big, MeshFinishOptions().holes).faces.shape == big.faces.shape
+    assert fill_holes(big, asked).faces.shape == big.faces.shape
 
 
 def test_a_bridge_wears_the_colours_of_its_rim():
