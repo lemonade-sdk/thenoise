@@ -19,7 +19,7 @@ from conftest import h3_bracketed, write_safetensors
 from torch._dynamo.utils import counters
 from torch.testing import assert_close
 from thenoise.vae import AutoencoderKLH3Video, load_h3_video_vae
-from thenoise.vae import h3 as h3_module
+from thenoise.vae import fused as fused_module, h3 as h3_module
 from thenoise.dit.h3.layout import FRAME_PER_TOKEN, FRAME_RESCALE, time_spans
 from thenoise.vae.h3 import (
     CLIP_LENGTH, LATENTS_MEAN, LATENTS_STD, TIME_RATIO, TOKEN_DROP, VIDEO_GEOMETRY_SECTION,
@@ -291,7 +291,7 @@ def test_encode_is_the_mean_so_it_repeats(tiny_vae):
 
 
 @contextlib.contextmanager
-def _kitchen() -> Iterator[list[dict]]:
+def _fused() -> Iterator[list[dict]]:
     """Send every causal conv down the fused path, recording what the kernels were handed.
 
     kitchen has a CPU implementation of the norm-activation-pad kernel, so the ported walk can
@@ -299,7 +299,8 @@ def _kitchen() -> Iterator[list[dict]]:
     run can prove is the plumbing — which pad, which activation, which conv stays away.
     """
     calls: list[dict] = []
-    real = (h3_module.group_norm_silu_pad3d, h3_module.fp16_conv3d, h3_module.fused_available)
+    real = (fused_module.group_norm_silu_pad3d, fused_module.fp16_conv3d,
+            h3_module.fused_available)
 
     def pad(x, weight, bias, groups, eps, pad, silu, *rest, **kwargs):
         calls.append({"pad": tuple(pad), "silu": silu, "normless": weight is None,
@@ -312,12 +313,14 @@ def _kitchen() -> Iterator[list[dict]]:
                          stride=tuple(stride))
         return real[1](x, weight, bias, residual, stride, *rest, **kwargs)
 
-    h3_module.group_norm_silu_pad3d, h3_module.fp16_conv3d = pad, conv
+    fused_module.group_norm_silu_pad3d, fused_module.fp16_conv3d = pad, conv
     h3_module.fused_available = lambda device, dtype: True
     try:
         yield calls
     finally:
-        h3_module.group_norm_silu_pad3d, h3_module.fp16_conv3d, h3_module.fused_available = real
+        fused_module.group_norm_silu_pad3d = real[0]
+        fused_module.fp16_conv3d = real[1]
+        h3_module.fused_available = real[2]
 
 
 @pytest.mark.parametrize(("norm", "residual"), [(True, False), (True, True), (False, False)])
@@ -329,7 +332,7 @@ def test_a_fused_conv_matches_the_plain_one(norm, residual):
     add = torch.randn(1, 32, 4, 6, 5) if residual else None
     with torch.no_grad():
         want = conv(x, pre_norm=hidden if norm else None, residual=add)
-        with _kitchen() as calls:
+        with _fused() as calls:
             got = conv(x, pre_norm=hidden if norm else None, residual=add)
 
     assert len(calls) == 1
@@ -348,7 +351,7 @@ def test_a_fused_frame_stands_in_for_a_clip_the_same_way():
     x = torch.randn(1, 32, 1, 6, 5)
     with torch.no_grad():
         want = conv(x, pre_norm=hidden)
-        with _kitchen() as calls:
+        with _fused() as calls:
             got = conv(x, pre_norm=hidden)
 
     assert calls[0]["pad"] == (1, 1, 1, 1, 0)
@@ -364,7 +367,7 @@ def test_a_downsample_is_fused_whatever_the_stride(space_stride, time_stride):
     x = torch.randn(1, 32, 5, 8, 6)
     with torch.no_grad():
         want = down(x)
-        with _kitchen() as calls:
+        with _fused() as calls:
             got = down(x)
 
     assert calls, "a conv was handed back to MIOpen"
@@ -382,7 +385,7 @@ def test_the_fused_encoder_walks_channels_last_and_hands_out_an_ordinary_tensor(
     pixels = torch.randn(1, 3, 5, 32, 48)
     with torch.no_grad():
         want = tiny_vae.encoder(pixels)
-        with _kitchen() as calls:
+        with _fused() as calls:
             got = tiny_vae.encoder(pixels)
 
     assert got.is_contiguous(), "the encoder handed out the layout its walk happens to use"
@@ -398,7 +401,7 @@ def test_a_fused_encode_matches_the_plain_one(tiny_vae):
     pixels = torch.randn(1, 3, 22, 32, 48)
     with torch.no_grad():
         want = tiny_vae.encode_pixels_to_latents(pixels)
-        with _kitchen():
+        with _fused():
             got = tiny_vae.encode_pixels_to_latents(pixels)
     assert got.shape == want.shape == (1, 24, 7, 2, 3)
     assert_close(got, want, atol=1e-5, rtol=1e-5)

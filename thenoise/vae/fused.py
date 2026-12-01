@@ -29,7 +29,8 @@ only how many of them there are to read context for.
 Which codec walks this is each codec's own business — a ``fused`` flag threaded from the
 constructor, or nothing — but none of it runs unless :func:`fused_available` agrees, and the
 conv is declined again on its own by :func:`_conv_weight`, which is why a BF16 family gets the
-norm and pad kernels and keeps MIOpen's conv.
+norm and pad kernels and keeps MIOpen's conv. A codec with no strips to make takes the pair
+alone: :func:`pad_conv3d`.
 """
 from __future__ import annotations
 
@@ -47,6 +48,7 @@ __all__ = [
     "group_norm_only",
     "image_elems",
     "interleaved_view",
+    "pad_conv3d",
     "pointwise",
     "region",
     "strip_apply",
@@ -75,6 +77,35 @@ def fused_available(device: torch.device, dtype: torch.dtype) -> bool:
     return registry.is_available(backend) and all(
         registry.get_constraints(backend, op) is not None for op in ops
     )
+
+
+def pad_conv3d(
+    x: torch.Tensor,
+    weight: torch.Tensor,
+    bias: Optional[torch.Tensor] = None,
+    *,
+    stride: tuple[int, int, int] = (1, 1, 1),
+    pad: tuple[int, int, int, int, int] = (1, 1, 1, 1, 0),
+    norm: Optional[torch.nn.GroupNorm] = None,
+    residual: Optional[torch.Tensor] = None,
+    zero_pad: bool = False,
+) -> torch.Tensor:
+    """Pad and convolve in two kernels, with no transpose between them, optionally with this
+    ``norm`` and its SiLU folded into the pad.
+
+    ``pad`` is ``(left, right, top, bottom, front)``: the spatial border reflects unless
+    ``zero_pad``, the front is always zeros. A codec that pads a frame edge by repeating an end
+    frame keeps that in torch and hands a tensor already the right length in T. The conv itself
+    must carry no padding, and its result is channels-last.
+    """
+    gamma = None if norm is None else norm.weight
+    padded = group_norm_silu_pad3d(
+        x, gamma, None if norm is None else norm.bias,
+        1 if norm is None else norm.num_groups, 0.0 if norm is None else norm.eps,
+        tuple(pad), gamma is not None, zero_pad=zero_pad,
+        stats=None if gamma is None else group_norm_stats3d(
+            x, norm.num_groups, norm.eps))
+    return fp16_conv3d(padded, weight, bias, residual, tuple(stride))
 
 
 def _overlaps(a: torch.Tensor, b: torch.Tensor) -> bool:

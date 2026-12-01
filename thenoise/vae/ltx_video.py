@@ -10,16 +10,55 @@ parameter names are preserved for TheNoise's strict streamed Safetensors loader.
 """
 from __future__ import annotations
 
+import functools
+
 import torch
 from torch import nn
 from torch.nn import functional as F
 
+from thenoise.vae.fused import fused_available, pad_conv3d
 from thenoise.vae.qwen_image import DiagonalGaussianDistribution
 
 
+@functools.lru_cache(maxsize=None)
+def _fused_at(device: torch.device, dtype: torch.dtype) -> bool:
+    return fused_available(device, dtype)
+
+
 class _PixelNorm(nn.Module):
+    """Per-pixel RMS across channels, reduced in FP32: squaring the values the decoder carries
+    at its finest level overflows FP16, and a finite number over an infinite one is a silent
+    zero that nothing downstream can see.
+    """
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return x / torch.sqrt(x.square().mean(dim=1, keepdim=True) + 1e-8)
+        scale = x.float().square().mean(dim=1, keepdim=True).add_(1e-8).sqrt_().to(x.dtype)
+        return x / scale
+
+
+def _edge_frames(x: torch.Tensor, n: int, causal: bool) -> torch.Tensor:
+    """Repeat the end frames along T, in whatever layout the tensor is in.
+
+    ``torch.cat`` answers NCHW however it is handed, so the obvious expression for this transposes
+    a channels-last walk at every convolution — 42 copies and half a decode, measured. Writing into
+    a buffer laid out like the input costs the same bytes and none of the transpose. Contiguous
+    input has no layout to lose, and torch's concat is one kernel rather than three copies, so it
+    keeps its own.
+    """
+    r = n if causal else n // 2
+    if not x.is_contiguous(memory_format=torch.channels_last_3d):
+        parts = [x[:, :, :1].expand(-1, -1, r, -1, -1), x]
+        if not causal:
+            parts.append(x[:, :, -1:].expand(-1, -1, r, -1, -1))
+        return torch.cat(parts, dim=2)
+    t = x.shape[2]
+    out = torch.empty((x.shape[0], x.shape[1], t + n, x.shape[3], x.shape[4]),
+                      device=x.device, dtype=x.dtype, memory_format=torch.channels_last_3d)
+    out[:, :, :r].copy_(x[:, :, :1])
+    out[:, :, r:r + t].copy_(x)
+    if not causal:
+        out[:, :, r + t:].copy_(x[:, :, -1:])
+    return out
 
 
 class _Conv3d(nn.Module):
@@ -34,15 +73,16 @@ class _Conv3d(nn.Module):
         self.conv = nn.Conv3d(cin, cout, kernel_size, stride=stride,
                               padding=(0, kernel_size // 2, kernel_size // 2),
                               padding_mode=spatial_padding_mode)
+        #: The fused pad is a zero border of one, so the conv must not apply one of its own.
+        self.fusable = (self.kernel_size == (3, 3, 3)
+                        and self.conv.padding_mode == "zeros"
+                        and tuple(self.conv.padding) == (0, 1, 1))
 
     def forward(self, x: torch.Tensor, *, causal: bool = True) -> torch.Tensor:
-        n = self.kernel_size[0] - 1
-        if causal:
-            x = torch.cat((x[:, :, :1].repeat(1, 1, n, 1, 1), x), dim=2)
-        else:
-            r = n // 2
-            x = torch.cat((x[:, :, :1].repeat(1, 1, r, 1, 1), x,
-                           x[:, :, -1:].repeat(1, 1, r, 1, 1)), dim=2)
+        x = _edge_frames(x, self.kernel_size[0] - 1, causal)
+        if self.fusable and _fused_at(x.device, x.dtype):
+            return pad_conv3d(x, self.conv.weight, self.conv.bias,
+                              stride=self.conv.stride, zero_pad=True)
         return self.conv(x)
 
 
@@ -103,6 +143,19 @@ class _Upsample(nn.Module):
     def _unpack(self, x: torch.Tensor) -> torch.Tensor:
         b, _, f, h, w = x.shape
         t, y, z = self.stride
+        if x.is_contiguous(memory_format=torch.channels_last_3d):
+            # Unpacking undoes a split of the channel axis, which is the innermost axis here,
+            # so the scatter into the finer grid is one strided copy and the answer stays
+            # channels-last. The plain path pays twice for the same tensor: once to become
+            # contiguous, once to move the sub-cell axes -- and converting back out of this
+            # layout is not an option, it is 27-37x its own bandwidth.
+            cout = x.shape[1] // (t * y * z)
+            out = torch.empty((b, cout, f * t, h * y, w * z), device=x.device, dtype=x.dtype,
+                              memory_format=torch.channels_last_3d)
+            dst = out.permute(0, 2, 3, 4, 1).reshape(b, f, t, h, y, w, z, cout)
+            src = x.permute(0, 2, 3, 4, 1).reshape(b, f, h, w, cout, t, y, z)
+            dst.copy_(src.permute(0, 1, 5, 2, 6, 3, 7, 4))
+            return out[:, :, t - 1:]
         x = x.reshape(b, -1, t, y, z, f, h, w)
         x = x.permute(0, 1, 5, 2, 6, 3, 7, 4).flatten(6, 7).flatten(4, 5).flatten(2, 3)
         return x[:, :, t - 1:]
@@ -284,6 +337,10 @@ class LTXVideoVAE(nn.Module):
     thing trained on it -- the spatial upscaler.
     """
 
+    #: What LTX components are read at, which is the encoder's width and the decoder's until
+    #: :func:`use_fused_decode` says otherwise.
+    compute_dtype = torch.bfloat16
+
     def __init__(self, *, in_channels: int = 3, out_channels: int = 3,
                  latent_channels: int = 128,
                  block_out_channels: tuple[int, ...] = (256, 512, 1024, 1024),
@@ -336,6 +393,11 @@ class LTXVideoVAE(nn.Module):
         return self.decoder.conv_in.conv.weight.dtype
 
     @property
+    def encode_dtype(self) -> torch.dtype:
+        """The encoder's, which need not be :attr:`dtype`: see :func:`use_fused_decode`."""
+        return self.encoder.conv_in.conv.weight.dtype
+
+    @property
     def device(self) -> torch.device:
         return self.decoder.conv_in.conv.weight.device
 
@@ -361,7 +423,7 @@ class LTXVideoVAE(nn.Module):
 
     def encode_pixels_to_latents(self, pixels: torch.Tensor) -> torch.Tensor:
         """Pixels in [-1, 1] -> the stream's latents."""
-        return self.to_canonical(self.encode(pixels.to(self.device, self.dtype)))
+        return self.to_canonical(self.encode(pixels.to(self.device, self.encode_dtype)))
 
     def decode_to_pixels(self, latents: torch.Tensor) -> torch.Tensor:
         """The stream's latents -> pixels in [-1, 1]."""
@@ -375,4 +437,23 @@ class LTXVideoVAE(nn.Module):
         return self.latents_std.to(like.device, like.dtype).reshape(1, -1, 1, 1, 1)
 
 
-__all__ = ["LTXVideoVAE"]
+#: What the video decoder runs at, where :func:`pad_conv3d` is available.
+DECODE_DTYPE = torch.float16
+
+
+def use_fused_decode(vae: LTXVideoVAE, device: torch.device) -> bool:
+    """Run the video decoder in FP16, and answer whether that happened.
+
+    Kitchen's conv takes FP16; with the FP32 reduction in :class:`_PixelNorm` an FP16
+    decode lands about eight times closer to an FP32 run of the same weights than the BF16
+    every LTX component is read in. The encoder keeps BF16 and MIOpen: its residual stream runs
+    past 65 504, three times what FP16 holds, so FP16 would clip it.
+    """
+    # The loader's device_for may answer with a string.
+    if not fused_available(torch.device(device), DECODE_DTYPE):
+        return False
+    vae.decoder.to(DECODE_DTYPE)
+    return True
+
+
+__all__ = ["DECODE_DTYPE", "LTXVideoVAE", "use_fused_decode"]
