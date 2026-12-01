@@ -41,7 +41,9 @@ Measurement protocol
 Fixed, and recorded in the JSON: numbers are only comparable between runs of the same
 protocol *and* environment, which the JSON records next to them.
 
-* batch 1, ``torch.no_grad()``, the codec's own eager forward — nothing here is compiled,
+* batch 1, ``torch.inference_mode()`` — the mode the engine renders in, so that a kernel or a
+  cache which only works outside it fails here rather than in a job — the codec's own eager
+  forward, nothing compiled,
   and no codec ships a ``@torch.compile``.
 * dtype ``auto``: each codec in the ``compute_dtype`` it declares, recorded per case, as a
   model runs it. ``--dtype bf16`` pins one dtype to price them against each other.
@@ -564,7 +566,7 @@ def h3_image_vae(ctx: Ctx, res: Res, op: str) -> Case:
     from thenoise.vae import AutoencoderKLH3Image
 
     vae = new_vae(ctx, "h3_image", AutoencoderKLH3Image)
-    with torch.no_grad():
+    with torch.inference_mode():
         vae.decoder.register_tokens.zero_()
         for block in vae.decoder.transformer_blocks:
             block.scale1.fill_(0.5)
@@ -586,7 +588,7 @@ def h3_video_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
     from thenoise.vae import AutoencoderKLH3Video
 
     vae = new_vae(ctx, "h3_video", AutoencoderKLH3Video)
-    with torch.no_grad():
+    with torch.inference_mode():
         vae.decoder.register_tokens.zero_()
         for block in vae.decoder.transformer_blocks:
             block.scale1.fill_(0.5)
@@ -611,7 +613,7 @@ def h3_sol_video_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
     # 24 layers is what the released pruned decoder ships with; a loaded file states its own
     # depth off its tensors, and this fixture has no file to state it from.
     vae = new_vae(ctx, "h3_sol_video", AutoencoderKLH3SolVideo, num_layers=24)
-    with torch.no_grad():
+    with torch.inference_mode():
         vae.decoder.register_tokens.zero_()
         for block in vae.decoder.blocks:
             block.scale1.fill_(0.5)
@@ -638,7 +640,7 @@ def measure(run, ctx: Ctx) -> Timing:
     """One untimed call (MIOpen searches a conv algorithm per shape there), ``warmup``
     more, then ``repeats`` x ``iters`` timed."""
     sync = torch.cuda.synchronize if ctx.cuda else (lambda: None)
-    with torch.no_grad():
+    with torch.inference_mode():
         t0 = time.perf_counter()
         run()
         sync()

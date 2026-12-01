@@ -48,7 +48,6 @@ __all__ = [
     "group_norm_only",
     "image_elems",
     "interleaved_view",
-    "kernel_weight",
     "pad_conv3d",
     "pointwise",
     "region",
@@ -80,22 +79,6 @@ def fused_available(device: torch.device, dtype: torch.dtype) -> bool:
     )
 
 
-def kernel_weight(weight: torch.Tensor) -> torch.Tensor:
-    """A conv weight in the layout the fused kernel reads, converted once and no more.
-
-    Cached against the weight's version counter, so one refilled in place by an offload or a
-    reload is converted again.
-    """
-    if weight.is_contiguous(memory_format=torch.channels_last_3d):
-        return weight
-    cached = getattr(weight, "_kernel_weight", None)
-    if cached is not None and cached[0] == weight._version:
-        return cached[1]
-    converted = weight.contiguous(memory_format=torch.channels_last_3d)
-    weight._kernel_weight = (weight._version, converted)
-    return converted
-
-
 def pad_conv3d(
     x: torch.Tensor,
     weight: torch.Tensor,
@@ -122,7 +105,7 @@ def pad_conv3d(
         tuple(pad), gamma is not None, zero_pad=zero_pad,
         stats=None if gamma is None else group_norm_stats3d(
             x, norm.num_groups, norm.eps))
-    return fp16_conv3d(padded, kernel_weight(weight), bias, residual, tuple(stride))
+    return fp16_conv3d(padded, weight, bias, residual, tuple(stride))
 
 
 def _overlaps(a: torch.Tensor, b: torch.Tensor) -> bool:

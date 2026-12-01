@@ -435,18 +435,71 @@ def test_flux_leaves_the_pixels_alone_when_the_gate_says_no():
     assert torch.equal(got, want)
 
 
-def test_the_kernel_weight_is_made_once_and_remade_when_the_weight_refills():
-    """A weight's channels-last copy is made once, and remade when the weight is refilled in
-    place — fifty-odd megabytes is not something to copy per conv.
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="the fused conv is a GPU kernel")
+def test_a_fused_block_renders_under_inference_mode():
+    """One of LTX's up-blocks, in the mode the engine renders in, fused against unfused.
+
+    A block rather than a convolution because what broke was not the kernel: the fused path cached
+    a channels-last copy of each weight against its version counter, and inference tensors have
+    none, so a real render raised inside the first convolution while every harness — running under
+    ``no_grad``, and holding one conv — was green. Both arms are the same weights, and the fused
+    arm is proved to have run the fused kernel rather than quietly declined.
     """
-    from thenoise.vae.fused import kernel_weight
+    from thenoise.vae import ltx_video
 
-    weight = torch.randn(8, 4, 3, 3, 3)
-    first = kernel_weight(weight)
-    assert first.is_contiguous(memory_format=torch.channels_last_3d)
-    assert kernel_weight(weight) is first
+    if not ltx_video.fused_available(torch.device("cuda"), torch.float16):
+        pytest.skip("no kitchen conv for FP16 on this device")
+    torch.manual_seed(0)
+    block = ltx_video._UpBlock(8, 8, 2, True, "spatial", 1, False,
+                               spatial_padding_mode="zeros").to(
+        device="cuda", dtype=torch.float16).eval()
+    x = torch.randn(1, 8, 3, 8, 8, device="cuda", dtype=torch.float16)
 
-    with torch.no_grad():
-        weight.copy_(torch.randn_like(weight))
-    assert not torch.equal(kernel_weight(weight), first)
-    assert kernel_weight(first) is first          # already in the layout the kernel reads
+    fused_calls: list = []
+    with torch.inference_mode(), _fused_kernel(ltx_video, fused_calls):
+        fused = block(x, causal=False)
+    assert fused.is_contiguous(memory_format=torch.channels_last_3d)
+    assert fused_calls, "the fused path declined, so nothing was measured"
+
+    plain_calls: list = []
+    with torch.no_grad(), _fused_kernel(ltx_video, plain_calls):
+        same_outside = block(x, causal=False)
+        with _gate_closed(ltx_video):
+            eager = block(x, causal=False)
+    assert torch.equal(fused, same_outside)      # the mode is not part of the arithmetic
+
+    # Against MIOpen this is FP16 accumulation, so close rather than identical: measured at
+    # 7e-4 relative here, and a wrong padding or layout is off by O(1), not O(1e-3).
+    scale = eager.float().abs().max().item()
+    diff = (fused.float() - eager.float()).abs()
+    assert diff.max().item() < 5e-3 * scale
+    assert diff.pow(2).mean().sqrt().item() < 5e-4 * scale
+
+
+@contextlib.contextmanager
+def _fused_kernel(module, calls: list) -> Iterator[None]:
+    """Count the block's fused calls, so a declining codec cannot pass the test above."""
+    real = module.pad_conv3d
+
+    def counting(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    module.pad_conv3d = counting
+    try:
+        yield
+    finally:
+        module.pad_conv3d = real
+
+
+@contextlib.contextmanager
+def _gate_closed(module) -> Iterator[None]:
+    """Answer the fused gate no for one block, so the same weights run both ways."""
+    saved = module.fused_available
+    module.fused_available = lambda *_a, **_k: False
+    module._fused_at.cache_clear()
+    try:
+        yield
+    finally:
+        module.fused_available = saved
+        module._fused_at.cache_clear()

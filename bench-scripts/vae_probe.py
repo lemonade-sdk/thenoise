@@ -434,7 +434,7 @@ def capture(case, pattern: str) -> tuple[list[Shape], float]:
     return list(found.values()), wall
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def _pass(case) -> float:
     start = perf_counter()
     case.run()
@@ -538,7 +538,7 @@ def measure_arms(run, ctx: Ctx, wanted: list[str]) -> dict:
     groups: dict = {name: [] for name in wanted}
     peaks: dict = {name: 0.0 for name in wanted}
     lost = []
-    with torch.no_grad():
+    with torch.inference_mode():
         for name in wanted:                       # MIOpen finds its algorithm per shape here
             with arm(name == FUSED):
                 run()
@@ -580,7 +580,7 @@ def measure_arms(run, ctx: Ctx, wanted: list[str]) -> dict:
 
 def check(run, wanted: list[str]) -> None:
     """The arms' answers against each other, before either is timed."""
-    with torch.no_grad():
+    with torch.inference_mode():
         held = {}
         for name in wanted:
             with arm(name == FUSED):
@@ -683,7 +683,7 @@ def main() -> None:
         passes = {}
         for name in results:
             blocks = Blocks.attach(root, args.match)
-            with arm(name == FUSED), torch.no_grad():
+            with arm(name == FUSED), torch.inference_mode():
                 blocks.armed = True
                 case.run()
                 blocks.collect()
