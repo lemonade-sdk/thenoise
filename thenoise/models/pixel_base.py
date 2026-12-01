@@ -7,7 +7,7 @@ import torch
 
 from thenoise.models.base import DiffusionModel
 from thenoise.models.config import ModelConfig
-from thenoise.upscale import LatentUpscaler
+from thenoise.upscale import DEFAULT_REFINE, LatentUpscaler, Refine
 
 if TYPE_CHECKING:  # pragma: no cover - only for annotations
     from PIL import Image
@@ -26,8 +26,7 @@ class PixelModel(DiffusionModel):
                     "upscale": True}
 
     UPSCALE_SCALE = 2
-    REFINE_STEPS = 1
-    REFINE_DENOISE = 0.25
+    REFINE: ClassVar[Refine] = DEFAULT_REFINE
 
     def __init__(self, *, config: ModelConfig):
         super().__init__(config=config)

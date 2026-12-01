@@ -16,11 +16,8 @@ from conftest import StubLatentUpscaler, StubModel, TrackedModule
 from thenoise.memory import MemoryManager
 from thenoise.models.config import GenerateRequest, SamplingParams
 from thenoise.postprocess import FILTERS, POSTPROCESS_NAMES, PostprocessOptions
-from thenoise.pipeline import (
-    PipelineController,
-    _normalize_sigmas,
-    _refine_schedule,
-)
+from thenoise.pipeline import PipelineController, _normalize_sigmas
+from thenoise.upscale import Refine
 from thenoise.upscale.pixel import PixelUpscalerManager
 from thenoise.utils.png import build_pnginfo
 
@@ -247,14 +244,13 @@ def test_decode_key_changes_when_refined():
     refined = controller._cache_key_decode(sampling_key, True)
 
     assert plain != refined
-    # The refine constants are part of the refined key: changing the model's
-    # refine schedule must invalidate an otherwise identical decode.
+    # The refine recipe is part of the refined key: changing the model's cleaning
+    # must invalidate an otherwise identical decode.
     assert refined == (
         "decode_refined",
         sampling_key,
         model.UPSCALE_SCALE,
-        model.REFINE_STEPS,
-        model.REFINE_DENOISE,
+        model.REFINE,
     )
 
 
@@ -288,15 +284,14 @@ class _RefineSpyModel(StubModel):
     ids=["1step", "2steps", "lighter"],
 )
 def test_upscale_and_refine(refine_steps, refine_denoise):
-    """The refine starts AT the ``REFINE_DENOISE`` sigma, for ``REFINE_STEPS`` steps.
+    """The refine starts AT the recipe's own sigma, for as many steps as it walks.
 
     The strength is a sigma rather than a position in the model's schedule, so it
     means the same thing on every model regardless of its shift. The noised latent
     follows ComfyUI's CONST scaling ``σ·noise + (1-σ)·z``.
     """
     model = _RefineSpyModel()
-    model.REFINE_STEPS = refine_steps
-    model.REFINE_DENOISE = refine_denoise
+    model.REFINE = Refine(ladder=(refine_denoise, 0.0), steps=refine_steps)
     controller = _controller(model)
 
     params = SamplingParams(
@@ -329,7 +324,7 @@ def test_upscale_and_refine(refine_steps, refine_denoise):
 )
 def test_refine_schedule_integrates_sigma_down_to_zero(steps, sigma):
     """Any step count starts at the requested sigma and lands exactly on x0."""
-    sub = _refine_schedule(sigma, steps, "cpu", torch.float32)
+    sub = Refine(ladder=(sigma, 0.0), steps=steps).schedule("cpu", torch.float32)
     ts = [float(s.t) for s in sub]
 
     assert len(sub) == steps
@@ -362,13 +357,13 @@ def test_refine_hands_denoise_step_a_timestep_tensor():
     )
 
     assert out.shape == (1, model.LATENT_CHANNELS, 16, 16)
-    assert model.calls["denoise_step"] == model.REFINE_STEPS
+    assert model.calls["denoise_step"] == model.REFINE.count
 
 
 def test_refine_steps_zero_opts_out_of_the_refine():
     """A model may skip the refine and keep the raw upscaled latent."""
     model = _RefineSpyModel()
-    model.REFINE_STEPS = 0
+    model.REFINE = Refine(ladder=(0.25, 0.0), steps=0)
     controller = _controller(model)
 
     params = SamplingParams(
@@ -565,12 +560,12 @@ def test_same_sigma_grid_twice_reuses_the_cached_latents():
 def test_sigmas_do_not_leak_into_the_refine():
     """The refine keeps its own strength and step count next to a custom grid."""
     model = _RefineSpyModel()
-    model.REFINE_STEPS = 3
+    model.REFINE = Refine(ladder=(0.25, 0.0), steps=3)
     controller = _controller(model)
     controller.generate(_request(sigmas=[1.0, 0.5], upscale=True))
 
-    assert model.calls["denoise_step"] == 2 + model.REFINE_STEPS
-    assert model.refine_inputs[-1][1].steps == model.REFINE_STEPS
+    assert model.calls["denoise_step"] == 2 + model.REFINE.count
+    assert model.refine_inputs[-1][1].steps == model.REFINE.count
 
 
 def test_finalize_records_custom_sigmas_in_the_metadata():
@@ -598,7 +593,7 @@ def test_generate_with_upscale_refines_and_decodes_the_larger_latent():
     model = controller.model
     assert image.size == (128, 128)  # 64 * latent 2x
     assert model.upscaler.calls == 1  # upscaled once, not once per refine step
-    assert model.calls["denoise_step"] == 2 + model.REFINE_STEPS
+    assert model.calls["denoise_step"] == 2 + model.REFINE.count
     assert model.calls["decode"] == 1
     assert model.calls["schedule"] == 1  # only the main run asks the model
 

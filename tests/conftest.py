@@ -31,6 +31,7 @@ os.environ["TORCHDYNAMO_DISABLE"] = "1"
 import pytest  # noqa: E402
 
 from thenoise.dit.quantized import QuantizedLinear  # noqa: E402
+from thenoise.upscale import Refine  # noqa: E402
 from thenoise.utils.safetensors import Header  # noqa: E402
 from thenoise.models import (  # noqa: E402
     MODEL_CATALOG,
@@ -1106,8 +1107,7 @@ class StubModel(PixelModel):
     _VAE_SCALE = 8
     REF_METHODS = LATENT_REF_METHODS
     UPSCALE_SCALE = 2
-    REFINE_STEPS = 1
-    REFINE_DENOISE = 0.1
+    REFINE = Refine(ladder=(0.1, 0.0))
 
     def __init__(
         self,

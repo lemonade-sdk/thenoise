@@ -31,7 +31,7 @@ from thenoise.jobs import UNCANCELLABLE, Cancellation, Progress, idle, stepping
 from thenoise.models.base import LATENT_REF_METHODS, Conditioning
 from thenoise.models.config import EncodePromptArgs, GenerateRequest, SamplingParams
 from thenoise.models.pixel_base import PixelModel
-from thenoise.samplers import Step, check_sampler, create_sampler, sigma_steps
+from thenoise.samplers import check_sampler, create_sampler, sigma_steps
 from thenoise.samplers.euler import EulerSampler
 from thenoise.stages import Stages
 from thenoise.upscale.pixel import PixelUpscalerManager
@@ -165,21 +165,6 @@ def _normalize_sigmas(
     return tuple(grid)
 
 
-def _refine_schedule(
-    sigma: float,
-    steps: int,
-    device: str,
-    dtype: torch.dtype,
-) -> list[Step]:
-    """The refine's sub-schedule: ``steps`` Euler steps integrating ``sigma`` to 0.
-
-    Uniform in sigma: the deltas sum to the starting sigma, the loop lands on x0,
-    and every step stays conditioned above 0. A uniform grid also keeps a given
-    sigma the same strength on every model.
-    """
-    return sigma_steps([sigma * (1 - i / steps) for i in range(steps + 1)], device, dtype)
-
-
 class PipelineController:
     """Owns the generate pipeline, driving a model's kernels + the pixel upscaler."""
 
@@ -279,17 +264,12 @@ class PipelineController:
         """Cache key for the VAE decode stage.
 
         Embeds the sampling key so any upstream change cascades. A refined run
-        produces different latents at 2x, so the refine constants join the key.
+        produces different latents at 2x, so the gain and the recipe that cleaned them
+        join the key.
         """
         if not refined:
             return ("decode", sampling_key)
-        return (
-            "decode_refined",
-            sampling_key,
-            self.model.UPSCALE_SCALE,
-            self.model.REFINE_STEPS,
-            self.model.REFINE_DENOISE,
-        )
+        return ("decode_refined", sampling_key, self.model.UPSCALE_SCALE, self.model.REFINE)
 
     # ------------------------------------------------------------ pipeline
     def generate(self, request: GenerateRequest) -> Image.Image:
@@ -793,9 +773,10 @@ class PipelineController:
     ) -> torch.Tensor:
         """A short low-strength refine denoise on an already-clean latent."""
         model = self.model
-        steps = model.REFINE_STEPS
-        sigma = model.REFINE_DENOISE
-        if steps <= 0 or sigma <= 0.0:
+        refine = model.REFINE
+        steps = refine.count
+        sigma = refine.sigma
+        if steps <= 0:
             return z
 
         # Noise scaling: x = sigma*noise + (1-sigma)*z.
@@ -810,7 +791,7 @@ class PipelineController:
         solver = EulerSampler(model)
         x = solver.sample(
             x,
-            _refine_schedule(sigma, steps, model.device, model.dtype),
+            refine.schedule(model.device, model.dtype),
             cond,
             params.guidance_scale,
             params.seed,

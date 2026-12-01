@@ -27,7 +27,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import LatentUpscaler, Refine, SesquiLSRUpscaler
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
@@ -53,7 +53,7 @@ class MossImageModel(PixelModel):
 
     REFERENCE_SIZING = ReferenceSizing(cap=384 * 384, align=32)
 
-    REFINE_DENOISE = 0.1
+    REFINE = Refine(ladder=(0.1, 0.0))
 
     # A LoRA trained on separate q/k/v projections is stacked onto the fused matrix
     # before matching, in that matrix's row order.

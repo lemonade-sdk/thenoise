@@ -8,6 +8,10 @@ comes out. A model adapter picks the strategy that fits its VAE in
 *pixel-domain* — ``pixel.PixelUpscalerManager`` loads and runs postprocessing
 upscalers on decoded pixels. It needs no diffusion model and is configured
 server-wide via ``--upscaler-dir``.
+
+*recipe* — ``recipe.Refine`` is what follows a latent transform: the sigmas to clean
+the grown latent over, and how many steps walk them. It is declared by the model, not
+guessed by the pipeline.
 """
 from __future__ import annotations
 
@@ -20,6 +24,7 @@ from .inference_adaptors import (
     make_wan21,
 )
 from .base import LatentUpscaler
+from .recipe import DEFAULT_REFINE, Refine
 from .sesqui import SesquiLSRUpscaler, _UPSCALER_FORMATS
 from .vae_pixel import VAEPixelUpscaler
 from .qwen21_transcode import Qwen21TranscodeUpscaler
@@ -41,6 +46,8 @@ def detect_pixel_upscaler_scale(path: str) -> int:
 
 __all__ = [
     "LatentUpscaler",
+    "DEFAULT_REFINE",
+    "Refine",
     "LatentFormatAdaptor",
     "SesquiLSRUpscaler",
     "VAEPixelUpscaler",
