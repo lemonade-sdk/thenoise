@@ -44,6 +44,7 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from time import perf_counter
 from typing import Callable
 
 import torch
@@ -51,6 +52,7 @@ from comfy_kitchen.registry import registry
 from torch.nn import functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from thenoise.vae.fused import kernel_weight  # noqa: E402
 from vae_bench import Ctx, Res, env_info, measure  # noqa: E402
 
 FP16_MAX = 65504.0
@@ -194,15 +196,16 @@ def _backend(op: str, key, kwargs) -> str:
 
 def backend_report() -> str:
     if shipped:
-        return "  ".join(f"{name} {n}" for name, n in sorted(shipped.items()))
+        return "  ".join(f"{name} {n}" for name, n in sorted(shipped.items()))  # calls
     if not implementations:
         return "no fused op ran"
     shapes: dict = {}
+    # Keyed by shape, so the count is shapes the kernel was asked about, not calls.
     for (op, key), impl in implementations.items():
         short = ("pad" if op.startswith("group") else "conv")
         shapes.setdefault(short, Counter())[
             "hip" if impl.__module__.endswith(".hip") else "torch"] += 1
-    note = "  ".join(f"{short} " + "/".join(f"{b} {n}" for b, n in sorted(back.items(),
+    note = "  ".join(f"{short} shapes " + "/".join(f"{b} {n}" for b, n in sorted(back.items(),
                                  key=lambda bn: bn[0] != "hip"))
                      for short, back in sorted(shapes.items()))
     for (op, name), keys in sorted(declined.items()):
@@ -235,10 +238,10 @@ def _conv5(x, weight_or_conv, stride, bias=None, residual=None):
         weight, bias = _kernel_args(weight_or_conv)
     stride = tuple(stride)
     key = (tuple(x.shape), tuple(weight.shape), stride, residual is not None)
-    if _backend("fp16_conv3d", key, {"x": x, "weight": weight, "bias": bias,
+    if _backend("fp16_conv3d", key, {"x": x, "weight": kernel_weight(weight), "bias": bias,
                                      "residual": residual, "stride": list(stride)}) == "hip":
-        return implementations[("fp16_conv3d", key)](x, weight, bias, residual,
-                                                     list(stride))
+        return implementations[("fp16_conv3d", key)](x, kernel_weight(weight), bias,
+                                                     residual, list(stride))
     out = F.conv3d(x, weight, bias, stride=stride)
     return out if residual is None else out + residual
 
@@ -530,12 +533,84 @@ class Blocks:
         return False
 
 
-def report_blocks(blocks: Blocks, wall_ms: float) -> None:
-    print(f"\n{'block':<40} {'out':>22} {'ms':>8} {'calls':>6} {'ms/call':>8}")
-    print(f"  of {sum(blocks.times.values()):.0f} ms attributed, {wall_ms:.0f} ms wall")
-    for (label, shape), ms in sorted(blocks.times.items(), key=lambda kv: -kv[1])[:24]:
-        calls = blocks.calls[(label, shape)]
-        print(f"  {label:<40} {str(shape):>20} {ms:8.1f} {calls:6d} {ms / calls:8.2f}")
+def measure_arms(run, ctx: Ctx, names: list[str], codec: Codec) -> dict:
+    """Time the arms alternately, one group each per repeat, and answer in pairs.
+
+    An arm timed to completion and then another is timed on a warmer GPU and a pool the first
+    left behind, and on a unified-memory APU that is worth several percent: two runs of one arm
+    have disagreed by 4% while each run's own spread was 1%. Alternating gives every arm the
+    same drift, and the paired difference — this arm against the first arm in the same repeat —
+    is the only number that drift cancels out of. The groups are printed as well, because a
+    paired gain inside a spread as wide as itself is not a gain.
+    """
+    sync = torch.cuda.synchronize if ctx.cuda else (lambda: None)
+    groups: dict = {name: [] for name in names}
+    peaks: dict = {name: 0.0 for name in names}
+    dropped = {name: False for name in names}
+    with torch.no_grad():
+        for name in names:                       # MIOpen finds its algorithm per shape here
+            with arm(codec, name):
+                run()
+            if ctx.cuda:
+                sync()
+                torch.cuda.empty_cache()
+        for _ in range(max(1, ctx.repeats)):
+            for name in list(names):
+                if ctx.cuda:
+                    torch.cuda.reset_peak_memory_stats()
+                try:
+                    with arm(codec, name):
+                        t0 = perf_counter()
+                        run()
+                        sync()
+                except torch.cuda.OutOfMemoryError:
+                    dropped[name] = True
+                    names.remove(name)
+                    continue
+                groups[name].append((perf_counter() - t0) * 1000)
+                if ctx.cuda:
+                    peaks[name] = max(peaks[name], torch.cuda.max_memory_allocated() / 2**30)
+            if ctx.cuda:
+                torch.cuda.empty_cache()
+
+    out: dict = {}
+    for name in names:
+        got = sorted(groups[name])
+        mean = sum(got) / len(got)
+        cov = 100 * (sum((g - mean) ** 2 for g in got) / len(got)) ** 0.5 / mean
+        pair = [100 * (1 - a / b) for a, b in zip(groups[name], groups[names[0]])]
+        pm = sum(pair) / len(pair)
+        out[name] = dict(median=got[len(got) // 2], lo=got[0], hi=got[-1], cov=cov,
+                         peak=peaks[name], paired=pm, dev=(max(pair) - min(pair)) / 2,
+                         dropped=dropped[name])
+    for name in names:
+        if dropped[name]:
+            out[name].update(median=0.0, lo=0.0, hi=0.0, cov=0.0, peak=0.0, paired=0.0, dev=0.0)
+    return out
+
+
+def report_blocks(passes: dict, results: dict) -> None:
+    """The codec's blocks, every timed arm side by side. A conv win that does not appear here
+    has been paid for somewhere between the convs, and that is where to look next.
+    """
+    named = list(passes)
+    keys = sorted({k for b in passes.values() for k in b.times},
+                  key=lambda k: -max(b.times.get(k, 0.0) for b in passes.values()))
+    print(f"\n  {'block':<38} {'out':>20} " + " ".join(f"{n:>16}" for n in named))
+    print("  attributed " + "   ".join(
+        f"{n}: {sum(b.times.values()):.0f} ms of {results[n]['median']:.0f} wall"
+        for n, b in passes.items() if n in results))
+    for label, shape in keys[:26]:
+        cells = []
+        for n in named:
+            ms = passes[n].times.get((label, shape))
+            if ms is None:
+                cells.append(f"{'-':>16}")
+                continue
+            other = passes[named[0]].times.get((label, shape), ms)
+            gain = 100 * (1 - ms / other) if other else 0.0
+            cells.append(f"{ms:7.1f} {gain:+7.1f}%" if n != named[0] else f"{ms:7.1f} ms")
+        print(f"  {label:<38} {str(shape):>20} " + " ".join(cells))
 
 
 def report_ranges(blocks: Blocks) -> None:
@@ -721,38 +796,35 @@ def main() -> None:
         sweep(codec, ctx, args, res, wanted)
         return
 
-    timings = {}
-    for name in wanted:
-        try:
-            with arm(codec, name):
-                timing = measure(run, ctx)
-            timings[name] = timing
-            print(f"  {name:<12} {timing.ms:8.0f} ms  cov {timing.cov_pct:4.1f}%  "
-                  f"peak {timing.peak_gib:5.2f} GiB  first {timing.first_s:5.1f}s")
-        except torch.cuda.OutOfMemoryError:
-            print(f"  {name:<12} OOM at this shape")
-        finally:
-            torch.cuda.empty_cache()
-
-    baseline = timings.get(wanted[0]) or next(iter(timings.values()), None)
-    if baseline and len(timings) > 1:
-        print(f"\ngain against {wanted[0]}:")
-        for name, timing in timings.items():
-            print(f"  {name:<12} {100 * (1 - timing.ms / baseline.ms):+6.1f}%"
-                  f"   {timing.peak_gib - baseline.peak_gib:+5.2f} GiB")
+    results = measure_arms(run, ctx, wanted, codec)
+    base = wanted[0]
+    print(f"\n  {'arm':<12} {'median':>9} {'groups':>15} {'cov':>6} {'peak':>7}  "
+          f"{'paired vs ' + base}")
+    for name, got in results.items():
+        paired = f"{got['paired']:+6.1f}% ±{got['dev']:.1f}" if name != base else ""
+        print(f"  {name:<12} {got['median']:8.0f}ms {got['lo']:6.0f}…{got['hi']:<7.0f}"
+              f" {got['cov']:5.1f}% {got['peak']:6.2f}G  {paired}"
+              + ("   (dropped: OOM)" if got["dropped"] else ""))
 
     attribution = args.blocks or args.ranges
     if attribution:
-        if attribution not in arms:
-            raise SystemExit(f"--blocks/--ranges want one of {sorted(arms)}")
-        mode = "time" if args.blocks else "range"
-        blocks = Blocks.attach(vae, codec.block_classes, mode)
-        with arm(codec, attribution), blocks:
-            run()
-        if args.blocks:
-            report_blocks(blocks, timings.get(attribution, baseline).ms)
-        else:
+        named = [a for a in attribution.split(",") if a]
+        unknown = [a for a in named if a not in arms]
+        if unknown or (args.ranges and len(named) > 1):
+            raise SystemExit(f"--blocks takes arms of {sorted(arms)}, --ranges one")
+        if args.ranges:
+            blocks = Blocks.attach(vae, codec.block_classes, "range")
+            with arm(codec, named[0]), blocks:
+                run()
             report_ranges(blocks)
+        else:
+            passes = {}
+            for name in named:
+                blocks = Blocks.attach(vae, codec.block_classes, "time")
+                with arm(codec, name), blocks:
+                    run()
+                passes[name] = blocks
+            report_blocks(passes, results)
     print(f"\nbackends: {backend_report()}")
     print("the number to read is each arm against eager in this run; a gain carried across"
           " runs, shapes or devices is a different measurement")
