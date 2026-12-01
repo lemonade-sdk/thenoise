@@ -124,13 +124,12 @@ def quantise(coords: torch.Tensor, voxels: int, grid: int) -> torch.Tensor:
     return torch.cat([coords[:, :1], spatial.to(coords.dtype)], dim=1).unique(dim=0)
 
 
-def positions(pass_: Pass, mesh_scale: torch.Tensor
-              ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+def positions(pass_: Pass) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
     """Where the pass's tokens are in the camera's frame, and whose object they belong to."""
     if pass_.dense:
-        return dense_world(pass_.resolution, mesh_scale, pass_.latents.shape[0],
+        return dense_world(pass_.resolution, pass_.latents.shape[0],
                            pass_.latents.device), None
-    return voxel_world(pass_.slat.coords, pass_.resolution, mesh_scale)
+    return voxel_world(pass_.slat.coords, pass_.resolution)
 
 
 __all__ = ["CASCADE_STEPS", "PASS_LADDER", "REFINED_GRID", "SHAPE_GRID", "STAGE_STEPS",

@@ -43,25 +43,20 @@ def focal_pixels(field_of_view: torch.Tensor, resolution: int) -> torch.Tensor:
     return resolution / (2.0 * torch.tan(field_of_view.to(torch.float32) / 2.0))
 
 
-def voxel_world(coords: torch.Tensor, resolution: int, mesh_scale: torch.Tensor
-                ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Voxel indices in the camera's frame, centred, turned, divided by the object's scale."""
-    batch = coords[:, 0].long()
+def voxel_world(coords: torch.Tensor, resolution: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """Voxel indices in the camera's frame, centred on the unit box and turned to it."""
     normalised = coords[:, 1:].to(torch.float32) / (resolution - 1) * 2.0 - 1.0
     turned = normalised @ GRID_ROTATION.to(coords.device, torch.float32).T
-    scale = mesh_scale.reshape(-1).to(coords.device, torch.float32)[batch % mesh_scale.numel()]
-    return turned / scale.unsqueeze(-1) / 2.0, batch
+    return turned / 2.0, coords[:, 0].long()
 
 
-def dense_world(resolution: int, mesh_scale: torch.Tensor, batch: int, device,
+def dense_world(resolution: int, batch: int, device,
                 dtype: torch.dtype = torch.float32) -> torch.Tensor:
     """Every cell of a dense grid, which is how the structure stage conditions."""
     axis = torch.linspace(-1.0, 1.0, resolution, device=device, dtype=dtype)
     grid = torch.stack(torch.meshgrid(axis, axis, axis, indexing="ij"), dim=-1).reshape(-1, 3)
     grid = grid @ GRID_ROTATION.to(device, dtype).T
-    scale = mesh_scale.to(device, dtype)
-    scale = scale.expand(batch) if scale.ndim == 0 else scale
-    return grid.unsqueeze(0).expand(batch, -1, -1).clone() / scale.view(-1, 1, 1) / 2.0
+    return grid.unsqueeze(0).expand(batch, -1, -1).clone() / 2.0
 
 
 def project_to_pixels(world: torch.Tensor, camera: Camera, resolution: int

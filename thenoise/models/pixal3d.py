@@ -1,8 +1,6 @@
 """Pixal3D: one picture to one textured shape, in a cascade of passes."""
 from __future__ import annotations
 
-import logging
-import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -40,14 +38,11 @@ from thenoise.jobs import stepping
 from thenoise.models.base import Conditioning, DiffusionModel, VISION_REF_METHOD
 from thenoise.models.config import EncodePromptArgs, MeshSamplingParams
 from thenoise.samplers import Step, create_sampler, sigma_steps
-from thenoise.utils.device import elapsed
 from thenoise.utils.loader import parameter_dtype
 from thenoise.utils.image_tensor import pil_to_pixels
 from thenoise.utils.math import time_shift
 from thenoise.vae.trellis2 import (load_trellis2_shape_vae, load_trellis2_structure_vae,
                                    load_trellis2_texture_vae)
-
-logger = logging.getLogger(__name__)
 
 TIMESTEP_SCALE = 1000.0
 
@@ -145,9 +140,7 @@ class Pixal3DModel(DiffusionModel):
                              f"{', '.join(PASSES)} stages the cascade runs")
         self.stages: Dict[str, Pixal3DStage] = {}
         for stage in PASSES:
-            logger.info("Loading the Pixal3D %s stage", stage)
             self.stages[stage] = load_pixal3d_stage(header, stage, target, config.dtype)
-        logger.info("Loading Pixal3D's structure and shape decoders from %s", config.vae_path)
         self.structure = load_trellis2_structure_vae(config.vae_path, target, config.dtype)
         self.shape_vae = load_trellis2_shape_vae(config.vae_path, target, config.dtype)
         self.texture_vae = load_trellis2_texture_vae(self._component(config, "texture_vae"),
@@ -160,7 +153,6 @@ class Pixal3DModel(DiffusionModel):
         self.memory.register("codec", torch.nn.ModuleList([self.shape_vae, self.texture_vae]))
         self.memory.register("conditioner", self.conditioner)
         self.running: Optional[_Running] = None
-        logger.info("Pixal3D ready on %s (%s)", config.device, config.dtype)
 
     @staticmethod
     def _component(config, role: str) -> str:
@@ -236,7 +228,7 @@ class Pixal3DModel(DiffusionModel):
 
     def _run_pass(self, one: Pass, view: View, shape: Optional[Slat], seed: int, token,
                   progress) -> torch.Tensor:
-        world, batch = positions(one, self.mesh_scale())
+        world, batch = positions(one)
         context, projection = self.conditioner.condition(view.seen, one.stage, world, camera(),
                                                          view.image, batch=batch)
         want = self.stages[one.stage].params
@@ -250,19 +242,12 @@ class Pixal3DModel(DiffusionModel):
                                 concat=None if shape is None else one.unfold(shape.feats))
         sampler = create_sampler(self.pref("sampler"), self)
         ladder = self._schedule(one.steps, self.shift(one), PASS_LADDER[one.stage])
-        since = time.perf_counter()
         solved = sampler.sample(one.latents, ladder,
                                 Conditioning(cond=view, null=None), guidance.cfg, seed,
                                 desc=one.stage,
                                 step_callback=stepping(token, progress, one.stage, 0,
                                                        one.steps))
-        logger.info("pixal3d %s: %s, %d steps, %.1f s", one.stage, tuple(one.latents.shape),
-                    one.steps, elapsed(since))
         return solved
-
-    def mesh_scale(self) -> torch.Tensor:
-        """How big the object is in the camera's frame; the workflow always says one."""
-        return torch.ones(1, device=torch.device(self.device), dtype=torch.float32)
 
     def denoise_step(self, latents, t, cond: Conditioning, guidance_scale: float,
                      i: int) -> torch.Tensor:

@@ -1,7 +1,6 @@
 """Reading Pixal3D's latents into meshes."""
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from typing import List, Optional, Sequence
 
@@ -14,8 +13,6 @@ from thenoise.utils.loader import parameter_dtype
 from thenoise.vae.trellis2 import SlatDecoder, dual_grid_fields
 
 from .slat import Slat
-
-logger = logging.getLogger(__name__)
 
 BASE_COLOUR = slice(0, 3)
 
@@ -41,11 +38,8 @@ def decode_shape(slat: Slat, decoder: SlatDecoder,
     with torch.no_grad():
         out, subs = decoder(lattice, guide_subs)
     vertices, crossed, split = dual_grid_fields(out.feats.float())
-    meshes = dual_grid_mesh(out, vertices, crossed, split)
-    logger.info("shape decode: %d voxels at %d became %d voxels at %d and %s faces", len(slat),
-                slat.resolution, len(out), out.shape[1],
-                f"{sum(len(m.faces) for m in meshes):,}")
-    return ShapeDecode(meshes=meshes, lattice=out, subs=list(subs))
+    return ShapeDecode(meshes=dual_grid_mesh(out, vertices, crossed, split), lattice=out,
+                       subs=list(subs))
 
 
 def decode_texture(slat: Slat, decoder: SlatDecoder,

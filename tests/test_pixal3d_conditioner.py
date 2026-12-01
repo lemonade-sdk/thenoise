@@ -60,23 +60,25 @@ def test_the_shipped_field_of_view_sits_where_the_workflow_puts_it():
 
 
 def test_a_voxel_grid_turns_y_up_into_the_camera_frame():
-    coords = torch.tensor([[0, 0, 4, 0]], dtype=torch.int32)
+    coords = torch.tensor([[0, 0, 4, 0], [0, 4, 0, 4]], dtype=torch.int32)
 
-    world, batch = voxel_world(coords, 5, torch.tensor([2.0]))
+    world, batch = voxel_world(coords, 5)
 
-    assert world.tolist() == [[-0.25, 0.25, 0.25]]
-    assert batch.tolist() == [0]
+    assert batch.tolist() == [0, 0]
+    # opposite corners of the lattice, at the reach the camera was trained at
+    assert world[0].tolist() == [-0.5, 0.5, 0.5]
+    assert world[1].tolist() == [0.5, -0.5, -0.5]
 
 
 
 
 def test_a_dense_grid_and_the_same_sparse_cells_agree():
-    dense = dense_world(3, torch.tensor([1.0]), 1, "cpu")
+    dense = dense_world(3, 1, "cpu")
     coords = torch.stack([torch.zeros(27, dtype=torch.int32),
                           *[c.flatten() for c in torch.meshgrid(
                               torch.arange(3), torch.arange(3), torch.arange(3),
                               indexing="ij")]], dim=1)
-    sparse, batch = voxel_world(coords, 3, torch.tensor([1.0]))
+    sparse, batch = voxel_world(coords, 3)
     map_ = torch.zeros(1, 2, 4, 4)
     map_[0, 0, 1, 2] = 3.0
     lens = camera()
@@ -116,8 +118,7 @@ def test_a_pixel_is_counted_in_the_frame_it_was_projected_into():
 def test_the_upsampled_half_doubles_the_channels_of_the_projection():
     patches = torch.ones(1, 3, 4, 4)
     upsampled = torch.full((1, 3, 4, 4), 7.0)
-    world, batch = voxel_world(torch.tensor([[0, 1, 2, 3]], dtype=torch.int32), 4,
-                               torch.tensor([1.0]))
+    world, batch = voxel_world(torch.tensor([[0, 1, 2, 3]], dtype=torch.int32), 4)
 
     bare = condition_on(_maps(patches), world, camera(), batch=batch)
     both = condition_on(_maps(patches, upsampled), world, camera(), batch=batch)
@@ -130,8 +131,7 @@ def test_the_upsampled_half_doubles_the_channels_of_the_projection():
 def test_several_views_average_into_the_projection():
     one = torch.ones(1, 1, 4, 4)
     other = torch.full((1, 1, 4, 4), 3.0)
-    world, batch = voxel_world(torch.tensor([[0, 2, 2, 2]], dtype=torch.int32), 4,
-                               torch.tensor([1.0]))
+    world, batch = voxel_world(torch.tensor([[0, 2, 2, 2]], dtype=torch.int32), 4)
     lens = Camera(transform=torch.eye(4).repeat(2, 1, 1),
                   field_of_view=torch.full((2,), float(camera().field_of_view[0])))
     lens.transform[0, 1, 3] = -1.0
@@ -249,14 +249,14 @@ def test_the_conditioner_routes_each_stage_to_its_own_side(tmp_path, monkeypatch
     conditioner = Pixal3DConditioner(tower=tiny_tower(), head=tiny_head())
     image = torch.rand(1, 3, SIDE, SIDE)
     coords = torch.tensor([[0, 1, 2, 3], [0, 2, 1, 0], [0, 3, 3, 3]], dtype=torch.int32)
-    world, batch = voxel_world(coords, 4, torch.tensor([1.0]))
+    world, batch = voxel_world(coords, 4)
 
     with torch.no_grad():
         seen = conditioner.see(image, sides=(16,))
         context, projection = conditioner.condition(seen, "shape512", world, camera(), image,
                                                     batch=batch)
         bare_context, bare_projection = conditioner.condition(
-            seen, "structure", dense_world(2, torch.tensor([1.0]), 1, "cpu"), camera(), image)
+            seen, "structure", dense_world(2, 1, "cpu"), camera(), image)
 
     assert context.shape[-1] == tiny_params().hidden_size
     assert projection.shape == (3, 32)          # sparse: a row per voxel, both halves

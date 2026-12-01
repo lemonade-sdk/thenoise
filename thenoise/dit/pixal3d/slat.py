@@ -41,15 +41,6 @@ class Slat:
     coords: torch.Tensor
     resolution: int
 
-    def __post_init__(self) -> None:
-        if self.feats.ndim != 2:
-            raise ValueError(f"a SLAT carries [M, C] features, got {tuple(self.feats.shape)}")
-        if self.coords.ndim != 2 or self.coords.shape[1] != 4:
-            raise ValueError(f"a SLAT carries [M, 4] coordinates, got {tuple(self.coords.shape)}")
-        if self.coords.shape[0] != self.feats.shape[0]:
-            raise ValueError(f"{self.coords.shape[0]} coordinates on {self.feats.shape[0]} "
-                             f"voxels of features")
-
     def __len__(self) -> int:
         return self.feats.shape[0]
 

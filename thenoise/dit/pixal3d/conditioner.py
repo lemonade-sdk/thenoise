@@ -1,7 +1,6 @@
 """What the picture says to each Pixal3D stage."""
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from typing import Dict, Optional, Sequence, Tuple, Union
 
@@ -15,8 +14,6 @@ from thenoise.utils.safetensors import Header, as_header
 from .naf import NAF, load_pixal3d_naf
 from .project import Camera, StageMaps, condition_on
 from .vision import load_pixal3d_vision, preprocess, VisionTower
-
-logger = logging.getLogger(__name__)
 
 STAGE_VIEW: Dict[str, Tuple[int, Optional[int]]] = {
     "structure": (512, None),
@@ -105,12 +102,8 @@ def load_pixal3d_conditioner(checkpoint: Union[str, Header], device,
     path = as_header(checkpoint).path
     tower = load_pixal3d_vision(checkpoint, device, dtype)
     shapes = as_header(checkpoint).shapes
-    head = None
-    if any(key.startswith("naf.") for key in shapes):
-        head = load_pixal3d_naf(checkpoint, device, dtype)
-    else:
-        logger.warning("%s carries no NAF head: the shape and texture stages cannot be "
-                       "conditioned from it", path)
+    head = (load_pixal3d_naf(checkpoint, device, dtype)
+            if any(key.startswith("naf.") for key in shapes) else None)
     return Pixal3DConditioner(tower=tower, head=head)
 
 

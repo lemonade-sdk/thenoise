@@ -148,8 +148,8 @@ def test_positions_are_a_sheet_for_a_volume_and_rows_for_a_lattice():
     dense = structure_pass(torch.zeros(2, 8, 16, 16, 16), 12)
     sparse = lattice_pass("shape512", COORDS, 4, 20, 32)
 
-    world, batch = positions(dense, torch.tensor([1.0, 1.0]))
-    rows, owners = positions(sparse, torch.tensor([1.0]))
+    world, batch = positions(dense)
+    rows, owners = positions(sparse)
 
     assert world.shape == (2, 16 ** 3, 3) and batch is None
     assert rows.shape == (3, 3) and owners.tolist() == [0, 0, 1]
