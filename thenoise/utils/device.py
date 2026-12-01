@@ -1,6 +1,8 @@
 """Device helpers that are agnostic to the active backend (CUDA/ROCm, XPU, MPS)."""
 from typing import Optional, Union
 import gc
+import time
+
 import torch
 
 def clean_memory_on_device(device: Optional[Union[str, torch.device]]):
@@ -66,3 +68,11 @@ def synchronize_device(device: Optional[Union[str, torch.device]]):
         torch.xpu.synchronize()
     elif device.type == "mps":
         torch.mps.synchronize()
+
+
+def elapsed(since: float) -> float:
+    """Seconds since a `time.perf_counter()` reading, the device queue flushed first: a
+    kernel only queued is not a free one, and work measured that way reads as free."""
+    synchronize_device(next((kind for kind in ("cuda", "xpu", "mps")
+                             if getattr(torch, kind).is_available()), None))
+    return time.perf_counter() - since

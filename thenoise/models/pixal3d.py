@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -41,6 +42,7 @@ from thenoise.jobs import stepping
 from thenoise.models.base import Conditioning, DiffusionModel, VISION_REF_METHOD
 from thenoise.models.config import EncodePromptArgs, MeshDecodeParams, MeshSamplingParams
 from thenoise.samplers import Step, create_sampler, sigma_steps
+from thenoise.utils.device import elapsed
 from thenoise.utils.loader import parameter_dtype
 from thenoise.utils.image_tensor import pil_to_pixels
 from thenoise.utils.math import time_shift
@@ -119,10 +121,10 @@ def watching(stage: str, ladder: List[Step], next_):
         return next_
 
     def watched(x: torch.Tensor, index: int, total: int) -> torch.Tensor:
-        step = ladder[index] if index < len(ladder) else None
-        t = float("nan") if step is None else float(step.t.reshape(-1)[0])
+        step = ladder[index - 1]
+        t = float(step.t.reshape(-1)[0])
         logger.info("pixal3d %s step %d/%d  sigma %.4f as timestep %.1f  x.std %.4f",
-                    stage, index + 1, total, t, t * TIMESTEP_SCALE, float(x.float().std()))
+                    stage, index, total, t, t * TIMESTEP_SCALE, float(x.float().std()))
         return next_(x, index, total)
 
     return watched
@@ -279,13 +281,17 @@ class Pixal3DModel(DiffusionModel):
                                 concat=None if shape is None else one.unfold(shape.feats))
         sampler = create_sampler(self.pref("sampler"), self)
         ladder = self._schedule(one.steps, self.shift(one), PASS_LADDER[one.stage])
-        return sampler.sample(one.latents, ladder,
-                              Conditioning(cond=view, null=None), guidance.cfg, seed,
-                              desc=one.stage,
-                              step_callback=watching(one.stage,
-                                                     ladder,
-                                                     stepping(token, progress, one.stage, 0,
-                                                              one.steps)))
+        since = time.perf_counter()
+        solved = sampler.sample(one.latents, ladder,
+                                Conditioning(cond=view, null=None), guidance.cfg, seed,
+                                desc=one.stage,
+                                step_callback=watching(one.stage,
+                                                       ladder,
+                                                       stepping(token, progress, one.stage, 0,
+                                                                one.steps)))
+        logger.info("pixal3d %s: %s, %d steps, %.1f s", one.stage, tuple(one.latents.shape),
+                    one.steps, elapsed(since))
+        return solved
 
     def mesh_scale(self) -> torch.Tensor:
         """How big the object is in the camera's frame; the workflow always says one."""

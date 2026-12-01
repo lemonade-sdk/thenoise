@@ -38,19 +38,20 @@ def reduce_to(mesh: Mesh, keep: float) -> Mesh:
 
 
 def _survivors(colours: Optional[Tensor], collapsed, landing, rows: int) -> Optional[Tensor]:
-    """One colour per vertex the reducer left standing: a vertex folded into another leaves
-    its colour behind on the one that stayed."""
+    """One colour per vertex the reducer left standing, from the vertex it folded it into.
+
+    Gathered on the host beside the positions the reducer already moved: scattering the
+    landing map on the device was no faster and faults on gfx1151.
+    """
     if colours is None:
         return None
 
-    device = colours.device
-    onto = torch.as_tensor(landing, device=device)
-    folded = torch.as_tensor(collapsed[:, 1], device=device)
-    left = torch.ones(colours.shape[0], dtype=torch.bool, device=device)
-    left[folded] = False
-    kept = colours.new_zeros((rows, colours.shape[1]))
-    kept.scatter_(0, onto[left, None], colours[left])
-    return kept
+    host = colours.detach().cpu().numpy()
+    left = np.ones(host.shape[0], dtype=bool)
+    left[collapsed[:, 1]] = False
+    kept = np.zeros((rows, host.shape[1]), dtype=host.dtype)
+    kept[landing[left]] = host[left]
+    return torch.from_numpy(kept).to(device=colours.device, dtype=colours.dtype)
 
 
 __all__ = ["reduce_to"]

@@ -12,8 +12,11 @@ import torch
 from .extract import Mesh
 
 GLB_MAGIC = 0x46546C67
-_GLTF_POSITION_TARGET = 34962
-_GLTF_INDEX_TARGET = 34963
+_ARRAY_BUFFER = 34962
+_ELEMENT_ARRAY_BUFFER = 34963
+_COMPONENT = {torch.uint8: (5121, True), torch.int32: (5125, False),
+              torch.float32: (5126, False)}
+_ALIGNMENT = 4
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +26,15 @@ _SPAN = 1 << 20
 def _spans(count: int):
     for low in range(0, count, _SPAN):
         yield low, min(low + _SPAN, count)
+
+
+def _byte_length(values: torch.Tensor) -> int:
+    return values.numel() * values.element_size()
+
+
+def _padding(offset: int) -> int:
+    """The bytes from an offset to the next aligned line, which every block needs."""
+    return -offset % _ALIGNMENT
 
 
 def _host(mesh: Mesh) -> Mesh:
@@ -61,28 +73,34 @@ def write_obj(mesh: Mesh, path: str | Path) -> Mesh:
 def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
     """One primitive under a diffuse material: a metal default renders vertex colour black."""
     local = _host(mesh)
-    # The body is written in this order, so the header's offsets cannot drift from the bytes.
-    arrays = {"POSITION": local.vertices.to(torch.float32).contiguous(),
-              "NORMAL": local.smooth_normals().to(torch.float32).contiguous()}
+    # A colour keeps a byte per channel: a reader mixes between vertices, not within one.
+    attributes = {"POSITION": local.vertices.to(torch.float32).contiguous(),
+                  "NORMAL": local.smooth_normals().to(torch.float32).contiguous()}
     if local.colors is not None:
-        arrays["COLOR_0"] = local.colors.to(torch.float32).contiguous()
+        attributes["COLOR_0"] = ((local.colors.clamp(0.0, 1.0) * 255.0).round()
+                                 .to(torch.uint8).contiguous())
     indices = local.faces.to(torch.int32).contiguous().reshape(-1)
+    # The body is written in this order, so the header's offsets cannot drift from the bytes.
+    blocks = [(values, _ARRAY_BUFFER) for values in attributes.values()]
+    blocks.append((indices, _ELEMENT_ARRAY_BUFFER))
 
     views, accessors, reached = [], [], 0
-    for place, values in enumerate(arrays.values()):
-        views.append({"buffer": 0, "byteOffset": reached, "byteLength": values.numel() * 4,
-                      "target": _GLTF_POSITION_TARGET})
-        accessors.append({"bufferView": place, "componentType": 5126,
-                          "count": values.shape[0],
-                          "type": "VEC3" if values.shape[1] == 3 else "VEC4",
-                          "min": values.amin(dim=0).tolist(),
-                          "max": values.amax(dim=0).tolist()})
-        reached += values.numel() * 4
-    views.append({"buffer": 0, "byteOffset": reached, "byteLength": indices.numel() * 4,
-                  "target": _GLTF_INDEX_TARGET})
-    accessors.append({"bufferView": len(arrays), "componentType": 5125,
-                      "count": indices.shape[0], "type": "SCALAR"})
-    body = reached + indices.numel() * 4
+    for place, (values, target) in enumerate(blocks):
+        reached += _padding(reached)
+        code, normalized = _COMPONENT[values.dtype]
+        views.append({"buffer": 0, "byteOffset": reached, "byteLength": _byte_length(values),
+                      "target": target})
+        accessor = {"bufferView": place, "componentType": code, "count": values.shape[0],
+                    "type": "SCALAR" if values.ndim == 1
+                    else ("VEC3" if values.shape[1] == 3 else "VEC4")}
+        if normalized:
+            accessor["normalized"] = True
+        else:
+            accessor["min"] = values.amin(dim=0).tolist()
+            accessor["max"] = values.amax(dim=0).tolist()
+        accessors.append(accessor)
+        reached += views[-1]["byteLength"]
+    body = reached
 
     document = {
         "asset": {"version": "2.0", "generator": "thenoise"},
@@ -90,7 +108,7 @@ def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
         "scenes": [{"nodes": [0]}],
         "nodes": [{"mesh": 0}],
         "meshes": [{"primitives": [{"attributes": {name: place
-                                                   for place, name in enumerate(arrays)},
+                                                   for place, name in enumerate(attributes)},
                                     "material": 0,
                                     "indices": len(accessors) - 1}]}],
         "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0],
@@ -109,9 +127,12 @@ def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
         out.write(struct.pack("<II", len(head) + head_pad, 0x4E4F534A) + head
                   + b" " * head_pad)
         out.write(struct.pack("<II", body + body_pad, 0x004E4942))
-        for values in (*arrays.values(), indices):
+        written = 0
+        for view, (values, _) in zip(views, blocks):
+            out.write(b"\0" * (view["byteOffset"] - written))
             for low, high in _spans(values.shape[0]):
                 out.write(values[low:high].numpy().tobytes())
+            written = view["byteOffset"] + view["byteLength"]
         out.write(b"\0" * body_pad)
     return local
 

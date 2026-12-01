@@ -67,7 +67,13 @@ def base_colour(features: torch.Tensor) -> torch.Tensor:
 
 
 def paint(decode: ShapeDecode, features: torch.Tensor) -> List[Mesh]:
-    """The meshes with a colour per vertex: a vertex is a voxel, so its row is its colour."""
+    """The meshes with a colour per vertex: a vertex is a voxel, so its row is its colour -
+    which asks both decoders to have followed the same subdivisions, as they do.
+    """
+    if features.shape[0] != len(decode.lattice):
+        raise ValueError(f"the material decoder answered on {features.shape[0]} voxels and the "
+                         f"shape decoder on {len(decode.lattice)}; the colour of a vertex would "
+                         f"be that of no vertex in particular")
     colours = base_colour(features)
     coords = decode.lattice.coords
     painted: List[Mesh] = []

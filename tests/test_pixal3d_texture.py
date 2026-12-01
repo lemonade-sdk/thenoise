@@ -85,6 +85,17 @@ def test_paint_hands_every_vertex_the_colour_of_the_voxel_it_is():
     assert all(left.colors is None for left in shape.meshes)
 
 
+def test_a_material_decode_that_stood_elsewhere_is_refused():
+    """A colour is read by row, so a material decode standing on another lattice would put a
+    random colour on every vertex in the piece."""
+    slat = a_slat()
+    shape = decode_shape(slat, shape_decoder())
+    features = decode_texture(slat, texture_decoder(), shape.subs)
+
+    with pytest.raises(ValueError, match="the colour of a vertex would be"):
+        paint(shape, features[:-1])
+
+
 def test_a_vertex_gets_the_colour_of_its_own_voxel():
     slat = a_slat()
     shape = decode_shape(slat, shape_decoder())
