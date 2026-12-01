@@ -7,7 +7,8 @@ from PIL import Image
 from thenoise.dit.pixal3d import SHAPE_MEAN, STAGE_GUIDANCE, Pixal3DStageParams
 from thenoise.dit.pixal3d.cascade import (CASCADE_STEPS, PASS_LADDER, REFINED_GRID,
                                           SHAPE_GRID as SHAPE_LATENT, STAGE_STEPS,
-                                          STRUCTURE_GRID, UPSAMPLE_ROUNDS, lattice_pass,
+                                          STRUCTURE_GRID, UPSAMPLE_ROUNDS,
+                                          VOXELS_PER_LATENT, lattice_pass,
                                           scaled_steps, shape_pass, structure_pass)
 from thenoise.dit.pixal3d.keys import STAGE_PREFIXES
 from thenoise.mesh.knobs import DEFAULT_MESH_SCALE, pane_menu
@@ -100,11 +101,48 @@ def test_what_the_pipeline_is_told_matches_the_workflows_total():
     assert Pixal3DModel.CAPABILITIES["mesh"] == {"i2d": True, "t2d": False}
 
 
-def test_nothing_about_the_shape_is_a_knob_because_the_cascade_fixes_it():
+def test_only_the_lattice_the_refine_pass_reaches_is_a_knob():
     pane = pane_menu(Pixal3DModel.MESH_KNOBS, Pixal3DModel.DEFAULT_PREFS)
 
-    assert set(pane["menus"]) == {"scale"}
-    assert pane["blocks"] == {}
+    assert set(pane["menus"]) == {"scale", "detail"}
+    # The rung words are the mesh lattices themselves, and the one way out is called off.
+    assert [one["name"] for one in pane["menus"]["detail"]] == ["off", "512", "1024", "1536"]
+    assert [one["value"] for one in pane["menus"]["detail"]] == [0, 512, 1024, 1536]
+    assert pane["blocks"] == {"surface": [{"name": "detail", "label": "Surface detail",
+                                           "default": 1536}]}
+
+
+def test_a_detail_lattice_reaches_the_refine_pass_as_latent_rows():
+    model = cascade_model()
+
+    craft = run_cascade(model, spec=request(detail=512))
+
+    assert craft.shape.resolution == 512 // VOXELS_PER_LATENT
+
+
+def test_a_run_can_decline_the_refine_pass():
+    model = cascade_model()
+
+    craft = run_cascade(model, spec=request(detail=0))
+
+    assert model.conditioner.stages_seen == ["structure", "shape512", "texture"]
+    assert craft.shape.resolution == craft.texture.resolution == SHAPE_LATENT
+
+
+def test_declining_a_pass_gives_its_steps_to_the_ones_that_run():
+    """The request's total is the whole cascade's, so a shorter cascade spends it all."""
+    model = cascade_model()
+
+    run_cascade(model, steps=CASCADE_STEPS, spec=request(detail=0))
+
+    texture = [one for one in model.calls if one[0] == "texture"]
+    assert len(texture) == 15                     # 56 over three passes, not four
+    assert len(texture) > scaled_steps(CASCADE_STEPS, PASSES)["texture"]
+
+
+def test_a_lattice_that_is_not_a_whole_number_of_latents_is_refused_at_resolve():
+    with pytest.raises(ValueError, match="detail comes in multiples of 16"):
+        request(detail=600)
 
 
 def test_a_request_for_a_shape_knob_the_cascade_fixes_is_ignored():
@@ -115,12 +153,13 @@ def test_a_request_for_a_shape_knob_the_cascade_fixes_is_ignored():
     assert "octree_resolution" not in resolved.public()
 
 
-def test_a_plain_request_carries_no_shape_knob_at_all():
+def test_a_plain_request_carries_the_two_knobs_the_model_varies():
     resolved = MeshSpec(image=b"png").resolve(Pixal3DModel.DEFAULT_PREFS,
                                               Pixal3DModel.MESH_KNOBS)
 
-    assert set(resolved.knobs) == {"scale"}
+    assert set(resolved.knobs) == {"scale", "detail"}
     assert resolved.knobs["scale"] == DEFAULT_MESH_SCALE
+    assert resolved.knobs["detail"] == Pixal3DModel.DEFAULT_PREFS["detail"]
 
 
 def test_the_cascade_claims_the_structure_volume_it_denoises():
@@ -305,12 +344,18 @@ def cascade_model():
     return model
 
 
-def run_cascade(model, steps=5):
+def request(**knobs):
+    """A resolved run, so the cascade reads its knobs the way a real one does."""
+    return MeshSpec(image=b"png", **knobs).resolve(Pixal3DModel.DEFAULT_PREFS,
+                                                   Pixal3DModel.MESH_KNOBS)
+
+
+def run_cascade(model, steps=5, spec=None):
     return model.denoise_cascade(
         torch.randn(1, STAGE_MINI.out_channels, *(VOLUME,) * 3),
         Conditioning(cond=View(seen=None, image=torch.zeros(1, 3, 8, 8)), null=None),
-        SimpleNamespace(steps=steps, seed=1), None, SimpleNamespace(check=lambda: None),
-        lambda *args: None)
+        SimpleNamespace(steps=steps, seed=1), spec or request(),
+        SimpleNamespace(check=lambda: None), lambda *args: None)
 
 
 def test_the_cascade_asks_each_stage_in_its_own_turn():
@@ -340,7 +385,8 @@ def test_the_cascade_ends_with_a_shape_latent_and_a_texture_latent_on_one_lattic
 def test_the_shape_pass_starts_on_the_cells_the_structure_volume_marks():
     model = cascade_model()
 
-    one = model._started("shape512", torch.zeros(1, 4, *(MARKED,) * 3), 2)
+    one = model._started("shape512", torch.zeros(1, 4, *(MARKED,) * 3), 2,
+                         Pixal3DModel.DEFAULT_PREFS["detail"])
 
     assert one.resolution == SHAPE_LATENT
     assert one.slat.coords[:, 1:].tolist() == [[1, 2, 3], [4, 5, 6]]

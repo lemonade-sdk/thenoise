@@ -143,10 +143,10 @@ def test_the_surface_block_names_the_models_own_fields():
     assert surface[0]["default"] == Hunyuan3D21ShapeModel.DEFAULT_PREFS["octree_resolution"]
 
 
-def test_a_model_without_the_surface_fields_gets_no_block():
-    # Pixal3D fixes its grids: a pane must not offer the voxel count of an octree it never
-    # samples, nor a box or an offset read off another model's codec.
-    assert pane_menu(Pixal3DModel.MESH_KNOBS, Pixal3DModel.DEFAULT_PREFS)["blocks"] == {}
+def test_a_model_that_varies_only_the_scale_gets_no_block():
+    # A pane must not offer the voxel count of an octree a model never samples, nor a box or
+    # an offset read off another model's codec.
+    assert pane_menu(SHARED, {"scale": 1.0})["blocks"] == {}
 
 
 def test_the_scale_offered_is_the_ones_the_model_runs_at():

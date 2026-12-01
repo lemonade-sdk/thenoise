@@ -22,6 +22,7 @@ from thenoise.dit.pixal3d import (
 from thenoise.dit.pixal3d.cascade import (
     CASCADE_STEPS,
     PASS_LADDER,
+    REFINED_GRID,
     SHAPE_GRID,
     STRUCTURE_GRID,
     VOXELS_PER_LATENT,
@@ -37,7 +38,7 @@ from thenoise.dit.pixal3d.decode import decode_shape, decode_texture, paint
 from thenoise.dit.pixal3d.keys import PIXAL_SIGNATURE
 from thenoise.dit.pixal3d.slat import Slat
 from thenoise.mesh.extract import Mesh
-from thenoise.mesh.knobs import DEFAULT_MESH_SCALE, SHARED
+from thenoise.mesh.knobs import DEFAULT_MESH_SCALE, Knob, SHARED
 from thenoise.jobs import stepping
 from thenoise.models.base import Conditioning, DiffusionModel, VISION_REF_METHOD
 from thenoise.models.config import EncodePromptArgs, MeshSamplingParams
@@ -150,9 +151,17 @@ class Pixal3DModel(DiffusionModel):
         "scale": DEFAULT_MESH_SCALE,
         # The reference decimates too: 22 M triangles is a file nobody opens, not detail.
         "triangles": 200_000,
+        "detail": REFINED_GRID * VOXELS_PER_LATENT,
     }
 
-    MESH_KNOBS = {**SHARED}
+    MESH_KNOBS = {
+        **SHARED,
+        "detail": Knob("Surface detail", 0, REFINED_GRID * VOXELS_PER_LATENT,
+                       "each rung is eight times the read of the one below, and 0 runs no "
+                       "refine pass at all", whole=True,
+                       step=VOXELS_PER_LATENT, block="surface", stage="sampling",
+                       rungs=(("off", 0), (None, 1 / 3), (None, 2 / 3), (None, 1))),
+    }
 
     def mesh_work(self, knobs: Mapping[str, Any]) -> int:
         """The structure volume: the widest read the cascade makes, and never a request knob."""
@@ -192,7 +201,6 @@ class Pixal3DModel(DiffusionModel):
                              f"--{role.replace('_', '-')} PATH")
         return config.extra_paths[role]
 
-    # ------------------------------------------------------------ conditioning
     def prepare_reference(self, image):
         """The object out of its background, square, with the margin the workflow keeps."""
         return framed(image, REFERENCE_SIDE, CROP_PAD, BACKGROUND)
@@ -207,7 +215,6 @@ class Pixal3DModel(DiffusionModel):
             seen = self.conditioner.see(picture)
         return Conditioning(cond=View(seen=seen, image=picture), null=None)
 
-    # ------------------------------------------------------------ the cascade
     def init_latents(self, params: MeshSamplingParams) -> torch.Tensor:
         device = torch.device(self.device)
         generator = torch.Generator(device=device).manual_seed(params.seed)
@@ -223,13 +230,15 @@ class Pixal3DModel(DiffusionModel):
                         progress) -> Craft:
         """Every pass in turn, each on its own lattice and under its own guidance."""
         view: View = cond.cond
-        steps = scaled_steps(params.steps, PASSES)
+        detail = spec.knobs["detail"]
+        run = tuple(one for one in PASSES if one != "shape" or detail)
+        steps = scaled_steps(params.steps, run)
         keep("condition_image", view.image)
         volume, shape, texture = latents, None, None
-        for name in PASSES:
+        for name in run:
             token.check()
             one = self._started(name, volume if name in ("structure", "shape512") else shape,
-                                steps[name])
+                                steps[name], detail)
             solved = self._run_pass(one, view, shape if name == "texture" else None,
                                     params.seed, token, progress)
             if one.dense:
@@ -246,7 +255,7 @@ class Pixal3DModel(DiffusionModel):
                 keep(f"shape_slat_{one.resolution * VOXELS_PER_LATENT}", shape.record())
         return Craft(shape=shape, texture=texture)
 
-    def _started(self, name: str, carried, steps: int) -> Pass:
+    def _started(self, name: str, carried, steps: int, detail: int) -> Pass:
         """Where a pass starts: a volume, the occupied cells, or the shape's own lattice."""
         if name == "structure":
             return structure_pass(carried, steps)
@@ -255,7 +264,9 @@ class Pixal3DModel(DiffusionModel):
                               self.stages[name].params.out_channels, steps,
                               dtype=self.dtype)
         if name == "shape":
-            return refine_pass(carried, self.shape_vae, steps, dtype=self.dtype)
+            # The cascade counts latent rows; a request names the lattice a file is cut on.
+            return refine_pass(carried, self.shape_vae, steps,
+                               grid=detail // VOXELS_PER_LATENT, dtype=self.dtype)
         if name == "texture":
             return lattice_pass(name, carried.coords,
                                 self.stages[name].params.out_channels, steps,

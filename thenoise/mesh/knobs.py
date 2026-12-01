@@ -16,6 +16,7 @@ class Knob:
     whole: bool = False
     rungs: Tuple[Tuple[Optional[str], float], ...] = ()
     pref: Optional[str] = None
+    step: int = 1
     stage: Optional[str] = None
     block: Optional[str] = None
 
@@ -80,6 +81,9 @@ def values_of(request: Any, knobs: Mapping[str, Knob],
             value = prefs.get(knob.pref or name)
         if value is None:
             continue
+        if knob.step > 1 and value % knob.step:
+            raise ValueError(f"{name} comes in multiples of {knob.step}, got {value}: "
+                             f"{knob.why}")
         if not knob.low <= value <= knob.high:
             raise ValueError(f"{name} must be between {knob.low} and {knob.high}, "
                              f"got {value}: {knob.why}")
