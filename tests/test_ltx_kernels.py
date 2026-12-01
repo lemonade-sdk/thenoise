@@ -352,3 +352,19 @@ def test_the_fused_conv_is_the_conv(monkeypatch):
     assert fused.is_contiguous(memory_format=torch.channels_last_3d)
     assert not eager.is_contiguous(memory_format=torch.channels_last_3d)
     torch.testing.assert_close(fused.float(), eager.float(), rtol=2e-2, atol=2e-2)
+
+
+@pytest.mark.parametrize("stride", [(2, 2, 2), (2, 1, 1), (1, 2, 2)])
+def test_unpacking_a_channels_last_grid_is_the_same_scatter(stride):
+    """The fused walk reaches the upsampler channels-last, where the channel split it undoes
+    is the innermost axis; the layout branch must be the plain one, not an approximation.
+    """
+    from thenoise.vae.ltx_video import _Upsample
+
+    up = _Upsample(64, stride, residual=False, factor=stride[0] * stride[1] * stride[2],
+                   spatial_padding_mode="zeros")
+    count = stride[0] * stride[1] * stride[2]
+    x = torch.randn(1, 64 * count // up.upscale_factor, 3, 4, 6)
+    got = up._unpack(x.clone().contiguous(memory_format=torch.channels_last_3d))
+    assert torch.equal(got, up._unpack(x))
+    assert got.is_contiguous(memory_format=torch.channels_last_3d)

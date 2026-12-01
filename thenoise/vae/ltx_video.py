@@ -124,6 +124,19 @@ class _Upsample(nn.Module):
     def _unpack(self, x: torch.Tensor) -> torch.Tensor:
         b, _, f, h, w = x.shape
         t, y, z = self.stride
+        if x.is_contiguous(memory_format=torch.channels_last_3d):
+            # Unpacking undoes a split of the channel axis, which is the innermost axis here,
+            # so the scatter into the finer grid is one strided copy and the answer stays
+            # channels-last. The plain path pays twice for the same tensor: once to become
+            # contiguous, once to move the sub-cell axes -- and converting back out of this
+            # layout is not an option, it is 27-37x its own bandwidth.
+            cout = x.shape[1] // (t * y * z)
+            out = torch.empty((b, cout, f * t, h * y, w * z), device=x.device, dtype=x.dtype,
+                              memory_format=torch.channels_last_3d)
+            dst = out.permute(0, 2, 3, 4, 1).reshape(b, f, t, h, y, w, z, cout)
+            src = x.permute(0, 2, 3, 4, 1).reshape(b, f, h, w, cout, t, y, z)
+            dst.copy_(src.permute(0, 1, 5, 2, 6, 3, 7, 4))
+            return out[:, :, t - 1:]
         x = x.reshape(b, -1, t, y, z, f, h, w)
         x = x.permute(0, 1, 5, 2, 6, 3, 7, 4).flatten(6, 7).flatten(4, 5).flatten(2, 3)
         return x[:, :, t - 1:]
