@@ -2,7 +2,7 @@ import pytest
 import torch
 
 from thenoise.mesh.dual_grid import corner_ring, dual_grid_mesh
-from thenoise.sparse import SparseTensor
+from thenoise.vae.sparse import SparseTensor
 
 GRID = (1, 4, 4, 4)
 

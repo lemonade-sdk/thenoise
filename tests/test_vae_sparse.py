@@ -2,7 +2,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from thenoise.sparse import (HashMap, SparseTensor, SubmanifoldConv3d, channel_to_cells,
+from thenoise.vae.sparse import (HashMap, SparseTensor, SubmanifoldConv3d, channel_to_cells,
                              child_offsets, flat_keys, kernel_offsets,
                              maps as sparse_maps, subdivide)
 
@@ -106,7 +106,7 @@ def test_a_convolution_leaves_the_lattice_alone():
 
 
 def test_the_conv_does_not_care_how_the_gather_is_chunked(monkeypatch):
-    from thenoise.sparse import conv as conv_module
+    from thenoise.vae.sparse import conv as conv_module
 
     x = lattice(channels=5, seed=3)
     conv = SubmanifoldConv3d(5, 7, kernel_size=3).eval()

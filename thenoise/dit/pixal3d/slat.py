@@ -6,7 +6,7 @@ from typing import Mapping, Optional, Tuple
 
 import torch
 
-from thenoise.sparse import SparseTensor
+from thenoise.vae.sparse import SparseTensor
 
 SHAPE_MEAN = (0.781296, 0.018091, -0.495192, -0.558457, 1.060530, 0.093252, 1.518149, -0.933218,
               -0.732996, 2.604095, -0.118341, -2.143904, 0.495076, -2.179512, -2.130751,
@@ -33,9 +33,6 @@ SPACES: Mapping[str, Tuple[Tuple[float, ...], Tuple[float, ...]]] = {
     "texture": (TEXTURE_MEAN, TEXTURE_STD),
 }
 
-UP_FRAME = "y_up"
-
-
 @dataclass(frozen=True)
 class Slat:
     """Features per voxel, the voxel coordinates, and the grid edge those coordinates index."""
@@ -43,7 +40,6 @@ class Slat:
     feats: torch.Tensor
     coords: torch.Tensor
     resolution: int
-    frame: str = UP_FRAME
 
     def __post_init__(self) -> None:
         if self.feats.ndim != 2:
@@ -69,41 +65,9 @@ class Slat:
     def lattice_shape(self) -> Tuple[int, int, int, int]:
         return (self.batches, self.resolution, self.resolution, self.resolution)
 
-    @classmethod
-    def from_record(cls, record: Mapping[str, object]) -> "Slat":
-        """The `{samples, coords, coord_resolution}` a stage hands on, samples padded wide."""
-        samples = record["samples"]
-        if samples.ndim != 4 or samples.shape[-1] != 1:
-            raise ValueError(f"a SLAT record stacks voxels as [B, C, M, 1], got "
-                             f"{tuple(samples.shape)}")
-        coords = torch.as_tensor(record["coords"]).to(torch.int32)
-        counts = torch.bincount(coords[:, 0].long(), minlength=int(samples.shape[0]))
-        taken = [samples[b, :, :int(count), 0].transpose(0, 1)
-                 for b, count in enumerate(counts) if count > 0]
-        return cls(feats=torch.cat(taken).contiguous(), coords=coords.contiguous(),
-                   resolution=int(record["coord_resolution"]),
-                   frame=str(record.get("model_frame", UP_FRAME)))
-
-    def record(self) -> dict:
-        """The same latent padded back out to `{samples, coords, coord_resolution}`."""
-        device = self.feats.device
-        batch = self.coords[:, 0].long().to(device)
-        counts = torch.bincount(batch, minlength=self.batches)
-        width = int(counts.max())
-        samples = torch.full((self.batches, self.channels, width, 1), float("nan"),
-                             dtype=self.feats.dtype, device=device)
-        order = torch.argsort(batch, stable=True)
-        rank = torch.empty(len(self), dtype=torch.long, device=device)
-        rank[order] = (torch.arange(len(self), device=device)
-                       - torch.cumsum(counts, 0).add(-counts).repeat_interleave(counts))
-        samples[batch, :, rank, 0] = self.feats
-        return {"samples": samples, "coords": self.coords,
-                "coord_counts": counts.to(torch.int32), "coord_resolution": self.resolution,
-                "type": "trellis2", "model_frame": self.frame}
-
     def with_feats(self, feats: torch.Tensor) -> "Slat":
         """The same voxels carrying something else."""
-        return Slat(feats, self.coords, self.resolution, self.frame)
+        return Slat(feats, self.coords, self.resolution)
 
     def rescaled(self, kind: str, *, into_model_space: bool = False) -> "Slat":
         """Between the decoders' space and the DiT's; `kind` picks the constants."""
@@ -133,5 +97,4 @@ def cells(occupancy: torch.Tensor) -> torch.Tensor:
     return (occupancy[:, 0] > 0).nonzero().to(torch.int32)
 
 
-__all__ = ["SHAPE_MEAN", "SHAPE_STD", "SPACES", "Slat", "TEXTURE_MEAN", "TEXTURE_STD", "UP_FRAME",
-           "cells"]
+__all__ = ["SHAPE_MEAN", "SHAPE_STD", "SPACES", "Slat", "TEXTURE_MEAN", "TEXTURE_STD", "cells"]

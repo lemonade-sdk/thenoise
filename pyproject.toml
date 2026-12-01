@@ -63,13 +63,13 @@ packages = [
     "thenoise.postprocess",
     "thenoise.controlmap",
     "thenoise.samplers",
-    "thenoise.sparse",
     "thenoise.text_encoders",
     "thenoise.ui",
     "thenoise.upscale",
     "thenoise.utils",
     "thenoise.utils.text_encoder",
     "thenoise.vae",
+    "thenoise.vae.sparse",
     "thenoise.video",
 ]
 

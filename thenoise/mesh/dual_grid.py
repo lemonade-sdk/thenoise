@@ -5,7 +5,7 @@ from typing import List, Optional
 import torch
 from torch import Tensor
 
-from thenoise.sparse import HashMap, SparseTensor, flat_keys
+from thenoise.vae.sparse import HashMap, SparseTensor, flat_keys
 
 from .extract import Mesh, empty_mesh
 

@@ -9,7 +9,7 @@ import torch
 
 from thenoise.mesh.dual_grid import dual_grid_mesh
 from thenoise.mesh.extract import Mesh
-from thenoise.sparse import SparseTensor
+from thenoise.vae.sparse import SparseTensor
 from thenoise.utils.loader import parameter_dtype
 from thenoise.vae.trellis2 import SlatDecoder, dual_grid_fields
 

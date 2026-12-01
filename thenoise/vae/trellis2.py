@@ -6,7 +6,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from thenoise.sparse import (SparseTensor, SubmanifoldConv3d, channel_to_cells, subdivide)
+from thenoise.vae.sparse import (SparseTensor, SubmanifoldConv3d, channel_to_cells, subdivide)
 from thenoise.utils.loader import Header, load_codec
 from thenoise.utils.norm import ChannelLayerNorm
 

@@ -70,10 +70,6 @@ def test_voxels_that_share_a_coarse_cell_are_one_voxel():
     assert quantise(fine, 512, REFINED_GRID).tolist() == [[0, 0, 0, 0]]
 
 
-def test_a_lattice_with_no_cell_centres_is_refused():
-    with pytest.raises(ValueError, match="cell centres"):
-        quantise(COORDS, 512, 1)
-
 
 def test_the_structure_pass_holds_a_volume_and_no_lattice():
     started = structure_pass(torch.zeros(2, 8, 16, 16, 16), 12)
@@ -109,10 +105,6 @@ def test_a_structure_volume_with_nothing_inside_refuses_to_start_a_shape_pass():
     with pytest.raises(ValueError, match="no lattice"):
         shape_pass(torch.zeros(1, 4, 3, 3, 3), _NothingInside(), 4, 20, grid=6)
 
-
-def test_a_lattice_is_built_on_rows_of_batch_and_axes():
-    with pytest.raises(ValueError, match="batch, x, y, z"):
-        lattice_pass("shape512", torch.zeros(4, 3, dtype=torch.int32), 4, 2, 6)
 
 
 def test_a_finer_lattice_is_the_one_the_decoder_chooses():

@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from thenoise.sparse import SparseTensor
+from thenoise.vae.sparse import SparseTensor
 from thenoise.utils.safetensors import Header
 from thenoise.utils.norm import ChannelLayerNorm
 from thenoise.vae.trellis2 import (NORM_EPS, SlatDecoder, StructureDecoder,
@@ -259,7 +259,7 @@ def test_a_structure_block_with_dead_convs_passes_its_input_through():
 
 
 def test_an_up_block_hands_eight_channels_to_each_new_cell():
-    from thenoise.sparse import channel_to_cells
+    from thenoise.vae.sparse import channel_to_cells
 
     up = StructureUpBlock3d(6, 4).eval()
     x = torch.randn(1, 6, 2, 2, 2)
