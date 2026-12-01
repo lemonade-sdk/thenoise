@@ -1,6 +1,7 @@
 """Pixal3D: one picture to one textured shape, in a cascade of passes."""
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -43,6 +44,8 @@ from thenoise.utils.image_tensor import pil_to_pixels
 from thenoise.utils.math import time_shift
 from thenoise.vae.trellis2 import (load_trellis2_shape_vae, load_trellis2_structure_vae,
                                    load_trellis2_texture_vae)
+
+logger = logging.getLogger(__name__)
 
 TIMESTEP_SCALE = 1000.0
 
@@ -138,21 +141,26 @@ class Pixal3DModel(DiffusionModel):
         if missing:
             raise ValueError(f"{config.dit_path} carries {', '.join(present) or 'no'} of the "
                              f"{', '.join(PASSES)} stages the cascade runs")
+        texture = self._component(config, "texture_vae")
+        encoder = self._component(config, "image_encoder")
+        logger.info("Loading Pixal3D cascade from %s", header.path)
         self.stages: Dict[str, Pixal3DStage] = {}
         for stage in PASSES:
             self.stages[stage] = load_pixal3d_stage(header, stage, target, config.dtype)
+        logger.info("Loading its structure VAE and shape codec from %s", config.vae_path)
         self.structure = load_trellis2_structure_vae(config.vae_path, target, config.dtype)
         self.shape_vae = load_trellis2_shape_vae(config.vae_path, target, config.dtype)
-        self.texture_vae = load_trellis2_texture_vae(self._component(config, "texture_vae"),
-                                                     target, config.dtype)
-        self.conditioner = load_pixal3d_conditioner(self._component(config, "image_encoder"),
-                                                    target, config.dtype)
+        logger.info("Loading its texture codec from %s", texture)
+        self.texture_vae = load_trellis2_texture_vae(texture, target, config.dtype)
+        logger.info("Loading its picture encoder (DINOv3) from %s", encoder)
+        self.conditioner = load_pixal3d_conditioner(encoder, target, config.dtype)
         # One pass at a time, so everything a sampling stage touches is one memory component.
         self.memory.register("dit", torch.nn.ModuleList(
             [*self.stages.values(), self.structure]))
         self.memory.register("codec", torch.nn.ModuleList([self.shape_vae, self.texture_vae]))
         self.memory.register("conditioner", self.conditioner)
         self.running: Optional[_Running] = None
+        logger.info("Pixal3D cascade ready on %s (%s)", config.device, config.dtype)
 
     @staticmethod
     def _component(config, role: str) -> str:
