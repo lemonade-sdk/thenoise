@@ -62,8 +62,6 @@ def rotate_half(x: torch.Tensor) -> torch.Tensor:
     return torch.cat((-x2, x1), dim=-1)
 
 
-
-
 def apply_rope_split_half(xq: torch.Tensor, cos: torch.Tensor,
                           sin: torch.Tensor) -> torch.Tensor:
     """Rotate the first ``2 * cos.shape[-1]`` channels of ``xq`` ``[B, H, L, D]``.
