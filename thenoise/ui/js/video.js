@@ -111,6 +111,7 @@ function updateVideoFinalRes() {
 $('video_upscale').addEventListener('change', updateVideoFinalRes);
 $('video_width').addEventListener('input', updateVideoFinalRes);
 $('video_height').addEventListener('input', updateVideoFinalRes);
+RES_PREVIEW.push(updateVideoFinalRes);
 
 function collectVideoSettings() {
   const body = {

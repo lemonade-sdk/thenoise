@@ -29,11 +29,6 @@ class PixelModel(DiffusionModel):
     def __init__(self, *, config: ModelConfig):
         super().__init__(config=config)
         self._upscaler: Optional[LatentUpscaler] = None
-        # `/health` reports `CAPABILITIES` verbatim, so the latent pass is written into
-        # it from the declaration: a bare `true` could not tell a trained 2x transcoder
-        # from a lossy round trip through the model's own codec.
-        self.CAPABILITIES = {**self.CAPABILITIES,
-                             "upscale": self._upscale_capability()}
 
     # ------------------------------------------------------------ size
     def resolve_size(self, width: int, height: int) -> tuple[int, int]:
@@ -135,12 +130,14 @@ class PixelModel(DiffusionModel):
         return None
 
     # ------------------------------------------------------- latent upscaler
-    def _upscale_capability(self) -> Any:
+    def upscale_capability(self) -> Any:
         """The pass on offer, whether an unstated request gets it, or ``False``.
 
         A list of passes, because a temporal pass beside a spatial one is the shape this
-        grows into and a client reading a list needs no notice when that happens. A share
-        is answered here at the model's own default run, the only run it answers about.
+        grows into and a client reading a list needs no notice when that happens: a bare
+        `true` could not tell a trained 2x transcoder from a lossy round trip through the
+        model's own codec. A share is answered here at the model's own default run, the
+        only run it answers about.
         """
         spec = self.latent_pass()
         return False if spec is None else {

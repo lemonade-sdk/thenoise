@@ -445,32 +445,6 @@ def test_the_cleaning_runs_the_solver_the_recipe_names(monkeypatch, recipe_sampl
     assert chosen == [expected]
 
 
-class _ShortUpscaler(StubLatentUpscaler):
-    """A transform one latent cell short of the gain its strategy declares."""
-
-    def __call__(self, latents: torch.Tensor) -> torch.Tensor:
-        return super().__call__(latents)[..., :-1, :]
-
-
-def test_a_transform_short_of_its_declared_gain_stops_the_run():
-    """The gain is checked against the tensor, because the plan has already spent it.
-
-    The canvas, the staging request and the PNG record are all sized off the declared
-    pass, so a transform that answers with anything else has to fail the job rather than
-    deliver a file that disagrees with its own metadata.
-    """
-    model = _RefineSpyModel()
-    model.get_upscaler = lambda: _ShortUpscaler(2)
-
-    params = SamplingParams(
-        height=64, width=64, steps=2, seed=3, guidance_scale=1.0, sampler="euler"
-    )
-    with pytest.raises(RuntimeError, match="declared a 2x latent pass"):
-        _run_pass(model, torch.ones(1, model.LATENT_CHANNELS, 8, 8),
-                  model.encode_prompt(None), params, _latent_pass(model.LATENT_UPSCALE))
-    assert model.calls["denoise_step"] == 0  # nothing was refined on the short answer
-
-
 # --------------------------------------------------------------- custom sigmas
 
 

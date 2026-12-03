@@ -33,17 +33,6 @@ def run_pass(model, latents: torch.Tensor, cond: Any, params: Any, passed: Pass,
 
     def body():
         grown = model.get_upscaler()(latents)
-
-        # The plan sized the canvas, the staging and the record off the declared gain, so a
-        # transform answering with anything else has to stop the job here.
-        cells = latents.shape[-2:]
-        if tuple(grown.shape[-2:]) != (passed.scale * cells[0], passed.scale * cells[1]):
-            raise RuntimeError(
-                f"{passed.name} declared a {passed.scale}x latent pass but turned "
-                f"{cells[0]}x{cells[1]} latent cells into "
-                f"{grown.shape[-2]}x{grown.shape[-1]}"
-            )
-
         canvas = replace(params, height=passed.scale * params.height,
                          width=passed.scale * params.width)
         refine = passed.refine

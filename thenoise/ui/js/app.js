@@ -37,6 +37,10 @@ function updateEditFinalRes() {
   $(p + 'upscale').addEventListener('change', () => updateFinalRes(p));
   $(p + 'pixel_upscaler').addEventListener('change', () => updateFinalRes(p));
 });
+
+/* Panes outside app.js register their size preview here: the loaded model's pass is what
+   scales it, and that answer can arrive after the pane first drew. */
+const RES_PREVIEW = [];
 $('width').addEventListener('input', () => updateFinalRes(''));
 $('height').addEventListener('input', () => updateFinalRes(''));
 
@@ -259,6 +263,9 @@ async function applyModelState() {
   fillSamplers(samplers);
   fillAttention(caps.attention_methods);
   fillKnobs(knobs);
+  updateFinalRes('');
+  updateEditFinalRes();
+  RES_PREVIEW.forEach((refresh) => refresh());
 }
 applyModelState();
 const genJob = { id: null };

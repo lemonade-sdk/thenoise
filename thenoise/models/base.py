@@ -206,6 +206,15 @@ class DiffusionModel(LoRASupport, ABC):
             raise KeyError(f"unknown capability {name!r}; known: {sorted(self.CAPABILITIES)}")
         return self.CAPABILITIES[name]
 
+    def upscale_capability(self) -> Any:
+        """The latent pass this model can run now, or ``False``.
+
+        Computed rather than listed in :attr:`CAPABILITIES` because a pass can depend on a
+        component read after the base constructor has run, and on the checkpoint being
+        there at all.
+        """
+        return False
+
     # ------------------------------------------------------------ devices
     def _load_target(self, path: str) -> str:
         """The device to build the weights at ``path`` on, the manager's decision.

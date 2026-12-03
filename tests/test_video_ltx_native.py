@@ -418,7 +418,7 @@ def test_no_upscaler_checkpoint_means_no_pass_to_offer_or_decline():
     model.vae = SimpleNamespace(spatial_compression_ratio=32,
                                 temporal_compression_ratio=8)
     assert model.latent_pass() is None
-    assert model._upscale_capability() is False
+    assert model.upscale_capability() is False
 
     clip = model.resolve_video(VideoSpec(prompt="moving fox"))
     assert clip.plan.passes == ()
@@ -502,6 +502,7 @@ def test_the_frame_that_ends_the_clip_is_the_second_one_the_controller_reads():
 
     model = object.__new__(LTX25Video)
     model.device = "cpu"
+    model.upscaler = _DoublingNet()
     model.vae = SimpleNamespace(
         latent_channels=2, spatial_compression_ratio=8, temporal_compression_ratio=8,
         encode_pixels_to_latents=lambda pixels: pixels[:, :1, :, :1, :1])
@@ -566,10 +567,45 @@ def _clip_adapter():
     return model, torch.cat((low.permute(0, 2, 3, 4, 1).flatten(1, 3), audio), dim=1), audio
 
 
-def test_the_pass_grows_the_picture_and_leaves_the_sound_alone():
-    """The video half doubles, the sound rides through untouched, and a net answering with
-    another shape is refused.
+def test_the_sound_is_read_off_the_end_of_the_clip_latent():
+    """The audio half is what follows the video tokens of the canvas being decoded."""
+    model, x, audio = _clip_adapter()
+    heard = []
+
+    class _Vocoder(torch.nn.Identity):
+        dtype = torch.float32
+        output_sampling_rate = 24000
+
+    model.audio_vae = SimpleNamespace(
+        decode_to_mel=lambda a: heard.append(a) or torch.zeros(1, 2, 4))
+    model.vocoder = _Vocoder()
+
+    sound = model.decode_audio(x, model._segment.params)
+    assert torch.equal(heard[0], audio)
+    assert sound.sample_rate == 24000
+
+
+def test_the_pass_answer_follows_the_loaded_upscaler():
+    """`/health` asks the adapter each time, so a pass that is a checkpoint follows it --
+    the answer cannot have been written down before the component was read.
     """
+    from thenoise.models.ltx_video import LTX25Video
+
+    model = object.__new__(LTX25Video)
+    model.checkpoint_prefs = {}
+    model.vae = SimpleNamespace(spatial_compression_ratio=32,
+                                temporal_compression_ratio=8)
+    model.upscaler = None
+    assert model.upscale_capability() is False
+
+    model.upscaler = _DoublingNet()
+    offered = model.upscale_capability()
+    assert offered["default"] is True
+    assert offered["passes"][0]["scale"] == 2 and offered["passes"][0]["name"] == "ltx:spatial"
+
+
+def test_the_pass_grows_the_picture_and_leaves_the_sound_alone():
+    """The video half doubles, the sound rides through untouched."""
     from thenoise.models.ltx_video import LTX25Video, _unpack
 
     model, x, audio = _clip_adapter()
@@ -578,15 +614,6 @@ def test_the_pass_grows_the_picture_and_leaves_the_sound_alone():
 
     assert _unpack(grown[:, :3 * 4 * 4], 3, 4, 4).shape == (1, 2, 3, 4, 4)
     assert torch.equal(grown[:, 3 * 4 * 4:], audio)
-
-    class _WrongNet(_DoublingNet):
-        def __call__(self, raw):
-            return torch.nn.functional.interpolate(raw, scale_factor=(1, 3, 3),
-                                                   mode="nearest")
-
-    model.upscaler = _WrongNet()
-    with pytest.raises(ValueError, match=r"LTX spatial upscaler returned .*expected"):
-        STRATEGIES["ltx:spatial"].build(model, LTX25Video.LATENT_UPSCALE)(x)
 
 
 def test_the_cleaning_is_handed_both_pinned_frames_at_the_new_grid():

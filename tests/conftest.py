@@ -1313,6 +1313,7 @@ def fake_model_cls():
             "unload": lambda self: None,
             # A model that declares no capability; tests override it via ``**attrs``.
             "CAPABILITIES": {},
+            "upscale_capability": lambda self: False,
             "REF_METHODS": (),
             "ATTENTION_METHODS": ATTENTION_METHODS,
             "attention_methods": lambda self: self.ATTENTION_METHODS,

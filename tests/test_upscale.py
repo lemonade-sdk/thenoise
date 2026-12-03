@@ -143,7 +143,7 @@ def test_health_offers_the_pass_and_says_whose_answer_auto_is():
     """"Auto" is the model's answer, and only the model can say what that is."""
     from conftest import StubModel
 
-    assert StubModel().CAPABILITIES["upscale"] == {
+    assert StubModel().upscale_capability() == {
         "default": False,
         "passes": [{"domain": "latent", "name": "test:mock", "scale": 2,
                     "refine": {"steps": 1, "denoise": 0.1}}],

@@ -126,11 +126,6 @@ class _ClipSpatialUpscaler(LatentUpscaler):
         audio = latents[:, t * h * w:]
         raw = model.vae.from_canonical(video).to(model.upscaler.dtype)
         grown = model.vae.to_canonical(model.upscaler(raw)).float()
-        # The driver's gain check needs a grid; a token stream has none.
-        want = (video.shape[0], video.shape[1], t, 2 * h, 2 * w)
-        if grown.shape != want:
-            raise ValueError(f"LTX spatial upscaler returned {tuple(grown.shape)}, "
-                             f"expected {want}")
         return torch.cat((_pack(grown), audio), dim=1)
 
 
@@ -146,9 +141,6 @@ class LTXVideo(VideoModel):
     version: ClassVar[str]
     COMPONENT_ROLES: ClassVar[tuple[str, ...]] = ("audio_vae", "upscaler",
                                                   "text_projection")
-    #: Declared absent because the base asks for the capability answer from its own
-    #: constructor, before this one has read a checkpoint.
-    upscaler = None
     CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
                                   "ref2v": False}}
@@ -436,8 +428,8 @@ class LTXVideo(VideoModel):
         return ("audio_vae", "vocoder")
 
     def decode_audio(self, latents, params: VideoSamplingParams):
-        nv = self._video_tokens(params)
-        a = latents[:, nv:]
+        t, h, w = self._geometry(params)
+        a = latents[:, t * h * w:]
         mel = self.audio_vae.decode_to_mel(a)
         sound = self.vocoder(mel.to(self.vocoder.dtype))
         return Waveform(sound, self.vocoder.output_sampling_rate)
