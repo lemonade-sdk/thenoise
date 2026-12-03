@@ -400,6 +400,29 @@
     </div>
   </div>
 
+  <div class="field" id="video_upscale_field">
+    <label class="label" for="video_upscale">Upscale <span class="hint">(the latent pass
+    this release ships, plus the low-strength denoise that cleans it)</span></label>
+    <select id="video_upscale">
+      <option value="">auto</option>
+      <option value="true">enabled</option>
+      <option value="false">disabled</option>
+    </select>
+  </div>
+
+  <div class="field" id="video_refine_field">
+    <label class="label" for="video_refine_steps">Refine steps <span class="hint">(blank:
+    the release's recipe; 0 delivers the grown clip undenoised)</span></label>
+    <input type="number" id="video_refine_steps" placeholder="auto" min="0" step="1">
+    <label class="label" for="video_refine_denoise">Refine strength <span class="hint">(0-1:
+    how far the grown latent is re-noised)</span></label>
+    <input type="number" id="video_refine_denoise" placeholder="auto" min="0" max="1" step="0.05">
+  </div>
+
+  <div class="range">
+    <span class="final-res" id="video_final_res"></span>
+  </div>
+
   <div class="row">
     <div class="field">
       <label class="label" for="video_duration">Duration <span class="hint">seconds</span></label>

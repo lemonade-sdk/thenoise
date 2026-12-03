@@ -133,20 +133,7 @@ def _add_generation_args(p: argparse.ArgumentParser, out_default: str = "out.png
                    metavar="FILE[:WEIGHT]",
                    help="LoRA to apply (format: 'style:0.8' or 'sub/style', "
                         ".safetensors auto-appended, repeatable)")
-    p.add_argument("--upscale", dest="upscale", action="store_true",
-                   help="run the model's latent upscale pass: its own transform "
-                        "of the latent, then a low-strength refine, before decoding")
-    p.add_argument("--no-upscale", dest="upscale", action="store_false",
-                   help="decode what the DiT sampled, on a model that runs a "
-                        "latent upscale pass by default")
-    p.set_defaults(upscale=None)
-    p.add_argument("--refine-steps", type=int, default=None, metavar="N",
-                   help="solver steps the refine runs (default: the model's own "
-                        "recipe; 0 hands the transform's output to the codec "
-                        "undenoised). Asks for the latent pass")
-    p.add_argument("--refine-denoise", type=float, default=None, metavar="SIGMA",
-                   help="how far the refine re-noises the grown latent, 0.0-1.0 "
-                        "(default: the model's own recipe). Asks for the latent pass")
+    _add_latent_pass_args(p)
     p.add_argument("--kv-cache", dest="kv_cache", action="store_true",
                    help="reuse step-invariant K/V during denoising (T2I opt-in; "
                         "automatic for compatible edits)")
@@ -167,6 +154,24 @@ def _add_generation_args(p: argparse.ArgumentParser, out_default: str = "out.png
     _add_multigpu_args(p)
 
 
+def _add_latent_pass_args(p: argparse.ArgumentParser) -> None:
+    """The latent pass and its cleaning, on every medium that can run one."""
+    p.add_argument("--upscale", dest="upscale", action="store_true",
+                   help="run the model's latent upscale pass: its own transform "
+                        "of the latent, then a low-strength refine, before decoding")
+    p.add_argument("--no-upscale", dest="upscale", action="store_false",
+                   help="deliver what the DiT sampled, on a model that runs a "
+                        "latent upscale pass by default")
+    p.set_defaults(upscale=None)
+    p.add_argument("--refine-steps", type=int, default=None, metavar="N",
+                   help="solver steps the refine runs (default: the model's own "
+                        "recipe; 0 hands the transform's output on undenoised). "
+                        "Asks for the latent pass")
+    p.add_argument("--refine-denoise", type=float, default=None, metavar="SIGMA",
+                   help="how far the refine re-noises the grown latent, 0.0-1.0 "
+                        "(default: the model's own recipe). Asks for the latent pass")
+
+
 def _add_video_args(p: argparse.ArgumentParser) -> None:
     """The clip knobs. Nothing defaults but the output path and the device: what a
     release ships is the model's to answer for."""
@@ -180,6 +185,7 @@ def _add_video_args(p: argparse.ArgumentParser) -> None:
                    help="clip length, an alternative to --frames")
     p.add_argument("--fps", type=int)
     _add_solver_args(p)
+    _add_latent_pass_args(p)
     p.add_argument("--flow-shift", type=float,
                    help="schedule shift; a distilled LoRA wants the one it ships with")
     p.add_argument("--output-format", choices=["mp4", "webm"],

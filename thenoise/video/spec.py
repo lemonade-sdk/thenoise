@@ -4,11 +4,12 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Optional
 from thenoise.utils.attention import DEFAULT_ATTENTION
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from thenoise.upscale import UpscalePlan
 from thenoise.utils.lora_roles import LoraSpecs, lora_specs_by_role
 
 #: What a request can be checked against before any model exists. A value it leaves unset
@@ -66,6 +67,7 @@ class Guide:
 class ResolvedVideo:
     prompt: str
     negative_prompt: str
+    #: What the DiT samples (D1): the request's own size, rounded onto the codec's grid.
     width: int
     height: int
     frame_count: int
@@ -86,20 +88,34 @@ class ResolvedVideo:
     #: What the clip is asked to look like, as opposed to the frame it starts or ends on.
     references: tuple[Guide, ...] = ()
     attention: str = DEFAULT_ATTENTION
+    #: The passes between the sampled canvas and the file. ``None`` is a spec nobody
+    #: resolved, which delivers exactly what it sampled.
+    plan: Optional[UpscalePlan] = None
 
     @property
     def mode(self) -> str:
         return mode_of(self.image, self.end_image, self.references)
 
+    @property
+    def delivered(self) -> tuple[int, int]:
+        """The canvas the file holds, which is the container's business and never the
+        sampler's: the mux, the decode headroom and the echo read this, the spans read
+        :attr:`width` and :attr:`height`.
+        """
+        return (self.width, self.height) if self.plan is None else self.plan.delivered
+
     def public(self) -> dict:
+        delivered = self.delivered
         return {
             "mode": self.mode, "width": self.width, "height": self.height,
+            "delivered_width": delivered[0], "delivered_height": delivered[1],
             "frame_count": self.frame_count, "fps": self.fps,
             "duration": self.frame_count / self.fps, "steps": self.steps,
             "guidance_scale": self.guidance_scale, "seed": self.seed,
             "output_format": self.output_format,
             "sampler": self.sampler, "attention": self.attention,
             "lora_specs": self.lora_specs,
+            "upscale": self.plan.describe() if self.plan is not None else None,
         }
 
 
@@ -122,6 +138,11 @@ class VideoSpec(BaseModel):
     fps: Positive | None = None
     steps: Positive | None = None
     guidance_scale: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    #: The model's latent pass: unset takes the declaration's default, and a refine knob
+    #: without it asks for the pass.
+    upscale: bool | None = None
+    refine_steps: Annotated[int, Field(ge=0)] | None = None
+    refine_denoise: Annotated[float, Field(ge=0, le=1)] | None = None
     flow_shift: PositiveFinite | None = None
     seed: Seed = None
     output_format: Literal["mp4", "webm"] | None = None

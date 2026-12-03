@@ -91,11 +91,14 @@ def plan_upscale(
     refine_denoise: Optional[float] = None,
     pixel_upscaler: Optional[str] = None,
     pixel_scale: int = 0,
+    main_steps: int = 0,
 ) -> UpscalePlan:
     """The pass list a request resolves to, or a refusal that says why.
 
-    ``spec`` is the model's declaration or ``None``, ``pixel_scale`` the native scale
-    read off the named pixel net's file, ``0`` when there is no net.
+    ``spec`` is the model's declaration or ``None``, ``pixel_scale`` the native scale read
+    off the named pixel net's file, ``0`` when there is no net. ``main_steps`` sizes a
+    recipe whose length is a share of the run; a model whose recipe states its own count
+    never reads it.
     """
     asked_refine = refine_steps is not None or refine_denoise is not None
     if upscale is False and asked_refine:
@@ -112,8 +115,9 @@ def plan_upscale(
 
     passes: List[Pass] = []
     if latent:  # refused above if the model has no pass to give
-        passes.append(spec.as_pass(
-            spec.refine.with_request(steps=refine_steps, denoise=refine_denoise)))
+        recipe = spec.refine.resolved(main_steps).with_request(
+            steps=refine_steps, denoise=refine_denoise)
+        passes.append(spec.as_pass(recipe))
     if pixel_upscaler and pixel_scale > 0:
         passes.append(Pass(PIXEL, pixel_upscaler, pixel_scale))
 

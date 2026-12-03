@@ -22,6 +22,7 @@ from .inference_adaptors import (
     make_wan21,
 )
 from .base import UPSCALER_ROLE, LatentUpscaler
+from .driver import run_pass
 from .plan import LATENT, PIXEL, Pass, UpscalePlan, plan_upscale
 from .recipe import DEFAULT_REFINE, Refine
 from .sesqui import SesquiLSRUpscaler, _UPSCALER_FORMATS
@@ -47,6 +48,7 @@ def detect_pixel_upscaler_scale(path: str) -> int:
 __all__ = [
     "LatentUpscaler",
     "UPSCALER_ROLE",
+    "run_pass",
     "DEFAULT_REFINE",
     "Refine",
     "STRATEGIES",

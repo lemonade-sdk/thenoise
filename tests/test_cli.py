@@ -195,12 +195,14 @@ def test_cli_video_leaves_every_knob_to_the_model(parse):
     assert (args.out, args.dit_low, args.lora, args.lora_low) == ("out.mp4", "", [], [])
 
 
-def test_cli_video_requires_a_prompt_and_takes_no_image_edit_flags(parse):
+def test_cli_video_requires_a_prompt_and_takes_no_pixel_pass(parse):
     with pytest.raises(SystemExit):
         parse(["video", *PATHS])
-    # A clip has no latent refine or pixel upscaler: those are the still commands'.
-    with pytest.raises(SystemExit):
-        parse(["video", *PATHS, "--prompt", "x", "--upscale"])
+    # A clip runs the latent pass and sizes its cleaning, like a still. What it has no
+    # pixel tail for is D4: the mux streams frames, and a pixel pass wants the clip.
+    asked = parse(["video", *PATHS, "--prompt", "x", "--upscale", "--refine-steps", "2"])
+    assert (asked.upscale, asked.refine_steps) == (True, 2)
+    assert parse(["video", *PATHS, "--prompt", "x", "--no-upscale"]).upscale is False
     with pytest.raises(SystemExit):
         parse(["video", *PATHS, "--prompt", "x", "--pixel-upscaler", "u.safetensors"])
 

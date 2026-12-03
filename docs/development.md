@@ -16,8 +16,8 @@ thenoise/                  the package
                            anima, flux2, flux3, mage_flow, moss_image)
   vae/                     VAE loaders (Qwen-Image, Flux, Flux.2, Wan 2.2, Mage)
   samplers/                denoising solvers (`SAMPLERS` is the list `/health` reports)
-  upscale/                 latent + pixel upscalers, and plan.py: what a request
-                           asking to be upscaled resolves to, before any weight moves
+  upscale/                 latent + pixel upscalers, plan.py (what a request resolves to,
+                           before any weight moves) and driver.py (running one pass)
   controlmap/              control-map extractors (canny, lineart, softedge, depth, pose)
   postprocess/             grain, sharpening, Qwen-VAE enhance
   ui/                      web UI served by `serve`

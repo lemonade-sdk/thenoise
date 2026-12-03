@@ -6,12 +6,16 @@ let currentMeta = null;
    arithmetic on the server's own numbers. */
 let latentPass = null;
 
-function upscaleFactor(prefix) {
+/* The latent pass's own gain as a form asks for it: an unset select takes the loaded
+   model's answer, which for a release whose recipe is the pass means that it runs. */
+function latentFactor(prefix) {
   const asked = parseTriState($(prefix + 'upscale').value);
-  let factor = 1;
-  if (latentPass && (asked === true || (asked === null && latentPass.default))) {
-    factor *= latentPass.scale;
-  }
+  return latentPass && (asked === true || (asked === null && latentPass.default))
+    ? latentPass.scale : 1;
+}
+
+function upscaleFactor(prefix) {
+  let factor = latentFactor(prefix);
   const name = $(prefix + 'pixel_upscaler').value;
   if (name) factor *= upscalerScales[name] || 1;
   return factor;
@@ -242,7 +246,7 @@ async function applyModelState() {
   const up = caps.upscale || null;
   latentPass = up && up.passes && up.passes.length
     ? { scale: up.passes[0].scale, default: !!up.default } : null;
-  for (const p of ['', 'edit_']) {
+  for (const p of ['', 'edit_', 'video_']) {
     $(p + 'upscale_field').classList.toggle('hidden', !latentPass);
     $(p + 'refine_field').classList.toggle('hidden', !latentPass);
     if (!latentPass) {

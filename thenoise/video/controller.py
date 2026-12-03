@@ -26,6 +26,7 @@ from thenoise.jobs import Cancellation, stepping
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
 from thenoise.samplers import check_sampler, create_sampler
 from thenoise.stages import Stages
+from thenoise.upscale import run_pass
 from thenoise.utils.image_tensor import load_image, pil_to_pixels, pixels_to_pil
 from thenoise.utils.media import ReferenceMedia, read_reference
 from thenoise.utils.lora_roles import check_lora_roles
@@ -80,8 +81,10 @@ class VideoPipelineController:
         encodes it into a clip-long latent, and each reference file's own bytes because a
         reference clip conditions with more than the frame the text encoder is shown.
         """
+        # The plan is in it because a pass makes the model encode each endpoint at the
+        # canvas it cleans at as well as the one it samples at.
         return ("reference", self.model.REFERENCE_SIZING, (spec.width, spec.height),
-                spec.frame_count, content_digest(images),
+                spec.frame_count, spec.plan, content_digest(images),
                 file_digest([guide.media for guide in spec.references]))
 
     @staticmethod
@@ -116,11 +119,13 @@ class VideoPipelineController:
         The clip latent is not cached: nothing downstream of sampling exists for video.
         """
         model = self.model
-        # A frame sizes the stages that hold a frame. Decoding is the model's to size:
-        # frames reach the container as they are handed back, but a codec whose decoder
-        # runs over the whole clip first holds the whole clip while it does.
+        # A frame sizes the stages that hold a frame, at the canvas the DiT samples.
+        # Decoding is the model's to size: frames reach the container as they are handed
+        # back, but a codec whose decoder runs over the whole clip first holds the whole
+        # clip while it does -- and it decodes the canvas the file holds, not this one.
         pixels = spec.width * spec.height
         decoding = model.decoded_pixels(spec)
+        passes = spec.plan.pre_decode if spec.plan is not None else ()
         with inference():
             if spec.lora_specs and not model.lora_dir:
                 raise ValueError("video LoRAs require --lora-dir")
@@ -175,18 +180,12 @@ class VideoPipelineController:
             segments = model.segments(
                 params, model.schedule(params), spec.guidance_scale
             )
-            total_steps = sum(len(segment.steps) for segment in segments)
-            previous = None
+            # One clock over the spans and whatever cleaning the passes run, so a clip
+            # whose recipe is two spans still reports one schedule to completion.
+            total_steps = sum(len(segment.steps) for segment in segments) + sum(
+                passed.refine.count for passed in passes if passed.refine is not None)
 
             for segment in segments:
-                # LTX requires an upscaling/re-noising transition between
-                # its two sampling phases. Other models use the default no-op.
-                if previous is not None:
-                    x = model.transition_segment(
-                        x, previous, segment, params, token
-                    )
-                    token.check()
-
                 def prepare(segment=segment):
                     nonlocal x, cond
                     model.switch_loras(
@@ -218,7 +217,17 @@ class VideoPipelineController:
                 )
 
                 done += len(segment.steps)
-                previous = segment
+
+            # The latent passes, after the last span and before the run finalizes: each is
+            # its own stage and hands back the canvas it grew the clip onto.
+            for passed in passes:
+                progress("upscaling")
+                x, params = run_pass(
+                    model, x, cond, params, passed, stages=stages,
+                    pixels=spec.delivered[0] * spec.delivered[1], token=token,
+                    step_hook=stepping(token, progress, "sampling", done, total_steps))
+                done += passed.refine.count if passed.refine is not None else 0
+                token.check()
 
             x = model.finalize_latent(x, params)
             del cond_raw, latents, ref

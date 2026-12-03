@@ -101,6 +101,18 @@ def test_a_deeper_cleaning_re_anchors_a_ladder_without_reshaping_it():
     assert re_anchored.ladder == (0.8, 0.5, 0.2, 0.0)
 
 
+def test_a_share_of_the_run_is_sized_at_the_run_that_asked():
+    """D7: "a share" is a rule about a run, so the plan needs that run's steps."""
+    shared = UpscalerSpec("sesqui:flux2", refine=Refine(ladder=(0.25, 0.0), share=3 / 8))
+    assert _plan(spec=shared, upscale=True, main_steps=8).pre_decode[0].refine.count == 3
+    assert _plan(spec=shared, upscale=True, main_steps=24).pre_decode[0].refine.count == 9
+    # A knob states a count, so it answers in place of the share; the strength alone keeps
+    # the length the run implied, stated as a count -- a plan carries what ran.
+    assert _plan(spec=shared, refine_steps=1, main_steps=8).pre_decode[0].refine.count == 1
+    denoised = _plan(spec=shared, refine_denoise=0.2, main_steps=8).pre_decode[0].refine
+    assert (denoised.sigma, denoised.count) == (0.2, 3)
+
+
 def test_a_refine_knob_asks_for_the_pass_it_sizes():
     """D8."""
     assert _plan(spec=LATENT_2X, refine_steps=2).upscaled

@@ -1017,8 +1017,10 @@ class StubLatentUpscaler(LatentUpscaler):
     def __call__(self, latents: torch.Tensor) -> torch.Tensor:
         self.calls += 1
         h, w = latents.shape[-2:]
+        # Whatever leads the spatial grid stays put: a clip latent has a frame axis and a
+        # spatial pass does not touch it.
         return torch.full(
-            (latents.shape[0], latents.shape[1], self.scale * h, self.scale * w),
+            (*latents.shape[:-2], self.scale * h, self.scale * w),
             self.value,
             dtype=latents.dtype,
             device=latents.device,

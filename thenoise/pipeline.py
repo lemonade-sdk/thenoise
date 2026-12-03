@@ -32,9 +32,8 @@ from thenoise.models.base import LATENT_REF_METHODS, Conditioning
 from thenoise.models.config import EncodePromptArgs, GenerateRequest, SamplingParams
 from thenoise.models.pixel_base import PixelModel
 from thenoise.samplers import check_sampler, create_sampler, sigma_steps
-from thenoise.samplers.euler import EulerSampler
 from thenoise.stages import Stages
-from thenoise.upscale import Pass, Refine, UpscalePlan, plan_upscale
+from thenoise.upscale import UpscalePlan, plan_upscale, run_pass
 from thenoise.upscale.pixel import PixelUpscalerManager
 from thenoise.utils.pipeline_cache import PipelineCache, content_digest
 from thenoise.utils.image_tensor import load_image, pil_to_pixels, pixels_to_pil
@@ -431,12 +430,11 @@ class PipelineController:
             else:
                 for passed in r.plan.pre_decode:
                     progress("upscaling")
-                    # The transform builds its weights here and may round-trip the VAE,
-                    # and nothing moves once a stage has started.
-                    latents = stages.run(self._upscale_pass, latents, cond, params,
-                                         passed,
-                                         resident=("dit", "vae", *passed.roles),
-                                         pixels=r.plan.delivered[0] * r.plan.delivered[1])
+                    # One stage for the whole pass: the transform builds its weights here,
+                    # may round-trip the VAE, and leaves the DiT holding the cleaning.
+                    latents, params = run_pass(
+                        model, latents, cond, params, passed, stages=stages,
+                        pixels=r.plan.delivered[0] * r.plan.delivered[1], token=token)
                     token.check()
                 progress("decoding")
                 pixels = stages.run(model.decode, latents,  # fp32 GPU [C,H,W]
@@ -562,12 +560,13 @@ class PipelineController:
         width, height = model.resolve_size(width, height)
         plan = plan_upscale(
             model=model.name, sampled=(width, height),
-            spec=model.LATENT_UPSCALE,
+            spec=model.latent_pass(),
             upscale=request.upscale,
             refine_steps=request.refine_steps,
             refine_denoise=request.refine_denoise,
             pixel_upscaler=pixel_upscaler,
             pixel_scale=self._pixel_upscalers.scale(pixel_upscaler),
+            main_steps=steps,
         )
 
         # Reference-method restrictions apply only to a run with a reference latent;
@@ -639,76 +638,6 @@ class PipelineController:
         )
         image._pnginfo = pnginfo
         return image
-
-    # ------------------------------------------------------- latent upscale
-    def _upscale_pass(
-        self,
-        latents: torch.Tensor,
-        cond: Conditioning,
-        params: SamplingParams,
-        passed: Pass,
-    ) -> torch.Tensor:
-        """One planned latent pass: the model's transform, then its refine.
-
-        What is left after the transform is the short low-strength refine whose output
-        feeds ``decode``.
-        """
-        model = self.model
-        upscaler = model.get_upscaler()
-        z_up = upscaler(latents)
-
-        # The plan sized the canvas, the staging and the record off the declared gain, so
-        # a transform that answers with anything else has to stop the job: the tensor is
-        # the only witness, and both of them are cheap to compare here.
-        cells = latents.shape[-2:]
-        if tuple(z_up.shape[-2:]) != (passed.scale * cells[0], passed.scale * cells[1]):
-            raise RuntimeError(
-                f"{passed.name} declared a {passed.scale}x latent pass but turned "
-                f"{cells[0]}x{cells[1]} latent cells into "
-                f"{z_up.shape[-2]}x{z_up.shape[-1]}"
-            )
-
-        # Only the size is forwarded: the refine brings its own sigma and steps.
-        up_params = replace(
-            params,
-            height=passed.scale * params.height,
-            width=passed.scale * params.width,
-        )
-        return self._refine(z_up, cond, up_params, passed.refine)
-
-    def _refine(
-        self,
-        z: torch.Tensor,
-        cond: Conditioning,
-        params: SamplingParams,
-        refine: Refine,
-    ) -> torch.Tensor:
-        """A short low-strength refine denoise on an already-clean latent."""
-        model = self.model
-        steps = refine.count
-        sigma = refine.sigma
-        if steps <= 0:
-            return z
-
-        # Noise scaling: x = sigma*noise + (1-sigma)*z.
-        generator = torch.Generator(device=model.device).manual_seed(params.seed)
-        noise = torch.randn_like(z, generator=generator)
-        noised = sigma * noise + (1.0 - sigma) * z
-
-        # No ``ref`` is forwarded, so the refine runs unconditioned on the edit
-        # reference.
-        refine_params = replace(params, steps=steps)
-        x = model.prepare_latent(noised, cond, refine_params)
-        solver = EulerSampler(model)
-        x = solver.sample(
-            x,
-            refine.schedule(model.device, model.dtype),
-            cond,
-            params.guidance_scale,
-            params.seed,
-            desc="refining",
-        )
-        return model.finalize_latent(x, refine_params)
 
     # ---------------------------------------------------------- postprocess
     def postprocess(

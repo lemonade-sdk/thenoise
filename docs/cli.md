@@ -51,7 +51,7 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 |------|---------|-------------|
 | `--dit-low` | — | Low-noise DiT of a two-expert model, e.g. Wan 2.2 A14B; `--dit` then selects the high-noise expert |
 | `--audio-vae` | — | Audio VAE and vocoder checkpoint, for a release that ships them apart from the transformer |
-| `--spatial-upscaler` | — | Spatial latent upscaler checkpoint, for a release that ships it apart |
+| `--spatial-upscaler` | — | Spatial latent upscaler checkpoint, for a release that ships it apart. Where a model's pass is this checkpoint, leaving it out leaves the model without a pass |
 | `--text-projection` | — | Text projection checkpoint, for a release that packs it apart from the transformer |
 | `--host` | `127.0.0.1` | Bind host |
 | `--port` | `8000` | Bind port |
@@ -151,11 +151,14 @@ bars the solver's steps and the written frames as it goes.
 |------|----------|---------|-------------|
 | `--prompt` | yes | — | Text prompt |
 | `--negative-prompt` | no | model default | Negative prompt (not sent at all at CFG ≤ 1.0) |
-| `--width` / `--height` | no | model default | Clip size, as the model rounds it; with `--image` and neither given, the image's aspect ratio decides |
+| `--width` / `--height` | no | model default | Where the DiT samples, as the model rounds it; the file holds the latent pass's product. With `--image` and neither given, the image's aspect ratio decides |
 | `--frames` | no | model default | Frames, rounded onto the model's temporal grid |
 | `--duration` | no | — | Clip length in seconds, an alternative to `--frames` |
 | `--fps` | no | model default | Frame rate, both of the clip and of the container |
 | `--steps` | no | model default | Denoising steps |
+| `--upscale` / `--no-upscale` | no | the model's answer | Run or decline the model's latent pass (see [Upscaling](#upscaling)). A release whose recipe is the pass answers yes; `--no-upscale` is the cheaper draft |
+| `--refine-steps` | no | the model's recipe | Solver steps the cleaning runs (`0` delivers the transform's output undenoised). Asks for the pass |
+| `--refine-denoise` | no | the model's recipe | How far that cleaning re-noises the grown latent, `0.0`–`1.0`. Asks for the pass |
 | `--guidance-scale` | no | model default | CFG; on a two-expert model, of the high-noise half |
 | `--flow-shift` | no | model default | Schedule shift; a distilled LoRA wants the one it ships with |
 | `--sampler` | no | model default | Denoising solver: `er_sde`, `euler` or `unipc` |
@@ -301,8 +304,8 @@ thenoise generate --devices cuda:0,cuda:1 --dit ... --vae ... --text-encoder ...
 
 Between the DiT and the file on disk a run may make up to two **passes**: a *latent* pass,
 which transforms the sampled latent before the decode and is then cleaned by a short,
-low-strength **refine** denoise at the new size, and a *pixel* pass after the decode. Both
-are optional, both are off unless asked for, and they combine.
+low-strength **refine** denoise at the new size, and a *pixel* pass after the decode. The
+latent pass runs in either medium; the pixel one is a still's tail for now. They combine.
 
 ```bash
 ./thenoise.sh generate \
@@ -325,7 +328,9 @@ the transform's own output to the codec undenoised. Either one asks for the late
 itself, so `--refine-denoise 0.08` is a lighter cleaning of the model's own 2×, not a
 different amount of zoom.
 
-A model that runs its pass by default is declined with `--no-upscale`.
+Every image release today waits to be told; LTX runs its pass by default — when its
+`--spatial-upscaler` was loaded — and is declined with `--no-upscale`, which runs the whole
+schedule at the canvas you named.
 
 `--upscale-factor` and `--upscale-type` are gone, and argparse says so rather than ignoring
 them: what the run multiplies by follows from the passes and the weights behind them, so a

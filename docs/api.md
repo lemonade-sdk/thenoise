@@ -71,8 +71,9 @@ serve is answered with **400**.
 
 `progress.stage` runs `loading`, then `conditioning`, `sampling` (counting `step` of
 `of`), `decoding` and `postprocessing` for an image — with `upscaling` between sampling
-and decode when the request refines — and `loading`, `sampling`, `decoding`, `encoding`
-for a video. A finished job's stage is its terminal status.
+and decode when the request refines — and `loading`, `sampling`, `upscaling`, `decoding` and `encoding`
+for a video, where `of` counts the spans and the cleaning together. A finished job's stage
+is its terminal status.
 
 Once the status is `completed`, `GET /jobs/{id}/content` answers with the PNG or the
 MP4/WebM bytes whose `mime_type` the status names. A finished artifact is **handed out
@@ -117,10 +118,12 @@ defaults when optional fields are omitted.
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
 | `attention` | string | `auto` (default), `full` or `optimized` — how attention is computed. See [`attention_methods`](#get-health) |
 | `negative_prompt` | string | Optional negative text prompt |
-| `width`, `height` | integer | Video dimensions |
+| `width`, `height` | integer | Where the DiT samples, as the model rounds it. The echo also gives `delivered_width` / `delivered_height`, which is what the file holds |
 | `frames` | integer | Desired frame count |
 | `duration`, `fps` | number, integer | Duration in seconds and frames/second; explicit `frames` takes priority |
 | `steps`, `guidance_scale`, `seed` | number | Sampling parameters |
+| `upscale` | boolean \| null | The clip's latent pass. `null` takes `GET /health`'s `upscale.default` — `true` for a release whose recipe is the pass; `false` delivers what the DiT sampled |
+| `refine_steps`, `refine_denoise` | int, number | How long the cleaning runs and how far it re-noises. Asking for either asks for the pass. See [upscale passes](#upscale-passes) |
 | `flow_shift` | number | Noise schedule shift. Defaults to the model's release value |
 | `sampler` | string | Denoising solver, model default when omitted — one of `GET /health`'s `samplers` |
 | `lora_specs` | string[] \| object | Optional LoRAs, as `name:weight`, looked up in `--lora-dir`. A model with more than one LoRA-able component also takes them by component: `{"dit": ["a:0.8"], "dit_low": ["b"]}` |
@@ -261,9 +264,11 @@ The request modes sit under their medium: `t2i` and `i2i` under `image`, `t2v`, 
 `flf2v` and `ref2v` under `video`. A model answers the other medium with `null`.
 `kv_cache` is not a mode, so it stays at the top; either medium can use it.
 
-`upscale` is the latent pass on offer, or `false` where the model has none. `default`
-answers a request that says nothing about upscaling: `true` means the model runs its pass
-unless it is told not to. Each pass names its `domain` (`latent` before the decode,
+`upscale` is the latent pass on offer, or `false` where the model has none — a shape
+model, whose latent has no grid to grow, a clip whose release ships no upscaler, and any
+model whose pass *is* a checkpoint that was not loaded.
+`default` answers a request that says nothing about upscaling: `true` means the model runs
+its pass unless it is told not to. Each pass names its `domain` (`latent` before the decode,
 `pixel` after it), its `name`, the `scale` it multiplies each side by, and the `refine`
 that cleans what it grew — `denoise` being the sigma that starts from. These are the same
 keys a request sets and a PNG records, so a client reads one vocabulary everywhere.
@@ -298,7 +303,8 @@ tower, which steers what gets drawn and leaves nothing of the picture in place. 
 model's `ref_methods` says which of those it offers; naming one it lacks is a 400.
 
 The web UI reads all of this to decide what to show: the Edit tab follows
-`i2i`, the clip form's Reference box follows `video.ref2v`, and
+`i2i`, the clip form's Reference box follows `video.ref2v`, the Upscale picker and its
+refine knobs follow `upscale` on either medium, and
 `attention_methods` decides whether the Attention picker is there at all — the picker's
 own first option is the empty one, so two further words are needed before it is a choice,
 and a model answering `auto` and `full` only hides the control. `medium` decides what the Generate tab becomes — a clip form for a

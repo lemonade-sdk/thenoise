@@ -17,6 +17,7 @@ from thenoise.memory import MemoryManager
 from thenoise.models.config import GenerateRequest, SamplingParams
 from thenoise.postprocess import FILTERS, POSTPROCESS_NAMES, PostprocessOptions
 from thenoise.pipeline import PipelineController, _normalize_sigmas
+from thenoise.samplers import create_sampler
 from thenoise.upscale import (
     LATENT,
     PIXEL,
@@ -27,8 +28,11 @@ from thenoise.upscale import (
     Pass,
     Refine,
     plan_upscale,
+    run_pass,
 )
 from thenoise.upscale.pixel import PixelUpscalerManager
+from thenoise.stages import Stages
+from thenoise.utils.pipeline_cache import PipelineCache
 from thenoise.utils.png import build_pnginfo
 
 
@@ -56,7 +60,15 @@ def _plan(model=None, sampled=(64, 64), **asked):
 
 def _latent_pass(spec, refine=None):
     return Pass(LATENT, spec.strategy, spec.resolved_scale,
-                refine if refine is not None else spec.refine)
+                refine if refine is not None else spec.refine, spec.roles)
+
+
+def _run_pass(model, latents, cond, params, passed):
+    """One latent pass in its own stage, as a controller drives it."""
+    latents, _ = run_pass(model, latents, cond, params, passed,
+                          stages=Stages(model, PipelineCache()),
+                          pixels=params.width * params.height)
+    return latents
 
 
 # ----------------------------------------------------------- request resolution
@@ -318,15 +330,13 @@ def test_upscale_and_refine(refine_steps, refine_denoise):
     model = _RefineSpyModel()
     model.LATENT_UPSCALE = UpscalerSpec(
         "test:mock", refine=Refine(ladder=(refine_denoise, 0.0), steps=refine_steps))
-    controller = _controller(model)
 
     params = SamplingParams(
         height=64, width=64, steps=2, seed=3, guidance_scale=1.0, sampler="euler"
     )
     latents = torch.ones(1, model.LATENT_CHANNELS, 8, 8)
-    out = controller._upscale_pass(
-        latents, model.encode_prompt(None), params,
-        _latent_pass(model.LATENT_UPSCALE))
+    out = _run_pass(model, latents, model.encode_prompt(None), params,
+                    _latent_pass(model.LATENT_UPSCALE))
 
     # The pipeline's whole share of the pass: ask once, and keep the 8x8 -> 16x16 the
     # plan promised.
@@ -375,14 +385,12 @@ class _TensorTimestepModel(_RefineSpyModel):
 
 def test_refine_hands_denoise_step_a_timestep_tensor():
     model = _TensorTimestepModel()
-    controller = _controller(model)
 
     params = SamplingParams(
         height=64, width=64, steps=2, seed=3, guidance_scale=1.0, sampler="euler"
     )
-    out = controller._upscale_pass(
-        torch.ones(1, model.LATENT_CHANNELS, 8, 8), model.encode_prompt(None), params,
-        _latent_pass(model.LATENT_UPSCALE))
+    out = _run_pass(model, torch.ones(1, model.LATENT_CHANNELS, 8, 8),
+                    model.encode_prompt(None), params, _latent_pass(model.LATENT_UPSCALE))
 
     assert out.shape == (1, model.LATENT_CHANNELS, 16, 16)
     assert model.calls["denoise_step"] == model.LATENT_UPSCALE.refine.count
@@ -393,18 +401,48 @@ def test_refine_steps_zero_opts_out_of_the_refine():
     model = _RefineSpyModel()
     model.LATENT_UPSCALE = UpscalerSpec(
         "test:mock", refine=Refine(ladder=(0.25, 0.0), steps=0))
-    controller = _controller(model)
 
     params = SamplingParams(
         height=64, width=64, steps=2, seed=3, guidance_scale=1.0, sampler="euler"
     )
     latents = torch.ones(1, model.LATENT_CHANNELS, 8, 8)
-    out = controller._upscale_pass(
-        latents, model.encode_prompt(None), params, _latent_pass(model.LATENT_UPSCALE))
+    out = _run_pass(model, latents, model.encode_prompt(None), params,
+                    _latent_pass(model.LATENT_UPSCALE))
 
     assert out.shape == (1, model.LATENT_CHANNELS, 16, 16)  # the transform still ran
     assert model.calls["denoise_step"] == 0
     assert model.refine_inputs == []  # no noise, no prepare, no denoise
+
+
+@pytest.mark.parametrize(
+    "recipe_sampler,run_sampler,expected",
+    [("euler", "unipc", "euler"), (None, "unipc", "unipc")],
+    ids=["recipe-names-one", "recipe-inherits"],
+)
+def test_the_cleaning_runs_the_solver_the_recipe_names(monkeypatch, recipe_sampler,
+                                                       run_sampler, expected):
+    """A release whose refine wants its own solver says so; one that names nothing follows
+    the run. Only the choice is under test, so every answer solves with Euler.
+    """
+    chosen = []
+    real = create_sampler
+
+    def spy(name, model):
+        chosen.append(name)
+        return real("euler", model)
+
+    monkeypatch.setattr("thenoise.upscale.driver.create_sampler", spy)
+    model = _RefineSpyModel()
+    model.LATENT_UPSCALE = UpscalerSpec(
+        "test:mock", refine=Refine(ladder=(0.25, 0.0), steps=1, sampler=recipe_sampler))
+
+    _run_pass(model, torch.ones(1, model.LATENT_CHANNELS, 8, 8),
+              model.encode_prompt(None),
+              SamplingParams(height=64, width=64, steps=2, seed=3, guidance_scale=1.0,
+                             sampler=run_sampler),
+              _latent_pass(model.LATENT_UPSCALE))
+
+    assert chosen == [expected]
 
 
 class _ShortUpscaler(StubLatentUpscaler):
@@ -423,15 +461,13 @@ def test_a_transform_short_of_its_declared_gain_stops_the_run():
     """
     model = _RefineSpyModel()
     model.get_upscaler = lambda: _ShortUpscaler(2)
-    controller = _controller(model)
 
     params = SamplingParams(
         height=64, width=64, steps=2, seed=3, guidance_scale=1.0, sampler="euler"
     )
     with pytest.raises(RuntimeError, match="declared a 2x latent pass"):
-        controller._upscale_pass(
-            torch.ones(1, model.LATENT_CHANNELS, 8, 8), model.encode_prompt(None),
-            params, _latent_pass(model.LATENT_UPSCALE))
+        _run_pass(model, torch.ones(1, model.LATENT_CHANNELS, 8, 8),
+                  model.encode_prompt(None), params, _latent_pass(model.LATENT_UPSCALE))
     assert model.calls["denoise_step"] == 0  # nothing was refined on the short answer
 
 

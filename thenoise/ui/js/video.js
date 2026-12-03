@@ -3,6 +3,7 @@ let vOutUrl = null;
 const videoJob = { id: null };
 const VIDEO_PROGRESS = { root: 'v_progress', label: 'v_progress_label', bar: 'v_bar',
   labels: { conditioning: 'reading the prompt', sampling: 'rendering',
+            upscaling: 'growing the canvas',
             decoding: 'building the frames', encoding: 'writing the video' } };
 const VIDEO_MODES = {t2v: 'text-to-video', i2v: 'image-to-video',
                      flf2v: 'first and last frame', ref2v: 'reference-to-video'};
@@ -91,15 +92,37 @@ bindDropzone('video_dropzone', 'video_file', files => loadVideoFrame('image', fi
 bindDropzone('video_end_dropzone', 'video_end_file',
              files => loadVideoFrame('end_image', files[0]));
 bindDropzone('video_ref_dropzone', 'video_ref_file', addVideoRefs);
-bindSwap('video_swap', 'video_width', 'video_height');
+bindSwap('video_swap', 'video_width', 'video_height', updateVideoFinalRes);
 initLora('video_');
+
+/* What this form names is the canvas the DiT samples; a latent pass runs after it and the
+   file holds what the pass delivered. The two numbers belong next to each other. */
+function updateVideoFinalRes() {
+  const w = parseInt($('video_width').value, 10);
+  const h = parseInt($('video_height').value, 10);
+  const el = $('video_final_res');
+  if (!w || !h) { el.textContent = ''; return; }
+  const factor = latentFactor('video_');
+  el.textContent = factor > 1
+    ? ` ${w} \u00d7 ${h} sampled \u2192 ${Math.round(w * factor)} \u00d7 `
+      + `${Math.round(h * factor)} in the file`
+    : ` ${w} \u00d7 ${h} px in the file`;
+}
+$('video_upscale').addEventListener('change', updateVideoFinalRes);
+$('video_width').addEventListener('input', updateVideoFinalRes);
+$('video_height').addEventListener('input', updateVideoFinalRes);
+
 function collectVideoSettings() {
   const body = {
     prompt: $('video_prompt').value,
     negative_prompt: $('video_negative_prompt').value,
   };
-  addNumbers(body, 'video_', ['width', 'height', 'frames', 'fps', 'steps', 'seed'],
-                              ['duration', 'guidance_scale', 'flow_shift']);
+  addNumbers(body, 'video_', ['width', 'height', 'frames', 'fps', 'steps', 'seed',
+                              'refine_steps'],
+                             ['duration', 'guidance_scale', 'flow_shift',
+                              'refine_denoise']);
+  const upscale = parseTriState($('video_upscale').value);
+  if (upscale !== null) body.upscale = upscale;
   const sampler = $('video_sampler').value;
   if (sampler) body.sampler = sampler;
   const output_format = $('video_output_format').value;
@@ -138,7 +161,11 @@ function validateVideoInputs() {
              'duration must be positive (leave empty for the model default)')
     && check(['guidance_scale'], n => real(n) && n >= 0, 'guidance must be a nonnegative number')
     && check(['flow_shift'], n => real(n) && n > 0,
-             'flow shift must be positive (leave empty for the model default)');
+             'flow shift must be positive (leave empty for the model default)')
+    && check(['refine_steps'], n => whole(n) && n >= 0,
+             'refine steps must be 0 or more (leave empty for the model recipe)')
+    && check(['refine_denoise'], n => real(n) && n >= 0 && n <= 1,
+             'refine strength must be between 0 and 1');
 }
 $('video_generate').addEventListener('click', () => {
   if (!validateVideoInputs()) return;
@@ -189,6 +216,7 @@ function renderVideoInfo() {
     if (m[key] != null && m[key] !== '') rows.push([FIELD_LABELS[key], m[key], '']);
   }
   if (m.duration != null) rows.push([FIELD_LABELS.duration, Number(m.duration).toFixed(2) + ' s', '']);
+  if (m.upscale !== undefined) rows.push(['Upscale', formatUpscale(m.upscale), '']);
   if (Array.isArray(m.references) && m.references.length) {
     rows.push([FIELD_LABELS.references, m.references.join(', '), '']);
   }

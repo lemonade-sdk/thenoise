@@ -139,11 +139,13 @@ class PixelModel(DiffusionModel):
         """The pass on offer, whether an unstated request gets it, or ``False``.
 
         A list of passes, because a temporal pass beside a spatial one is the shape this
-        grows into and a client reading a list needs no notice when that happens.
+        grows into and a client reading a list needs no notice when that happens. A share
+        is answered here at the model's own default run, the only run it answers about.
         """
-        spec = self.LATENT_UPSCALE
+        spec = self.latent_pass()
         return False if spec is None else {
-            "default": spec.default, "passes": [spec.describe()],
+            "default": spec.default,
+            "passes": [spec.as_pass(spec.refine.resolved(self.pref("steps"))).describe()],
         }
 
     def get_upscaler(self) -> LatentUpscaler:
@@ -163,10 +165,27 @@ class PixelModel(DiffusionModel):
             self._upscaler = built
         return self._upscaler
 
+    def enter_refine(self, latents: torch.Tensor, cond, params) -> torch.Tensor:
+        """Cross into the cleaning pass: the canonical latent becomes whatever this model
+        steps on internally."""
+        return self.prepare_latent(latents, cond, params)
+
+    def exit_refine(self, latents: torch.Tensor, params) -> torch.Tensor:
+        """The other way back, once the cleaning is done."""
+        return self.finalize_latent(latents, params)
+
+    def latent_pass(self) -> Optional[UpscalerSpec]:
+        """The pass this model can run right now: its declaration, unless the pass needs a
+        component the request left out. What every planner and every capability answer
+        reads, so a pass that cannot run is never offered nor defaulted on.
+        """
+        return self.LATENT_UPSCALE
+
     def latent_spec(self) -> UpscalerSpec:
         """The declared pass. Absence is this one value, so the refusal says which model
-        declared nothing."""
-        spec = self.LATENT_UPSCALE
+        declared nothing.
+        """
+        spec = self.latent_pass()
         if spec is None:
             raise NotImplementedError(f"{self.name} has no latent upscaler")
         return spec

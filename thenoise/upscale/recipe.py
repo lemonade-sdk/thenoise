@@ -25,6 +25,16 @@ class Refine:
     ladder: tuple[float, ...]
     #: None = the ladder's own span. 0 opts the model out of the pass.
     steps: int | None = None
+    #: This fraction of the main run's steps, for a release whose recipe is a share of its
+    #: published ladder rather than a count (LTX: three of eight intervals). Not with
+    #: ``steps``: a recipe answering "how long" twice reads differently to each reader.
+    share: float | None = None
+    #: The refine's noise is drawn away from the run's seed, so a clip's endpoints and its
+    #: cleaning are not the same draw. LTX: +5.
+    seed_offset: int = 0
+    #: None = inherit the run's solver. :data:`DEFAULT_REFINE` names ``"euler"``, which is
+    #: what a cleaning of this strength is walked with here.
+    sampler: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "ladder", tuple(float(s) for s in self.ladder))
@@ -34,6 +44,12 @@ class Refine:
             raise ValueError(f"a refine ladder must descend to 0.0, got {self.ladder}")
         if self.steps is not None and self.steps < 0:
             raise ValueError(f"refine steps cannot be negative, got {self.steps}")
+        if self.share is not None:
+            if self.steps is not None:
+                raise ValueError(
+                    f"a refine of {self.share} the run's steps cannot also state {self.steps}")
+            if not 0.0 < self.share <= 1.0:
+                raise ValueError(f"a refine share is a fraction of the run, got {self.share}")
 
     @property
     def sigma(self) -> float:
@@ -42,8 +58,32 @@ class Refine:
 
     @property
     def count(self) -> int:
-        """Solver steps the pass runs; zero means the model keeps the raw transformed latent."""
+        """The length this recipe states for itself: ``steps``, else the ladder's span.
+
+        A ``share`` is a rule about a run, so it has no answer here: :meth:`steps_for`.
+        """
+        if self.share is not None:
+            raise ValueError(
+                "a refine whose length is a share of the run has to be resolved against "
+                "one: steps_for(main_steps) or resolved(main_steps)")
         return len(self.ladder) - 1 if self.steps is None else self.steps
+
+    def steps_for(self, main_steps: int) -> int:
+        """How long the pass is: an explicit count, else ``share`` of the main run rounded
+        to at least one step, else the ladder's own span. 0 means no cleaning at all.
+        """
+        if self.share is None:
+            return self.count
+        return max(1, round(main_steps * self.share))
+
+    def resolved(self, main_steps: int) -> "Refine":
+        """This recipe with a length stated on it, which is what a plan and a record owe:
+        a rule about a run is not something a finished job can be read back from.
+        """
+        if self.share is None:
+            return self
+        return Refine(ladder=self.ladder, steps=self.steps_for(main_steps),
+                      seed_offset=self.seed_offset, sampler=self.sampler)
 
     def grid(self) -> list[float]:
         """The sigmas walked, ending on ``0.0``: the ladder resampled to :attr:`count`.
@@ -74,12 +114,14 @@ class Refine:
             return self
         return Refine(
             ladder=self.ladder if denoise is None else (denoise, *self.ladder[1:]),
-            steps=self.steps if steps is None else steps,
+            steps=self.count if steps is None else steps,
+            seed_offset=self.seed_offset, sampler=self.sampler,
         )
 
 
-#: One step down from a quarter noise.
-DEFAULT_REFINE = Refine(ladder=(0.25, 0.0))
+#: One step down from a quarter noise, on a solver named so that a run choosing UniPC for
+#: its main ladder does not choose it here too.
+DEFAULT_REFINE = Refine(ladder=(0.25, 0.0), sampler="euler")
 
 
 __all__ = ["Refine", "DEFAULT_REFINE"]
