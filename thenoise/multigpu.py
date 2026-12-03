@@ -114,33 +114,44 @@ def check_dit_placement(spec: DeviceSpec, dit_roles: Iterable[str]) -> None:
 def default_placement(dit_roles: Iterable[str], components: Iterable[str],
                       devices: Sequence[torch.device],
                       sizes: Optional[Mapping[str, int]] = None,
-                      room: Optional[Mapping[torch.device, int]] = None) -> Dict[str, str]:
+                      room: Optional[Mapping[torch.device, int]] = None,
+                      placed: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
     """Split every DiT; the VAE stays on the primary device with the latents. The text
     encoder goes where it leaves the most room after its weights and a stage's reserve
     (``sizes`` and ``room`` known), else on the last device. It goes to cpu when no
-    device can hold it beside the DiT."""
+    device can hold it beside the DiT. ``placed`` is what ``--place`` fixed: those
+    components count where they were put, and a placed text encoder is left alone."""
     plan: Dict[str, str] = {}
     if len(devices) < 2:
         return plan
     dit_roles = set(dit_roles)
     components = list(components)
+    placed = dict(placed or {})
     for name in components:
         if name in dit_roles:
             plan[name] = "split"
-    if "text_encoder" not in components:
+    if "text_encoder" not in components or "text_encoder" in placed:
         return plan
     if not sizes or not room or any(room.get(d) is None for d in devices):
         plan["text_encoder"] = str(devices[-1])
         return plan
-    left = {d: room[d] for d in devices}
-    # what stays on the primary: everything not split or placed, and its stage
-    left[devices[0]] -= sum(sizes.get(n, 0) for n in components
-                            if n not in dit_roles and n != "text_encoder")
-    left[devices[0]] -= reserve_bytes(1_000_000)
-    need = sizes.get("text_encoder", 0) + reserve_bytes(1_000_000)
-    dit = sum(sizes.get(n, 0) for n in components if n in dit_roles)
+    # What a split may use: _budgets() keeps the base reserve free on every device.
+    left = {d: room[d] - RESERVE_BASE_BYTES for d in devices}
+    stage = reserve_bytes(1_000_000) - RESERVE_BASE_BYTES    # a stage's room over the base
+    dit = 0
+    for name in components:
+        if name == "text_encoder":
+            continue
+        where = placed.get(name, "split" if name in dit_roles else str(devices[0]))
+        if where == "split":
+            dit += sizes.get(name, 0)
+        elif torch.device(where).type != "cpu":
+            left[with_index(where)] -= sizes.get(name, 0)
+    left[devices[0]] -= stage                                # the primary runs the stages
+    need = sizes.get("text_encoder", 0) + stage
     best = max(devices, key=lambda d: left[d])
-    if left[best] < need or sum(left.values()) - need < dit:
+    beside = left[best] - need + sum(max(0, left[d]) for d in devices if d != best)
+    if left[best] < need or beside < dit:
         logger.warning("text encoder: no device holds %.1f GiB beside the DiT; it runs on cpu",
                        need / _GIB)
         plan["text_encoder"] = "cpu"
@@ -387,14 +398,17 @@ class Spread:
 
 
 def _budgets(module: nn.Module, devices: Sequence[torch.device],
-             caps: Mapping[torch.device, int]) -> List[int]:
+             caps: Mapping[torch.device, int],
+             hold: Optional[Mapping[torch.device, int]] = None) -> List[int]:
     """What each device can take: its free memory (counting what ``module`` already holds
-    there) less a stage's base reserve, up to its cap."""
+    there) less a stage's base reserve and what ``hold`` keeps for a component not yet
+    there, up to its cap."""
+    hold = hold or {}
     out = []
     for dev in devices:
         free = get_available_memory(dev)
         if free is not None:
-            free += _bytes_on(module, dev)
+            free += _bytes_on(module, dev) - hold.get(dev, 0)
         # Unknown headroom is not a capacity claim: use one model's weights as the share.
         budget = weight_bytes(module) if free is None else max(0, free - RESERVE_BASE_BYTES)
         out.append(min(budget, caps.get(dev, budget)))
@@ -402,15 +416,17 @@ def _budgets(module: nn.Module, devices: Sequence[torch.device],
 
 
 def spread(module: Any, devices: Sequence[torch.device],
-           caps: Optional[Mapping[torch.device, int]] = None) -> Spread:
-    """Split ``module`` over ``devices`` (first = primary) and wrap its units."""
+           caps: Optional[Mapping[torch.device, int]] = None,
+           hold: Optional[Mapping[torch.device, int]] = None) -> Spread:
+    """Split ``module`` over ``devices`` (first = primary) and wrap its units. ``hold`` is
+    bytes to leave free on a device for a component that will load there later."""
     held = held_modules(module)
     if len(held) != 1:
         raise ValueError(f"cannot split a component holding {len(held)} modules")
     module = held[0]
     primary = devices[0]
     units = split_units(module)
-    budgets = _budgets(module, devices, caps or {})
+    budgets = _budgets(module, devices, caps or {}, hold)
     where = assign(units, devices, budgets)
     cache = _Shared()
     for _n, p in module.named_parameters(recurse=False):
@@ -459,13 +475,20 @@ def apply(model: Any, spec: DeviceSpec, plan: Dict[str, str]) -> Dict[str, Sprea
     memory = model.memory
     primary = spec.primary
     done: Dict[str, Spread] = {}
+    # A component planned for the primary may still be on the offload device. A split
+    # leaves its bytes free there: its blocks get pinned, so a later upload could not fit.
+    pending = 0
+    for name, where in plan.items():
+        module = memory.component(name)
+        if where != "split" and module is not None and with_index(where) == primary:
+            pending += max(0, weight_bytes(module) - _bytes_on(module, primary))
     # Whole components move first: a split sizes itself on the memory they leave free.
     for name, where in sorted(plan.items(), key=lambda kv: kv[1] == "split"):
         module = memory.component(name)
         if module is None:
             raise ValueError(f"--place: model has no component {name!r}")
         if where == "split":
-            done[name] = spread(module, spec.devices, caps=spec.caps)
+            done[name] = spread(module, spec.devices, caps=spec.caps, hold={primary: pending})
         else:
             dev = with_index(where)
             if dev == primary:

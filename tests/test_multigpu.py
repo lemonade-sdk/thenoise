@@ -519,3 +519,52 @@ def test_requests_run_with_the_primary_current(monkeypatch):
     runtime._pipeline = object()
     assert runtime.run(lambda pipeline: current[0]) == 2
     assert current[0] == 0
+
+
+def test_the_fit_check_keeps_the_reserve_of_every_split_device():
+    gib = 1 << 30
+    names = ["dit", "text_encoder", "vae"]
+    sizes = {"dit": 35 * gib, "text_encoder": 6 * gib, "vae": 1 * gib}
+    four = [torch.device("cuda", i) for i in range(4)]
+    room = {d: 12 * gib for d in four}
+    # 4 x (12 - 2) less the VAE and the stages leaves 31 GiB beside the encoder: not 35
+    assert multigpu.default_placement(["dit"], names, four, sizes, room)["text_encoder"] == "cpu"
+    sizes["dit"] = 30 * gib
+    assert multigpu.default_placement(["dit"], names, four, sizes, room)["text_encoder"] == "cuda:1"
+
+
+def test_an_explicit_placement_counts_on_its_own_device():
+    gib = 1 << 30
+    names = ["dit", "text_encoder", "vae"]
+    sizes = {"dit": 3 * gib, "text_encoder": 9 * gib, "vae": 8 * gib}
+    room = {D0: 12 * gib, D1: 16 * gib, D2: 12 * gib}
+    plan = multigpu.default_placement(["dit"], names, [D0, D1, D2], sizes, room,
+                                      placed={"vae": "cuda:1"})
+    assert plan["text_encoder"] == "cuda:2"        # cuda:1 already holds the 8 GiB VAE
+    placed = {"text_encoder": "cpu"}               # the user's choice is not second-guessed
+    assert multigpu.default_placement(["dit"], names, [D0, D1, D2], sizes, room,
+                                      placed=placed) == {"dit": "split"}
+
+
+def test_a_split_leaves_room_for_a_component_not_yet_on_the_primary(monkeypatch):
+    gib = 1 << 30
+    monkeypatch.setattr(multigpu, "get_available_memory", lambda device: 10 * gib)
+    budgets = multigpu._budgets(nn.Linear(2, 2), [D0, D1], {}, hold={D0: 3 * gib})
+    assert budgets == [5 * gib, 8 * gib]
+
+    class Model:
+        memory = MemoryManager("cpu", "meta")
+
+    model, seen = Model(), {}
+    encoder = nn.Linear(64, 64)                    # planned for the primary, still on cpu
+    model.memory.register("dit", _ToyDiT())
+    model.memory.register("text_encoder", encoder)
+
+    def spread(module, devices, caps=None, hold=None):
+        seen.update(hold)
+        return multigpu.Spread([])
+
+    monkeypatch.setattr(multigpu, "spread", spread)
+    multigpu.apply(model, multigpu.DeviceSpec(devices=[D0, D1]),
+                   {"dit": "split", "text_encoder": "cuda:0"})
+    assert seen == {D0: multigpu.weight_bytes(encoder)}

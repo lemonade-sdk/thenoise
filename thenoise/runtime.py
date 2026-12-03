@@ -147,7 +147,8 @@ class Runtime:
         plan = multigpu.default_placement(
             dit_roles, names, spec.devices,
             sizes={n: model.memory.weight_bytes(n) for n in names},
-            room=multigpu.device_room(model.memory, spec.devices))
+            room=multigpu.device_room(model.memory, spec.devices),
+            placed=spec.placement)
         plan.update(spec.placement)
         logger.info("stacking %s over %s: %s", type(model).__name__,
                     ", ".join(map(str, spec.devices)), plan)

@@ -297,7 +297,8 @@ thenoise generate --devices cuda:0,cuda:1 --dit ... --vae ... --text-encoder ...
 - By default every DiT is **split**: its blocks are dealt out to the devices in order so
   that each device keeps the same free room, since every device runs its own blocks'
   activations. The text encoder goes whole on the device where it leaves the most room
-  after its weights, or on cpu when no device can hold it beside the DiT.
+  after its weights, or on cpu when no device can hold it beside the DiT. What `--place`
+  fixed counts on the device it names.
 - The first of the `--devices` is current for every request, whichever it is.
 - `--place` overrides that per component: `split`, one of the `--devices`, or `cpu` for
   anything but a DiT, e.g. `--place dit=split,text_encoder=cuda:1`.
