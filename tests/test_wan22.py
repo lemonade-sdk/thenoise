@@ -885,7 +885,9 @@ def test_a_reused_reference_latent_still_conditions_the_run(fake_video, tmp_path
 
     controller.render(spec, Cancellation(), lambda *_: None, out)
     encoded, forwards = calls.count("vae_encode"), calls.count("dit")
-    controller.render(spec, Cancellation(), lambda *_: None, out)
+    # Another seed, so the spans are their own run and the reference slot is what is read.
+    controller.render(_spec(video, image=image.getvalue(), seed=spec.seed + 1),
+                      Cancellation(), lambda *_: None, out)
 
     assert calls.count("vae_encode") == encoded
     assert calls.count("dit") == 2 * forwards

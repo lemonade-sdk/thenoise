@@ -1,7 +1,8 @@
 """One declared pass, driven through both controllers.
 
 The same questions of each -- residency claim, transform called once, cleaning steps --
-because the sharing is the thing that can silently stop being true.
+because the sharing is the thing that can silently stop being true. And the clip's spans
+as a cached stage, since a pass is what a second request can afford on its back.
 """
 from __future__ import annotations
 
@@ -29,8 +30,8 @@ class _ClipAdapter(StubVideo):
     LATENT_UPSCALE = PASS
 
 
-def _clip(tmp_path, monkeypatch, **asked):
-    """Render one clip. Returns the adapter, the residency claims and the progress events."""
+def _clip_stage(tmp_path, monkeypatch):
+    """A clip adapter, a controller over it, and the residency claims its renders make."""
     model = _ClipAdapter(config=ModelConfig(
         dit_paths={"": str(tmp_path / "dit")}, vae_path="vae",
         text_encoder_path="te", device="cpu", offload_device="cpu",
@@ -47,11 +48,28 @@ def _clip(tmp_path, monkeypatch, **asked):
         dest.write_bytes(b"clip")
 
     monkeypatch.setattr("thenoise.video.controller.encode_video", writing)
+    return model, VideoPipelineController(model), staged
+
+
+def _clip(tmp_path, monkeypatch, over=None, **asked):
+    """Render one clip. Returns the adapter, the residency claims, the progress events.
+
+    ``over`` is a controller from :func:`_clip_stage`, for a test that wants a second
+    request to meet the first one's cache.
+    """
+    if over is None:
+        model, controller, staged = _clip_stage(tmp_path, monkeypatch)
+    else:
+        controller, staged = over
+        model = controller.model
+        del staged[:]
     events = []
+    # A seed of its own, because a request that names none is a different request every
+    # time it is asked -- which is the point, and the reason a cached span needs one.
+    asked.setdefault("seed", 1)
     spec = model.resolve_video(VideoSpec(prompt="a fox runs", **asked))
-    VideoPipelineController(model).render(spec, Cancellation(),
-                                          lambda *event: events.append(event),
-                                          tmp_path / "clip.webm")
+    controller.render(spec, Cancellation(), lambda *event: events.append(event),
+                      tmp_path / "clip.webm")
     return model, staged, events, spec
 
 
@@ -114,3 +132,50 @@ def test_a_declined_pass_leaves_the_clip_at_the_canvas_it_sampled(tmp_path, monk
     assert model._upscaler is None, "declining the pass asks for no weights at all"
     assert model.calls["denoise_step"] == 3
     assert not [event for event in events if event[0] == "upscaling"]
+
+
+def test_the_draft_a_run_leaves_answers_the_next_one(tmp_path, monkeypatch):
+    """The spans are a stage: a keeper's second request pays for the pass alone.
+
+    The spans walk the same ladder with or without a pass after them, so the plan is not
+    in what the slot holds — and the request that has seen the draft can be grown from it.
+    """
+    steps = 3
+    model, controller, staged = _clip_stage(tmp_path, monkeypatch)
+    _clip(tmp_path, monkeypatch, over=(controller, staged), steps=steps, upscale=False)
+    assert model.calls["denoise_step"] == steps
+
+    _clip(tmp_path, monkeypatch, over=(controller, staged), steps=steps, upscale=True)
+
+    assert model.calls["denoise_step"] == steps + CLEAN, "the spans were not walked twice"
+    assert model.calls["init_latents"] == 1, "no noise drawn for a run that did not happen"
+    assert model.get_upscaler().calls == 1
+    assert ("dit", "vae", UPSCALER_ROLE) in staged
+
+
+def test_a_draft_can_be_cleaned_for_longer_without_rewalking(tmp_path, monkeypatch):
+    """The cleaning's length belongs to the request, so iterating it costs the cleaning."""
+    steps = 3
+    model, controller, staged = _clip_stage(tmp_path, monkeypatch)
+    _clip(tmp_path, monkeypatch, over=(controller, staged), steps=steps, upscale=True)
+    walked = model.calls["denoise_step"]
+
+    _clip(tmp_path, monkeypatch, over=(controller, staged), steps=steps, upscale=True,
+          refine_steps=CLEAN + 1)
+
+    assert model.calls["denoise_step"] == walked + CLEAN + 1
+    assert model.get_upscaler().calls == 2
+
+
+def test_the_span_slot_holds_the_run_that_produced_it(tmp_path, monkeypatch):
+    """Another seed, canvas or length is another draft, so it is walked."""
+    steps = 2
+    model, controller, staged = _clip_stage(tmp_path, monkeypatch)
+    _clip(tmp_path, monkeypatch, over=(controller, staged), steps=steps)
+    walked = model.calls["denoise_step"]
+
+    for asked in ({"seed": 7}, {"width": 32}, {"steps": steps + 1}):
+        asked = {"steps": steps, **asked}
+        _clip(tmp_path, monkeypatch, over=(controller, staged), **asked)
+        assert model.calls["denoise_step"] == walked + asked["steps"], asked
+        walked = model.calls["denoise_step"]
