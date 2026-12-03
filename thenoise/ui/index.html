@@ -103,12 +103,23 @@
     <div class="group" id="postprocess_controls"></div>
   </details>
 
-  <div class="field">
-    <label class="label" for="upscale_type">Upscale type</label>
-    <select id="upscale_type">
-      <option value="refined">refined (latent 2x + refiner)</option>
-      <option value="no-refiner" id="no_refiner_opt">no-refiner (pixel upscaler only)</option>
+  <div class="field" id="upscale_field">
+    <label class="label" for="upscale">Upscale <span class="hint">(the latent pass
+    this model ships, plus the low-strength denoise that cleans it)</span></label>
+    <select id="upscale">
+      <option value="">auto</option>
+      <option value="true">enabled</option>
+      <option value="false">disabled</option>
     </select>
+  </div>
+
+  <div class="field" id="refine_field">
+    <label class="label" for="refine_steps">Refine steps <span class="hint">(blank:
+    the model's recipe; 0 hands the grown latent on undenoised)</span></label>
+    <input type="number" id="refine_steps" placeholder="auto" min="0" step="1">
+    <label class="label" for="refine_denoise">Refine strength <span class="hint">(0-1:
+    how far the grown latent is re-noised)</span></label>
+    <input type="number" id="refine_denoise" placeholder="auto" min="0" max="1" step="0.05">
   </div>
 
   <div class="field" id="pixel_upscaler_field">
@@ -119,11 +130,6 @@
   </div>
 
   <div class="range">
-    <div class="range-head">
-      <label class="label" for="upscale_factor">Upscale factor</label>
-      <span class="val" id="upscale_factor_val">1.00</span>
-    </div>
-    <input type="range" id="upscale_factor" min="1" max="8" step="0.25" value="1">
     <span class="final-res" id="final_res"></span>
   </div>
 
@@ -267,12 +273,23 @@
     <div class="group" id="edit_postprocess_controls"></div>
   </details>
 
-  <div class="field">
-    <label class="label" for="edit_upscale_type">Upscale type</label>
-    <select id="edit_upscale_type">
-      <option value="refined">refined (latent 2x + refiner)</option>
-      <option value="no-refiner" id="edit_no_refiner_opt">no-refiner (pixel upscaler only)</option>
+  <div class="field" id="edit_upscale_field">
+    <label class="label" for="edit_upscale">Upscale <span class="hint">(the latent pass
+    this model ships, plus the low-strength denoise that cleans it)</span></label>
+    <select id="edit_upscale">
+      <option value="">auto</option>
+      <option value="true">enabled</option>
+      <option value="false">disabled</option>
     </select>
+  </div>
+
+  <div class="field" id="edit_refine_field">
+    <label class="label" for="edit_refine_steps">Refine steps <span class="hint">(blank:
+    the model's recipe; 0 hands the grown latent on undenoised)</span></label>
+    <input type="number" id="edit_refine_steps" placeholder="auto" min="0" step="1">
+    <label class="label" for="edit_refine_denoise">Refine strength <span class="hint">(0-1:
+    how far the grown latent is re-noised)</span></label>
+    <input type="number" id="edit_refine_denoise" placeholder="auto" min="0" max="1" step="0.05">
   </div>
 
   <div class="field" id="edit_pixel_upscaler_field">
@@ -283,11 +300,6 @@
   </div>
 
   <div class="range">
-    <div class="range-head">
-      <label class="label" for="edit_upscale_factor">Upscale factor</label>
-      <span class="val" id="edit_upscale_factor_val">1.00</span>
-    </div>
-    <input type="range" id="edit_upscale_factor" min="1" max="8" step="0.25" value="1">
     <span class="final-res" id="edit_final_res"></span>
   </div>
 

@@ -12,6 +12,7 @@ release's published tail — LTX's ``REFINE_GRID`` — for a shaped one.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Dict, Optional
 
 from thenoise.samplers import Step, sigma_ladder, sigma_steps
 
@@ -56,6 +57,25 @@ class Refine:
     def schedule(self, device: str, dtype) -> list[Step]:
         """One :class:`~thenoise.samplers.Step` per rung, in the model's device and dtype."""
         return sigma_steps(self.grid(), device, dtype)
+
+    def describe(self) -> Dict[str, int]:
+        """Keyed by the names a caller sets to ask for the cleaning."""
+        return {"steps": self.count, "denoise": self.sigma}
+
+    def with_request(self, *, steps: Optional[int] = None,
+                     denoise: Optional[float] = None) -> "Refine":
+        """This recipe as a request sized it, unset knobs leaving it alone. ``denoise``
+        re-anchors the ladder and leaves a shaped one its own tail; a request to re-noise
+        by nothing is the same decline as ``steps=0``, not a ladder of zeroes.
+        """
+        if denoise == 0.0:
+            steps = 0
+        if steps is None and denoise is None:
+            return self
+        return Refine(
+            ladder=self.ladder if denoise is None else (denoise, *self.ladder[1:]),
+            steps=self.steps if steps is None else steps,
+        )
 
 
 #: One step down from a quarter noise.

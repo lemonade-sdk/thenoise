@@ -59,7 +59,8 @@ is answered straight away with **HTTP 202** and the job that now owns it:
  "progress": {"stage": "sampling", "step": 6, "of": 8},
  "resolved": {"mode": "t2i", "width": 1024, "height": 1024, "steps": 8, "sigmas": null,
               "guidance_scale": 1.0, "sampler": "euler", "seed": 7412,
-              "upscale_factor": 1.0, "upscale_type": "refined", "pixel_upscaler": null,
+              "upscale": {"passes": [], "sampled": [1024, 1024],
+                          "delivered": [1024, 1024]},
               "kv_cache": false, "ref_method": null, "lora_specs": {}}}
 ```
 
@@ -224,7 +225,9 @@ curl -fS http://127.0.0.1:8000/mesh -H 'content-type: application/json' \
 {"status": "ok", "models": ["qwen_image"], "medium": "image",
   "samplers": ["er_sde", "euler", "unipc"],
   "capabilities": {"image": {"t2i": true, "i2i": true}, "kv_cache": true,
-                   "upscale": {"passes": [{"strategy": "sesqui:wan21", "scale": 2,
+                   "upscale": {"default": false,
+                               "passes": [{"domain": "latent", "name": "sesqui:wan21",
+                                           "scale": 2,
                                            "refine": {"steps": 1, "denoise": 0.25}}]},
                    "ref_methods": ["index", "index_timestep_zero", "vision"],
                    "attention_methods": ["auto", "full"]}}
@@ -258,9 +261,12 @@ The request modes sit under their medium: `t2i` and `i2i` under `image`, `t2v`, 
 `flf2v` and `ref2v` under `video`. A model answers the other medium with `null`.
 `kv_cache` is not a mode, so it stays at the top; either medium can use it.
 
-`upscale` says what the pass is, one record per pass. Each pass names its `strategy`, 
-the `scale` a latent grows by, and the `refine` that follows it — `denoise` being 
-the sigma it starts from. A model with no upscale answers `false`.
+`upscale` is the latent pass on offer, or `false` where the model has none. `default`
+answers a request that says nothing about upscaling: `true` means the model runs its pass
+unless it is told not to. Each pass names its `domain` (`latent` before the decode,
+`pixel` after it), its `name`, the `scale` it multiplies each side by, and the `refine`
+that cleans what it grew — `denoise` being the sigma that starts from. These are the same
+keys a request sets and a PNG records, so a client reads one vocabulary everywhere.
 
 `ref2v` is whether the loaded model has anywhere in its packing for a picture the clip is
 asked to resemble — as opposed to the frames it starts or ends on, which are `i2v` and
@@ -319,10 +325,10 @@ index_timestep_zero` (see [`/edit`](#post-edit)).
 | `sigmas` | `float[]` | model default | Custom sigma grid, replacing `steps` (see [Custom sigmas](#custom-sigmas)) |
 | `guidance_scale` | `float` | model default | CFG scale (≤ 1.0 disables CFG) |
 | `seed` | `int` | random | Random seed (`-1` for random) |
-| `upscale` | `bool` | `false` | 2× latent-space upscale with refine denoise |
-| `upscale_factor` | `float` | `1.0` | Upscale factor (max depends on the pixel upscaler scale) |
-| `upscale_type` | `string` | `refined` | `refined` (latent 2x + refiner) or `no-refiner` (pixel upscaler only) |
-| `pixel_upscaler` | `string` | `null` | Pixel upscaler name (no `.safetensors` suffix) from `--upscaler-dir` |
+| `upscale` | `bool\|null` | the model's answer | Run the model's latent upscale pass: its own transform of the latent, then the low-strength refine that cleans it. `null` takes the answer `GET /health` reports as `upscale.default`; `false` decodes what the DiT sampled |
+| `refine_steps` | `int\|null` | the model's recipe | Solver steps the refine runs; `0` hands the transform's output to the codec undenoised. Asking for it also asks for the latent pass |
+| `refine_denoise` | `float\|null` | the model's recipe | How far the refine re-noises the grown latent, in `[0.0, 1.0]` — the sigma it starts from, so it means the same on a shifted schedule. Asking for it also asks for the latent pass |
+| `pixel_upscaler` | `string` | `null` | Pixel upscaler name (no `.safetensors` suffix) from `--upscaler-dir`, run after the decode. Its own scale comes off its file |
 | `sampler` | `string` | model default | Denoising solver — one of `GET /health`'s `samplers` |
 | `attention` | `string` | model default | How attention is computed — one of `GET /health`'s `attention_methods`. Every medium takes it; a model with one way to compute it answers only `auto` and `full` |
 | `kv_cache` | `boolean` | auto | Reuse step-invariant K/V across denoising steps. T2I defaults off (opt-in); compatible edits auto-enable based on `ref_method`. Explicit `true` requires model support |
@@ -368,12 +374,46 @@ resolution-dependent shift is applied on top.
 - `sigmas` wins over `steps` in the same request. When the two disagree
   the server logs a warning and runs the grid.
 - `sigmas: []` switches a default grid off explicitly.
-- The upscale refine pass is unaffected: it keeps its own short, low-strength
+- The refine pass is unaffected: it keeps its own short, low-strength
   sub-schedule.
 - The resolved grid (terminal `0.0` included) is recorded in the PNG `generation_data`
-  chunk.
+  chunk, as is the list of upscale passes with the canvas on each side of it.
 
 There is no CLI flag for `sigmas`: it is an API-only field.
+
+### Upscale passes
+
+Between the DiT and the file on disk a run may make up to two **passes**: a *latent* pass
+that transforms the sampled latent before the decode and is then cleaned by a short,
+low-strength **refine** — the assumption being that whatever enlarged a latent did not
+do it cleanly — and a *pixel* pass after the decode, the named net from
+`--upscaler-dir`. What a request asks for is turned into that list once, before any
+weight is staged, and the list is what every later stage reads: the job's `resolved`
+echo, the PNG's `upscale` record, and the size of the file.
+
+The gains are not asked for, because they cannot be negotiated. A latent pass multiplies
+by what its weights were trained for — 2× for every image release today — and a pixel net
+by the scale read off its own file. So a request cannot name a total that the passes
+cannot deliver, and what a caller gets back is what ran:
+
+```json
+{"upscale": {"passes": [{"domain": "latent", "name": "sesqui:wan21", "scale": 2,
+                         "refine": {"steps": 1, "denoise": 0.25}},
+                        {"domain": "pixel", "name": "RealESRGAN_x4plus", "scale": 4}],
+             "sampled": [1024, 1024], "delivered": [8192, 8192]}}
+```
+
+`sampled` is what `width`/`height` meant — the canvas the DiT samples, which is still
+what those fields are charged for on every medium — and `delivered` is what the file
+holds. An upscale that names nothing leaves both equal and `passes` empty.
+
+`upscale: false` alongside `refine_steps` or `refine_denoise` is a **400**: the two knobs
+size a pass the same request has declined. Asking for a latent pass from a model that has
+none is a **400** naming the model.
+
+There used to be `upscale_factor` and `upscale_type` here. What a run delivers follows from
+the passes and the weights behind them, so there is nothing left to ask for: the factor is
+what the passes multiply to, and `no-refiner` is `upscale: false` with a `pixel_upscaler`.
 
 ```bash
 curl -s localhost:8000/text2image \
@@ -614,4 +654,7 @@ A route answers a refusal in the format it speaks.
 | `500` | Unexpected failure, logged with a traceback |
 | `503` | No model loaded for `/text2image` / `/edit`, or a job the queue cannot take because nothing is loaded or the server is shutting down |
 
-A body the request contract itself refuses — an unknown field, a type it cannot read, a value outside its bounds (`frames: 0`) — is FastAPI's `422` JSON report.
+A body the request contract itself refuses — a type it cannot read, a value outside its
+bounds (`frames: 0`, `refine_denoise: 1.5`) — is FastAPI's `422` JSON report.
+
+Unknown fields are ignored.

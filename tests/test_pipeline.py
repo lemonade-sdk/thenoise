@@ -12,12 +12,19 @@ import logging
 import pytest
 import torch
 
-from conftest import StubModel, TrackedModule
+from conftest import StubLatentUpscaler, StubModel, TrackedModule
 from thenoise.memory import MemoryManager
 from thenoise.models.config import GenerateRequest, SamplingParams
 from thenoise.postprocess import FILTERS, POSTPROCESS_NAMES, PostprocessOptions
 from thenoise.pipeline import PipelineController, _normalize_sigmas
-from thenoise.upscale import Refine, UpscalerSpec
+from thenoise.upscale import (
+    LATENT,
+    PIXEL,
+    Pass,
+    Refine,
+    UpscalerSpec,
+    plan_upscale,
+)
 from thenoise.upscale.pixel import PixelUpscalerManager
 from thenoise.utils.png import build_pnginfo
 
@@ -33,6 +40,22 @@ def _request(**kwargs) -> GenerateRequest:
     return GenerateRequest(**{"prompt": "a fox", "seed": 1, **kwargs})
 
 
+def _plan(model=None, sampled=(64, 64), **asked):
+    """The plan a request resolves to, as ``_resolve_pipeline`` would have built it.
+
+    With no model given, a mock 2x transform stands in for the declaration.
+    """
+    return plan_upscale(
+        model="stub", sampled=sampled,
+        spec=getattr(model, "LATENT_UPSCALE", None) or UpscalerSpec("test:mock"),
+        **asked)
+
+
+def _latent_pass(spec, refine=None):
+    return Pass(LATENT, spec.strategy, spec.resolved_scale,
+                refine if refine is not None else spec.refine)
+
+
 # ----------------------------------------------------------- request resolution
 
 
@@ -46,11 +69,9 @@ def test_resolve_falls_back_to_model_defaults():
     assert r.steps == defaults["steps"]
     assert r.guidance_scale == defaults["guidance_scale"]
     assert r.effective_sampler == defaults["sampler"]
-    # No upscale requested -> identity plan, and no pixel upscaler.
-    assert (r.factor, r.upscale_type) == (1.0, "refined")
-    assert r.refined is False
-    assert (r.target_width, r.target_height) == (r.width, r.height)
-    assert r.pixel_scale == 0 and r.pixel_upscaler is None
+    assert r.plan.passes == ()
+    assert r.plan.delivered == (r.width, r.height)
+    assert r.plan.delivered == (r.width, r.height)
 
 
 def test_attention_is_answered_for_a_still_as_for_any_medium():
@@ -84,24 +105,20 @@ def test_resolve_explicit_request_wins_over_defaults():
     assert r.effective_sampler == "er_sde"
 
 
-def test_resolve_upscale_flag_without_factor_uses_the_latent_scale():
-    """``upscale=True`` with the 1.0 default factor means "the model's 2x"."""
+def test_the_upscale_flag_runs_the_pass_the_model_declares():
+    """The flag names no gain; the declaration says how much the pass gives."""
     model = StubModel()
     r = _controller(model)._resolve_pipeline(_request(upscale=True), is_edit=False)
-    assert r.factor == float(model.upscale_scale)
-    assert r.refined is True
-    assert (r.target_width, r.target_height) == (
-        r.width * model.upscale_scale,
-        r.height * model.upscale_scale,
-    )
+
+    assert r.plan.passes == (_latent_pass(model.LATENT_UPSCALE),)
+    assert r.plan.delivered == (r.width * 2, r.height * 2)
 
 
-def test_resolve_target_size_is_the_rounded_factor():
-    r = _controller()._resolve_pipeline(_request(upscale_factor=1.5, upscale=True), is_edit=False)
-    assert (r.target_width, r.target_height) == (
-        round(r.width * 1.5),
-        round(r.height * 1.5),
-    )
+def test_a_model_with_no_latent_pass_refuses_the_flag_by_name():
+    model = StubModel()
+    model.LATENT_UPSCALE = None
+    with pytest.raises(ValueError, match="no latent upscale pass"):
+        _controller(model)._resolve_pipeline(_request(upscale=True), is_edit=False)
 
 
 def test_resolve_drops_pixel_upscaler_when_no_dir_is_configured(tmp_path):
@@ -114,19 +131,16 @@ def test_resolve_drops_pixel_upscaler_when_no_dir_is_configured(tmp_path):
     r = _controller()._resolve_pipeline(
         _request(pixel_upscaler="RealESRGAN_x4", upscale=True), is_edit=False
     )
-    assert r.pixel_upscaler is None
-    assert r.pixel_scale == 0
-    assert r.refined is True  # still a latent 2x
+    assert [p.domain for p in r.plan.passes] == [LATENT]
 
     # With a directory configured the same name is validated and used.
     (tmp_path / "RealESRGAN_x4.safetensors").write_text("x")
     keep = _controller(upscaler_dir=str(tmp_path), upscaler_scales={"RealESRGAN_x4": 4})
     r2 = keep._resolve_pipeline(
-        _request(pixel_upscaler="RealESRGAN_x4", upscale_factor=4.0, upscale=True),
-        is_edit=False,
-    )
-    assert r2.pixel_upscaler == "RealESRGAN_x4"
-    assert r2.pixel_scale == 4
+        _request(pixel_upscaler="RealESRGAN_x4", upscale=True), is_edit=False)
+
+    assert [(p.domain, p.name, p.scale) for p in r2.plan.post_decode] == [
+        (PIXEL, "RealESRGAN_x4", 4)]
 
 
 @pytest.mark.parametrize("seed", [None, -1])
@@ -228,29 +242,47 @@ def test_the_sampling_key_sees_the_attention_method():
 
     assert key("full") != key("optimized")
     # The decode key embeds the sampling one, so it moves with it.
-    assert (controller._cache_key_decode(key("full"), False)
-            != controller._cache_key_decode(key("optimized"), False))
+    plain = _plan()
+    assert (controller._cache_key_decode(key("full"), plain)
+            != controller._cache_key_decode(key("optimized"), plain))
 
 
-def test_decode_key_changes_when_refined():
-    """The refined path produces a different latent, so it must not share a key."""
+def test_the_decode_key_carries_the_passes_before_the_decode():
+    """A plan that differs only after the decode shares a decode key: the pixel passes
+    change nothing the codec is handed."""
     controller = _controller()
     model = controller.model
     sampling_key = controller._cache_key_sampling(
         ("prompt",), model.DEFAULT_PREFS["width"], model.DEFAULT_PREFS["height"], 2, 1,
         "euler", model.DEFAULT_PREFS["attention"]
     )
-    plain = controller._cache_key_decode(sampling_key, False)
-    refined = controller._cache_key_decode(sampling_key, True)
 
-    assert plain != refined
-    # The refine recipe is part of the refined key: changing the model's cleaning
-    # must invalidate an otherwise identical decode.
-    assert refined == (
-        "decode_refined",
-        sampling_key,
-        model.latent_spec(),
-    )
+    plain = _plan(model)
+    refined = _plan(model, upscale=True)
+    after_decode = _plan(model, pixel_upscaler="x4", pixel_scale=4)
+
+    assert controller._cache_key_decode(sampling_key, plain) != \
+        controller._cache_key_decode(sampling_key, refined)
+    assert controller._cache_key_decode(sampling_key, plain) == \
+        controller._cache_key_decode(sampling_key, after_decode)  # only post-decode
+
+    lighter = _plan(model, upscale=True, refine_denoise=0.05)
+    assert controller._cache_key_decode(sampling_key, refined) != \
+        controller._cache_key_decode(sampling_key, lighter)
+
+
+def test_a_refined_run_is_not_a_cache_hit_of_a_plain_one():
+    """The keys are the only thing separating two runs on one prompt."""
+    model = StubModel()
+    controller = _controller(model)
+
+    controller.generate(_request(steps=2))
+    counted = model.calls["denoise_step"]
+    controller.generate(_request(steps=2))
+    assert model.calls["denoise_step"] == counted  # plain twice: the latents were reused
+
+    controller.generate(_request(steps=2, upscale=True))
+    assert model.calls["denoise_step"] > counted  # the pass is new work, not a re-hit
 
 
 # ------------------------------------------------------- latent upscale + refine
@@ -289,10 +321,12 @@ def test_upscale_and_refine(refine_steps, refine_denoise):
         height=64, width=64, steps=2, seed=3, guidance_scale=1.0, sampler="euler"
     )
     latents = torch.ones(1, model.LATENT_CHANNELS, 8, 8)
-    out = controller._upscale_and_refine(latents, model.encode_prompt(None), params)
+    out = controller._upscale_pass(
+        latents, model.encode_prompt(None), params,
+        _latent_pass(model.LATENT_UPSCALE))
 
-    # The pipeline's whole share of the upscale: ask the model's upscaler once and
-    # take its canonical output (8x8 -> 16x16 latent) at face value.
+    # The pipeline's whole share of the pass: ask once, and keep the 8x8 -> 16x16 the
+    # plan promised.
     assert model.get_upscaler().calls == 1
     assert out.shape == (1, model.LATENT_CHANNELS, 16, 16)
 
@@ -343,16 +377,16 @@ def test_refine_hands_denoise_step_a_timestep_tensor():
     params = SamplingParams(
         height=64, width=64, steps=2, seed=3, guidance_scale=1.0, sampler="euler"
     )
-    out = controller._upscale_and_refine(
-        torch.ones(1, model.LATENT_CHANNELS, 8, 8), model.encode_prompt(None), params
-    )
+    out = controller._upscale_pass(
+        torch.ones(1, model.LATENT_CHANNELS, 8, 8), model.encode_prompt(None), params,
+        _latent_pass(model.LATENT_UPSCALE))
 
     assert out.shape == (1, model.LATENT_CHANNELS, 16, 16)
     assert model.calls["denoise_step"] == model.LATENT_UPSCALE.refine.count
 
 
 def test_refine_steps_zero_opts_out_of_the_refine():
-    """A model may skip the refine and keep the raw upscaled latent."""
+    """A pass may clean nothing and hand the transform's own latent onwards."""
     model = _RefineSpyModel()
     model.LATENT_UPSCALE = UpscalerSpec(
         "test:mock", refine=Refine(ladder=(0.25, 0.0), steps=0))
@@ -362,11 +396,40 @@ def test_refine_steps_zero_opts_out_of_the_refine():
         height=64, width=64, steps=2, seed=3, guidance_scale=1.0, sampler="euler"
     )
     latents = torch.ones(1, model.LATENT_CHANNELS, 8, 8)
-    out = controller._upscale_and_refine(latents, model.encode_prompt(None), params)
+    out = controller._upscale_pass(
+        latents, model.encode_prompt(None), params, _latent_pass(model.LATENT_UPSCALE))
 
-    assert out.shape == (1, model.LATENT_CHANNELS, 16, 16)  # still upscaled 2x
+    assert out.shape == (1, model.LATENT_CHANNELS, 16, 16)  # the transform still ran
     assert model.calls["denoise_step"] == 0
     assert model.refine_inputs == []  # no noise, no prepare, no denoise
+
+
+class _ShortUpscaler(StubLatentUpscaler):
+    """A transform one latent cell short of the gain its strategy declares."""
+
+    def __call__(self, latents: torch.Tensor) -> torch.Tensor:
+        return super().__call__(latents)[..., :-1, :]
+
+
+def test_a_transform_short_of_its_declared_gain_stops_the_run():
+    """The gain is checked against the tensor, because the plan has already spent it.
+
+    The canvas, the staging request and the PNG record are all sized off the declared
+    pass, so a transform that answers with anything else has to fail the job rather than
+    deliver a file that disagrees with its own metadata.
+    """
+    model = _RefineSpyModel()
+    model.get_upscaler = lambda: _ShortUpscaler(2)
+    controller = _controller(model)
+
+    params = SamplingParams(
+        height=64, width=64, steps=2, seed=3, guidance_scale=1.0, sampler="euler"
+    )
+    with pytest.raises(RuntimeError, match="declared a 2x latent pass"):
+        controller._upscale_pass(
+            torch.ones(1, model.LATENT_CHANNELS, 8, 8), model.encode_prompt(None),
+            params, _latent_pass(model.LATENT_UPSCALE))
+    assert model.calls["denoise_step"] == 0  # nothing was refined on the short answer
 
 
 # --------------------------------------------------------------- custom sigmas
@@ -648,13 +711,24 @@ def test_finalize_applies_the_notch_filter_only_when_asked(monkeypatch):
     assert seen == [1]
 
 
-def test_finalize_resizes_to_the_upscaled_target():
-    controller = _controller()
-    request = _request(upscale=True)
+def test_finalize_runs_the_planned_pixel_passes(tmp_path):
+    """The pixel passes size the file; nothing resizes afterwards."""
+    (tmp_path / "x4.safetensors").write_text("x")
+    controller = _controller(upscaler_dir=str(tmp_path), upscaler_scales={"x4": 4})
+    applied = []
+
+    def apply(name, pixels, scale):
+        applied.append((name, scale))
+        return torch.zeros(3, pixels.shape[1] * scale, pixels.shape[2] * scale)
+
+    controller._pixel_upscalers.apply = apply
+    request = _request(pixel_upscaler="x4")
     image = controller._finalize(
-        torch.zeros(3, 64, 64), request, controller._resolve_pipeline(request, is_edit=False)
-    )
-    assert image.size == (128, 128)
+        torch.zeros(3, 64, 64), request,
+        controller._resolve_pipeline(request, is_edit=False))
+
+    assert applied == [("x4", 4)]
+    assert image.size == (256, 256)  # the net's own 4x, not a resize to anything
 
 
 def test_finalize_attaches_png_metadata():
@@ -728,13 +802,10 @@ def _parameters(**overrides) -> str:
         steps=4,
         guidance_scale=1.0,
         seed=7,
-        upscale=False,
-        upscale_factor=1.0,
-        upscale_type="refined",
+        upscale=_plan(),
         sampler="euler",
         postprocess=PostprocessOptions(),
         lora_specs=None,
-        pixel_upscaler=None,
         sigmas=None,
     )
     kwargs.update(overrides)
@@ -756,24 +827,31 @@ def _all_texts(pnginfo) -> dict:
 def test_pnginfo_json_block_covers_every_field():
     info = build_pnginfo(
         model="anima", prompt="p", negative_prompt="n", width=512, height=256,
-        steps=8, guidance_scale=1.5, seed=3, upscale=True, upscale_factor=2.0,
-        upscale_type="no-refiner", sampler="er_sde",
+        steps=8, guidance_scale=1.5, seed=3,
+        upscale=_plan(upscale=True, pixel_upscaler="x4", pixel_scale=4),
+        sampler="er_sde",
         postprocess=PostprocessOptions(
             qwen_vae_enhance=True, saturation=0.4, vibrance=-0.2, temperature=0.3,
             tint=-0.1, sharpening=0.2, film_grain=0.5,
         ),
-        lora_specs=["a:1.0"], pixel_upscaler="x4",
+        lora_specs=["a:1.0"],
         sigmas=[1.0, 0.5, 0.0], ref_method="index_timestep_zero", kv_cache=True,
     )
     data = json.loads(_chunk_text(info, "generation_data"))
     assert data == {
         "model": "anima", "prompt": "p", "negative_prompt": "n",
         "width": 512, "height": 256, "steps": 8, "guidance_scale": 1.5, "seed": 3,
-        "upscale": True, "upscale_factor": 2.0, "upscale_type": "no-refiner",
+        "upscale": {
+            "passes": [
+                {"domain": "latent", "name": "test:mock", "scale": 2,
+                 "refine": {"steps": 1, "denoise": 0.25}},
+                {"domain": "pixel", "name": "x4", "scale": 4, "refine": None},
+            ],
+            "sampled": [64, 64], "delivered": [512, 512]},
         "sampler": "er_sde", "qwen_vae_enhance": True, "saturation": 0.4,
         "vibrance": -0.2, "temperature": 0.3, "tint": -0.1,
         "sharpening": 0.2, "film_grain": 0.5,
-        "lora_specs": ["a:1.0"], "pixel_upscaler": "x4",
+        "lora_specs": ["a:1.0"],
         "sigmas": [1.0, 0.5, 0.0], "ref_method": "index_timestep_zero",
         "kv_cache": True,
     }
@@ -783,9 +861,8 @@ def test_generation_data_carries_every_post_decode_knob():
     """A knob is recorded flat, under its declared name, whatever the chain does with it."""
     info = build_pnginfo(
         model="anima", prompt="p", negative_prompt="", width=64, height=64,
-        steps=4, guidance_scale=1.0, seed=1, upscale=False, upscale_factor=1.0,
-        upscale_type="refined", sampler="euler", postprocess=PostprocessOptions(),
-        lora_specs=None, pixel_upscaler=None,
+        steps=4, guidance_scale=1.0, seed=1, upscale=_plan(),
+        sampler="euler", postprocess=PostprocessOptions(), lora_specs=None,
     )
 
     assert set(POSTPROCESS_NAMES) <= set(json.loads(_chunk_text(info, "generation_data")))
@@ -810,30 +887,23 @@ def test_pnginfo_parameters_layout():
     assert lines[:2] == ["a fox", "Negative prompt: blurry, text"]
 
 
-def test_pnginfo_parameters_upscale_pair_is_all_or_nothing():
-    """``Upscale type`` only makes sense next to ``Upscale factor``."""
-    plain = _parameters()
-    assert "Upscale" not in plain
+def test_the_a1111_text_names_the_passes_that_ran():
+    """What the file says is what ran: no flag, no factor, no type."""
+    assert "Upscale" not in _parameters()
 
-    factor = _parameters(upscale_factor=2.0, upscale_type="no-refiner")
-    assert "Upscale: true" not in factor  # the flag itself is a separate field
-    assert "Upscale factor: 2, Upscale type: no-refiner" in factor
-
-    flag = _parameters(upscale=True)
-    assert "Upscale: true" in flag
-    assert "Upscale factor" not in flag and "Upscale type" not in flag
+    upscaled = _parameters(upscale=_plan(upscale=True, pixel_upscaler="x4",
+                                         pixel_scale=4))
+    assert "Upscale: test:mock 2x, x4 4x" in upscaled
+    assert "Delivered: 512x512" in upscaled
 
 
 def test_pnginfo_parameters_joins_loras_upscaler_and_sigmas():
     """The tail line is parsed as comma-separated pairs, so sigmas use ``/``."""
-    text = _parameters(
-        lora_specs=["style:0.8", "pose:1.0"], pixel_upscaler="x4", sigmas=[1.0, 0.5, 0.125]
-    )
+    text = _parameters(lora_specs=["style:0.8", "pose:1.0"], sigmas=[1.0, 0.5, 0.125])
     assert "LoRA: style:0.8; pose:1.0" in text
-    assert "Pixel upscaler: x4" in text
     assert text.splitlines()[-1] == (
         "Model: flux_klein, Steps: 4, Sampler: euler, Cfg scale: 1.0, Seed: 7, "
-        "LoRA: style:0.8; pose:1.0, Pixel upscaler: x4, Sigmas: 1/0.5/0.125"
+        "LoRA: style:0.8; pose:1.0, Sigmas: 1/0.5/0.125"
     )
 
 
@@ -1145,8 +1215,9 @@ def test_a_stage_sizes_its_room_by_the_pixels_it_moves(monkeypatch):
     memory.stage = spy
     _controller(model).generate(_request(width=64, height=64, upscale=True))
 
-    scale = model.upscale_scale
-    target = (64 * scale) ** 2
+    # 64x64 sampled and one 2x pass: the room asked for is the file's, not the canvas
+    # the request named.
+    target = 128 ** 2
     assert asked == [(("text_encoder",), 0),
                      (("dit",), 64 * 64),
                      (("dit", "vae"), target),

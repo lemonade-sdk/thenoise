@@ -122,9 +122,11 @@ class GenerateRequest:
     sigmas: Optional[List[float]] = None
     guidance_scale: Optional[float] = None
     seed: Optional[int] = None
-    upscale: bool = False
-    upscale_factor: float = 1.0
-    upscale_type: str = "refined"
+    #: ``None`` is the model's own answer to all three. Either refine knob also asks
+    #: for the latent pass, and ``refine_steps: 0`` hands the transform's own output on.
+    upscale: Optional[bool] = None
+    refine_steps: Optional[int] = None
+    refine_denoise: Optional[float] = None
     sampler: Optional[str] = None
     lora_specs: LoraSpecs = None
     pixel_upscaler: Optional[str] = None

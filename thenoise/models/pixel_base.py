@@ -136,25 +136,21 @@ class PixelModel(DiffusionModel):
 
     # ------------------------------------------------------- latent upscaler
     def _upscale_capability(self) -> Any:
-        """The declared pass as a client sees it, or ``False``.
+        """The pass on offer, whether an unstated request gets it, or ``False``.
 
-        A list, because a temporal pass beside a spatial one is the shape this grows
-        into and a client reading a list needs no notice when that happens.
+        A list of passes, because a temporal pass beside a spatial one is the shape this
+        grows into and a client reading a list needs no notice when that happens.
         """
         spec = self.LATENT_UPSCALE
-        return False if spec is None else {"passes": [spec.describe()]}
+        return False if spec is None else {
+            "default": spec.default, "passes": [spec.describe()],
+        }
 
     def get_upscaler(self) -> LatentUpscaler:
         """This model's latent transform, built once on first use (under the lock)."""
         if self._upscaler is None:
             self._upscaler = self.latent_spec().build(self)
         return self._upscaler
-
-    @property
-    def upscale_scale(self) -> int:
-        """What the declared pass is worth. A request is checked before its weights are
-        staged, so the gain it is measured against comes off the declaration."""
-        return self.latent_spec().resolved_scale
 
     def latent_spec(self) -> UpscalerSpec:
         """The declared pass. Absence is this one value, so the refusal says which model

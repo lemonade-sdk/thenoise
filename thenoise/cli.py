@@ -133,20 +133,20 @@ def _add_generation_args(p: argparse.ArgumentParser, out_default: str = "out.png
                    metavar="FILE[:WEIGHT]",
                    help="LoRA to apply (format: 'style:0.8' or 'sub/style', "
                         ".safetensors auto-appended, repeatable)")
-    p.add_argument("--upscale", action="store_true",
-                   help="upscale the latent 2x in latent space and run a "
-                        "low-strength refine denoise "
-                        "before decoding")
-    p.add_argument("--upscale-factor", type=float, default=1.0,
-                   help="upscale factor, > 0.0 (default: 1.0 = no upscale); "
-                        "max depends on the pixel upscaler scale: 'no-refiner' "
-                        "is limited to the model scale, 'refined' to latent 2x * "
-                        "model scale")
-    p.add_argument("--upscale-type", choices=["refined", "no-refiner"],
-                   default="refined",
-                   help="'refined' (default): latent 2x + refiner, plus pixel "
-                        "upscaler above factor 2; 'no-refiner': pixel upscaler "
-                        "only (no latent 2x)")
+    p.add_argument("--upscale", dest="upscale", action="store_true",
+                   help="run the model's latent upscale pass: its own transform "
+                        "of the latent, then a low-strength refine, before decoding")
+    p.add_argument("--no-upscale", dest="upscale", action="store_false",
+                   help="decode what the DiT sampled, on a model that runs a "
+                        "latent upscale pass by default")
+    p.set_defaults(upscale=None)
+    p.add_argument("--refine-steps", type=int, default=None, metavar="N",
+                   help="solver steps the refine runs (default: the model's own "
+                        "recipe; 0 hands the transform's output to the codec "
+                        "undenoised). Asks for the latent pass")
+    p.add_argument("--refine-denoise", type=float, default=None, metavar="SIGMA",
+                   help="how far the refine re-noises the grown latent, 0.0-1.0 "
+                        "(default: the model's own recipe). Asks for the latent pass")
     p.add_argument("--kv-cache", dest="kv_cache", action="store_true",
                    help="reuse step-invariant K/V during denoising (T2I opt-in; "
                         "automatic for compatible edits)")

@@ -383,21 +383,10 @@ function bindRange(sliderId, valId, digits = 2) {
     $(valId).textContent = parseFloat(e.target.value).toFixed(digits));
 }
 
-function setRange(sliderId, valId, value, digits = 2) {
-  $(sliderId).value = value;
-  $(valId).textContent = value.toFixed(digits);
-}
-
-function rangeLabel(sliderId, valId, digits = 2) {
-  $(valId).textContent = parseFloat($(sliderId).value).toFixed(digits);
-}
-
 function clampSlider(slider, max) {
   slider.max = max;
   if (parseFloat(slider.value) > max) slider.value = max;
 }
-
-const LATENT_SCALE = 2;
 
 function renderRes(resEl, w, h, factor) {
   resEl.textContent = (w && h)
@@ -455,8 +444,7 @@ async function decodeMeta(blob, keyword) {
 const FIELD_LABELS = {
   model: 'Model', prompt: 'Prompt', negative_prompt: 'Negative prompt',
   width: 'Width', height: 'Height', steps: 'Steps',
-  guidance_scale: 'CFG scale', seed: 'Seed', upscale: 'Upscale',
-  upscale_factor: 'Upscale factor', upscale_type: 'Upscale type',
+  guidance_scale: 'CFG scale', seed: 'Seed',
   sampler: 'Sampler', lora_specs: 'LoRA',
   mode: 'Mode', frame_count: 'Frames', fps: 'FPS', duration: 'Duration',
   references: 'References', attention: 'Attention',
@@ -480,6 +468,16 @@ function renderInfoRows(rows) {
   for (const [label, value, cls] of rows) addRow(grid, label, value, cls);
 }
 
+function formatUpscale(upscale) {
+  /* The record of passes a generation_data chunk carries, as one line. */
+  if (upscale == null) return 'none';
+  if (!Array.isArray(upscale.passes)) return upscale ? 'yes' : 'none';
+  if (!upscale.passes.length) return 'none';
+  const passes = upscale.passes.map(p => `${p.name} ${p.scale}x`).join(', ');
+  const [w, h] = upscale.delivered || [];
+  return w ? `${passes} -> ${w}x${h}` : passes;
+}
+
 function renderInfo(meta) {
   if (!meta || typeof meta !== 'object') {
     const grid = $('info_modal_grid');
@@ -494,10 +492,7 @@ function renderInfo(meta) {
   for (const key of ['model','prompt','negative_prompt','width','height','steps','sampler','guidance_scale','seed']) {
     if (key in meta) rows.push([FIELD_LABELS[key], meta[key], key === 'prompt' || key === 'negative_prompt' ? 'prompt' : '']);
   }
-  if ('upscale' in meta) rows.push(['Upscale', meta.upscale, '']);
-  if ('upscale_factor' in meta) rows.push(['Upscale factor', meta.upscale_factor, '']);
-  if ('upscale_type' in meta) rows.push(['Upscale type', meta.upscale_type, '']);
-  if ('pixel_upscaler' in meta && meta.pixel_upscaler) rows.push(['Pixel upscaler', meta.pixel_upscaler, '']);
+  if ('upscale' in meta) rows.push(['Upscale', formatUpscale(meta.upscale), '']);
   rows.push(...knobInfoRows('postprocess', meta));
   if ('lora_specs' in meta && meta.lora_specs) rows.push([FIELD_LABELS.lora_specs, formatLora(meta.lora_specs), '']);
   renderInfoRows(rows);
@@ -876,13 +871,14 @@ function collectSettings(prefix, extra) {
   const body = {
     prompt: $(prefix + 'prompt').value,
     negative_prompt: $(prefix + 'negative_prompt').value,
-    upscale_factor: parseFloat($(prefix + 'upscale_factor').value),
-    upscale_type: $(prefix + 'upscale_type').value,
     pixel_upscaler: $(prefix + 'pixel_upscaler').value || null,
     ...collectKnobs('postprocess', prefix),
     lora_specs: parseLora($(prefix + 'lora_specs').value),
   };
-  addNumbers(body, prefix, ['width', 'height', 'steps', 'seed'], ['guidance_scale']);
+  addNumbers(body, prefix, ['width', 'height', 'steps', 'seed', 'refine_steps'],
+             ['guidance_scale', 'refine_denoise']);
+  const upscale = parseTriState($(prefix + 'upscale').value);
+  if (upscale !== null) body.upscale = upscale;
   const samplerVal = $(prefix + 'sampler').value;
   if (samplerVal) body.sampler = samplerVal;
   const attention = $(prefix + 'attention');

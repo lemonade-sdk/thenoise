@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Dict, Optional
 
 from .base import LatentUpscaler
+from .plan import LATENT, Pass
 from .qwen21_transcode import Qwen21TranscodeUpscaler
 from .recipe import DEFAULT_REFINE, Refine
 from .sesqui import SesquiLSRUpscaler, _UPSCALER_FORMATS
@@ -43,8 +44,9 @@ def _sesqui(format_name: str) -> Callable[["PixelModel", "UpscalerSpec"], Latent
 STRATEGIES: Dict[str, Strategy] = {
     **{f"sesqui:{fmt}": Strategy(SesquiLSRUpscaler.scale, _sesqui(fmt))
        for fmt in _UPSCALER_FORMATS},
-    # Named for the VAE it is conditioned on, and 1x by architecture: calling it
-    # ``sesqui:qwen21`` would promise a gain it does not have.
+    # Named for the VAE it is conditioned on, and for nothing else: calling it
+    # ``sesqui:qwen21`` would promise the super-resolution net where this is a transcode
+    # bridge. The gain is 2x either way, fixed by the two interpolate calls inside.
     "qwen21:transcode": Strategy(
         Qwen21TranscodeUpscaler.scale,
         lambda model, spec: Qwen21TranscodeUpscaler(
@@ -72,6 +74,10 @@ class UpscalerSpec:
 
     #: What follows the transform, on the assumption that it did not enlarge cleanly.
     refine: Refine = DEFAULT_REFINE
+
+    #: Whose answer an unstated request gets. ``upscale: false`` still declines a pass
+    #: that runs by default: this answers only the question nobody asked.
+    default: bool = False
 
     def __post_init__(self) -> None:
         try:
@@ -103,13 +109,15 @@ class UpscalerSpec:
         return STRATEGIES[self.strategy].build(model, self)
 
     def describe(self) -> Dict[str, object]:
-        """The pass as ``/health`` reports it. The cleaning is keyed ``denoise`` because
-        that is the key a caller sets to ask for it."""
-        return {
-            "strategy": self.strategy,
-            "scale": self.resolved_scale,
-            "refine": {"steps": self.refine.count, "denoise": self.refine.sigma},
-        }
+        """The pass as ``/health`` reports it."""
+        return self.as_pass().describe()
+
+    def as_pass(self, refine: Optional[Refine] = None) -> Pass:
+        """The declaration as a planned pass, so that what a model offers and what a run
+        did are told in the same words.
+        """
+        return Pass(LATENT, self.strategy, self.resolved_scale,
+                    self.refine if refine is None else refine)
 
 
 __all__ = ["STRATEGIES", "Strategy", "UpscalerSpec"]

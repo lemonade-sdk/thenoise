@@ -81,10 +81,11 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 | `--seed` | no | random | Random seed |
 | `--out` | no | `out.png` | Output file path |
 | `--lora` | no | — | LoRA to apply (repeatable, format: `file:weight`) |
+| `--upscale` | no | the model's answer | Run the model's latent upscale pass: its own transform of the latent, then the low-strength refine that cleans it (see [Upscaling](#upscaling)) |
+| `--no-upscale` | no | — | Decode what the DiT sampled, on a model that runs a latent upscale pass by default |
+| `--refine-steps` | no | the model's recipe | Solver steps the refine runs (`0` hands the grown latent to the codec undenoised). Asks for the latent pass |
+| `--refine-denoise` | no | the model's recipe | How far the refine re-noises the grown latent, `0.0`–`1.0`. Asks for the latent pass |
 | `--pixel-upscaler` | no | — | Full path to the pixel upscaler model (one-shot; e.g. a Real-ESRGAN `.safetensors`) |
-| `--upscale-type` | no | `refined` | `refined` or `no-refiner` |
-| `--upscale` | no | off | 2× latent upscale with refine denoise (legacy alias for `--upscale-type refined --upscale-factor 2`) |
-| `--upscale-factor` | no | `1.0` | Upscale factor (> 0.0; max depends on the pixel upscaler scale, see [Upscaling](#upscaling)) |
 | `--sampler` | no | model default | Solver: `er_sde`, `euler` or `unipc` |
 | `--qwen-vae-enhance` | no | off | Nyquist notch post-filter (removes 2px grid artifacts) |
 | `--saturation` | no | `0.0` | Colour saturation around neutral: -1.0 greyscales, 1.0 doubles (-1.0–1.0) |
@@ -298,32 +299,45 @@ thenoise generate --devices cuda:0,cuda:1 --dit ... --vae ... --text-encoder ...
 
 ## Upscaling
 
-TheNoise supports up to 8× upscaling through two complementary mechanisms. Both
-are optional and can be combined.
-
-### Latent upscale + refiner (`refined`)
-
-Every model ships a built-in **latent upscaler** that runs in latent
-space before the VAE decode: it upscales the latent 2× and then runs a short,
-low-strength refine denoise at the upscaled size. This is the default
-`upscale_type` and needs **no extra model files** - a 2× upscale works out of the
-box on any supported model.
+Between the DiT and the file on disk a run may make up to two **passes**: a *latent* pass,
+which transforms the sampled latent before the decode and is then cleaned by a short,
+low-strength **refine** denoise at the new size, and a *pixel* pass after the decode. Both
+are optional, both are off unless asked for, and they combine.
 
 ```bash
 ./thenoise.sh generate \
   --dit ... --vae ... --text-encoder ... \
   --prompt "a fox walking in the snow" \
-  --upscale-type refined --upscale-factor 2 \
+  --upscale \
   --out fox_2x.png
 ```
 
-### Pixel-domain upscaler (`no-refiner`, and beyond 2×)
+The gains are not asked for because they cannot be negotiated: a latent pass multiplies by
+what its weights were trained for (2× for every image release today) and a pixel net by
+the scale read off its own file. What `--upscale` means is therefore the same on every
+model, and `--out` says in its own dimensions what actually ran — recorded in the PNG as
+the list of passes, the canvas the DiT sampled, and the canvas delivered.
 
-Pixel upscaling operates purely in pixel space (after decode) and uses a
-dedicated upscaler model, Real-ESRGAN. It is **not** a model concern:
-the upscaler directory is server configuration (`--upscaler-dir`), and the named
-model is selected per-request via `pixel_upscaler`. Only the last-used upscaler
-is kept loaded (switched on change).
+`--refine-steps` and `--refine-denoise` reshape the model's own cleaning recipe rather
+than replacing it: the strength is a sigma (the one the cleaning starts from), so it means
+the same thing whatever the model's schedule is shifted to, and `--refine-steps 0` hands
+the transform's own output to the codec undenoised. Either one asks for the latent pass by
+itself, so `--refine-denoise 0.08` is a lighter cleaning of the model's own 2×, not a
+different amount of zoom.
+
+A model that runs its pass by default is declined with `--no-upscale`.
+
+`--upscale-factor` and `--upscale-type` are gone, and argparse says so rather than ignoring
+them: what the run multiplies by follows from the passes and the weights behind them, so a
+total to ask for no longer exists. The old `no-refiner` is `--no-upscale` with a
+`--pixel-upscaler`.
+
+### Pixel-domain pass
+
+Pixel upscaling operates purely in pixel space, after the decode, and uses a dedicated
+upscaler model, Real-ESRGAN. It is **not** a model concern: the upscaler directory is
+server configuration (`--upscaler-dir`), and the named model is selected per-request via
+`--pixel-upscaler`. Only the last-used upscaler is kept loaded (switched on change).
 
 ```bash
 # download the optional Real-ESRGAN x4 pixel upscaler (portable bundle:
@@ -331,22 +345,20 @@ is kept loaded (switched on change).
 .venv/bin/python scripts/download.py --model esrgan
 ```
 
-A pixel upscaler is **required** for `no-refiner` mode (pixel upscaler only, no
-latent 2×), and for `refined` factors above the latent 2×. Without one, only
-`refined` factors up to 2× are available.
-
-The max factor follows the detected upscaler scale. For a 4× Real-ESRGAN model:
-`no-refiner` is limited to 4×, and `refined` to 2× (latent) × 4× (pixel) = 8×.
-
 ```bash
-# generate with an 8x total upscale (2x latent refine + 4x pixel)
+# generate at 2x, then take it to 8x with the pixel net
 ./thenoise.sh generate \
   --dit ... --vae ... --text-encoder ... \
   --prompt "a fox walking in the snow" \
-  --upscale-type refined --upscale-factor 8 \
+  --upscale \
   --pixel-upscaler ./models/esrgan/RealESRGAN_x4plus.safetensors \
   --out fox_8x.png
 ```
+
+Naming a pixel upscaler asks for the pixel pass whether or not the latent pass runs:
+`--no-upscale --pixel-upscaler ...` is the pixel net alone, which is what `no-refiner`
+used to mean. With no `--upscaler-dir` configured server-side the named net has no scale
+to read, so no pixel pass is planned and the echoed list says so by omission.
 
 ## LoRAs
 

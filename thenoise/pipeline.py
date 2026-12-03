@@ -34,16 +34,10 @@ from thenoise.models.pixel_base import PixelModel
 from thenoise.samplers import check_sampler, create_sampler, sigma_steps
 from thenoise.samplers.euler import EulerSampler
 from thenoise.stages import Stages
-from thenoise.upscale import Refine
+from thenoise.upscale import Pass, Refine, UpscalePlan, plan_upscale
 from thenoise.upscale.pixel import PixelUpscalerManager
 from thenoise.utils.pipeline_cache import PipelineCache, content_digest
-from thenoise.utils.image_tensor import (
-    center_crop,
-    load_image,
-    pil_to_pixels,
-    pixels_to_pil,
-    resize_to_target,
-)
+from thenoise.utils.image_tensor import load_image, pil_to_pixels, pixels_to_pil
 from thenoise.postprocess import DECODE, PostprocessOptions, apply_stage
 from thenoise.utils.lora_roles import (
     check_lora_roles, flat_lora_specs, lora_specs_by_role,
@@ -71,17 +65,12 @@ class ResolvedImage:
     # own schedule.
     sigmas: Optional[Tuple[float, ...]]
     guidance_scale: float
-    factor: float
-    upscale_type: str
-    target_width: int
-    target_height: int
-    refined: bool
-    pixel_scale: int
+    #: The passes between the DiT and the file, and the canvases on each side of them.
+    plan: UpscalePlan
     effective_sampler: str
     #: How attention is computed, as this model and this box answered the request.
     attention: str
     seed: int
-    pixel_upscaler: Optional[str]
     kv_cache: bool
     #: How a reference reaches the run (``index``, ``index_timestep_zero``, ``vision``),
     #: or None when it brought no picture. Meaningless in the other modes.
@@ -113,8 +102,7 @@ class ResolvedImage:
             "steps": self.steps, "sigmas": list(self.sigmas) if self.sigmas else None,
             "guidance_scale": self.guidance_scale, "sampler": self.effective_sampler,
             "attention": self.attention,
-            "seed": self.seed, "upscale_factor": self.factor,
-            "upscale_type": self.upscale_type, "pixel_upscaler": self.pixel_upscaler,
+            "seed": self.seed, "upscale": self.plan.describe(),
             "kv_cache": self.kv_cache,
             "ref_method": self.ref_method,
             "lora_specs": dict(self.lora_specs),
@@ -260,18 +248,15 @@ class PipelineController:
     def _cache_key_decode(
         self,
         sampling_key: Tuple,
-        refined: bool,
+        plan: UpscalePlan,
     ) -> Tuple:
         """Cache key for the VAE decode stage.
 
-        Embeds the sampling key so any upstream change cascades. A refined run
-        produces different latents at the pass's own gain, so the declared pass joins
-        the key -- transform and recipe together, since either one on its own changes
-        what the codec is handed.
+        The sampling key is embedded so any upstream change cascades. Only the pre-decode
+        passes belong in it: a different transform, or a refine declined where one usually
+        runs, changes what the codec is handed, and nothing after the decode can.
         """
-        if not refined:
-            return ("decode", sampling_key)
-        return ("decode_refined", sampling_key, self.model.latent_spec())
+        return ("decode", sampling_key, plan.pre_decode)
 
     # ------------------------------------------------------------ pipeline
     def generate(self, request: GenerateRequest) -> Image.Image:
@@ -386,7 +371,7 @@ class PipelineController:
             prompt_key, r.width, r.height, r.steps, r.seed, r.effective_sampler,
             r.attention, ref_method=r.ref_method, kv_cache=r.kv_cache, sigmas=r.sigmas,
         )
-        decode_key = self._cache_key_decode(sampling_key, r.refined)
+        decode_key = self._cache_key_decode(sampling_key, r.plan)
 
         with self._lock:
             progress("conditioning")
@@ -444,18 +429,19 @@ class PipelineController:
             if self._cache.hit("decode", decode_key):
                 pixels = self._cache.get("decode")
             else:
-                if r.refined:
-                    # the upscaler builds its weights here and may round-trip the VAE;
-                    # nothing moves once a stage has started, so both are held
+                for passed in r.plan.pre_decode:
                     progress("upscaling")
-                    latents = stages.run(self._upscale_and_refine, latents, cond, params,
+                    # The transform builds its weights here and may round-trip the VAE,
+                    # and nothing moves once a stage has started.
+                    latents = stages.run(self._upscale_pass, latents, cond, params,
+                                         passed,
                                          resident=("dit", "vae"),
-                                         pixels=r.target_width * r.target_height)
+                                         pixels=r.plan.delivered[0] * r.plan.delivered[1])
                     token.check()
                 progress("decoding")
                 pixels = stages.run(model.decode, latents,  # fp32 GPU [C,H,W]
                                     resident=("vae",),
-                                    pixels=r.target_width * r.target_height,
+                                    pixels=r.plan.delivered[0] * r.plan.delivered[1],
                                     cache="decode", key=decode_key)
 
             return pixels
@@ -570,23 +556,18 @@ class PipelineController:
         if pixel_upscaler and self._pixel_upscalers.upscaler_dir:
             pixel_upscaler = self._pixel_upscalers.validate(pixel_upscaler)
         elif pixel_upscaler:
-            # No --upscaler-dir configured: fall back to a latent-only upscale.
+            # No --upscaler-dir: the pixel pass is simply not in the plan, and that is
+            # what the echo the caller gets will say.
             pixel_upscaler = None
-        upscale_factor = request.upscale_factor
-        if request.upscale and upscale_factor == 1.0:
-            upscale_factor = float(model.upscale_scale)
-        factor, upscale_type = self._resolve_upscale(
-            upscale_factor, request.upscale_type, pixel_upscaler
-        )
         width, height = model.resolve_size(width, height)
-        target_width = width
-        target_height = height
-        if factor != 1.0:
-            target_width = round(width * factor)
-            target_height = round(height * factor)
-        refined = upscale_type == "refined" and factor > 1.0
-        pixel_scale = self._pixel_upscaler_scale_for(
-            factor, upscale_type, pixel_upscaler
+        plan = plan_upscale(
+            model=model.name, sampled=(width, height),
+            spec=model.LATENT_UPSCALE,
+            upscale=request.upscale,
+            refine_steps=request.refine_steps,
+            refine_denoise=request.refine_denoise,
+            pixel_upscaler=pixel_upscaler,
+            pixel_scale=self._pixel_upscalers.scale(pixel_upscaler),
         )
 
         # Reference-method restrictions apply only to a run with a reference latent;
@@ -605,10 +586,8 @@ class PipelineController:
         return ResolvedImage(
             width=width, height=height, steps=steps, sigmas=sigmas,
             guidance_scale=guidance_scale,
-            factor=factor, upscale_type=upscale_type, target_width=target_width,
-            target_height=target_height, refined=refined, pixel_scale=pixel_scale,
+            plan=plan,
             effective_sampler=effective_sampler, attention=attention, seed=seed,
-            pixel_upscaler=pixel_upscaler,
             kv_cache=kv_cache, ref_method=ref_method, mode=mode, lora_specs=loras,
         )
 
@@ -622,8 +601,8 @@ class PipelineController:
     ) -> Image.Image:
         """Decoded pixels -> final PIL image (shared tail of generate/edit).
 
-        Decode-stage filters -> pixel upscaler -> resize -> final filters -> PIL ->
-        crop -> PNG metadata.
+        Decode-stage filters, the plan's pixel passes, final filters, PNG metadata. The
+        last pixel pass decides the size: nothing resizes afterwards.
         """
         model = self.model
         postprocess = request.postprocess_options()
@@ -632,18 +611,12 @@ class PipelineController:
         # pixel-domain upscaling.
         pixels = apply_stage(pixels, postprocess, DECODE)
 
-        # Pixel-domain upscaler + GPU resize to target size.
-        pixels = self._pixel_upscalers.apply(
-            r.pixel_upscaler, pixels, r.pixel_scale
-        )
-        pixels = resize_to_target(pixels, r.target_width, r.target_height)
+        for passed in r.plan.post_decode:
+            pixels = self._pixel_upscalers.apply(passed.name, pixels, passed.scale)
 
         # Stage 5: postprocess
         pixels = self.postprocess(pixels, postprocess)
         image = pixels_to_pil(pixels)
-
-        if (image.width, image.height) != (r.target_width, r.target_height):
-            image = center_crop(image, r.target_width, r.target_height)
 
         # Attach PNG metadata
         pnginfo = build_pnginfo(
@@ -655,13 +628,10 @@ class PipelineController:
             steps=r.steps,
             guidance_scale=r.guidance_scale,
             seed=r.seed,
-            upscale=request.upscale,
-            upscale_factor=r.factor,
-            upscale_type=r.upscale_type,
+            upscale=r.plan,
             sampler=r.effective_sampler,
             postprocess=postprocess,
             lora_specs=flat_lora_specs(r.lora_specs) or None,
-            pixel_upscaler=r.pixel_upscaler,
             sigmas=list(r.sigmas) if r.sigmas else None,
             ref_method=r.ref_method,
             kv_cache=r.kv_cache,
@@ -670,105 +640,41 @@ class PipelineController:
         image._pnginfo = pnginfo
         return image
 
-    # ------------------------------------------------------------- upscale plan
-    def _resolve_upscale(
-        self,
-        factor: float,
-        upscale_type: str,
-        pixel_upscaler: Optional[str] = None,
-    ) -> tuple[float, str]:
-        """Validate and return the effective (factor, type).
-
-        ``upscale_factor`` must be in (0.0, 8.0]. A pixel upscaler (selected by
-        ``pixel_upscaler`` from ``upscaler_dir``) is required for ``no-refiner``
-        and for ``refined`` factors above the latent 2x.
-        """
-        if upscale_type not in ("refined", "no-refiner"):
-            raise ValueError(
-                f"upscale_type must be 'refined' or 'no-refiner', "
-                f"got {upscale_type!r}"
-            )
-        if not 0.0 < factor <= 8.0:
-            raise ValueError("upscale_factor must be in (0.0, 8.0]")
-        scale = self._pixel_upscalers.scale(pixel_upscaler)
-        model_scale = self.model.upscale_scale
-        if scale == 0:
-            # No pixel upscaler: only ``refined`` factors up to the latent 2x work.
-            if factor > model_scale:
-                raise ValueError(
-                    f"upscale_factor > {model_scale} requires a pixel "
-                    "upscaler; pass --pixel-upscaler PATH (or run "
-                    "scripts/download.py --model esrgan)"
-                )
-            if upscale_type == "no-refiner" and factor > 1.0:
-                raise ValueError(
-                    "upscale_type='no-refiner' requires a pixel upscaler; "
-                    "pass --pixel-upscaler PATH (or run "
-                    "scripts/download.py --model esrgan)"
-                )
-        else:
-            # The max factor is the detected model scale, times the latent 2x for
-            # ``refined``.
-            max_refined = model_scale * scale
-            if upscale_type == "refined" and factor > max_refined:
-                raise ValueError(
-                    f"upscale_type='refined' with a {scale}x pixel upscaler is "
-                    f"limited to factor {max_refined}"
-                )
-            if upscale_type == "no-refiner" and factor > scale:
-                raise ValueError(
-                    f"upscale_type='no-refiner' with a {scale}x pixel upscaler "
-                    f"is limited to factor {scale}"
-                )
-        return factor, upscale_type
-
-    def _pixel_upscaler_scale_for(
-        self,
-        factor: float,
-        upscale_type: str,
-        pixel_upscaler: Optional[str] = None,
-    ) -> int:
-        """Pixel-upscaler scale to apply for (factor, type, name), or 0 to skip.
-
-        ``refined`` already gets a 2x from the latent path, so the pixel upscaler
-        is only needed above that; ``no-refiner`` needs it for any upscale.
-        """
-        if not pixel_upscaler:
-            return 0
-        scale = self._pixel_upscalers.scale(pixel_upscaler)
-        if scale == 0 or factor <= 1.0:
-            return 0
-        if upscale_type == "no-refiner":
-            return scale
-        return scale if factor > self.model.upscale_scale else 0
-
     # ------------------------------------------------------- latent upscale
-    def _upscale_and_refine(
+    def _upscale_pass(
         self,
         latents: torch.Tensor,
         cond: Conditioning,
         params: SamplingParams,
+        passed: Pass,
     ) -> torch.Tensor:
-        """Hand the DiT's latent to the model's latent transform, then refine it.
+        """One planned latent pass: the model's transform, then its refine.
 
-        The transform takes the canonical latent at the DiT's resolution and returns the
-        canonical latent at its own gain -- read off the built transform rather than off
-        the declaration, since what the crop below has to agree with is the latents that
-        came back. What is left here is the short low-strength refine whose output feeds
-        ``decode``.
+        What is left after the transform is the short low-strength refine whose output
+        feeds ``decode``.
         """
         model = self.model
         upscaler = model.get_upscaler()
         z_up = upscaler(latents)
-        scale = upscaler.scale
+
+        # The plan sized the canvas, the staging and the record off the declared gain, so
+        # a transform that answers with anything else has to stop the job: the tensor is
+        # the only witness, and both of them are cheap to compare here.
+        cells = latents.shape[-2:]
+        if tuple(z_up.shape[-2:]) != (passed.scale * cells[0], passed.scale * cells[1]):
+            raise RuntimeError(
+                f"{passed.name} declared a {passed.scale}x latent pass but turned "
+                f"{cells[0]}x{cells[1]} latent cells into "
+                f"{z_up.shape[-2]}x{z_up.shape[-1]}"
+            )
 
         # Only the size is forwarded: the refine brings its own sigma and steps.
         up_params = replace(
             params,
-            height=scale * params.height,
-            width=scale * params.width,
+            height=passed.scale * params.height,
+            width=passed.scale * params.width,
         )
-        return self._refine(z_up, cond, up_params, model.latent_spec().refine)
+        return self._refine(z_up, cond, up_params, passed.refine)
 
     def _refine(
         self,

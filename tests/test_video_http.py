@@ -226,6 +226,10 @@ def test_video_cancel_running_and_rejection(tmp_path):
             assert c.post("/jobs/video", json={"prompt": "fox", "width": 7680, "height": 4320,
                                                "fps": 120, "steps": 250}).status_code == 202
             assert c.post("/jobs/video", json={"prompt": "fox", "flow_shift": 0}).status_code == 422
+            # A field nobody offers is ignored, not refused: the same policy the image
+            # body has, so a rename does not cost a client its clip.
+            assert c.post("/jobs/video", json={"prompt": "fox",
+                                               "upscale_factor": 2}).status_code == 202
             assert c.post("/jobs/video", json={"prompt": "fox", "image": "invalid!?"}).status_code == 400
             assert c.post("/jobs/video", json={"prompt": "fox",
                                                "image": base64.b64encode(b"not an image").decode()}).status_code == 400

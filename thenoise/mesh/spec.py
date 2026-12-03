@@ -112,8 +112,6 @@ class ResolvedMesh:
 class _MeshBody(BaseModel):
     """The shape knobs; one left ``None`` takes the model's preference."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
     image: Picture | list[Picture] | None = None
     latents: Positive | None = None
     steps: Positive | None = None

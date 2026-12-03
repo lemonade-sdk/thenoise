@@ -22,6 +22,7 @@ from .inference_adaptors import (
     make_wan21,
 )
 from .base import LatentUpscaler
+from .plan import LATENT, PIXEL, Pass, UpscalePlan, plan_upscale
 from .recipe import DEFAULT_REFINE, Refine
 from .sesqui import SesquiLSRUpscaler, _UPSCALER_FORMATS
 from .vae_pixel import VAEPixelUpscaler
@@ -50,6 +51,11 @@ __all__ = [
     "STRATEGIES",
     "Strategy",
     "UpscalerSpec",
+    "LATENT",
+    "PIXEL",
+    "Pass",
+    "UpscalePlan",
+    "plan_upscale",
     "LatentFormatAdaptor",
     "SesquiLSRUpscaler",
     "VAEPixelUpscaler",

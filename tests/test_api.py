@@ -450,6 +450,34 @@ def test_text2image_passes_the_request_through(client, tmp_path):
     assert request.sigmas == [1.0, 0.5, 0.2]
 
 
+def test_the_upscale_fields_reach_the_request(client):
+    """``null`` means "say nothing", so it arrives as ``None``, not ``False``."""
+    runtime = _runtime()
+    client(runtime).post("/text2image", json={
+        "prompt": "a fox", "upscale": True, "refine_steps": 0, "refine_denoise": 0.1,
+    })
+    request = runtime._pipeline.requests[-1]
+    assert (request.upscale, request.refine_steps, request.refine_denoise) == (
+        True, 0, 0.1)
+
+    client(runtime).post("/text2image", json={"prompt": "a fox"})
+    assert runtime._pipeline.requests[-1].upscale is None
+
+
+def test_a_field_that_is_gone_is_ignored_not_refused(client):
+    """An old client naming a field that is gone is not refused, and gets the size it
+    asked for."""
+    runtime = _runtime()
+    res = client(runtime).post(
+        "/text2image",
+        json={"prompt": "a fox", "width": 512, "height": 512,
+              "upscale_factor": 4.0, "upscale_type": "no-refiner"},
+    )
+
+    assert res.status_code == 200
+    assert runtime._pipeline.requests[-1].upscale is None
+
+
 def test_text2image_passes_every_post_decode_knob_through(client):
     """The knobs stay flat on the wire and reach the chain under the same names."""
     runtime = _runtime()
