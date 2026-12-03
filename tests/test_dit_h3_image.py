@@ -12,7 +12,6 @@ import torch
 from safetensors.torch import save_file
 
 from conftest import TINY_HIDDEN, tiny_qwen_config, write_safetensors
-from thenoise.dit.h3 import sampling
 from thenoise.dit.h3.encoder import (
     _truncate_qwen3_vl,
     layer_count,
@@ -494,13 +493,6 @@ def test_a_coarser_schedule_walks_the_grid_index_not_the_sigma_axis():
     assert ladder[2] == pytest.approx(0.7)
     assert ladder[-1] == 0.0
     assert all(a > b for a, b in zip(ladder, ladder[1:]))
-
-
-def test_percent_to_sigma_spans_the_endpoints():
-    assert sampling.percent_to_sigma(TINY_SIGMAS, 0.0) == 1.0
-    assert sampling.percent_to_sigma(TINY_SIGMAS, 1.0) == 0.0
-    assert sampling.percent_to_sigma(TINY_SIGMAS, 0.5) == pytest.approx(0.5)
-    assert sampling.percent_to_sigma(TINY_SIGMAS, 0.25) == pytest.approx(0.75)
 
 
 # --------------------------------------------------------------- presentation

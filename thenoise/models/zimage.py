@@ -192,7 +192,3 @@ class ZImageModel(PixelModel):
         # Pixel dims must be a multiple of the VAE compression * DiT patch size.
         align = self.vae.spatial_compression * self.dit.patch_size
         return round_up(width, align), round_up(height, align)
-
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma (ER-SDE needs sigma_0 < 1)."""
-        return 1.0 - percent

@@ -17,7 +17,6 @@ from typing import List, Optional, Tuple
 
 import torch
 
-from thenoise.dit.h3 import sampling as h3_sampling
 from thenoise.dit.h3.encoder import VISION_SHORT_EDGE, load_h3_text_encoder
 from thenoise.dit.h3.checkpoint import (
     H3_IMAGE_SIGNATURE,
@@ -196,20 +195,14 @@ class H3ImageModel(PixelModel):
 
     def begin_sampling(self, schedule: List[Step]) -> None:
         """The sigmas of this run's schedule, which the head bank averages over."""
-        sigmas = [float(step.t) for step in schedule]
-        if schedule:
-            sigmas.append(float(schedule[-1].t) - float(schedule[-1].delta))
-        self._sample_sigmas = torch.tensor(sigmas, dtype=torch.float32)
+        super().begin_sampling(schedule)
+        self._sample_sigmas = torch.tensor(self._run_sigmas, dtype=torch.float32)
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         """Uniform in the distilled grid's index — the grid itself at ``pdd_steps`` steps."""
         ladder = sigma_ladder(self.params.pdd_sigmas, params.steps)
         return [Step(t=ladder[i], delta=ladder[i] - ladder[i + 1])
                 for i in range(params.steps)]
-
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma along the distilled grid."""
-        return h3_sampling.percent_to_sigma(self.params.pdd_sigmas, percent)
 
     def denoise_step(
         self,

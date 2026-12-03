@@ -12,25 +12,13 @@ solver carry both streams. See :func:`carry_ratio`.
 """
 from __future__ import annotations
 
-from typing import Sequence
-
 import torch
 
-from thenoise.samplers import sigma_at
 from thenoise.utils.math import time_shift
 
 #: The audio stream's flow shift, where the video's is a pref. Their ratio scales the
 #: carry, so nothing else may restate it.
 AUDIO_SHIFT = 3.0
-
-
-def percent_to_sigma(grid: Sequence[float], percent: float) -> float:
-    """Denoising progress (0 = start, 1 = clean) as a sigma on the grid."""
-    if percent <= 0.0:
-        return 1.0
-    if percent >= 1.0:
-        return 0.0
-    return sigma_at(grid, 1.0 - percent)
 
 
 def get_sigmas(steps: int, *, shift: float) -> list[float]:
@@ -103,7 +91,6 @@ __all__ = [
     "carry",
     "carry_ratio",
     "get_sigmas",
-    "percent_to_sigma",
     "reshift",
     "shift_ratio",
     "time_shift",

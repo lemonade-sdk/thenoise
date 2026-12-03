@@ -423,10 +423,8 @@ class H3VideoModel(VideoModel):
 
     def begin_sampling(self, schedule: List[Step]) -> None:
         """This run's sigmas, which a PDD head bank averages over."""
-        sigmas = [float(step.t) for step in schedule]
-        if schedule:
-            sigmas.append(float(schedule[-1].t) - float(schedule[-1].delta))
-        self._sample_sigmas = torch.tensor(sigmas, dtype=torch.float32)
+        super().begin_sampling(schedule)
+        self._sample_sigmas = torch.tensor(self._run_sigmas, dtype=torch.float32)
 
     def schedule(self, params: VideoSamplingParams) -> list[Step]:
         """The video stream's shifted ladder; the audio rides it, re-shifted per step."""

@@ -38,6 +38,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.wan_video import VARIANTS
 from thenoise.models.config import VideoSamplingParams
+from thenoise.samplers import sigma_steps
 from thenoise.upscale import STRATEGIES, Strategy
 from thenoise.utils.math import round_up
 
@@ -178,13 +179,39 @@ def test_image_sizes_round_up_to_the_patched_latent_grid(model_cls):
 def test_percent_to_sigma_stays_strictly_below_one(model_cls):
     """ER-SDE divides by ``1 - sigma``: sigma_0 must be nudged below 1, never on it.
 
-    The same function maps the ends of the percent axis onto the sigma axis.
+    The fraction is read on the ladder the pass walks, so its ends land on the ladder's
+    ends and a nudge lands between its first two rungs.
     """
     model = _bare(model_cls, **BARE[model_cls.name])
+    schedule = model.schedule(_params(steps=8))
+    model.begin_sampling(schedule)
+    grid = [float(s.t) for s in schedule] + [0.0]
+
+    assert model.percent_to_sigma(0.0) == pytest.approx(grid[0])
+    assert model.percent_to_sigma(1.0) == pytest.approx(grid[-1])
     nudged = model.percent_to_sigma(1e-4)
-    assert 0.0 < nudged < 1.0
-    assert model.percent_to_sigma(0.0) == 1.0
-    assert model.percent_to_sigma(1.0) == 0.0
+    assert grid[1] < nudged < grid[0]
+
+
+@pytest.mark.parametrize("model_cls", MODEL_CATALOG, ids=CATALOG_IDS)
+def test_percent_to_sigma_refuses_a_pass_that_never_started(model_cls):
+    """No schedule means no answer, so it is refused rather than guessed from a shift —
+    which is what would happen on a model whose ladder is not a shift at all.
+    """
+    model = _bare(model_cls, **BARE[model_cls.name])
+    with pytest.raises(ValueError, match="needs begin_sampling"):
+        model.percent_to_sigma(1e-4)
+
+
+def test_percent_to_sigma_follows_the_grid_the_pipeline_handed_over():
+    """The whole point of reading the pass: an explicit grid is a ladder too, and the one
+    the run walks is the one a fraction means something on.
+    """
+    model = _bare(AnimaModel, **BARE["anima"])
+    model.begin_sampling(sigma_steps([1.0, 0.97, 0.94, 0.0], torch.device("cpu"),
+                                     torch.float32))
+    # Halfway down this grid, not halfway down anima's shift of 3.0 (which would be 0.75).
+    assert model.percent_to_sigma(0.5) == pytest.approx(0.955)
 
 
 # Keyed by adapter name and parametrized over the catalog's own ids, so a row can

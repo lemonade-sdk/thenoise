@@ -6,7 +6,7 @@ import dataclasses
 import logging
 import re
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Tuple
 
 import torch
 
@@ -23,7 +23,7 @@ from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
 from thenoise.models.pixel_base import expect_latent_width
 from thenoise.models.video_base import Segment, VideoModel
-from thenoise.samplers import Step, sigma_steps
+from thenoise.samplers import Step, schedule_sigmas, sigma_steps
 from thenoise.utils.attention import DEFAULT_ATTENTION
 from thenoise.text_encoders.wan_video import load_wan_text_encoder
 from thenoise.utils.image_tensor import cover_crop
@@ -404,9 +404,9 @@ class Wan22Model(VideoModel):
         return sigma_steps(wan_sampling.get_sigmas(params.steps, shift=params.flow_shift),
                            self.device, torch.float32)
 
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma under this variant's flow shift."""
-        return wan_sampling.percent_to_sigma(percent, shift=self.pref("flow_shift"))
+    #: The whole clip's ladder, which the routing window is read on. A percent is a
+    #: fraction of the descent, and a two-expert run walks one descent in two spans.
+    _clip_sigmas: Tuple[float, ...] = ()
 
     def segments(self, params, schedule, guidance_scale) -> list[Segment]:
         """The two halves of the sigma range, one expert each.
@@ -414,7 +414,12 @@ class Wan22Model(VideoModel):
         Both spans are handed over as separate stages and nothing here says they cannot
         share a device: the memory manager keeps the second expert resident when there is
         room and displaces the first when there is not.
+
+        This is also where the run's ladder is recorded, because it is the one call that
+        sees all of it: each span gets a solver of its own, and a solver hands
+        ``begin_sampling`` only the steps it is about to walk.
         """
+        self._clip_sigmas = schedule_sigmas(schedule)
         experts = self.variant.experts
         if experts is None:
             return super().segments(params, schedule, guidance_scale)
@@ -476,7 +481,7 @@ class Wan22Model(VideoModel):
         return wan_plan(tokens=(t // pt) * (h // ph) * (w // pw),
                         tokens_per_frame=(h // ph) * (w // pw), dtype=x.dtype,
                         head_dim=module.params.head_dim, device=x.device, sigma=sigma,
-                        window=window_sigmas(self.percent_to_sigma), method=method)
+                        window=window_sigmas(self._clip_sigmas), method=method)
 
     @staticmethod
     def _velocity(module, x, timestep, context,

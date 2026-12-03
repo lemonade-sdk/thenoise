@@ -207,6 +207,7 @@ class Flux3Model(PixelModel):
 
     def begin_sampling(self, schedule: list[Step]) -> None:
         """Remember where each step is going: a flow map embeds its target timestep."""
+        super().begin_sampling(schedule)
         self._targets = target_times(schedule)
 
     def schedule(self, params: SamplingParams) -> list[Step]:

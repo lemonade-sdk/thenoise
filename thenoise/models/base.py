@@ -20,7 +20,7 @@ from thenoise.utils.attention import DEFAULT_ATTENTION, LOSSY_ATTENTION
 from thenoise.utils.dynamo import apply_recompile_limit
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.utils.image_tensor import ReferenceSizing, flatten_alpha
-from thenoise.samplers import Step
+from thenoise.samplers import Step, schedule_sigmas, sigma_at
 
 if TYPE_CHECKING:  # pragma: no cover - only for annotations
     from PIL import Image
@@ -273,8 +273,14 @@ class DiffusionModel(LoRASupport, ABC):
         ``schedule()`` builds a model's *own* grid, but the pipeline may substitute an
         explicit sigma grid and the refine runs a short one of its own: this is where a
         kernel that needs the whole grid — a flow-map DiT embeds the timestep each step
-        jumps to — learns the one it will actually be stepped through.
+        jumps to — learns the one it will actually be stepped through. The base records
+        it as :attr:`_run_sigmas`; an override that replaces this must call
+        ``super()``, or :meth:`percent_to_sigma` loses the ladder it reads.
         """
+        self._run_sigmas = schedule_sigmas(schedule)
+
+    #: The grid of the pass :meth:`begin_sampling` started; empty before the first one.
+    _run_sigmas: Tuple[float, ...] = ()
 
     @abstractmethod
     def denoise_step(
@@ -296,12 +302,22 @@ class DiffusionModel(LoRASupport, ABC):
         return latents
 
     def percent_to_sigma(self, percent: float) -> float:
-        """Map a percent (0..1) to a sigma, used by the sampler's SNR offset.
+        """A fraction of the pass (``0`` = its first step, ``1`` = clean) as a sigma.
 
-        The ER-SDE solver needs its first sigma strictly below 1, so flow models
-        override this with their shift.
+        Interpolated on :attr:`_run_sigmas` rather than mapped through an adapter's own
+        shift, because the pass may not be walking that ladder: a request's grid, a
+        distilled checkpoint's resample and a cleaning pass's short tail each move it.
+        What is being asked is where this run stands — a solver divides by ``1 - sigma``,
+        a routing window gates on a sigma range — and only the ladder being walked says.
         """
-        return 1.0 - percent
+        grid = self._run_sigmas
+        if not grid:
+            raise ValueError(f"{self.name}: percent_to_sigma needs begin_sampling's schedule")
+        if percent <= 0.0:
+            return grid[0]
+        if percent >= 1.0:
+            return grid[-1]
+        return sigma_at(grid, 1.0 - percent)
 
     # ------------------------------------------------------------ references
     #: Fitted before anything encodes it; the pipeline caches on this struct, so stay pure.

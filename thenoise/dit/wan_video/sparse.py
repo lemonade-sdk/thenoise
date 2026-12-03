@@ -8,10 +8,11 @@ cross-attention, which is far too short to route and is never offered a plan.
 
 from __future__ import annotations
 
-from typing import Callable, Tuple
+from typing import Sequence, Tuple
 
 import torch
 
+from thenoise.samplers import sigma_at
 from thenoise.utils.attention import DEFAULT_ATTENTION
 from thenoise.utils.sol_attention import BLOCK, WINDOW, SolAttention, route
 
@@ -28,14 +29,16 @@ def wan_sinks(tokens_per_frame: int) -> Tuple[int, int]:
     return (0, -(-tokens_per_frame // BLOCK))
 
 
-def window_sigmas(read: Callable[[float], float],
+def window_sigmas(sigmas: Sequence[float],
                   window: Tuple[float, float] = WINDOW) -> Tuple[float, float]:
     """The run's sigma at each end of ``window``, high first.
 
-    A callback rather than a schedule tensor because Wan's schedule is analytic in its flow
-    shift, so an adapter knows its own window without the sampler handing anything over.
+    Interpolated on the whole clip's ladder, so a percent is a fraction of the descent
+    however few steps were asked for and however many transformers walk it: a two-expert
+    run cuts one ladder into spans, and the window protects the beginning of the ladder,
+    not of each span.
     """
-    return read(window[0]), read(window[1])
+    return sigma_at(sigmas, 1.0 - window[0]), sigma_at(sigmas, 1.0 - window[1])
 
 
 def wan_plan(*, tokens: int, tokens_per_frame: int, dtype: torch.dtype, head_dim: int,

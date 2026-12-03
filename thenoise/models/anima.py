@@ -169,13 +169,3 @@ class AnimaModel(PixelModel):
         # Pixel dims must be a multiple of the VAE compression * DiT patch size.
         align = self.vae.spatial_compression * self.dit.patch_spatial
         return round_up(width, align), round_up(height, align)
-
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma under the flow shift (ER-SDE needs sigma_0 < 1)."""
-        if percent <= 0.0:
-            return 1.0
-        if percent >= 1.0:
-            return 0.0
-        t = 1.0 - percent
-        shift = self.DEFAULT_FLOW_SHIFT
-        return (shift * t) / (1.0 + (shift - 1.0) * t)

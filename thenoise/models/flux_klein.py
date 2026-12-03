@@ -306,9 +306,4 @@ class FluxKleinModel(PixelModel):
         align = self.vae.spatial_compression
         return round_up(width, align), round_up(height, align)
 
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma (ER-SDE needs sigma_0 < 1)."""
-        return 1.0 - percent
-
-
 __all__ = ["FluxKleinModel"]

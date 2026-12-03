@@ -74,7 +74,8 @@ class ResolvedVideo:
     fps: int
     steps: int
     guidance_scale: float
-    flow_shift: float
+    #: None = the model walks a ladder no single shift describes.
+    flow_shift: float | None
     seed: int
     output_format: str
     image: bytes | None
@@ -184,7 +185,7 @@ class VideoSpec(BaseModel):
             raise ValueError("width, height, fps and steps must be positive")
         if not math.isfinite(guidance_scale) or guidance_scale < 0:
             raise ValueError("guidance_scale must be finite and nonnegative")
-        if not math.isfinite(flow_shift) or flow_shift <= 0:
+        if flow_shift is not None and (not math.isfinite(flow_shift) or flow_shift <= 0):
             raise ValueError("flow_shift must be finite and positive")
         if not sampler:
             raise ValueError("sampler must not be empty")

@@ -28,7 +28,8 @@ from thenoise.dit.wan_video.model import (
     WanNativeRoPE,
     detect_params,
 )
-from thenoise.dit.wan_video.sampling import get_sigmas, percent_to_sigma
+from thenoise.dit.wan_video.sampling import get_sigmas
+from thenoise.dit.wan_video.sparse import window_sigmas
 from thenoise.errors import ModelReloadNeeded
 from thenoise.models import resolve
 from thenoise.models.base import Conditioning, DiffusionModel
@@ -691,16 +692,22 @@ def test_a_solver_the_build_has_none_of_is_refused_with_every_alternative():
         video_pipeline().resolve(VideoSpec(prompt="x", sampler="dpmpp"))
 
 
-def test_er_sdes_nudge_follows_the_shift_the_variant_ships():
+def test_er_sdes_nudge_is_read_on_the_ladder_being_walked():
     """ER-SDE replaces the grid's ``sigma_0 == 1`` with the model's own answer just below
-    it, which under a flow shift is not the base map's ``1 - percent``.
+    it, which is a point on the ladder the pass is stepping through rather than on the
+    variant's shift curve.
     """
     model = wan_adapter()
     shift = model.pref("flow_shift")
-    assert model.percent_to_sigma(1e-4) == percent_to_sigma(1e-4, shift=shift) > 1 - 1e-4
-    # A nudge onto the grid still leaves the step the run takes second below it.
-    assert get_sigmas(8, shift=shift)[1] < model.percent_to_sigma(1e-4) < 1.0
+    steps = model.schedule(VideoSamplingParams(
+        height=64, width=64, steps=8, seed=1, guidance_scale=5.0, sampler="er_sde",
+        flow_shift=shift))
+    model.begin_sampling(steps)
+    sigmas = get_sigmas(8, shift=shift)
+
     assert model.percent_to_sigma(0.0) == 1.0 and model.percent_to_sigma(1.0) == 0.0
+    # Just under the rung the pass starts on, and nowhere near the second one.
+    assert sigmas[1] < model.percent_to_sigma(1e-4) < 1.0
 
 
 @pytest.mark.parametrize("shape", [(1, 8, 4, 6), (1, 48, 3, 4, 6)])
@@ -1275,6 +1282,24 @@ def test_a_single_expert_variant_answers_one_segment():
     assert [s.stage for s in spans] == ["dit"]
 
 
+def test_both_experts_share_one_routing_window():
+    """The window protects a fraction of the descent, so it is read on the ladder the spans
+    were cut from: the four steps of a turbo LoRA's recipe are two per expert, and the low
+    pair is late in the clip rather than early in its own half. Re-anchoring it on the span
+    would put the gate at 0.75 and leave that recipe one step less routed than it runs.
+    """
+    model = wan_adapter("i2v_14b")
+    shift = VARIANTS["i2v_14b"].prefs["flow_shift"]
+    steps = model.schedule(VideoSamplingParams(
+        height=64, width=64, steps=4, seed=1, guidance_scale=3.5, sampler="euler",
+        flow_shift=shift))
+    high, low = model.segments(None, steps, guidance_scale=3.5)
+
+    assert [len(s.steps) for s in (high, low)] == [2, 2]
+    assert model._clip_sigmas == pytest.approx(get_sigmas(4, shift=shift))
+    assert window_sigmas(model._clip_sigmas) == pytest.approx((0.95, 0.0))
+
+
 def test_the_16ch_video_codec_is_the_qwen_image_codec_in_3d():
     """One architecture, two folds: the geometry is `qwen_image`'s rather than restated
     here, and the latent statistics are the same numbers -- which is why the 14B experts
@@ -1505,6 +1530,10 @@ def test_every_forward_pass_carries_the_reference_beside_the_noise(monkeypatch):
     seen = []
     monkeypatch.setattr(Wan22Model, "_velocity", staticmethod(
         lambda module, x, timestep, context, sol=None: seen.append(x.shape[1]) or x))
+    # Cut the spans first, as a run does: that is where the routing ladder comes from.
+    model.segments(None, model.schedule(VideoSamplingParams(
+        height=64, width=64, steps=4, seed=1, guidance_scale=4.0, sampler="euler",
+        flow_shift=VARIANTS["i2v_14b"].prefs["flow_shift"])), guidance_scale=4.0)
     model._segment = types.SimpleNamespace(module=model.dit)
     model._clip = ClipReference(channels=torch.zeros(1, 20, 2, 2, 2))
     model.denoise_step(torch.zeros(1, 16, 2, 2, 2), 0.5,

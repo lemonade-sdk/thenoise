@@ -5,7 +5,7 @@ Higher-order solvers may evaluate ``denoise_step`` more than once per step.
 """
 from __future__ import annotations
 
-from typing import Dict, Type
+from typing import Dict, Sequence, Type
 
 import torch
 
@@ -45,6 +45,19 @@ def sigma_steps(grid, device, dtype) -> list[Step]:
     return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(len(grid) - 1)]
 
 
+def schedule_sigmas(schedule: Sequence[Step]) -> tuple[float, ...]:
+    """The descending grid a schedule walks: one sigma per ``Step``, plus the terminal one.
+
+    The terminal rung is derived from the last step rather than appended as a ``0.0``,
+    because a ``Step`` carries the distance it travels, not where it stops, and a schedule
+    is free to stop above clean.
+    """
+    if not schedule:
+        return ()
+    last = schedule[-1]
+    return tuple(float(step.t) for step in schedule) + (float(last.t) - float(last.delta),)
+
+
 def sigma_at(grid, t: float) -> float:
     """The sigma at timestep ``t`` (``0`` clean, ``1`` noise), linear in the grid index.
 
@@ -70,4 +83,4 @@ def sigma_ladder(grid, steps: int) -> list[float]:
 
 
 __all__ = ["SAMPLERS", "Sampler", "Step", "check_sampler", "create_sampler",
-           "sigma_at", "sigma_ladder", "sigma_steps"]
+           "schedule_sigmas", "sigma_at", "sigma_ladder", "sigma_steps"]

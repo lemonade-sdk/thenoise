@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import math
 
 import torch
 from einops import rearrange
@@ -232,13 +231,3 @@ class Krea2Model(PixelModel):
         # Pixel dims must be a multiple of the VAE compression * DiT patch size.
         align = self._compression * self.dit.config.patch
         return round_up(width, align), round_up(height, align)
-
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma under the flux shift (ER-SDE needs sigma_0 < 1)."""
-        if percent <= 0.0:
-            return 1.0
-        if percent >= 1.0:
-            return 0.0
-        t = 1.0 - percent
-        mu = self.DEFAULT_MU
-        return math.exp(mu) / (math.exp(mu) + (1.0 / t - 1.0))

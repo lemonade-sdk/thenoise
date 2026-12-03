@@ -43,6 +43,7 @@ from thenoise.models import Fibo2Model
 from thenoise.memory import MemoryManager
 from thenoise.models.base import Conditioning, VISION_REF_METHOD
 from thenoise.models.config import EncodePromptArgs, SamplingParams
+from thenoise.samplers import sigma_steps
 from thenoise.upscale import SesquiLSRUpscaler
 
 # The released rope split covers a 128-wide head and nothing narrower, so the tiny
@@ -303,11 +304,20 @@ def test_schedule_is_the_shift_of_a_uniform_grid():
     assert SHIFT > 1.0
 
 
-def test_percent_to_sigma_is_the_same_shift():
+def test_percent_to_sigma_is_read_on_the_ladder_being_walked():
     model = _bare(vae=FakeVAE())
+    schedule = model.schedule(_params(steps=4))
+    model.begin_sampling(schedule)
+
     assert model.percent_to_sigma(0.0) == 1.0
     assert model.percent_to_sigma(1.0) == 0.0
-    assert model.percent_to_sigma(0.4) == shift(0.6)
+    # A rung of the model's own shifted ladder reads as itself.
+    assert model.percent_to_sigma(0.25) == pytest.approx(float(schedule[1].t))
+
+    # And it is the ladder that answers, not the shift: a grid from elsewhere moves it.
+    model.begin_sampling(sigma_steps([1.0, 0.5, 0.0], torch.device("cpu"), torch.float32))
+    assert model.percent_to_sigma(0.5) == pytest.approx(0.5)
+    assert model.percent_to_sigma(0.5) != pytest.approx(shift(0.5))
 
 
 # --------------------------------------------------------------- checkpoint loading
