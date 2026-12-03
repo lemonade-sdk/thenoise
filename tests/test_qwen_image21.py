@@ -5,6 +5,7 @@ import torch
 from PIL import Image
 
 from thenoise.models import QwenImage21Model
+from thenoise.memory import MemoryManager
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs
 from thenoise.upscale import LatentTranscodeNet, Qwen21TranscodeUpscaler
@@ -26,6 +27,7 @@ def _bare(**attrs):
     model = object.__new__(QwenImage21Model)
     model.device = "cpu"
     model.dtype = torch.float32
+    model.memory = MemoryManager("cpu", "cpu")
     for key, value in attrs.items():
         setattr(model, key, value)
     return model

@@ -10,9 +10,9 @@ Usage:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Dict, Optional
+from typing import TYPE_CHECKING, Callable, Dict, Optional, Tuple
 
-from .base import LatentUpscaler
+from .base import UPSCALER_ROLE, LatentUpscaler
 from .plan import LATENT, Pass
 from .qwen21_transcode import Qwen21TranscodeUpscaler
 from .recipe import DEFAULT_REFINE, Refine
@@ -32,6 +32,10 @@ class Strategy:
 
     build: Callable[[PixelModel, "UpscalerSpec"], LatentUpscaler]
 
+    #: The roles the built transform owns. The strategy names them because it is the one
+    #: building the weights; the transform offers them under the same names.
+    roles: Tuple[str, ...] = ()
+
 
 def _sesqui(format_name: str) -> Callable[["PixelModel", "UpscalerSpec"], LatentUpscaler]:
     def build(model: "PixelModel", spec: "UpscalerSpec") -> LatentUpscaler:
@@ -42,7 +46,8 @@ def _sesqui(format_name: str) -> Callable[["PixelModel", "UpscalerSpec"], Latent
 
 # Sesqui's head pixel-shuffles 2x whatever format it was trained on.
 STRATEGIES: Dict[str, Strategy] = {
-    **{f"sesqui:{fmt}": Strategy(SesquiLSRUpscaler.scale, _sesqui(fmt))
+    **{f"sesqui:{fmt}": Strategy(SesquiLSRUpscaler.scale, _sesqui(fmt),
+                                 roles=(UPSCALER_ROLE,))
        for fmt in _UPSCALER_FORMATS},
     # Named for the VAE it is conditioned on, and for nothing else: calling it
     # ``sesqui:qwen21`` would promise the super-resolution net where this is a transcode
@@ -50,7 +55,8 @@ STRATEGIES: Dict[str, Strategy] = {
     "qwen21:transcode": Strategy(
         Qwen21TranscodeUpscaler.scale,
         lambda model, spec: Qwen21TranscodeUpscaler(
-            model.vae, device=model.device, dtype=model.dtype)),
+            model.vae, device=model.device, dtype=model.dtype),
+        roles=(UPSCALER_ROLE,)),
     # The gain is the model's own compression ratio, so a spec naming it states one.
     "vae-round-trip": Strategy(
         None,
@@ -104,6 +110,11 @@ class UpscalerSpec:
             return self.scale
         return STRATEGIES[self.strategy].scale
 
+    @property
+    def roles(self) -> Tuple[str, ...]:
+        """What a transform built here offers the memory manager."""
+        return STRATEGIES[self.strategy].roles
+
     def build(self, model: "PixelModel") -> LatentUpscaler:
         """The transform named here, built for ``model``."""
         return STRATEGIES[self.strategy].build(model, self)
@@ -117,7 +128,7 @@ class UpscalerSpec:
         did are told in the same words.
         """
         return Pass(LATENT, self.strategy, self.resolved_scale,
-                    self.refine if refine is None else refine)
+                    self.refine if refine is None else refine, self.roles)
 
 
 __all__ = ["STRATEGIES", "Strategy", "UpscalerSpec"]

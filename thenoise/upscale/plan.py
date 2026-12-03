@@ -31,6 +31,9 @@ class Pass:
     scale: int
     #: What cleans the grown latent, ``None`` after the decode where no DiT is left.
     refine: Optional[Refine] = None
+    #: Components the transform holds while it runs, named by its strategy. Placement
+    #: rather than a fact about the file, so ``describe`` leaves them out.
+    roles: Tuple[str, ...] = ()
 
     def describe(self) -> Dict[str, object]:
         """The pass as a record, keyed by the names a caller sets to ask for it --

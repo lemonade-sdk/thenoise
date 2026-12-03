@@ -14,6 +14,7 @@ import torch
 from PIL import Image
 
 from conftest import comfy_quant, header_of, write_safetensors
+from thenoise.memory import MemoryManager
 from thenoise.dit.mage_flow import sampling as mage_sampling
 from thenoise.dit.mage_flow.encoder import (
     MAGE_EDIT_TEMPLATE,
@@ -61,6 +62,7 @@ def _bare(**attrs) -> MageFlowModel:
     model = object.__new__(MageFlowModel)
     model.device = "cpu"
     model.dtype = torch.bfloat16
+    model.memory = MemoryManager("cpu", "cpu")
     for key, value in attrs.items():
         setattr(model, key, value)
     return model

@@ -18,6 +18,7 @@ import pytest
 import torch
 
 from conftest import CATALOG_IDS, IMAGE_CATALOG, IMAGE_CATALOG_IDS, MODEL_CATALOG
+from thenoise.memory import MemoryManager
 from thenoise.models import (
     AnimaModel,
     Fibo2Model,
@@ -46,6 +47,7 @@ def _bare(cls, **attrs):
     model = object.__new__(cls)
     model.device = "cpu"
     model.dtype = torch.float32
+    model.memory = MemoryManager("cpu", "cpu")
     for key, value in attrs.items():
         setattr(model, key, value)
     return model
@@ -313,12 +315,20 @@ def test_get_upscaler_is_lazy_and_cached(monkeypatch):
     eagerly taxes every plain generation.
     """
     built = []
+
+    class _Built:
+        """A transform with no weights of its own, which is what the stub builds."""
+
+        components: dict = {}
+
+    sentinel = _Built()
     monkeypatch.setitem(
         STRATEGIES, "sesqui:wan21",
-        Strategy(2, lambda model, spec: built.append(model) or "upscaler"))
+        Strategy(2, lambda model, spec: built.append(model) or sentinel))
 
     model = _bare(AnimaModel, _upscaler=None)
     assert built == []  # constructing the adapter loads nothing
-    assert model.get_upscaler() == "upscaler"
-    assert model.get_upscaler() == "upscaler"
+    assert model.get_upscaler() is sentinel
+    assert model.get_upscaler() is sentinel
     assert len(built) == 1
+    assert model.memory.component_names() == set()  # nothing offered, nothing registered

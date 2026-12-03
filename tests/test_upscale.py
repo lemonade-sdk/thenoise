@@ -11,6 +11,7 @@ from thenoise.upscale import (
     DEFAULT_REFINE,
     LATENT,
     PIXEL,
+    UPSCALER_ROLE,
     Refine,
     UpscalerSpec,
     plan_upscale,
@@ -135,6 +136,18 @@ def test_health_offers_the_pass_and_says_whose_answer_auto_is():
         "passes": [{"domain": "latent", "name": "test:mock", "scale": 2,
                     "refine": {"steps": 1, "denoise": 0.1}}],
     }
+
+
+def test_a_pass_carries_the_roles_its_strategy_names():
+    """The strategy owns the roles, the plan carries them to the driver."""
+    assert UpscalerSpec("sesqui:flux2").roles == (UPSCALER_ROLE,)
+    assert UpscalerSpec("qwen21:transcode").roles == (UPSCALER_ROLE,)
+    assert UpscalerSpec("vae-round-trip", scale=2).roles == ()
+
+    plan = _plan(spec=LATENT_2X, upscale=True, pixel_upscaler="x4", pixel_scale=4)
+    assert [p.roles for p in plan.passes] == [(UPSCALER_ROLE,), ()]
+
+    assert "roles" not in plan.passes[0].describe()
 
 
 # ------------------------------------------------------------ manager: scale

@@ -435,7 +435,7 @@ class PipelineController:
                     # and nothing moves once a stage has started.
                     latents = stages.run(self._upscale_pass, latents, cond, params,
                                          passed,
-                                         resident=("dit", "vae"),
+                                         resident=("dit", "vae", *passed.roles),
                                          pixels=r.plan.delivered[0] * r.plan.delivered[1])
                     token.check()
                 progress("decoding")

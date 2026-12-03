@@ -12,7 +12,7 @@ import logging
 import pytest
 import torch
 
-from conftest import StubLatentUpscaler, StubModel, TrackedModule
+from conftest import StubLatentUpscaler, StubModel, StubNetUpscaler, TrackedModule
 from thenoise.memory import MemoryManager
 from thenoise.models.config import GenerateRequest, SamplingParams
 from thenoise.postprocess import FILTERS, POSTPROCESS_NAMES, PostprocessOptions
@@ -20,9 +20,12 @@ from thenoise.pipeline import PipelineController, _normalize_sigmas
 from thenoise.upscale import (
     LATENT,
     PIXEL,
+    STRATEGIES,
+    Strategy,
+    UPSCALER_ROLE,
+    UpscalerSpec,
     Pass,
     Refine,
-    UpscalerSpec,
     plan_upscale,
 )
 from thenoise.upscale.pixel import PixelUpscalerManager
@@ -1224,3 +1227,26 @@ def test_a_stage_sizes_its_room_by_the_pixels_it_moves(monkeypatch):
                      (("vae",), target)], (
         # The refine holds the VAE too: a latent upscale can be a round trip through it.
         "the tail sizes itself by the final image")
+
+
+def test_the_upscale_stage_holds_the_weights_the_pass_builds(monkeypatch):
+    """The stage that runs a latent pass names the roles it registered."""
+    monkeypatch.setitem(
+        STRATEGIES, "test:weights",
+        Strategy(2, lambda model, spec: StubNetUpscaler(spec.resolved_scale),
+                 roles=(UPSCALER_ROLE,)))
+    model, _ = _model_on(monkeypatch, 24 << 30)
+    model.LATENT_UPSCALE = UpscalerSpec("test:weights")
+    memory = model.memory
+    stage = memory.stage
+    asked: list[tuple[tuple[str, ...], int]] = []
+
+    def spy(*names, pixels):
+        asked.append((names, pixels))
+        return stage(*names, pixels=pixels)
+
+    memory.stage = spy
+    _controller(model).generate(_request(width=64, height=64, upscale=True))
+
+    assert ("dit", "vae", UPSCALER_ROLE) in [names for names, _ in asked]
+    assert model.memory.component(UPSCALER_ROLE) is not None

@@ -147,9 +147,20 @@ class PixelModel(DiffusionModel):
         }
 
     def get_upscaler(self) -> LatentUpscaler:
-        """This model's latent transform, built once on first use (under the lock)."""
+        """This model's latent transform, built once on first use (under the lock), and
+        registered with the memory manager in the same breath."""
         if self._upscaler is None:
-            self._upscaler = self.latent_spec().build(self)
+            spec = self.latent_spec()
+            built = spec.build(self)
+            # Nothing else notices the two halves agreeing: a declared role with no module
+            # behind it is a stage holding a name, weights no stage names are evictable.
+            if set(built.components) != set(spec.roles):
+                raise ValueError(
+                    f"{spec.strategy} declares roles {sorted(spec.roles)} and built "
+                    f"{sorted(built.components)}")
+            for role, module in built.components.items():
+                self.memory.register(role, module)
+            self._upscaler = built
         return self._upscaler
 
     def latent_spec(self) -> UpscalerSpec:

@@ -32,7 +32,7 @@ import pytest  # noqa: E402
 
 from thenoise.dit.quantized import QuantizedLinear  # noqa: E402
 from thenoise.upscale import (  # noqa: E402
-    STRATEGIES, Refine, Strategy, UpscalerSpec)
+    STRATEGIES, UPSCALER_ROLE, Refine, Strategy, UpscalerSpec)
 from thenoise.utils.safetensors import Header  # noqa: E402
 from thenoise.models import (  # noqa: E402
     MODEL_CATALOG,
@@ -1427,3 +1427,17 @@ def edge_multiplicity(faces) -> torch.Tensor:
     span = int(faces.max().item()) + 1
     keys = pairs.min(dim=1).values * span + pairs.max(dim=1).values
     return torch.unique(keys, return_counts=True)[1]
+
+
+# ----------------------------------------------------------------- a transform with weights
+
+
+class StubNetUpscaler(StubLatentUpscaler):
+    """The mock transform with a network of its own, so the residency of a lazily built
+    net can be tested without a checkpoint.
+    """
+
+    def __init__(self, scale: int, nbytes: int = 4096):
+        super().__init__(scale)
+        self.net = TrackedModule(nbytes, device="meta")
+        self.components = {UPSCALER_ROLE: self.net}
