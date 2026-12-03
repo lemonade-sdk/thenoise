@@ -3,7 +3,7 @@ fills them, since a voxel where the decoder predicted no crossing simply has no 
 from __future__ import annotations
 
 import logging
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import torch
 
@@ -47,45 +47,70 @@ def fill_holes(mesh: Mesh, limit: float) -> Mesh:
 def open_rims(mesh: Mesh) -> List[List[int]]:
     """Every opening as its rim, walked the way the faces around it run.
 
-    A directed edge used once and never in reverse bounds an opening. Chaining those is a
-    manifold assumption: a position with two outgoing rim edges says nothing about which way
-    its rim runs, so the loop through it is left open.
+    The rim is the boundary of the surface as a chain: an edge is counted for each face that
+    runs it one way and against each that runs it the other, and what is left over bounds an
+    opening. Counting it that way is what keeps the walk whole. A lattice mesh puts three or
+    four faces along an edge often enough - a fifth of a million times on a mesh of two
+    million - and an edge counted without its direction then reads as interior, which tears
+    the rim into paths with open ends.
     """
-    faces = mesh.faces
     count = mesh.vertices.shape[0]
+    faces = mesh.faces
     directed = torch.cat([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-    key = directed.amin(dim=1) * count + directed.amax(dim=1)
-    values, counts = torch.unique(key, return_counts=True)
-    boundary = counts[torch.searchsorted(values, key)] == 1
-    if not bool(boundary.any()):
+    values, times = torch.unique(directed[:, 0] * count + directed[:, 1], return_counts=True)
+    one, two = values // count, values % count
+    reverse = two * count + one
+    back = torch.searchsorted(values, reverse)
+    within = back < values.shape[0]
+    answered = torch.zeros(values.shape[0], dtype=torch.bool)
+    answered[within] = values[back[within]] == reverse[within]
+    held = torch.zeros_like(times)
+    held[answered] = times[back[answered]]
+    left = times - held
+    if not bool((left > 0).any()):
         return []
-    rim_edges = directed[boundary]
-    following, unsure = {}, set()
-    for start, end in rim_edges.tolist():
-        if start in following:
-            unsure.add(start)
-        following[start] = end
+    rim_edges = torch.stack([one, two], dim=1)[left > 0]
+    rim_edges = rim_edges.repeat_interleave(left[left > 0], dim=0)
 
-    consumed, rims = set(), []
-    for start in following:
-        if start in consumed or start in unsure:
-            continue
-        rim, where, closed = [start], start, False
-        while True:
-            nxt = following.get(where)
-            if nxt is None or where in unsure:
-                break
-            consumed.add(where)
-            if nxt == start:
-                closed = True
-                break
-            if nxt in consumed:  # runs into another rim, so it bounds nothing
-                break
-            rim.append(nxt)
-            where = nxt
-        if closed and len(rim) >= MINIMUM_RIM:
-            rims.append(rim)
-    return rims
+    following: Dict[int, List[int]] = {}
+    for one, two in rim_edges.tolist():
+        following.setdefault(one, []).append(two)
+
+    rims = []
+    for start in list(following):
+        while following.get(start):
+            rims.extend(_walk(start, following))
+    return [one for one in rims if len(one) >= MINIMUM_RIM]
+
+
+def _walk(start: int, following: Dict[int, List[int]]) -> List[List[int]]:
+    """The closed walks out of ``start``, taking the rim edges as they come and consuming
+    them, so that whatever the caller walks next finds fewer left.
+
+    Coming back to a position the walk already stood on closes the loop from there and lets
+    the part before it carry on. Two openings meeting at one position are therefore capped as
+    two: which way the surface went through that position is not knowable from the mesh, and
+    a shell with a plausible join beats an opening nobody asked for.
+    """
+    rims, path, where, seen = [], [start], start, {start: 0}
+    while True:
+        onward = following.get(where)
+        if not onward:
+            return rims  # an open end, which bounds nothing
+        nxt = onward.pop()
+        if nxt == start:
+            rims.append(path)
+            return rims
+        at = seen.get(nxt)
+        if at is None:
+            seen[nxt] = len(path)
+            path.append(nxt)
+        else:
+            rims.append(path[at:])
+            for stale in path[at + 1:]:
+                del seen[stale]
+            path = path[:at] + [nxt]
+        where = nxt
 
 
 def _span(points: torch.Tensor) -> float:

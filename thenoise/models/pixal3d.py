@@ -124,7 +124,10 @@ class Pixal3DModel(MeshModel):
                        rungs=(("off", 0), (None, 512), (None, 1024), (None, 1536))),
     }
 
-   TRIANGLE_FLOOR = 200_000
+    #: Where the detail dial's 0 lands. A lattice cut is already the structure it sampled,
+    #: so reducing one at all is throwing the shape away; the figure is the reference's own,
+    #: which decimates a 22 M triangle cascade to something a person can open.
+    TRIANGLE_FLOOR = 200_000
 
     def triangle_budget(self, cut: int, fraction: float) -> int:
         """The dial read between the floor and the cut, geometrically.
