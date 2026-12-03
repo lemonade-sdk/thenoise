@@ -286,3 +286,9 @@ class Runtime:
         from .mediums import tail_options
 
         return tail_options(self.medium)
+
+    @property
+    def postprocess_prefs(self) -> dict:
+        """The tail knobs the loaded model sets, so a pane shows them instead of the
+        class default a request would never receive."""
+        return {} if self._model is None else self._model.default_prefs

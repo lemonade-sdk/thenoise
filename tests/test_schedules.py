@@ -104,6 +104,9 @@ BARE = {
     # no DiT and no frame count enters it. The audio stream rides the same steps.
     "h3_video": {},
     "hunyuan3d21": {"checkpoint_prefs": {}},
+    # A cascade builds its own ladder per pass; the one it exposes is the structure pass's,
+    # which needs nothing but the requested step count.
+    "pixal3d": {"checkpoint_prefs": {}},
 }
 
 # The adapters whose step schedule shifts with the image token count. Krea 2 is

@@ -13,20 +13,27 @@ import numpy as np
 import pytest
 import torch
 from conftest import beside_the_shape, edge_multiplicity, sphere_cut, tetra
-from test_mesh_controller import DEFAULTS
+from test_mesh_controller import DEFAULTS, FakeShapeModel
 
 from thenoise.mesh.extract import Mesh, extract_surface
-from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_NAMES,
-                                  MeshFinishOptions, filter_specs, finish_mesh,
+from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_NAMES, MeshFinishOptions,
+                                  finish, finish_apart, filter_specs, finish_mesh,
                                   flat_options)
 from thenoise.mesh.finish import cleanup
 from thenoise.mesh.finish.cleanup import drop_islands
+from thenoise.mesh.finish.fill import fill_holes, open_rims
 from thenoise.mesh.finish.simplify import reduce_to
 from thenoise.mesh.finish.smooth import MAX_ROUNDS, relax_surface
 from thenoise.mesh.octree import sample_sdf
 from thenoise.mesh.spec import MeshSpec
 from thenoise.postprocess.options import PostprocessOptions
 from thenoise.utils.options import options_schema
+
+
+def painted(mesh: Mesh) -> Mesh:
+    """A colour per vertex, made of the vertex's own position: no filter can invent one."""
+    low, high = mesh.vertices.amin(0), mesh.vertices.amax(0)
+    return mesh.with_colors((mesh.vertices - low) / (high - low))
 
 
 def pieces(mesh: Mesh) -> int:
@@ -74,17 +81,18 @@ class _NothingAsked:
 
 
 def test_the_chain_runs_in_the_order_it_is_declared():
-    assert [spec.name for spec in CHAIN] == ["floaters", "simplify", "smooth"]
+    assert [spec.name for spec in CHAIN] == ["floaters", "holes", "simplify", "smooth"]
     assert [spec.name for spec in filter_specs()] == [spec.name for spec in CHAIN]
 
 
 def test_the_knobs_a_filter_reads_are_the_ones_it_declared():
-    assert [spec.options for spec in CHAIN] == [("floaters",), ("triangles",), ("smooth",)]
+    assert [spec.options for spec in CHAIN] == [("floaters",), ("holes",), ("triangles",),
+                                                ("smooth",)]
     assert {spec.name for spec in CHAIN} == set(FILTERS)
 
 
 def test_a_knob_outside_its_own_range_is_refused_by_name():
-    for knob, bad in [("triangles", 1.5), ("triangles", 0.0), ("floaters", 2.0)]:
+    for knob, bad in [("triangles", -1), ("triangles", 20_000_001), ("floaters", 2.0)]:
         with pytest.raises(ValueError, match=knob):
             MeshFinishOptions(**{knob: bad})
 
@@ -102,11 +110,10 @@ def test_the_declaration_needs_no_compiled_library_to_build_the_flags():
 def test_the_pane_is_told_how_to_build_each_control():
     described = {entry["name"]: entry for entry in options_schema(MeshFinishOptions)}
     assert set(described) == set(FINISH_NAMES)
-    # The floor a request may ask for stays under the floor the slider starts at, so the
-    # slider's steps land on 1.0 instead of stopping at 0.991.
+    # The slider stops short of erasing the shape; a request can still name 0.
     assert described["triangles"]["ui_min"] > described["triangles"]["min"]
     for entry in described.values():
-        assert entry["label"] and entry["type"] == "number", entry
+        assert entry["label"] and entry["type"] in ("number", "integer"), entry
         assert entry["min"] <= entry["default"] <= entry["max"], entry["name"]
         assert 0 < entry["step"] < entry["max"] - entry["min"], entry["name"]
 
@@ -137,6 +144,18 @@ def test_every_filter_runs_and_the_declared_order_is_kept(monkeypatch):
                 (observer := _NothingAsked()).check, observer.progress)
     assert seen == ["floaters", "simplify", "smooth"]
     assert observer.stages == ["finish"] * 3
+
+
+def test_the_paint_survives_the_whole_pane():
+    """The pane's three filters in one go, on a cut that has a piece to lose and a colour."""
+    cut = painted(beside_the_shape(sphere_cut(48), tetra()))
+
+    finished = finish_mesh(cut, MeshFinishOptions(floaters=0.01, triangles=0.5, smooth=0.4),
+                           (observer := _NothingAsked()).check, observer.progress)
+
+    assert finished.colors is not None
+    assert len(finished.faces) < len(cut.faces)
+    assert torch.isin(finished.colors, cut.colors).all()
 
 
 # ---------------------------------------------------------------- floaters
@@ -286,40 +305,54 @@ def _reaches(labels: torch.Tensor) -> torch.Tensor:
 
 
 def test_the_budget_is_met_and_the_surface_stays_closed():
-    cut, keep = sphere_cut(64), 0.25
-    reduced = reduce_to(cut, keep)
-    assert len(reduced.faces) == max(4, round(len(cut.faces) * keep))
+    cut = sphere_cut(64)
+    budget = len(cut.faces) // 4
+    reduced = reduce_to(cut, budget)
+    assert len(reduced.faces) == budget
     assert torch.equal(edge_multiplicity(reduced.faces),
                        torch.full_like(edge_multiplicity(reduced.faces), 2))
     assert float(reduced.signed_volume()) == pytest.approx(float(cut.signed_volume()), rel=0.01)
 
 
-def test_a_hundredth_of_the_triangles_still_holds_a_closed_shape():
+def test_a_hundredth_of_the_cut_still_holds_a_closed_shape():
     """The floor of the ladder: a million triangles to ten thousand still encloses."""
     cut = sphere_cut(128)
-    reduced = reduce_to(cut, 0.01)
+    reduced = reduce_to(cut, len(cut.faces) // 100)
     assert torch.equal(edge_multiplicity(reduced.faces),
                        torch.full_like(edge_multiplicity(reduced.faces), 2))
     assert float(reduced.signed_volume()) == pytest.approx(float(cut.signed_volume()), rel=0.05)
 
 
 def test_keeping_everything_hands_back_the_very_mesh():
+    """No budget is 0, and a cut already under its budget is no reason to touch it."""
     cut = sphere_cut(32)
-    assert reduce_to(cut, 1.0) is cut
+    assert reduce_to(cut, 0) is cut
+    assert reduce_to(cut, len(cut.faces)) is cut
 
 
 def test_a_tetrahedron_is_the_least_a_closed_shape_can_be():
     """Every collapse opens it, so the smallest closed piece is handed back whole."""
     cut = tetra()
-    assert reduce_to(cut, 0.01) is cut
+    assert reduce_to(cut, 1) is cut
 
 
-@pytest.mark.parametrize("keep", [0.9, 0.95, 0.99])
-def test_a_fraction_that_rounds_up_to_the_cut_still_asks_for_less(keep):
-    """Eight triangles and a fraction near one round back to eight, which is refused."""
+def test_a_budget_below_the_least_a_shape_can_be_still_hands_back_a_shape():
     cut = beside_the_shape(tetra(), tetra((4.0, 4.0, 4.0)))
-    reduced = reduce_to(cut, keep)
+    reduced = reduce_to(cut, 2)
     assert 0 < len(reduced.faces) <= len(cut.faces)
+
+
+def test_a_reduced_surface_keeps_the_colour_of_the_vertex_that_stayed():
+    cut = painted(sphere_cut(64))
+
+    reduced = reduce_to(cut, 0.25)
+
+    assert reduced.colors is not None
+    assert torch.isin(reduced.colors, cut.colors).all()
+
+
+def test_a_reduction_of_an_uncoloured_cut_invents_no_colour():
+    assert reduce_to(sphere_cut(32), 0.5).colors is None
 
 
 def test_the_mesh_comes_back_the_kind_the_cut_was():
@@ -428,6 +461,15 @@ def test_the_surface_it_was_handed_is_left_as_it_was():
     assert torch.equal(wobbling.vertices, points)
 
 
+def test_an_eased_surface_keeps_every_colour_it_was_handed():
+    cut = painted(roughen(sphere_cut(32)))
+
+    eased = relax_surface(cut, 1.0, _nothing_asked)
+
+    assert torch.equal(eased.colors, cut.colors)
+    assert not torch.equal(eased.vertices, cut.vertices)
+
+
 def test_zero_asks_for_the_very_mesh():
     cut = sphere_cut(32)
     assert relax_surface(cut, 0.0, _boom) is cut
@@ -465,29 +507,42 @@ def test_a_canceled_request_stops_at_the_next_round():
 
 
 def test_the_finish_knobs_come_in_flat_and_leave_as_one_object():
-    resolved = MeshSpec(image=b"x", floaters=0.01, triangles=0.25).resolve(DEFAULTS)
+    resolved = MeshSpec(image=b"x", floaters=0.01,
+                               triangles=0.25).resolve(DEFAULTS, FakeShapeModel.MESH_KNOBS)
     assert resolved.finish == MeshFinishOptions(floaters=0.01, triangles=0.25)
 
 
+def test_a_model_that_names_its_own_level_is_held_to_it():
+    """What the detail dial is worth is the model's business, so it arrives wherever the
+    request said nothing - and an end of the dial named by a request is taken literally."""
+    own = {**DEFAULTS, "triangles": 0.25}
+    assert MeshSpec(image=b"x").resolve(own, FakeShapeModel.MESH_KNOBS).finish.triangles == 0.25
+    assert MeshSpec(image=b"x", triangles=0).resolve(own,
+                                FakeShapeModel.MESH_KNOBS).finish.triangles == 0
+
+
 def test_a_request_that_said_nothing_leaves_the_mesh_alone():
-    assert MeshSpec(image=b"x").resolve(DEFAULTS).finish == MeshFinishOptions()
+    assert MeshSpec(image=b"x").resolve(DEFAULTS,
+                         FakeShapeModel.MESH_KNOBS).finish == MeshFinishOptions()
 
 
 def test_a_number_the_field_cannot_hold_is_refused_before_anything_loads():
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
-        MeshSpec(image=b"x", triangles=3.0)
+        MeshSpec(image=b"x", triangles=-1)
 
 
 def test_the_knobs_read_off_anything_that_carries_them():
     class Holder:
         floaters = 0.02
-        triangles = 0.4
+        holes = 0.1
+        triangles = 0.6
         smooth = 0.5
 
-    assert flat_options(Holder()) == {"floaters": 0.02, "triangles": 0.4, "smooth": 0.5}
-    assert set(FINISH_NAMES) == {"floaters", "triangles", "smooth"}
+    assert flat_options(Holder()) == {"floaters": 0.02, "holes": 0.1, "triangles": 0.6,
+                                      "smooth": 0.5}
+    assert set(FINISH_NAMES) == {"floaters", "holes", "triangles", "smooth"}
 
 
 def test_every_filter_knob_lands_where_a_slider_can_put_it():
@@ -503,3 +558,132 @@ def test_every_filter_knob_lands_where_a_slider_can_put_it():
             for value in (entry["default"], low, entry.get("ui_max", entry["max"])):
                 assert abs(value * ticks - round(value * ticks)) < 1e-9, (
                     f"{holder.__name__}.{entry['name']} cannot be ticked to {value}")
+
+
+def test_the_chooser_keeps_a_small_cut_in_this_process(monkeypatch):
+    """A child process pays for its imports, so it is only worth one filter's worth of work."""
+    from thenoise.mesh.finish import separate
+
+    def no_child(*args, **kwargs):
+        raise AssertionError("a child process for a cut this small")
+
+    monkeypatch.setattr(separate, "finish_apart", no_child)
+    cut = sphere_cut(32)
+    assert finish(cut, MeshFinishOptions(triangles=0.5),
+                  lambda: None, lambda *a: None).faces.shape[0] < cut.faces.shape[0]
+
+
+def test_a_big_chain_gives_the_same_answer_from_the_other_process():
+    cut = painted(beside_the_shape(sphere_cut(48), tetra()))
+    options = MeshFinishOptions(floaters=0.01, triangles=0.5, smooth=0.4)
+    here = finish_mesh(cut, options, lambda: None, lambda *a: None)
+
+    observer = _NothingAsked()
+    apart = finish_apart(cut, options, observer.check, observer.progress)
+
+    assert apart.faces.shape == here.faces.shape
+    assert apart.colors.shape == here.colors.shape
+    assert observer.stages == ["finish"] * 3
+
+
+def test_a_canceled_run_does_not_wait_for_the_child():
+    from thenoise.jobs import Cancellation, JobCancelled
+
+    token = Cancellation()
+    token.cancel()
+    cut = sphere_cut(32)
+    with pytest.raises(JobCancelled):
+        finish_apart(cut, MeshFinishOptions(triangles=0.5), token.check,
+                     lambda *a: None)
+
+
+# ---------------------------------------------------------------- openings a cut leaves
+def punched(shape: Mesh, *windows: Tuple[Tuple[float, float, float], float]) -> Mesh:
+    """The cut without the faces whose centre falls in a window: openings to close.
+
+    A window is where the decoder predicted no crossing on any axis, which is how the real
+    holes arrive: flat-sided, and with rim positions the surface already has.
+    """
+    corner = shape.corners().mean(dim=1)
+    gone = torch.zeros(corner.shape[0], dtype=torch.bool)
+    for centre, across in windows:
+        gone |= ((corner - torch.tensor(centre, dtype=corner.dtype)).abs()
+                 < across / 2).all(dim=1)
+    return Mesh(shape.vertices, shape.faces[~gone], shape.colors)
+
+
+def volume(mesh: Mesh) -> float:
+    """Signed volume, so a bridge wound the wrong way shows as less rather than more."""
+    corner = mesh.corners().double()
+    return float(torch.linalg.det(torch.stack([corner[:, 0], corner[:, 1], corner[:, 2]],
+                                              dim=1)).sum() / 6.0)
+
+
+def test_an_opening_is_walked_as_one_rim():
+    whole, hole = sphere_cut(), punched(sphere_cut(), ((0.0, 0.0, 0.4), 0.25))
+    assert not (edge_multiplicity(hole.faces) == 2).all()
+    rims = open_rims(hole)
+    assert len(rims) == 1 and len(rims[0]) > 3
+    assert set(rims[0]) <= set(hole.faces.flatten().tolist())
+
+
+def test_a_bridge_closes_the_surface_it_spans():
+    whole = sphere_cut()
+    hole = punched(whole, ((0.0, 0.0, 0.4), 0.25))
+    closed = fill_holes(hole, 1.0)
+    assert (edge_multiplicity(closed.faces) == 2).all()
+    assert closed.faces.shape[0] == hole.faces.shape[0] + len(open_rims(hole)[0]) - 2
+    assert torch.equal(closed.vertices, whole.vertices), "a bridge borrows its rim's positions"
+
+
+def test_a_bridge_is_wound_the_way_the_surface_it_closes_is():
+    whole = sphere_cut()
+    hole = punched(whole, ((0.0, 0.0, 0.4), 0.25))
+    closed = fill_holes(hole, 1.0)
+    assert volume(hole) < volume(closed)
+    assert volume(closed) == pytest.approx(volume(whole), rel=0.02)
+
+
+def test_the_knob_is_the_widest_opening_worth_closing():
+    small = ((0.0, 0.0, 0.4), 0.05)
+    wide = ((0.3, 0.0, 0.28), 0.3)
+    shape = sphere_cut()
+    both = punched(shape, small, wide)
+    assert len(open_rims(both)) == 2
+
+    only_small = fill_holes(both, 0.1)
+    assert (edge_multiplicity(only_small.faces) != 2).any(), "the wide opening stays open"
+    assert len(open_rims(only_small)) == 1
+
+    nothing = fill_holes(both, 0.0)
+    assert nothing.faces.shape == both.faces.shape
+
+
+def test_the_size_a_shape_asks_for_closes_a_cut_gap_and_no_more():
+    """A gap of a few voxel edges goes at the size Pixal3D asks for, an opening of a fifth
+    of the shape does not, and nobody has to know the knob exists for that."""
+    from thenoise.models.pixal3d import Pixal3DModel
+
+    asked = Pixal3DModel.DEFAULT_PREFS["holes"]
+    whole = sphere_cut()
+    small = punched(whole, ((0.0, 0.0, 0.4), 0.02))
+    assert (edge_multiplicity(fill_holes(small, asked).faces) == 2).all()
+
+    big = punched(whole, ((0.0, 0.0, 0.4), 0.2))
+    assert fill_holes(big, asked).faces.shape == big.faces.shape
+
+
+def test_a_bridge_wears_the_colours_of_its_rim():
+    hole = punched(painted(sphere_cut()), ((0.0, 0.0, 0.4), 0.25))
+    closed = fill_holes(hole, 1.0)
+    assert closed.colors is hole.colors and closed.colors.shape == hole.colors.shape
+
+
+def test_a_rim_touching_itself_bounds_nothing():
+    """Two openings meeting at one position leave a walk with two ways round; closing that
+    would be inventing which way the surface ran."""
+    shape = sphere_cut(32)
+    touching = punched(shape, ((0.0, 0.0, 0.4), 0.12), ((0.0845, 0.0, 0.3355), 0.12))
+    closed = fill_holes(touching, 1.0)
+    assert not (edge_multiplicity(touching.faces) == 2).all()
+    assert closed.faces.shape[0] >= touching.faces.shape[0]

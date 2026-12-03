@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Mapping, Optional, Tuple
 
 import torch
 
@@ -18,7 +18,8 @@ from thenoise.utils.device_patches import apply_device_patches
 from thenoise.utils.attention import ATTENTION_METHODS as ATTENTION_WORDS
 from thenoise.utils.attention import DEFAULT_ATTENTION, LOSSY_ATTENTION
 from thenoise.utils.dynamo import apply_recompile_limit
-from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
+from thenoise.models.config import (EncodePromptArgs, MeshSamplingParams,
+                                ModelConfig, SamplingParams)
 from thenoise.utils.image_tensor import ReferenceSizing, flatten_alpha
 from thenoise.samplers import Step
 

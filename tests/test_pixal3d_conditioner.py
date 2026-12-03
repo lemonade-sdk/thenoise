@@ -1,0 +1,350 @@
+import math
+
+import pytest
+import torch
+import torch.nn.functional as F
+
+from thenoise.dit.pixal3d.conditioner import (SIDES, STAGE_VIEW, Pixal3DConditioner,
+                                              Seen, resampled)
+from thenoise.dit.pixal3d.naf import NAF
+from thenoise.dit.pixal3d.project import (
+    FOV_DEGREES,
+    Camera,
+    camera,
+    condition_on,
+    dense_world,
+    focal_pixels,
+    project_to_pixels,
+    sample,
+    voxel_world,
+)
+from thenoise.dit.pixal3d.vision import (
+    IMAGE_MEAN,
+    PatchRope,
+    VisionParams,
+    VisionTower,
+    preprocess,
+    rotate_patches,
+    vision_params,
+)
+from thenoise.utils.safetensors import Header
+
+SIDE = 16
+
+
+def tiny_params() -> VisionParams:
+    return VisionParams(hidden_size=16, layers=1, heads=2, intermediate=32, registers=1, patch=4)
+
+
+def tiny_tower() -> VisionTower:
+    torch.manual_seed(0)
+    return VisionTower(tiny_params()).eval()
+
+
+def tiny_head() -> NAF:
+    torch.manual_seed(1)
+    return NAF(dim=16, heads_attention=2, heads_rope=4, kernel=3, layers=1).eval()
+
+
+class RecordingHead:
+    """The head's shape contract, keeping the frame it was handed."""
+
+    def __init__(self) -> None:
+        self.sides: list[int] = []
+
+    def __call__(self, image: torch.Tensor, features: torch.Tensor, target) -> torch.Tensor:
+        self.sides.append(image.shape[-1])
+        return torch.zeros(features.shape[0], features.shape[1], *target)
+
+
+def header(shapes: dict) -> Header:
+    return Header("synthetic.safetensors", shapes, {name: "F32" for name in shapes},
+                  {name: {} for name in shapes}, {})
+
+
+
+def test_the_shipped_field_of_view_sits_where_the_workflow_puts_it():
+    lens = camera(FOV_DEGREES)
+
+    assert float(lens.transform[0, 1, 3]) == pytest.approx(-1.0939, abs=1e-4)
+    assert float(lens.transform[0, 0, 3]) == 0.0
+
+
+
+
+def test_a_voxel_grid_turns_y_up_into_the_camera_frame():
+    coords = torch.tensor([[0, 0, 4, 0], [0, 4, 0, 4]], dtype=torch.int32)
+
+    world, batch = voxel_world(coords, 5)
+
+    assert batch.tolist() == [0, 0]
+    # opposite corners of the lattice, at the reach the camera was trained at
+    assert world[0].tolist() == [-0.5, 0.5, 0.5]
+    assert world[1].tolist() == [0.5, -0.5, -0.5]
+
+
+
+
+def test_a_dense_grid_and_the_same_sparse_cells_agree():
+    dense = dense_world(3, 1, "cpu")
+    coords = torch.stack([torch.zeros(27, dtype=torch.int32),
+                          *[c.flatten() for c in torch.meshgrid(
+                              torch.arange(3), torch.arange(3), torch.arange(3),
+                              indexing="ij")]], dim=1)
+    sparse, batch = voxel_world(coords, 3)
+    map_ = torch.zeros(1, 2, 4, 4)
+    map_[0, 0, 1, 2] = 3.0
+    lens = camera()
+
+    from_dense = condition_on(_maps(map_), dense, lens)
+    from_sparse = condition_on(_maps(map_), sparse, lens, batch=batch)
+
+    assert torch.allclose(from_dense.squeeze(0), from_sparse, atol=1e-5)
+
+
+def _maps(features: torch.Tensor, upsampled=None):
+    from thenoise.dit.pixal3d.project import StageMaps
+    return StageMaps(patches=features, upsampled=upsampled, image_resolution=4)
+
+
+def test_a_position_outside_the_frame_reads_the_edge_rather_than_zero():
+    features = torch.full((1, 2, 4, 4), 5.0)
+
+    read = sample(features, torch.tensor([[[[-400.0, -900.0]], [[1000.0, 1400.0]]]]), 4)
+
+    assert read.shape == (1, 2, 2)
+    assert torch.allclose(read, torch.full((1, 2, 2), 5.0))
+
+
+def test_a_pixel_is_counted_in_the_frame_it_was_projected_into():
+    side, frame = 16, 64
+    ramp = torch.linspace(-1.0, 1.0, side).expand(1, 1, side, side).contiguous()
+
+    read = sample(ramp, torch.tensor([[[[frame * 0.5, 0.0],
+                                        [frame * 0.9375, 0.0]]]]), frame)[0]
+
+    assert abs(float(read[0, 0])) < 0.1               # the centre of the frame
+    assert float(read[1, 0]) == pytest.approx(0.875, abs=0.08)
+
+
+
+def test_the_upsampled_half_doubles_the_channels_of_the_projection():
+    patches = torch.ones(1, 3, 4, 4)
+    upsampled = torch.full((1, 3, 4, 4), 7.0)
+    world, batch = voxel_world(torch.tensor([[0, 1, 2, 3]], dtype=torch.int32), 4)
+
+    bare = condition_on(_maps(patches), world, camera(), batch=batch)
+    both = condition_on(_maps(patches, upsampled), world, camera(), batch=batch)
+
+    assert bare.shape == (1, 3)
+    assert both.shape == (1, 6)
+    assert both[..., 3:].tolist() == [[7.0, 7.0, 7.0]]
+
+
+def test_several_views_average_into_the_projection():
+    one = torch.ones(1, 1, 4, 4)
+    other = torch.full((1, 1, 4, 4), 3.0)
+    world, batch = voxel_world(torch.tensor([[0, 2, 2, 2]], dtype=torch.int32), 4)
+    lens = Camera(transform=torch.eye(4).repeat(2, 1, 1),
+                  field_of_view=torch.full((2,), float(camera().field_of_view[0])))
+    lens.transform[0, 1, 3] = -1.0
+    lens.transform[1, 1, 3] = -2.0
+
+    averaged = condition_on(_maps(torch.cat([one, other])), world, lens, batch=batch, views=2)
+
+    assert float(averaged[0, 0]) == pytest.approx(2.0)
+
+
+def test_every_stage_is_read_at_one_side_and_only_some_upsample():
+    assert set(STAGE_VIEW) == {"structure", "shape512", "shape", "texture"}
+    assert STAGE_VIEW["structure"][1] is None
+    assert all(side in SIDES for side, _target in STAGE_VIEW.values())
+
+
+def test_the_preprocess_cancels_the_mean():
+    pixels = torch.tensor(IMAGE_MEAN).view(1, 3, 1, 1).repeat(1, 1, 2, 2)
+
+    normalised = preprocess(pixels)
+
+    assert torch.allclose(normalised, torch.zeros(1, 3, 2, 2), atol=1e-6)
+
+
+def test_the_tower_answers_prefix_tokens_and_a_patch_grid():
+    tower = tiny_tower()
+
+    prefix, patches = tower(torch.rand(2, 3, SIDE, SIDE), affine=False)
+
+    assert prefix.shape == (2, 1 + tiny_params().registers, 16)
+    assert patches.shape == (2, 16, SIDE // 4, SIDE // 4)
+    assert torch.isfinite(patches).all()
+
+
+def test_a_tower_can_be_read_without_its_learned_gain():
+    tower = tiny_tower()
+    with torch.no_grad():
+        tower.norm.weight.fill_(2.0)
+        tower.norm.bias.fill_(0.5)
+    pixels = torch.rand(1, 3, SIDE, SIDE)
+    with torch.no_grad():
+        affine, _ = tower(pixels, affine=True)
+        plain, _ = tower(pixels, affine=False)
+
+    assert affine.shape == plain.shape
+    assert not torch.allclose(affine, plain)
+    level = plain.std(dim=-1, unbiased=False)
+    assert torch.allclose(level, torch.ones_like(level), atol=1e-4)
+
+
+def test_the_conditioner_reads_the_tower_as_the_stages_were_trained_on_it():
+    """A gain the stages never saw would speak for the whole picture at its own volume."""
+    conditioner = Pixal3DConditioner(tower=tiny_tower(), head=None)
+    image = torch.rand(1, 3, SIDE, SIDE)
+
+    seen = conditioner.see(image, sides=(SIDE,))
+    with torch.no_grad():
+        conditioner.tower.norm.weight.mul_(3.0)
+        conditioner.tower.norm.bias.add_(0.5)
+        louder = conditioner.see(image, sides=(SIDE,))
+
+    assert torch.equal(seen.patches[SIDE], louder.patches[SIDE])
+    assert torch.equal(seen.globals[SIDE], louder.globals[SIDE])
+    flat = seen.patches[SIDE].transpose(1, -1).reshape(-1, seen.patches[SIDE].shape[1])
+    assert torch.allclose(flat.std(dim=-1, unbiased=False), torch.ones_like(flat[:, 0]),
+                          atol=1e-4)
+
+
+def test_only_the_patch_tokens_are_rotated():
+    prefix, patches = 2, 4
+    query = torch.ones(1, 3, prefix + patches, 8)
+    cos = torch.zeros(1, patches, 8)
+    sin = torch.full((1, patches, 8), 0.5)
+
+    turned, _ = rotate_patches(query, query.clone(), prefix, cos, sin)
+
+    assert torch.equal(turned[:, :, :prefix], query[:, :, :prefix])
+    assert turned[:, :, prefix:].tolist() != query[:, :, prefix:].tolist()
+
+
+def test_the_rotations_are_computed_for_the_grid_asked_for():
+    rope = PatchRope(head_dim=8, patch=4, theta=100.0)
+
+    small = rope(16, 16, torch.zeros(1))
+    large = rope(32, 32, torch.zeros(1))
+
+    assert small[0].shape == (16, 8) and large[0].shape == (64, 8)
+    assert not torch.allclose(small[0].flatten()[:8], large[0].flatten()[:8])
+
+
+def test_the_geometry_a_file_describes_is_the_geometry_of_a_tower():
+    shapes = {"embeddings.cls_token": (1, 1, 1024), "embeddings.register_tokens": (1, 4, 1024),
+              "embeddings.patch_embeddings.weight": (1024, 3, 16, 16),
+              "layer.0.mlp.up_proj.weight": (4096, 1024),
+              "layer.23.norm1.weight": (1024,)}
+
+    params = vision_params(header(shapes))
+
+    assert (params.hidden_size, params.layers, params.heads) == (1024, 24, 16)
+    assert (params.intermediate, params.registers, params.patch) == (4096, 4, 16)
+    assert params.channels == 3
+
+
+def test_a_width_nobody_has_a_head_count_for_is_refused():
+    shapes = {"embeddings.cls_token": (1, 1, 777),
+              "layer.0.mlp.up_proj.weight": (100, 777)}
+
+    with pytest.raises(ValueError, match="head count is known"):
+        vision_params(header(shapes))
+
+
+def test_the_conditioner_routes_each_stage_to_its_own_side(tmp_path, monkeypatch):
+    monkeypatch.setitem(STAGE_VIEW, "shape512", (16, 16))
+    monkeypatch.setitem(STAGE_VIEW, "structure", (16, None))
+    conditioner = Pixal3DConditioner(tower=tiny_tower(), head=tiny_head())
+    image = torch.rand(1, 3, SIDE, SIDE)
+    coords = torch.tensor([[0, 1, 2, 3], [0, 2, 1, 0], [0, 3, 3, 3]], dtype=torch.int32)
+    world, batch = voxel_world(coords, 4)
+
+    with torch.no_grad():
+        seen = conditioner.see(image, sides=(16,))
+        context, projection = conditioner.condition(seen, "shape512", world, camera(), image,
+                                                    batch=batch)
+        bare_context, bare_projection = conditioner.condition(
+            seen, "structure", dense_world(2, 1, "cpu"), camera(), image)
+
+    assert context.shape[-1] == tiny_params().hidden_size
+    assert projection.shape == (3, 32)          # sparse: a row per voxel, both halves
+    assert bare_projection.shape == (1, 8, 16)  # dense: a sheet per image, the grid alone
+    assert bare_context.shape == context.shape
+
+
+def test_a_stage_that_wants_the_upsampled_half_says_so_without_a_head():
+    monkeypatched = dict(STAGE_VIEW)
+    assert monkeypatched["shape"][1] is not None
+    conditioner = Pixal3DConditioner(tower=tiny_tower(), head=None)
+    seen = Seen(globals={1024: torch.zeros(1, 2, 16)}, patches={1024: torch.zeros(1, 16, 8, 8)})
+
+    with pytest.raises(ValueError, match="NAF-upsampled half"):
+        conditioner.maps(seen, "shape", torch.rand(1, 3, 64, 64))
+
+
+def test_the_head_is_fed_the_frame_at_its_stage_own_side(monkeypatch):
+    """A head given a frame wider than its target reads the object at half the scale it was
+    fit at, which is what the side and the target being different numbers is for."""
+    monkeypatch.setitem(STAGE_VIEW, "shape512", (16, 8))
+    head = RecordingHead()
+    conditioner = Pixal3DConditioner(tower=tiny_tower(), head=head)
+    seen = Seen(globals={16: torch.zeros(1, 2, 16)}, patches={16: torch.zeros(1, 16, 4, 4)})
+
+    maps = conditioner.maps(seen, "shape512", torch.rand(1, 3, 32, 32))
+
+    assert head.sides == [16]
+    assert maps.upsampled.shape == (1, 16, 8, 8)
+    assert maps.image_resolution == 16
+
+
+def test_a_frame_is_resampled_with_lanczos():
+    """The reference resamples the frame with Lanczos through PIL; torch's nearest filter is
+    not the same picture, so a stage would be conditioned on pixels nobody trained on."""
+    image = torch.rand(1, 3, 32, 32)
+
+    square = resampled(image, 16)
+
+    assert square.shape == (1, 3, 16, 16)
+    assert square.dtype == image.dtype
+    assert 0.0 <= float(square.min()) and float(square.max()) <= 1.0
+    assert torch.equal(resampled(square, 16), square)
+    assert not torch.allclose(square, F.interpolate(image, size=(16, 16), mode="bicubic",
+                                                    antialias=True))
+
+
+
+
+def test_a_stage_attends_to_the_prefix_of_the_side_it_reads(monkeypatch):
+    monkeypatch.setitem(STAGE_VIEW, "shape512", (16, None))
+    conditioner = Pixal3DConditioner(tower=tiny_tower())
+    image = torch.rand(1, 3, 16, 16)
+
+    with torch.no_grad():
+        seen = conditioner.see(image, sides=(16,))
+        context, projection = conditioner.condition(seen, "shape512", torch.zeros(1, 3),
+                                                    camera(), image,
+                                                    batch=torch.zeros(1, dtype=torch.long))
+
+    assert context is seen.globals[16]
+    assert context.shape[-1] == tiny_params().hidden_size
+    assert projection.shape[-1] == tiny_params().hidden_size
+
+
+def test_the_other_side_of_the_prefix_is_a_different_answer(monkeypatch):
+    monkeypatch.setitem(STAGE_VIEW, "shape512", (16, None))
+    conditioner = Pixal3DConditioner(tower=tiny_tower())
+    image = torch.rand(1, 3, 16, 16)
+
+    with torch.no_grad():
+        seen = conditioner.see(image, sides=(8, 16))
+        narrow, _ = conditioner.condition(seen, "shape512", torch.zeros(1, 3), camera(), image,
+                                          batch=torch.zeros(1, dtype=torch.long))
+
+    assert narrow is seen.globals[16]
+    assert seen.globals[8].shape == seen.globals[16].shape
+    assert not torch.equal(seen.globals[8], seen.globals[16])

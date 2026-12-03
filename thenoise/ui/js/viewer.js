@@ -8,7 +8,7 @@ const MESH_VIEW = {
   gl: null, program: null, uniform: {}, probe: undefined,
   surface: null, wire: null, vbo: null, holdings: [],
   taken: null,
-  triangles: 0, vertices: 0, indexed: false,
+  triangles: 0, vertices: 0, indexed: false, painted: false,
   center: [0, 0, 0], radius: 1, distance: 3,
   yaw: MESH_REST.yaw, pitch: MESH_REST.pitch,
   wireframe: false, frame: 0,
@@ -16,19 +16,24 @@ const MESH_VIEW = {
 
 const MESH_VERTEX = `#version 300 es
 layout(location = 0) in vec3 a_position;
+layout(location = 1) in vec3 a_colour;
 uniform mat4 u_view;
 uniform mat4 u_proj;
 out vec3 v_view;
+out vec3 v_colour;
 void main() {
   vec4 placed = u_view * vec4(a_position, 1.0);
   v_view = placed.xyz;
+  v_colour = a_colour;
   gl_Position = u_proj * placed;
 }`;
 
 const MESH_FRAGMENT = `#version 300 es
 precision highp float;
 in vec3 v_view;
+in vec3 v_colour;
 uniform vec3 u_tint;
+uniform float u_painted;
 out vec4 colour;
 void main() {
   vec3 normal = normalize(cross(dFdx(v_view), dFdy(v_view)));
@@ -37,7 +42,8 @@ void main() {
   float fill = max(dot(normal, normalize(vec3(-0.6, -0.25, 0.4))), 0.0);
   float facing = max(dot(normal, normalize(-v_view)), 0.0);
   float rim = pow(1.0 - facing, 3.0);
-  colour = vec4(u_tint * (0.16 + 0.7 * key + 0.22 * fill + 0.22 * rim), 1.0);
+  colour = vec4(mix(u_tint, v_colour, u_painted)
+                * (0.16 + 0.7 * key + 0.22 * fill + 0.22 * rim), 1.0);
 }`;
 
 const GLB_MAGIC = 0x46546C67;
@@ -88,6 +94,8 @@ function parseGlb(buffer) {
                                                       : json.accessors[one.indices].count), 0);
   const positions = new Float32Array(corners * 3);
   const indices = faces ? new Uint32Array(faces) : null;
+  const painted = wanted.every(one => one.attributes.COLOR_0 != null);
+  const colours = painted ? new Float32Array(corners * 3) : null;
   let atCorner = 0, atFace = 0;
   for (const primitive of wanted) {
     const place = json.accessors[primitive.attributes.POSITION];
@@ -110,9 +118,30 @@ function parseGlb(buffer) {
       }
       atFace += taken.length;
     }
+    if (painted) glbColour(json, buffer, binStart, primitive.attributes.COLOR_0,
+                           atCorner / 3, colours);
     atCorner += raw.length;
   }
-  return meshShape(positions, indices);
+  return meshShape(positions, indices, colours);
+}
+
+const GLB_BYTES = 5121, GLB_SHORT = 5123, GLB_FLOAT = 5126;
+
+function glbColour(json, buffer, binStart, number, corner, out) {
+  const accessor = json.accessors[number];
+  const fields = GLB_ELEMENTS[accessor.type];
+  const top = accessor.componentType === GLB_FLOAT ? 1
+    : accessor.normalized && accessor.componentType === GLB_BYTES ? 255
+    : accessor.normalized && accessor.componentType === GLB_SHORT ? 65535 : null;
+  if (!top || (fields !== 3 && fields !== 4)) {
+    throw new Error('a glb colour attribute this viewer cannot read');
+  }
+  const raw = glbView(json, buffer, binStart, number);
+  for (let at = 0; at < raw.length / fields; at += 1) {
+    for (let channel = 0; channel < 3; channel += 1) {
+      out[(corner + at) * 3 + channel] = raw[at * fields + channel] / top;
+    }
+  }
 }
 
 const OBJ_VERTEX = /^v\s+(\S+)\s+(\S+)\s+(\S+)/;
@@ -189,7 +218,7 @@ function parseStl(buffer) {
   return meshShape(positions, null);
 }
 
-function meshShape(positions, indices) {
+function meshShape(positions, indices, colours) {
   if (!positions.length) throw new Error('there are no triangles to look at');
   const floor = [Infinity, Infinity, Infinity];
   const ceiling = [-Infinity, -Infinity, -Infinity];
@@ -203,7 +232,7 @@ function meshShape(positions, indices) {
   }
   const center = floor.map((value, axis) => (value + ceiling[axis]) / 2);
   const radius = Math.max(ceiling[0] - floor[0], ceiling[1] - floor[1], ceiling[2] - floor[2]) / 2;
-  return {positions, indices, vertices: positions.length / 3,
+  return {positions, indices, colours: colours || null, vertices: positions.length / 3,
           triangles: (indices ? indices.length : positions.length / 3) / 3,
           center, radius: Number.isFinite(radius) && radius > 0 ? radius : 1};
 }
@@ -246,6 +275,7 @@ function meshGL() {
     view: gl.getUniformLocation(program, 'u_view'),
     proj: gl.getUniformLocation(program, 'u_proj'),
     tint: gl.getUniformLocation(program, 'u_tint'),
+    painted: gl.getUniformLocation(program, 'u_painted'),
   }});
   return gl;
 }
@@ -261,10 +291,20 @@ function meshBuffers(shape) {
   MESH_VIEW.taken = shape.indices;
   MESH_VIEW.indexed = shape.indices !== null;
 
+  MESH_VIEW.painted = shape.colours !== null;
+
   const surface = gl.createVertexArray();
   gl.bindVertexArray(surface);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  if (MESH_VIEW.painted) {
+    const colourBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, colourBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, shape.colours, gl.STATIC_DRAW);
+    MESH_VIEW.holdings.push(colourBuffer);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+  }
   if (MESH_VIEW.indexed) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, meshIndexBuffer(gl, shape.indices));
   }
@@ -369,6 +409,7 @@ function drawMesh() {
   gl.enable(gl.POLYGON_OFFSET_FILL);
   gl.polygonOffset(1, 1);
   gl.uniform3f(MESH_VIEW.uniform.tint, 0.72, 0.78, 0.88);
+  gl.uniform1f(MESH_VIEW.uniform.painted, MESH_VIEW.painted ? 1 : 0);
   gl.bindVertexArray(MESH_VIEW.surface);
   if (MESH_VIEW.indexed) {
     gl.drawElements(gl.TRIANGLES, MESH_VIEW.triangles * 3, gl.UNSIGNED_INT, 0);
@@ -377,6 +418,7 @@ function drawMesh() {
   }
   if (MESH_VIEW.wireframe) {
     gl.uniform3f(MESH_VIEW.uniform.tint, 0.89, 0.7, 0.26);
+    gl.uniform1f(MESH_VIEW.uniform.painted, 0);
     gl.bindVertexArray(MESH_VIEW.wire || meshWireFrame());
     gl.drawElements(gl.LINES, MESH_VIEW.triangles * 6, gl.UNSIGNED_INT, 0);
   }
@@ -435,7 +477,7 @@ function clearMesh() {
     if (vao) gl.deleteVertexArray(vao);
   }
   Object.assign(MESH_VIEW, {holdings: [], surface: null, wire: null, vbo: null, taken: null,
-                            triangles: 0});
+                            triangles: 0, painted: false});
 }
 
 initToggle({

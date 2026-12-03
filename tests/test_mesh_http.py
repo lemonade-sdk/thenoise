@@ -41,8 +41,9 @@ def test_the_finish_knobs_a_pane_sends_reach_the_written_file(tmp_path):
     finally:
         queue.close()
     finished = finish_mesh(_CUT, MeshFinishOptions(floaters=0.15, triangles=0.5),
-                           (lambda: None), (lambda _stage: None))
-    assert finished.faces.shape[0] == max(4, round((len(_CUT.faces) - 4) * 0.5))
+                           (lambda: None), (lambda _stage: None),
+                           budget=round(len(_CUT.faces) * 0.5))
+    assert finished.faces.shape[0] <= round(len(_CUT.faces) * 0.5)
     assert written == finished.without_degenerate().faces.shape[0]
 
 
@@ -51,7 +52,7 @@ def test_the_wire_knows_the_finish_knobs_it_offers(tmp_path):
     queue = JobQueue(tmp_path)
     try:
         with _client(_controller(), queue) as client:
-            for body in ({"floaters": 0.01}, {"triangles": 0.25}):
+            for body in ({"floaters": 0.01}, {"triangles": 0.2}):
                 answer = client.post("/jobs/mesh", json={"image": _b64(), **body})
                 assert answer.status_code == 202
                 ident = answer.json()["id"]
@@ -227,12 +228,19 @@ def test_a_controller_refusal_is_a_bad_request_not_a_crash(tmp_path):
         queue.close()
 
 
-def test_a_field_nobody_offers_is_refused_rather_than_ignored(tmp_path):
+def test_a_field_nobody_offers_is_ignored_rather_than_refused(tmp_path):
+    """A client holding another medium's surface gets the shape it asked for; the echo of
+    the run is what says which parts of the request were used."""
     queue = JobQueue(tmp_path)
     try:
         with _client(_controller(), queue) as client:
-            answer = client.post("/mesh", json={"image": _b64(), "num_frames": 4})
-            assert answer.status_code == 422
+            answer = client.post("/jobs/mesh", json={"image": _b64(), "num_frames": 4})
+            assert answer.status_code == 202
+            ident = answer.json()["id"]
+            until(lambda: client.get(f"/jobs/{ident}").json()["status"] == "completed")
+            resolved = client.get(f"/jobs/{ident}").json()["resolved"]
+            assert "num_frames" not in resolved
+            assert resolved["octree_resolution"] == DEFAULTS["octree_resolution"]
     finally:
         queue.close()
 

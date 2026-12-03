@@ -1,8 +1,8 @@
-"""Hunyuan3D 2.1 shape adapter."""
 from __future__ import annotations
 
 import logging
-from typing import Callable
+from dataclasses import replace
+from typing import Any, Callable, Mapping
 
 import torch
 
@@ -19,17 +19,17 @@ from thenoise.dit.hunyuan3d21 import (
     shape_params,
 )
 from thenoise.mesh.extract import Mesh, extract_surface
-from thenoise.mesh.octree import sample_sdf
-from thenoise.mesh.spec import DEFAULT_MESH_SCALE
+from thenoise.mesh.knobs import Knob, SHARED
+from thenoise.mesh.octree import CHUNK, sample_sdf
 from thenoise.models.base import (
     Conditioning,
     DiffusionModel,
     Step,
     VISION_REF_METHOD,
 )
+from thenoise.models.mesh_base import MeshModel
 from thenoise.models.config import (
     EncodePromptArgs,
-    MeshDecodeParams,
     MeshSamplingParams,
     ModelConfig,
 )
@@ -43,28 +43,46 @@ REFERENCE_SIDE = 518
 NEAR_BAND = 0.95
 
 
-class Hunyuan3D21ShapeModel(DiffusionModel):
+class Hunyuan3D21ShapeModel(MeshModel):
     name = "hunyuan3d21"
 
-    MEDIUM = "mesh"
     REQUIRED_COMPONENTS = ()
     REF_METHODS = (VISION_REF_METHOD,)
 
-    CAPABILITIES = {**DiffusionModel.CAPABILITIES,
-                    "mesh": {"i2d": True, "t2d": False}}
+    CAPABILITIES = {**MeshModel.CAPABILITIES, "mesh": {"i2d": True, "t2d": False}}
 
     DEFAULT_PREFS = {
-        **DiffusionModel.DEFAULT_PREFS,
+        **MeshModel.DEFAULT_PREFS,
         "steps": 30,
         "guidance_scale": 5.0,
-        "sampler": "euler",
-        "negative_prompt": "",
-        "output_format": "glb",
         "num_latents": 4096,
         "octree_resolution": 384,
         "bounds": 1.01,
         "mc_level": 1 / 512,
-        "scale": DEFAULT_MESH_SCALE,
+    }
+
+    #: The octree's own three, which mean nothing to a model that does not sample an SDF.
+    MESH_KNOBS = {
+        **SHARED,
+        "latents": Knob("Detail level", 1, 16384,
+                        "the attention inside them is quadratic", whole=True,
+                        pref="num_latents", stage="sampling",
+                        rungs=(("lean", 0.5), ("standard", 1), ("detailed", 2))),
+        "octree_resolution": Knob("Voxel resolution", 8, 768,
+                                  "each step is eight times the memory of the one below",
+                                  whole=True, block="surface", stage="decode",
+                                  rungs=(("draft", 0.25), ("coarse", 0.5),
+                                         ("standard", 1), ("ultra", 2))),
+        "bounds": Knob("Bounding volume", 0.05, 8.0,
+                       "a shape fills about ±1 of the volume", block="surface",
+                       stage="decode",
+                       rungs=(("tight", 0.9), ("standard", 1), ("roomy", 1.2),
+                              ("wide", 1.5))),
+        "mc_level": Knob("Surface offset", -0.5, 0.5,
+                         "the codec's field crosses near zero", block="surface",
+                         stage="decode",
+                         rungs=(("sharp", 0.5), ("standard", 1), ("fatten", 2),
+                                ("extra fatten", 4))),
     }
 
     SIGNATURE = SHAPE_SIGNATURE
@@ -158,19 +176,26 @@ class Hunyuan3D21ShapeModel(DiffusionModel):
 
         return sdf
 
-    def decode_mesh(self, latents: torch.Tensor, params: MeshDecodeParams) -> Mesh:
+    def mesh_sampling_params(self, spec) -> MeshSamplingParams:
+        """The run, at the number of latents this request asked the model for."""
+        return replace(super().mesh_sampling_params(spec), num_latents=spec.knobs["latents"])
+
+    def mesh_work(self, knobs: Mapping[str, Any]) -> int:
+        return knobs["latents"]
+
+    def decode_mesh(self, latents: torch.Tensor, knobs: Mapping[str, Any]) -> Mesh:
         """Latents to triangles: refine once, sample the narrow band, extract its surface."""
-        volume = sample_sdf(self.sdf_function(latents), params.octree_resolution,
-                            device=self.device, bounds=params.bounds,
-                            level=params.mc_level, chunk=params.chunk,
+        volume = sample_sdf(self.sdf_function(latents), knobs["octree_resolution"],
+                            device=self.device, bounds=knobs["bounds"],
+                            level=knobs["mc_level"], chunk=CHUNK,
                             band=NEAR_BAND)
         mesh = extract_surface(volume)
         if mesh.is_empty:
             seen = latents.float()
             raise RuntimeError(
-                f"no corner changed sign across level {params.mc_level}: the field spanned "
+                f"no corner changed sign across level {knobs['mc_level']}: the field spanned "
                 f"{volume.span()} over {volume.queries} queries of "
-                f"±{params.bounds}, latents mean {seen.mean():.3f} std {seen.std():.3f}")
+                f"±{knobs['bounds']}, latents mean {seen.mean():.3f} std {seen.std():.3f}")
         return mesh
 
 

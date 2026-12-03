@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from thenoise.cli import build_parser
+from thenoise.cli import build_parser, component_paths
 from thenoise.controlmap.options import OPTIONS_BY_KIND
 
 # The checkpoints every generation subcommand needs (``upscale`` is model-free).
@@ -307,3 +307,23 @@ def test_out_defaults_to_png_when_no_extension(out, expected):
     from thenoise.utils.paths import ensure_png_extension
 
     assert ensure_png_extension(out) == expected
+
+
+def test_a_shape_release_can_be_given_the_files_it_ships_apart(parse):
+    args = parse(["mesh", "--dit", "shape.safetensors", "--texture-vae", "colour.safetensors",
+                  "--image-encoder", "tower.safetensors", "--image", "p.png"])
+
+    assert component_paths(args) == {"texture_vae": "colour.safetensors",
+                                     "image_encoder": "tower.safetensors"}
+
+
+def test_the_shape_components_are_optional_for_every_other_subcommand(parse):
+    args = parse(["generate", *PATHS, "--prompt", "x"])
+
+    assert component_paths(args) == {}
+
+
+def test_the_server_takes_the_shape_components_too(parse):
+    args = parse(["serve", "--texture-vae", "colour.safetensors"])
+
+    assert component_paths(args) == {"texture_vae": "colour.safetensors"}

@@ -98,20 +98,21 @@ async function adoptMeshImages(meta) {
 }
 
 function applyMeshSettings(meta) {
-  for (const key of ['latents', 'steps', 'guidance_scale', 'sampler', 'seed',
-                     'octree_resolution', 'bounds', 'mc_level', 'scale', 'output_format']) {
+  for (const [key, value] of Object.entries(meta)) {
     const el = $('mesh_' + key);
-    if (el && meta[key] != null && meta[key] !== '') el.value = meta[key];
+    if (el && value != null && typeof value !== 'object' && value !== '') el.value = value;
   }
 }
 
 registerKnobs('finish', '/postprocess');
 loadKnobs('finish', ['mesh_']);
 
+const MESH_FIELDS = ['steps', 'guidance_scale', 'sampler', 'seed', 'output_format'];
+
 function collectMeshSettings() {
   const body = {};
-  addNumbers(body, 'mesh_', ['latents', 'steps', 'seed', 'octree_resolution'],
-                              ['guidance_scale', 'bounds', 'mc_level', 'scale']);
+  addNumbers(body, 'mesh_', ['steps', 'seed'], ['guidance_scale']);
+  addDeclaredNumbers(body, 'mesh_');
   for (const [id, key] of [['mesh_sampler', 'sampler'],
                            ['mesh_output_format', 'output_format']]) {
     if ($(id).value) body[key] = $(id).value;
@@ -229,10 +230,9 @@ function renderMeshInfo() {
   if (m.model) rows.push(['Model', m.model, '']);
   if (m.mode) rows.push([FIELD_LABELS.mode, MESH_MODES[m.mode] || m.mode, '']);
 
-  for (const key of ['latents', 'steps', 'guidance_scale', 'sampler', 'octree_resolution',
-                     'bounds', 'mc_level', 'scale', 'seed', 'output_format']) {
+  for (const key of [...declaredKnobs(), ...MESH_FIELDS]) {
     if (m[key] != null && m[key] !== '') {
-      rows.push([FIELD_LABELS[key], knobLabel(key, m[key]), '']);
+      rows.push([knobLabels[key] || FIELD_LABELS[key], knobWord(key, m[key]), '']);
     }
   }
   if (m.picture) rows.push([FIELD_LABELS.picture, m.picture, '']);

@@ -40,7 +40,7 @@ def relax_surface(mesh: Mesh, strength: float, check: Callable[[], None]) -> Mes
         total.index_add_(0, near.dst, points[near.src])
         points = points * near.still + total * near.mix
 
-    return Mesh(points, mesh.faces)
+    return Mesh(points, mesh.faces, mesh.colors)
 
 
 def _neighbours(mesh: Mesh, crease: float) -> _Neighbourhood:

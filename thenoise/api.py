@@ -345,7 +345,8 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
     @app.get("/postprocess")
     def postprocess():
         """The loaded medium's post-processing tail, described for a pane to build from."""
-        return {"options": options_schema(runtime.postprocess_options())}
+        return {"options": options_schema(runtime.postprocess_options(),
+                                          runtime.postprocess_prefs)}
 
     @app.get("/controlmaps")
     def controlmaps():

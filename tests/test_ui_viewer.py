@@ -46,6 +46,7 @@ const read = (file, format) => {
       }
     }
     return {triangles: shape.triangles, vertices: shape.vertices, radius: shape.radius,
+            colours: shape.colours ? Array.from(shape.colours) : null,
             indices: shape.indices ? Array.from(shape.indices) : null, min, max};
   } catch (error) {
     return {error: error.message};
@@ -88,6 +89,10 @@ console.log(JSON.stringify(out));
 """
 
 
+PAINTED_CORNERS = torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0],
+                                [1.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0]])
+
+
 def octahedron() -> Mesh:
     corners = torch.tensor([[1.0, 0, 0], [-1.0, 0, 0], [0, 1.0, 0],
                             [0, -1.0, 0], [0, 0, 1.0], [0, 0, -1.0]])
@@ -114,6 +119,7 @@ def written(mesh: Mesh, directory: Path) -> dict[str, tuple[Path, str]]:
         "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\n"
         "v 2 0 0\nv 2 1 0\nv 3 0 0\nv 3 1 0\nv 4 0 0\nv 4 1 0\nv 5 0 0\nv 5 1 0\n"
         "f 1/1/1 2/1/1 3/1/1 4/1/1\nf -4 -3 -2 -1\nf 5 6 7 9 10 11 12\n")
+    write_glb(mesh.with_colors(PAINTED_CORNERS), directory / "painted.glb")
     (directory / "junk.glb").write_bytes(b"not a glb at all, not even close")
     (directory / "oob.obj").write_text("v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 9\n")
     # A writer refuses to make this file, so it has to arrive from elsewhere.
@@ -126,6 +132,7 @@ def written(mesh: Mesh, directory: Path) -> dict[str, tuple[Path, str]]:
             "junk": (directory / "junk.glb", "glb"),     # refused: not the bytes
             "oob": (directory / "oob.obj", "obj"),      # refused: points past the vertices
             "nan": (directory / "nan.obj", "obj"),     # refused: a vertex that is not a number
+            "painted": (directory / "painted.glb", "glb"),
             "unknown": (directory / "shape.obj", "ply")}  # refused: not a format we view
 
 def parsed(tmp_path: Path) -> dict:
@@ -147,6 +154,13 @@ def test_viewer_views_every_format_the_writer_has():
     assert declared, "viewer.js no longer lists the formats it reads"
     offered = [one.strip().strip("'\"") for one in declared[1].split(",")]
     assert offered == list(OUTPUT_FORMATS), offered
+
+
+def test_viewer_carries_the_colour_the_writer_painted(tmp_path):
+    got = parsed(tmp_path)
+
+    assert got["glb"]["colours"] is None
+    assert got["painted"]["colours"] == pytest.approx(PAINTED_CORNERS.reshape(-1).tolist())
 
 
 def test_viewer_reads_the_bytes_the_writer_makes(tmp_path):

@@ -184,24 +184,56 @@ function fillAttention(methods) {
   }
 }
 
-function knobLabel(knob, value) {
-  if (knob === 'mc_level' && value > 0) {
-    const over = 1 / value;
-    if (over > 1 && Math.abs(over - Math.round(over)) < 1e-6) return '1/' + Math.round(over);
-  }
-  return String(value);
+const knobLabels = {};
+const knobWords = {};
+
+function knobWord(knob, value) {
+  return (knobWords[knob] || {})[String(value)] || String(value);
 }
+function fillRungs(sel, rungs) {
+  const words = new Map(rungs.map(rung => [String(rung.value), rung.name]));
+  const offered = [...words.keys()];
+  const keep = sel.value;
+  fillSelect(sel, ['', ...offered], value => words.get(value) || 'auto');
+  sel.value = offered.includes(keep) ? keep : '';
+}
+
 function fillKnobs(knobs) {
-  if (!knobs) return;
-  for (const [knob, steps] of Object.entries(knobs)) {
-    const sel = $('mesh_' + knob);
-    if (!sel || !Array.isArray(steps)) continue;
-    const words = new Map(steps.map(step => [String(step.value), step.name]));
-    const offered = [...words.keys()];
-    const keep = sel.value;
-    fillSelect(sel, ['', ...offered], value => words.get(value) || 'auto');
-    sel.value = offered.includes(keep) ? keep : '';
+  const menus = (knobs && knobs.menus) || {};
+  Object.assign(knobLabels, (knobs && knobs.labels) || {});
+  for (const [name, rungs] of Object.entries(menus)) {
+    knobWords[name] = Object.fromEntries(rungs.map(r => [String(r.value), r.name]));
   }
+  for (const field of document.querySelectorAll('[data-knob]')) {
+    const sel = $('mesh_' + field.dataset.knob);
+    field.classList.toggle('hidden', !menus[field.dataset.knob] || !sel);
+    if (sel && menus[field.dataset.knob]) fillRungs(sel, menus[field.dataset.knob]);
+  }
+  for (const [block, entries] of Object.entries((knobs && knobs.blocks) || {})) {
+    drawKnobBlock(block, entries, menus);
+  }
+}
+
+function drawKnobBlock(block, entries, menus) {
+  const wrap = $('block_' + block);
+  const box = $('mesh_' + block + '_knobs');
+  if (!wrap || !box) return;
+  box.innerHTML = '';
+  for (const entry of entries) {
+    const sel = document.createElement('select');
+    sel.id = 'mesh_' + entry.name;
+    const label = document.createElement('label');
+    label.className = 'label';
+    label.htmlFor = sel.id;
+    label.textContent = entry.label;
+    const field = document.createElement('div');
+    field.className = 'field';
+    field.dataset.knob = entry.name;
+    field.append(label, sel);
+    box.append(field);
+    fillRungs(sel, menus[entry.name] || []);
+  }
+  wrap.classList.toggle('hidden', !entries.length);
 }
 async function applyModelState() {
   let models = null;

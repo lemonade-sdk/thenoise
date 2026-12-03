@@ -148,7 +148,6 @@ _QUANT_HEADER_DTYPES = {header for header, _ in _QUANT_FORMATS.values()}
 # FP8 is the only scheme exported with a calibrated activation scale, because its
 # range (not its precision) is what the scale buys.
 _FP8_DTYPES = tuple(dtype for dtype in _QUANT_FORMATS if dtype is not torch.int8)
-_FP8_HEADER_DTYPES = {_QUANT_FORMATS[dtype][0] for dtype in _FP8_DTYPES}
 
 
 def _strip_suffix(key: str, suffixes: tuple[str, ...]) -> Optional[str]:
@@ -194,6 +193,11 @@ def _activation_scale(
     return scale
 
 
+def parameter_dtype(module: torch.nn.Module) -> torch.dtype:
+    """What a module was loaded in, so its inputs can be made to match without asking."""
+    return next(module.parameters()).dtype
+
+
 def _map_keys(state_dict: dict, key_map: Callable[[str], str], path: str) -> dict:
     """Apply ``key_map``, refusing a map under which two keys collide.
 
@@ -208,6 +212,22 @@ def _map_keys(state_dict: dict, key_map: Callable[[str], str], path: str) -> dic
             "keys map onto the same module parameter"
         )
     return mapped
+
+
+#: The wrapper a single-file model hides its modules behind, along with the conditioner
+# and codec that can share its file.
+DIT_PREFIX = "model."
+
+
+def take_prefix(prefix: str) -> Callable[[dict], dict]:
+    """A ``load_dit`` ``state_map`` keeping one submodule of a shared file."""
+    def fold(state_dict: dict) -> dict:
+        return {
+            key[len(prefix):]: value
+            for key, value in state_dict.items()
+            if key.startswith(prefix)
+        }
+    return fold
 
 
 def load_module_state(
@@ -900,4 +920,6 @@ __all__ = [
     "RUNTIME_STATE_SUFFIXES",
     "drop_runtime_state",
     "drop_checkpoint_markers",
+    "take_prefix",
+    "DIT_PREFIX",
 ]

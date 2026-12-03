@@ -16,6 +16,74 @@ def triangle() -> Mesh:
                 faces=torch.tensor([[0, 1, 2]], dtype=torch.int64))
 
 
+def painted(how_many: int = 3) -> Mesh:
+    return triangle().with_colors(torch.linspace(0.0, 1.0, how_many * 3).reshape(how_many, 3))
+
+
+def fan(tips: int) -> Mesh:
+    """``tips`` corners round an apex: three colour bytes per tip ends the block mid-line."""
+    corners = torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0],
+                            [0.0, 1.0, 0.0], [0.5, 0.5, 1.0], [0.5, 0.5, -1.0]])[:tips]
+    faces = [[index, index + 1, tips - 1] for index in range(tips - 2)]
+    return Mesh(corners, torch.tensor(faces, dtype=torch.int64),
+                torch.linspace(0.0, 1.0, tips * 3).reshape(tips, 3))
+
+
+def gltf(path):
+    """The document and the body, which is where the attributes actually live."""
+    raw = path.read_bytes()
+    json_length = struct.unpack("<I", raw[12:16])[0]
+    return json.loads(raw[20:20 + json_length]), raw[20 + json_length + 8:]
+
+
+def test_a_painted_mesh_carries_its_colour_as_bytes(tmp_path):
+    path = tmp_path / "painted.glb"
+    write_glb(painted(), path)
+
+    document, body = gltf(path)
+    assert document["meshes"][0]["primitives"][0]["attributes"] == {"POSITION": 0, "NORMAL": 1,
+                                                                    "COLOR_0": 2}
+    colour = document["accessors"][2]
+    assert (colour["type"], colour["count"], colour["componentType"]) == ("VEC3", 3, 5121)
+    assert colour["normalized"] is True
+    assert "min" not in colour
+    view = document["bufferViews"][colour["bufferView"]]
+    assert view["byteLength"] == 9
+    written = np.frombuffer(body[view["byteOffset"]:view["byteOffset"] + 9], dtype=np.uint8)
+    assert written.tolist() == [round(float(one) * 255.0)
+                                for one in painted().colors.reshape(-1).tolist()]
+
+
+def test_every_attribute_starts_where_the_reader_can_reach_it(tmp_path):
+    """A byte per channel ends on a ragged line; what follows it must not be pushed off."""
+    path = tmp_path / "odd.glb"
+    write_glb(fan(5), path)
+
+    document, body = gltf(path)
+    for view in document["bufferViews"]:
+        assert view["byteOffset"] % 4 == 0
+    assert document["buffers"][0]["byteLength"] % 4 == 0
+    assert len(body) >= document["buffers"][0]["byteLength"]
+
+
+def test_the_material_the_writer_names_is_diffuse(tmp_path):
+    path = tmp_path / "shape.glb"
+    write_glb(painted(), path)
+
+    document = gltf(path)[0]
+    assert document["meshes"][0]["primitives"][0]["material"] == 0
+    rough = document["materials"][0]["pbrMetallicRoughness"]
+    assert rough["metallicFactor"] == 0.0
+    assert rough["baseColorFactor"] == [1.0, 1.0, 1.0, 1.0]
+
+
+def test_a_painted_mesh_with_an_alpha_says_so(tmp_path):
+    path = tmp_path / "alpha.glb"
+    write_glb(triangle().with_colors(torch.ones(3, 4)), path)
+
+    assert gltf(path)[0]["accessors"][2]["type"] == "VEC4"
+
+
 def test_obj_counts_from_one(tmp_path):
     path = tmp_path / "mesh.obj"
     write_obj(triangle(), path)

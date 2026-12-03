@@ -56,7 +56,7 @@ def apply_rope(
     return xq_out.reshape(*xq.shape).type_as(xq), xk_out.reshape(*xk.shape).type_as(xk)
 
 
-def _rotate_half(x: torch.Tensor) -> torch.Tensor:
+def rotate_half(x: torch.Tensor) -> torch.Tensor:
     """Swap the two halves of the last dim, negating the second."""
     x1, x2 = torch.chunk(x, 2, dim=-1)
     return torch.cat((-x2, x1), dim=-1)
@@ -94,7 +94,7 @@ def apply_rope_split_half(xq: torch.Tensor, cos: torch.Tensor,
                          f"{xq.shape[-1]}")
     cos, sin = (torch.cat((band, band), dim=-1) for band in (cos, sin))
     rotated, rest = xq[..., :2 * half], xq[..., 2 * half:]
-    rotated = rotated * cos + _rotate_half(rotated) * sin
+    rotated = rotated * cos + rotate_half(rotated) * sin
     if rest.shape[-1]:
         rotated = torch.cat((rotated, rest), dim=-1)
     return rotated.to(xq.dtype)
@@ -245,6 +245,7 @@ class RopeCache:
 
 
 __all__ = [
+    "rotate_half",
     "rope",
     "matrix_rope",
     "apply_rope",

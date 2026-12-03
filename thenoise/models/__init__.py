@@ -16,6 +16,7 @@ from .h3_video import H3VideoModel
 from .hunyuan3d21 import Hunyuan3D21ShapeModel
 from .krea2 import Krea2Model
 from .mage_flow import MageFlowModel
+from .pixal3d import Pixal3DModel
 from .ming_image import MingImageModel
 from .moss_image import MossImageModel
 from .zimage import ZImageModel
@@ -42,6 +43,7 @@ MODEL_CATALOG: list[type] = [
     LTX23Video,
     LTX25Video,
     Hunyuan3D21ShapeModel,
+    Pixal3DModel,
 ]
 
 

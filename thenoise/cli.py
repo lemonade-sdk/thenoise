@@ -25,9 +25,12 @@ def _add_model_paths(p: argparse.ArgumentParser, required: bool = True) -> None:
 
 
 def _add_mesh_paths(p: argparse.ArgumentParser) -> None:
-    """A shape release ships transformer, picture encoder and codec in one file."""
+    """A shape release ships transformer, picture encoder and codec in one file, or in three."""
     p.add_argument("--dit", required=True, default="", metavar="PATH",
                    help="shape model checkpoint (.safetensors)")
+    p.add_argument("--vae", default="", metavar="PATH",
+                   help="latent codec checkpoint, for a shape release whose codec does not "
+                        "ride in the --dit file")
     p.add_argument("--lora-dir", default="", metavar="PATH",
                    help="directory containing LoRA .safetensors files "
                         "(subdirectories allowed)")
@@ -40,9 +43,11 @@ def _add_dit_low(p: argparse.ArgumentParser) -> None:
                         "(--dit selects the high-noise expert)")
 
 
-#: The sound-making component flags, and the role each one fills.
+#: The optional component flags, and the role each one fills. A shape release ships its
+#: texture codec and picture encoder apart from the transformer, an AV release its own three.
 COMPONENT_FLAGS = {"audio_vae": "audio_vae", "spatial_upscaler": "upscaler",
-                   "text_projection": "text_projection"}
+                   "text_projection": "text_projection",
+                   "texture_vae": "texture_vae", "image_encoder": "image_encoder"}
 
 
 def _add_av_components(p: argparse.ArgumentParser) -> None:
@@ -54,6 +59,16 @@ def _add_av_components(p: argparse.ArgumentParser) -> None:
     p.add_argument("--text-projection", default="", metavar="PATH",
                    help="text projection checkpoint, for a release that packs it apart "
                         "from the transformer rather than with it")
+
+
+def _add_shape_components(p: argparse.ArgumentParser) -> None:
+    """The shape checkpoints that do not ride in the transformer's file."""
+    p.add_argument("--texture-vae", default="", metavar="PATH",
+                   help="texture codec checkpoint, for a shape model whose colour decoder "
+                        "is not in the --dit file")
+    p.add_argument("--image-encoder", default="", metavar="PATH",
+                   help="picture encoder checkpoint, for a shape model that reads the "
+                        "picture through a tower of its own rather than with the transformer")
 
 
 def component_paths(args) -> dict[str, str]:
@@ -231,6 +246,9 @@ def _add_mesh_args(p: argparse.ArgumentParser) -> None:
                         "carries no unit, so a print sizes itself here "
                         "(default: 1.0, the sampled volume itself)")
     add_flags(p, MeshFinishOptions, bounds=True)
+    p.add_argument("--detail", type=int, metavar="N",
+                   help="voxel lattice a model's refine pass densifies to (default: that "
+                        "model's own answer, which is off where refining is a choice)")
     p.add_argument("--output-format", choices=["glb", "obj", "stl"],
                    help="container; --out's extension is taken when this is left out")
     p.add_argument("--lora", action="append", default=[], metavar="FILE[:WEIGHT]",
@@ -251,6 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_model_paths(serve, required=False)
     _add_dit_low(serve)
     _add_av_components(serve)
+    _add_shape_components(serve)
     _add_upscaler_args(serve)
     _add_controlmap_args(serve)
     serve.add_argument("--cache-dir", default="~/.cache/thenoise", metavar="DIR",
@@ -291,6 +310,7 @@ def build_parser() -> argparse.ArgumentParser:
     # mesh
     mesh = sub.add_parser("mesh", help="run one shape generation and save a mesh")
     _add_mesh_paths(mesh)
+    _add_shape_components(mesh)
     _add_mesh_args(mesh)
 
     # upscale
