@@ -16,7 +16,7 @@ from typing import Union
 
 import torch
 
-from .base import LatentUpscaler
+from .base import UPSCALER_ROLE, LatentUpscaler
 from .inference_adaptors import (
     LatentFormatAdaptor,
     make_flux,
@@ -91,6 +91,7 @@ class SesquiLSRUpscaler(LatentUpscaler):
         self.dtype = dtype
         self.format = format_name
         self.net, self.adaptor = _load_net(format_name, device=device, dtype=dtype)
+        self.components = {UPSCALER_ROLE: self.net}
 
     def __call__(self, latents: torch.Tensor) -> torch.Tensor:
         """Upscale the canonical latent ``scale``x, staying in canonical space."""

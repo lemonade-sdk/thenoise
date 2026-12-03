@@ -27,7 +27,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import Refine, UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
@@ -53,7 +53,8 @@ class MossImageModel(PixelModel):
 
     REFERENCE_SIZING = ReferenceSizing(cap=384 * 384, align=32)
 
-    REFINE_DENOISE = 0.1
+    LATENT_UPSCALE = UpscalerSpec("sesqui:flux2",
+                                 refine=Refine(ladder=(0.1, 0.0)))
 
     # A LoRA trained on separate q/k/v projections is stacked onto the fused matrix
     # before matching, in that matrix's row order.
@@ -207,10 +208,6 @@ class MossImageModel(PixelModel):
         # One token per latent cell, so the VAE's own compression is the grid step.
         align = self.vae.spatial_compression
         return round_up(width, align), round_up(height, align)
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("flux2", device=self.device, dtype=self.dtype)
 
 
 __all__ = ["MossImageModel"]

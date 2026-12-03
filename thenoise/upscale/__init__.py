@@ -2,12 +2,14 @@
 
 *latent-domain* — ``base.LatentUpscaler`` is the interface the pipeline drives: a
 canonical latent goes in, the canonical latent at ``scale`` times the resolution
-comes out. A model adapter picks the strategy that fits its VAE in
-``_create_upscaler()``.
+comes out. An adapter names one through ``spec.UpscalerSpec`` rather than building it.
 
 *pixel-domain* — ``pixel.PixelUpscalerManager`` loads and runs postprocessing
 upscalers on decoded pixels. It needs no diffusion model and is configured
 server-wide via ``--upscaler-dir``.
+
+*recipe* — ``recipe.Refine`` is what follows a latent transform: the sigmas to clean
+the grown latent over, and how many steps walk them.
 """
 from __future__ import annotations
 
@@ -19,11 +21,15 @@ from .inference_adaptors import (
     make_sdxl,
     make_wan21,
 )
-from .base import LatentUpscaler
+from .base import UPSCALER_ROLE, LatentUpscaler
+from .driver import run_pass
+from .plan import LATENT, PIXEL, Pass, UpscalePlan, plan_upscale
+from .recipe import DEFAULT_REFINE, Refine
 from .sesqui import SesquiLSRUpscaler, _UPSCALER_FORMATS
 from .vae_pixel import VAEPixelUpscaler
 from .qwen21_transcode import Qwen21TranscodeUpscaler
 from .sesqui_net import SesquiLSRNet
+from .spec import STRATEGIES, Strategy, UpscalerSpec
 from .transcode_net import LatentTranscodeNet
 
 from .esrgan import load_esrgan, detect_esrgan_scale, detect_esrgan_scheme
@@ -41,6 +47,18 @@ def detect_pixel_upscaler_scale(path: str) -> int:
 
 __all__ = [
     "LatentUpscaler",
+    "UPSCALER_ROLE",
+    "run_pass",
+    "DEFAULT_REFINE",
+    "Refine",
+    "STRATEGIES",
+    "Strategy",
+    "UpscalerSpec",
+    "LATENT",
+    "PIXEL",
+    "Pass",
+    "UpscalePlan",
+    "plan_upscale",
     "LatentFormatAdaptor",
     "SesquiLSRUpscaler",
     "VAEPixelUpscaler",

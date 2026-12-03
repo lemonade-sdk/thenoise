@@ -21,10 +21,12 @@ from thenoise.dit.ltx_video.checkpoint import (
     VERSION_23, VERSION_25, load_original_components,
 )
 from thenoise.dit.ltx_video.keys import SIGNATURE_23, SIGNATURE_25
-from thenoise.dit.ltx_video.sampling import REFINE_GRID, stage_grids
+from thenoise.dit.ltx_video.sampling import MAIN_GRID, REFINE_GRID
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
-from thenoise.models.video_base import Segment, VideoModel, Waveform
-from thenoise.samplers import Step, sigma_steps
+from thenoise.models.video_base import VideoModel, Waveform
+from thenoise.samplers import Step, sigma_ladder, sigma_steps
+from thenoise.upscale import (UPSCALER_ROLE, LatentUpscaler, STRATEGIES, Refine,
+                              Strategy, UpscalerSpec)
 from thenoise.text_encoders.ltx_video import PROMPT_CONTEXT, load_ltx_gemma
 from thenoise.utils.image_tensor import cover_crop
 from thenoise.vae.ltx_audio import LATENT_TOKENS_PER_SECOND
@@ -33,16 +35,11 @@ from thenoise.video.spec import ResolvedVideo, VideoSpec, frame_grid
 
 logger = logging.getLogger(__name__)
 
-#: The spatial upscaler's gain, which is why a request's size is what the second stage
-#: renders and the first stage renders half of it.
-UPSCALER_FACTOR = 2
-
-
 @dataclasses.dataclass(frozen=True)
 class Frame:
-    """One condition frame at each of the two stages' grids.
+    """One condition frame at each of the two canvases a pass runs between.
 
-    Both are written together because a refine pass handed the frame its own resolution
+    Both are written together because a cleaning pass handed the frame its own resolution
     has never seen is a silent wrong answer.
     """
 
@@ -111,15 +108,47 @@ class _PromptTower(nn.Module):
         return self.connectors(hidden, mask)
 
 
+class _ClipSpatialUpscaler(LatentUpscaler):
+    """LTX's spatial x2 on the joined audiovisual latent: the picture half goes through
+    the codec's raw space and comes back doubled, the sound rides through untouched.
+    """
+
+    scale = 2
+
+    def __init__(self, model):
+        self.model = model
+        self.components = {UPSCALER_ROLE: model.upscaler}
+
+    def __call__(self, latents: torch.Tensor) -> torch.Tensor:
+        model = self.model
+        t, h, w = model.clip_grid(model.step_params)
+        video = _unpack(latents[:, :t * h * w], t, h, w)
+        audio = latents[:, t * h * w:]
+        raw = model.vae.from_canonical(video).to(model.upscaler.dtype)
+        grown = model.vae.to_canonical(model.upscaler(raw)).float()
+        return torch.cat((_pack(grown), audio), dim=1)
+
+
+# Not in ``upscale.spec``, which cannot import an adapter.
+STRATEGIES["ltx:spatial"] = Strategy(_ClipSpatialUpscaler.scale,
+                                     lambda model, spec: _ClipSpatialUpscaler(model),
+                                     roles=(UPSCALER_ROLE,))
+
+
 class LTXVideo(VideoModel):
     """A shared LTX2.x kernel adapter with explicit 2.3/2.5 checkpoint differences."""
 
     version: ClassVar[str]
     COMPONENT_ROLES: ClassVar[tuple[str, ...]] = ("audio_vae", "upscaler",
                                                   "text_projection")
-    CAPABILITIES = {**VideoModel.CAPABILITIES, "upscale": False,
+    CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
                                   "ref2v": False}}
+    #: The release's recipe is the two-span run, so the pass is the default and
+    #: ``--no-upscale`` is upstream's single-stage draft.
+    LATENT_UPSCALE = UpscalerSpec(
+        "ltx:spatial", default=True,
+        refine=Refine(ladder=REFINE_GRID, share=3 / 8, seed_offset=5))
     DEFAULT_PREFS = {
         **VideoModel.DEFAULT_PREFS,
         "width": 768, "height": 512, "frames": 33, "fps": 24,
@@ -157,15 +186,14 @@ class LTXVideo(VideoModel):
         self.vae = components["vae"]
         self.audio_vae = components["audio_vae"]
         self.vocoder = components["vocoder"]
-        self.upscaler = components["upscaler"]
+        self.upscaler = components.get("upscaler")
         self.text_encoder = _PromptTower(gemma, components["connectors"])
         for role in ("vae", "audio_vae", "vocoder", "upscaler", "text_encoder"):
-            self.memory.register(role, getattr(self, role))
+            module = getattr(self, role)
+            if module is not None:
+                self.memory.register(role, module)
         self.memory.register("dit", self.dit)
         logger.info("LTX %s loaded with shared MemoryManager residency", self.version)
-
-    def _create_upscaler(self):
-        raise NotImplementedError("LTX uses an internal AV refinement stage")
 
     def _clear_weights(self):
         self.dit = self.vae = self.text_encoder = self.tokenizer = None
@@ -174,15 +202,23 @@ class LTXVideo(VideoModel):
 
     def clear_video_state(self) -> None:
         """Drop reference latents on normal completion and on every failure/cancel."""
+        super().clear_video_state()
         self._clip = Clip()
 
+    def latent_pass(self):
+        """The pass belongs to the release's spatial upscaler, and so is offered only when
+        that checkpoint was loaded: without it every run is the single-stage draft, at the
+        canvas the request names, with nothing to ask for or decline.
+        """
+        return self.LATENT_UPSCALE if self.upscaler is not None else None
+
     def resolve_size(self, width, height):
-        # The grid the first stage renders on, which is the codec's compression twice
-        # over because a low stage is half the delivered size.
-        grid = self.vae.spatial_compression_ratio * UPSCALER_FACTOR
+        # The codec's own compression, and nothing else: a request names the canvas the
+        # DiT samples, and the file lands on twice that because the pass doubles it.
+        grid = self.vae.spatial_compression_ratio
         width, height = (width // grid) * grid, (height // grid) * grid
         if width < grid or height < grid:
-            raise ValueError(f"LTX requires output width and height >= {grid} pixels")
+            raise ValueError(f"LTX requires width and height >= {grid} pixels")
         return width, height
 
     def default_edit_size(self, width, height):
@@ -220,41 +256,27 @@ class LTXVideo(VideoModel):
         return [cover_crop(image, target[0], target[1]) for image in images]
 
     def encode_references(self, pixels, frames=1):
-        """Each endpoint twice, low resolution first: ``[start_low, start_high,
-        end_low, end_high]``, which :meth:`prepare_latent` reads in pairs.
+        """Each frame the request pins, once, at the canvas the spans sample.
 
-        Twice because the two stages sample on different grids: half the delivered picture
-        before the spatial upscaler, all of it after. The resample is fp32 and the codec
-        casts to its own dtype at its own boundary, as on decode.
+        A cleaning's own canvas is the pass's to encode, so a run that declines it pays
+        for no second encode. The codec casts at its own boundary, as on decode.
         """
-        encoded = []
-        for image in pixels:
-            frame = image[None, :, None].to(self.device)
-            small = F.interpolate(frame[:, :, 0], scale_factor=0.5,
-                                  mode="bilinear", align_corners=False)[:, :, None]
-            with torch.no_grad():
-                encoded += [self.vae.encode_pixels_to_latents(small),
-                            self.vae.encode_pixels_to_latents(frame)]
-        return encoded
+        with torch.no_grad():
+            return [self.vae.encode_pixels_to_latents(image[None, :, None].to(self.device))
+                    for image in pixels]
 
-    def _geometry(self, params: VideoSamplingParams, high: bool):
-        """Latent (frames, height, width).
-
-        The codec says how far it folds each way; the stage before the spatial upscaler
-        divides by its gain as well, since it renders half the delivered picture.
-        """
+    def _geometry(self, params: VideoSamplingParams):
+        """Latent (frames, height, width) for the canvas ``params`` names."""
         frames = (params.frames - 1) // self.vae.temporal_compression_ratio + 1
         compress = self.vae.spatial_compression_ratio
-        if not high:
-            compress *= UPSCALER_FACTOR
         return frames, params.height // compress, params.width // compress
 
-    def _video_tokens(self, params, high):
-        t, h, w = self._geometry(params, high)
-        return t * h * w
+    def clip_grid(self, params: VideoSamplingParams):
+        """:meth:`_geometry`, for whatever has to split a clip latent on the grid."""
+        return self._geometry(params)
 
     def init_latents(self, params: VideoSamplingParams):
-        t, h, w = self._geometry(params, False)
+        t, h, w = self._geometry(params)
         audio_length = max(1, round(params.frames / params.fps * LATENT_TOKENS_PER_SECOND))
         dev = self.device
         seed = torch.Generator(device=dev).manual_seed(params.seed)
@@ -265,7 +287,7 @@ class LTXVideo(VideoModel):
         return torch.cat((_pack(video), audio), dim=1)
 
     def prepare_latent(self, latents, cond, params, ref=None, ref_method="index"):
-        """Overwrite the clip's endpoints once, and keep both resolutions for the boundary.
+        """Overwrite the clip's endpoints once, and keep them for every step besides.
 
         A pinned frame is never denoised rather than re-injected every step: the per-token
         timestep :meth:`_velocity` takes from the same mask makes its velocity come back
@@ -276,12 +298,12 @@ class LTXVideo(VideoModel):
             if ref_method != "index_timestep_zero":
                 raise ValueError("LTX pins a condition frame at timestep zero; it has no"
                                  f" '{ref_method}' path")
-            if len(ref) not in (2, 4):
-                raise ValueError("LTX takes each condition frame as a low- and a "
-                                 "high-resolution latent, in that order")
-            clip = Clip(start=Frame(*ref[:2]),
-                        end=Frame(*ref[2:]) if len(ref) > 2 else Frame())
-            t, h, w = self._geometry(params, False)
+            if len(ref) not in (1, 2):
+                raise ValueError("LTX pins its first frame and, at most, the frame it ends"
+                                 f" on; it was handed {len(ref)}")
+            clip = Clip(start=Frame(low=ref[0]),
+                        end=Frame(low=ref[1]) if len(ref) > 1 else Frame())
+            t, h, w = self._geometry(params)
             latents = latents.clone()
             for index, frame in ((0, clip.start), (t - 1, clip.end)):
                 if frame.low is None:
@@ -293,51 +315,42 @@ class LTXVideo(VideoModel):
         return latents
 
     def schedule(self, params: VideoSamplingParams) -> list[Step]:
-        """The main stage's ladder, which is what a request's ``steps`` counts.
+        """The published main ladder, resampled to the request's ``steps``.
 
-        The refine pass belongs to the release's recipe rather than to the request, so it
-        is a second segment and not extra entries here.
+        The cleaning tail is not in it: the pass's own recipe walks ``REFINE_GRID``.
         """
-        main, _ = stage_grids(params.steps)
-        return sigma_steps(main, self.device, torch.float32)
+        return sigma_steps(sigma_ladder(MAIN_GRID, params.steps),
+                           self.device, torch.float32)
 
-    def segments(self, params, schedule, guidance_scale):
-        _, refine = stage_grids(params.steps)
-        return [
-            Segment("dit", self.dit, tuple(schedule), guidance_scale, params),
-            Segment("dit", self.dit,
-                    tuple(sigma_steps(refine, self.device, torch.float32)),
-                    guidance_scale, params),
-        ]
+    def _pin_at(self, pixels: torch.Tensor, params: VideoSamplingParams):
+        """A frame the request pinned, resampled in pixels and then encoded — not a grid
+        resample of the encode, which is not the picture the request handed over.
+        """
+        frame = pixels[None, :, None].to(self.device)
+        grown = F.interpolate(frame[:, :, 0], size=(params.height, params.width),
+                              mode="bilinear", align_corners=False)[:, :, None]
+        with torch.no_grad():
+            return self.vae.encode_pixels_to_latents(grown)
 
-    def transition_segment(self, x, previous: Segment, next_segment: Segment,
-                           params: VideoSamplingParams, token):
-        """At the stage boundary upsample the video latents and re-noise AV jointly."""
-        token.check()
-        t, h, w = self._geometry(params, False)
-        video = _unpack(x[:, :t*h*w], t, h, w)
-        audio = x[:, t*h*w:]
-        with self.memory.stage("upscaler", pixels=params.width * params.height) as st:
-            raw = self.vae.from_canonical(video).to(self.upscaler.dtype)
-            upscale = st.run(self.upscaler, raw)
-        upscale = self.vae.to_canonical(upscale).float()
-        t1, h1, w1 = self._geometry(params, True)
-        want = (1, self.vae.latent_channels, t1, h1, w1)
-        if upscale.shape != want:
-            raise ValueError(f"LTX upscaler returned {tuple(upscale.shape)}, expected {want}")
-        sigma = REFINE_GRID[0]
-        dev = self.device
-        gen = torch.Generator(device=dev).manual_seed(params.seed + 5)
-        vnoise = torch.randn(upscale.shape, generator=gen, device=dev, dtype=torch.float32)
-        anoise = torch.randn(audio.shape, generator=gen, device=dev, dtype=torch.float32)
-        v = (1 - sigma) * upscale + sigma * vnoise
-        a = (1 - sigma) * audio + sigma * anoise
-        if self._clip.start.high is not None:
-            v[:, :, :1] = self._clip.start.high
-        if self._clip.end.high is not None:
-            v[:, :, -1:] = self._clip.end.high
-        token.check()
-        return torch.cat((_pack(v), a), dim=1)
+    def enter_refine(self, latents, cond, params, frames=()):
+        """Write the clip's endpoints at the pass's own resolution.
+
+        After the re-noise, or the noise is written over; the trunk re-pins the frame on
+        every step besides.
+        """
+        x = super().enter_refine(latents, cond, params, frames)
+        t, h, w = self._geometry(params)
+        video = _unpack(x[:, :t * h * w], t, h, w)
+        audio = x[:, t * h * w:]
+        first = self._pin_at(frames[0], params) if len(frames) else None
+        last = self._pin_at(frames[-1], params) if len(frames) > 1 else None
+        if first is not None:
+            video[:, :, :1] = first
+        if last is not None:
+            video[:, :, -1:] = last
+        self._clip = Clip(start=Frame(low=self._clip.start.low, high=first),
+                          end=Frame(low=self._clip.end.low, high=last))
+        return torch.cat((_pack(video), audio), dim=1)
 
     def denoise_step(self, latents, t, cond: AVConditioning, guidance_scale: float, i):
         """One step of the joined audio+video latent.
@@ -355,15 +368,11 @@ class LTXVideo(VideoModel):
         return uncond + guidance_scale * (vel - uncond)
 
     def _velocity(self, latents, t, video_cond, audio_cond, cond_mask) -> torch.Tensor:
-        segment = self._segment
-        if segment is None:
+        if self._segment is None:
             raise RuntimeError("LTX denoise_step is outside a segment")
-        params = segment.params
-        # Which half of the schedule a step sits in decides where the joined stream
-        # splits, and the half is written on its first sigma: pure noise, or the
-        # re-noise level the refine stage is entered at.
-        refine = float(segment.steps[0].t) < 1.0
-        lt, h, w = self._geometry(params, refine)
+        params = self.step_params
+        near = self._refining is None
+        lt, h, w = self._geometry(params)
         nv = lt * h * w
         video = latents[:, :nv]
         audio = latents[:, nv:]
@@ -374,7 +383,7 @@ class LTXVideo(VideoModel):
         )
         vtime = scaled_t
         mask = None
-        pinned = [(index, frame.high if refine else frame.low)
+        pinned = [(index, frame.low if near else frame.high)
                   for index, frame in ((0, self._clip.start), (lt - 1, self._clip.end))]
         pinned = [(index, ref) for index, ref in pinned if ref is not None]
         if pinned:
@@ -420,20 +429,21 @@ class LTXVideo(VideoModel):
         return ("audio_vae", "vocoder")
 
     def decode_audio(self, latents, params: VideoSamplingParams):
-        nv = self._video_tokens(params, True)
-        a = latents[:, nv:]
+        t, h, w = self._geometry(params)
+        a = latents[:, t * h * w:]
         mel = self.audio_vae.decode_to_mel(a)
         sound = self.vocoder(mel.to(self.vocoder.dtype))
         return Waveform(sound, self.vocoder.output_sampling_rate)
 
     def decoded_pixels(self, spec: ResolvedVideo) -> int:
         # The released decoder is not causal along time: every output frame depends on
-        # every latent frame, so all of them are live before the first one is yielded.
-        return spec.width * spec.height * spec.frame_count
+        # every latent frame, so all of them are live before the first one is yielded --
+        # and the decode holds the delivered canvas, not the sampled one.
+        return spec.delivered[0] * spec.delivered[1] * spec.frame_count
 
     def decode_frames(self, latents,
                       params: VideoSamplingParams) -> Iterator[torch.Tensor]:
-        t, h, w = self._geometry(params, True)
+        t, h, w = self._geometry(params)
         video = _unpack(latents[:, :t*h*w], t, h, w)
         pixels = self.vae.decode_to_pixels(video)
         for i in range(pixels.shape[2]):

@@ -43,7 +43,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, Qwen21TranscodeUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.lora import FUSE_GATE_UP
 from thenoise.utils.math import round_up
@@ -82,6 +82,8 @@ class QwenImage21Model(PixelModel):
     # Qwen2.5-VL was built multimodal, so the same reference can be read by the
     # conditioner instead of encoded: a hint rather than a canvas to repaint.
     REF_METHODS = LATENT_REF_METHODS + (VISION_REF_METHOD,)
+
+    LATENT_UPSCALE = UpscalerSpec("qwen21:transcode")
 
     # The step-invariant slice is the LEADING text/reference prefix (target last).
     KV_CACHED_SLICE = "prefix"
@@ -249,10 +251,6 @@ class QwenImage21Model(PixelModel):
             )
         dev = torch.device(self.device)
         return latents.to(device=dev, dtype=self.dtype), None
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        return Qwen21TranscodeUpscaler(self.vae, device=self.device, dtype=self.dtype)
 
 
 __all__ = ["QwenImage21Conditioning", "QwenImage21Model"]

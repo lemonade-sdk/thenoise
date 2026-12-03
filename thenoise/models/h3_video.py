@@ -125,9 +125,11 @@ class H3VideoModel(VideoModel):
         "sampler": "euler", "ref_method": "index_timestep_zero",
     }
 
-    CAPABILITIES = {**VideoModel.CAPABILITIES, "upscale": False,
+    CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
                                   "ref2v": True}}
+
+    LATENT_UPSCALE = None
 
     #: What the canvas means to a reference: an area to fit into, never a frame to crop
     #: to. ``guide_fit`` restates the cap as the run's own canvas.
@@ -251,8 +253,7 @@ class H3VideoModel(VideoModel):
         latent frame is a fixed number of samples at the codec's rate, so the sound has to
         arrive on that grid to be a condition at all.
         """
-        with torch.no_grad():
-            return self.audio_vae.encode_to_latents(pcm, sample_rate)
+        return self.audio_vae.encode_to_latents(pcm, sample_rate)
 
     def encode_references(self, pixels, frames=1) -> List[torch.Tensor]:
         """One latent per condition, in the order the prompt labels them.
@@ -262,10 +263,9 @@ class H3VideoModel(VideoModel):
         ladder the decoder walks. One frame in is the codec's posterior mean, the same
         answer every time.
         """
-        with torch.no_grad():
-            clips = [one[:, None] if one.ndim == 3 else one[:, :guide_clip(one.shape[1])]
-                     for one in pixels]
-            return [self.vae.encode_pixels_to_latents(clip[None]) for clip in clips]
+        clips = [one[:, None] if one.ndim == 3 else one[:, :guide_clip(one.shape[1])]
+                 for one in pixels]
+        return [self.vae.encode_pixels_to_latents(clip[None]) for clip in clips]
 
     # ------------------------------------------------------------ conditioning
     def encode_prompt(self, args: EncodePromptArgs) -> H3VideoConditioning:
@@ -490,12 +490,6 @@ class H3VideoModel(VideoModel):
         plan = TemporalPlan.of(1)
         return spec.width * spec.height * (plan.chunk_tokens
                                            + plan.overlap_tokens) * plan.ratio_t
-
-    def _create_upscaler(self):
-        raise NotImplementedError(
-            "no upscaler has been released for this codec; the canvas a request names is "
-            "the canvas the clip is sampled and decoded on"
-        )
 
     def audio_components(self) -> tuple:
         return ("audio_vae",)

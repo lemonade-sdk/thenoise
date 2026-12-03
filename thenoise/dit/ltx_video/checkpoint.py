@@ -208,6 +208,10 @@ ROLE_OF_COMPONENT = {"dit": "", "vae": "vae", "audio_vae": "audio_vae",
                      "vocoder": "audio_vae", "upscaler": "upscaler",
                      "connectors": "text_projection"}
 
+#: The part a run can do without: no weights, no latent pass, and the run stays the
+#: single-stage draft at the canvas the request names.
+OPTIONAL_PARTS = frozenset({"upscaler"})
+
 
 def _flag_for(name: str, version: str) -> str:
     """The flag that supplies a missing component."""
@@ -237,6 +241,9 @@ def load_original_components(
     part cut from two checkpoints that each hold most of the other is worth neither file
     on its own nor both together -- and the tensors are read there, so a 22 GB
     transformer does not pass through system RAM on its way to the card.
+
+    A part in :data:`OPTIONAL_PARTS` whose weights are in none of the files is left out of
+    the answer rather than refused.
     """
     given = {role: Path(path).expanduser().resolve()
              for role, path in files.items() if path}
@@ -277,6 +284,7 @@ def load_original_components(
 
     sources: dict[str, list[Path]] = {}
     claims: dict[str, dict[Path, dict[str, str]]] = {}
+    absent: list[str] = []
     for name in modules:
         taken: set[str] = set()
         per_file: dict[Path, dict[str, str]] = {}
@@ -287,12 +295,20 @@ def load_original_components(
             if selected:
                 per_file[path] = selected
         if not per_file:
+            if name in OPTIONAL_PARTS:
+                absent.append(name)
+                continue
             raise ValueError(
                 f"LTX {name} weights are in none of the checkpoints given"
                 + (f"; pass {_flag_for(name, version)}" if _flag_for(name, version) else "")
                 + _near_miss(name, misses[name]))
         sources[name] = list(per_file)
         claims[name] = per_file
+    for name in absent:
+        modules.pop(name)
+    if absent:
+        log.info("LTX %s weights in none of these checkpoints, so a run has no latent pass "
+                 "and stays at the canvas the request names", ", ".join(absent))
     log.info("LTX %s components: %s", version,
              ", ".join(f"{name} from {', '.join(p.name for p in paths)}"
                        for name, paths in sorted(sources.items())))

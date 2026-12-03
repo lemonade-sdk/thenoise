@@ -56,6 +56,8 @@ def run_video(args) -> None:
             width=args.width, height=args.height,
             frames=args.frames, duration=args.duration, fps=args.fps,
             steps=args.steps, guidance_scale=args.guidance_scale,
+            upscale=args.upscale, refine_steps=args.refine_steps,
+            refine_denoise=args.refine_denoise,
             flow_shift=args.flow_shift, sampler=args.sampler,
             seed=args.seed, attention=args.attention,
             output_format=container_of(args.out, args.output_format, OUTPUT_FORMATS),

@@ -8,8 +8,6 @@ the recipe it has in the release — three of the eight intervals.
 """
 from __future__ import annotations
 
-from thenoise.samplers import sigma_ladder
-
 #: The released distilled ladder: eight intervals, one per denoise step at the default.
 MAIN_GRID = (1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0)
 
@@ -17,13 +15,4 @@ MAIN_GRID = (1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.
 REFINE_GRID = (0.909375, 0.725, 0.421875, 0.0)
 
 
-def stage_grids(steps: int) -> tuple[list[float], list[float]]:
-    """``(main, refine)`` sigma grids for a request of ``steps`` main steps.
-
-    At the released count this returns both published grids unchanged.
-    """
-    refine_steps = max(1, round(steps * (len(REFINE_GRID) - 1) / (len(MAIN_GRID) - 1)))
-    return sigma_ladder(MAIN_GRID, steps), sigma_ladder(REFINE_GRID, refine_steps)
-
-
-__all__ = ["MAIN_GRID", "REFINE_GRID", "stage_grids"]
+__all__ = ["MAIN_GRID", "REFINE_GRID"]

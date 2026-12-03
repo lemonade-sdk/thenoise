@@ -19,7 +19,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import HTMLResponse, Response
-from pydantic import BaseModel, create_model, model_validator
+from pydantic import BaseModel, Field, create_model, model_validator
 
 from thenoise.controlmap.options import (
     OPTIONS_BY_KIND,
@@ -71,9 +71,11 @@ class _Text2ImageBody(BaseModel):
     sigmas: Optional[List[float]] = None
     guidance_scale: Optional[float] = None
     seed: Optional[int] = None
-    upscale: bool = False
-    upscale_factor: float = 1.0
-    upscale_type: str = "refined"
+    # Null on all three is the model's own answer. Either refine knob also asks for
+    # the latent pass, without saying so.
+    upscale: Optional[bool] = None
+    refine_steps: Optional[int] = Field(default=None, ge=0)
+    refine_denoise: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     sampler: Optional[str] = None
     # ["filename.safetensors:0.8", ...], or by role on a model with more than one
     # LoRA-able component: {"dit": [...], "dit_low": [...]}.
@@ -98,8 +100,8 @@ class _Text2ImageBody(BaseModel):
             guidance_scale=self.guidance_scale,
             seed=self.seed,
             upscale=self.upscale,
-            upscale_factor=self.upscale_factor,
-            upscale_type=self.upscale_type,
+            refine_steps=self.refine_steps,
+            refine_denoise=self.refine_denoise,
             sampler=self.sampler,
             **flat_options(self),
             lora_specs=self.lora_specs,

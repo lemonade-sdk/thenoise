@@ -123,10 +123,15 @@ def _rgba_png_b64(size=(2, 2)) -> str:
 
 def test_health_reports_the_loaded_model():
     runtime = _runtime()
+    passes = [{"domain": "latent", "name": "sesqui:toy", "scale": 2,
+               "refine": {"steps": 1, "denoise": 0.1}}]
     runtime._model = type("M", (), {
         "MEDIUM": "image",
         "CAPABILITIES": {"image": {"t2i": True, "i2i": True}, "kv_cache": True,
-                         "upscale": True, "video": None},
+                         "video": None},
+        # The pass is asked of the adapter, not read off the class: it can be a component
+        # this runtime did or did not load.
+        "upscale_capability": lambda self: {"default": False, "passes": passes},
         "REF_METHODS": ("index", "index_timestep_zero", "vision"),
         "ATTENTION_METHODS": ATTENTION_METHODS,
         "attention_methods": lambda self: self.ATTENTION_METHODS,
@@ -140,7 +145,8 @@ def test_health_reports_the_loaded_model():
     # answers the video group null rather than leaving the key out. ``ref_methods`` says
     # what a reference would be used for, so a client can ask for one it can have.
     assert res["capabilities"] == {"image": {"t2i": True, "i2i": True},
-                                   "kv_cache": True, "upscale": True, "video": None,
+                                   "kv_cache": True, "video": None,
+                                   "upscale": {"default": False, "passes": passes},
                                    "ref_methods": ["index", "index_timestep_zero",
                                                    "vision"],
                                    "attention_methods": list(ATTENTION_METHODS)}
@@ -161,6 +167,7 @@ def test_health_publishes_the_shape_knobs_of_the_loaded_model():
     runtime = _runtime()
     runtime._model = type("M", (), {"MEDIUM": "mesh", "default_prefs": hunyuan,
                                     "CAPABILITIES": {"mesh": {"i2d": True}},
+                                    "upscale_capability": lambda self: False,
                                     "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
                                     "attention_methods": lambda self: self.ATTENTION_METHODS})()
     knobs = _endpoint(create_app(runtime), "/health")()["knobs"]
@@ -172,6 +179,7 @@ def test_health_publishes_the_shape_knobs_of_the_loaded_model():
               "mc_level": 1 / 256}
     runtime._model = type("M", (), {"MEDIUM": "mesh", "default_prefs": second,
                                     "CAPABILITIES": {"mesh": {"i2d": True}},
+                                    "upscale_capability": lambda self: False,
                                     "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
                                     "attention_methods": lambda self: self.ATTENTION_METHODS})()
     knobs = _endpoint(create_app(runtime), "/health")()["knobs"]
@@ -448,6 +456,34 @@ def test_text2image_passes_the_request_through(client, tmp_path):
     assert (request.width, request.height) == (512, 512)
     assert request.pixel_upscaler == "RealESRGAN_x4"
     assert request.sigmas == [1.0, 0.5, 0.2]
+
+
+def test_the_upscale_fields_reach_the_request(client):
+    """``null`` means "say nothing", so it arrives as ``None``, not ``False``."""
+    runtime = _runtime()
+    client(runtime).post("/text2image", json={
+        "prompt": "a fox", "upscale": True, "refine_steps": 0, "refine_denoise": 0.1,
+    })
+    request = runtime._pipeline.requests[-1]
+    assert (request.upscale, request.refine_steps, request.refine_denoise) == (
+        True, 0, 0.1)
+
+    client(runtime).post("/text2image", json={"prompt": "a fox"})
+    assert runtime._pipeline.requests[-1].upscale is None
+
+
+def test_a_field_that_is_gone_is_ignored_not_refused(client):
+    """An old client naming a field that is gone is not refused, and gets the size it
+    asked for."""
+    runtime = _runtime()
+    res = client(runtime).post(
+        "/text2image",
+        json={"prompt": "a fox", "width": 512, "height": 512,
+              "upscale_factor": 4.0, "upscale_type": "no-refiner"},
+    )
+
+    assert res.status_code == 200
+    assert runtime._pipeline.requests[-1].upscale is None
 
 
 def test_text2image_passes_every_post_decode_knob_through(client):

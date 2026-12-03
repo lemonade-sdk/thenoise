@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from abc import abstractmethod
-from typing import TYPE_CHECKING, Callable, ClassVar, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, List, Optional, Sequence, Tuple
 
 import torch
 
 from thenoise.models.base import DiffusionModel
 from thenoise.models.config import ModelConfig
-from thenoise.upscale import LatentUpscaler
+from thenoise.upscale import LatentUpscaler, UpscalerSpec
 
 if TYPE_CHECKING:  # pragma: no cover - only for annotations
     from PIL import Image
@@ -22,12 +21,10 @@ class PixelModel(DiffusionModel):
                      "ref_method": "index"}
 
     CAPABILITIES = {**DiffusionModel.CAPABILITIES,
-                    "image": {"t2i": True, "i2i": False},
-                    "upscale": True}
+                    "image": {"t2i": True, "i2i": False}}
 
-    UPSCALE_SCALE = 2
-    REFINE_STEPS = 1
-    REFINE_DENOISE = 0.25
+    #: The latent pass this model can run, or ``None``.
+    LATENT_UPSCALE: ClassVar[Optional[UpscalerSpec]] = None
 
     def __init__(self, *, config: ModelConfig):
         super().__init__(config=config)
@@ -133,16 +130,63 @@ class PixelModel(DiffusionModel):
         return None
 
     # ------------------------------------------------------- latent upscaler
+    def upscale_capability(self) -> Any:
+        """The pass on offer, whether an unstated request gets it, or ``False``.
+
+        A list of passes, because a temporal pass beside a spatial one is the shape this
+        grows into and a client reading a list needs no notice when that happens: a bare
+        `true` could not tell a trained 2x transcoder from a lossy round trip through the
+        model's own codec. A share is answered here at the model's own default run, the
+        only run it answers about.
+        """
+        spec = self.latent_pass()
+        return False if spec is None else {
+            "default": spec.default,
+            "passes": [spec.as_pass(spec.refine.resolved(self.pref("steps"))).describe()],
+        }
+
     def get_upscaler(self) -> LatentUpscaler:
-        """This model's latent upscaler, built once on first use (under the lock)."""
+        """This model's latent transform, built once on first use (under the lock), and
+        registered with the memory manager in the same breath."""
         if self._upscaler is None:
-            self._upscaler = self._create_upscaler()
+            spec = self.latent_spec()
+            built = spec.build(self)
+            # Nothing else notices the two halves agreeing: a declared role with no module
+            # behind it is a stage holding a name, weights no stage names are evictable.
+            if set(built.components) != set(spec.roles):
+                raise ValueError(
+                    f"{spec.strategy} declares roles {sorted(spec.roles)} and built "
+                    f"{sorted(built.components)}")
+            for role, module in built.components.items():
+                self.memory.register(role, module)
+            self._upscaler = built
         return self._upscaler
 
-    @abstractmethod
-    def _create_upscaler(self) -> LatentUpscaler:
-        """Build this model's latent upscaler."""
-        ...
+    def enter_refine(self, latents: torch.Tensor, cond, params,
+                     frames: Sequence[torch.Tensor] = ()) -> torch.Tensor:
+        """Cross into the cleaning pass: the canonical latent becomes whatever this model
+        steps on internally. A still has no use for ``frames``."""
+        return self.prepare_latent(latents, cond, params)
+
+    def exit_refine(self, latents: torch.Tensor, params) -> torch.Tensor:
+        """The other way back, once the cleaning is done."""
+        return self.finalize_latent(latents, params)
+
+    def latent_pass(self) -> Optional[UpscalerSpec]:
+        """The pass this model can run right now: its declaration, unless the pass needs a
+        component the request left out. What every planner and every capability answer
+        reads, so a pass that cannot run is never offered nor defaulted on.
+        """
+        return self.LATENT_UPSCALE
+
+    def latent_spec(self) -> UpscalerSpec:
+        """The declared pass. Absence is this one value, so the refusal says which model
+        declared nothing.
+        """
+        spec = self.latent_pass()
+        if spec is None:
+            raise NotImplementedError(f"{self.name} has no latent upscaler")
+        return spec
 
     # ------------------------------------------------------------ pixel format
     @property

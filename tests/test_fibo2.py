@@ -40,6 +40,7 @@ from thenoise.dit.fibo2.sizes import TRAINED_AREA, trained_size
 from thenoise.dit.kvcache import KVCache
 from thenoise.dit.fibo2.utils import detect_params, load_fibo2_dit
 from thenoise.models import Fibo2Model
+from thenoise.memory import MemoryManager
 from thenoise.models.base import Conditioning, VISION_REF_METHOD
 from thenoise.models.config import EncodePromptArgs, SamplingParams
 from thenoise.upscale import SesquiLSRUpscaler
@@ -89,6 +90,7 @@ def _bare(**attrs) -> Fibo2Model:
     model = object.__new__(Fibo2Model)
     model.device = "cpu"
     model.dtype = torch.bfloat16
+    model.memory = MemoryManager("cpu", "cpu")
     for key, value in attrs.items():
         setattr(model, key, value)
     return model
@@ -616,7 +618,7 @@ def test_upscaling_is_the_trained_flux2_transcoder():
 
     assert isinstance(upscaler, SesquiLSRUpscaler)
     assert upscaler.format == "flux2"
-    assert upscaler.scale == Fibo2Model.UPSCALE_SCALE
+    assert upscaler.scale == Fibo2Model.LATENT_UPSCALE.resolved_scale
     assert upscaler(torch.randn(1, 128, 8, 8)).shape == (1, 128, 16, 16)
 
 

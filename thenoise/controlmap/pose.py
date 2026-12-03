@@ -84,8 +84,7 @@ class PoseControlMap(ControlMap):
         inputs = self._processor(images=rgb, boxes=[boxes], return_tensors="pt").to(
             self.device, self.DTYPE
         )
-        with torch.no_grad():
-            outputs = self._model(**inputs)
+        outputs = self._model(**inputs)
         outputs.heatmaps = outputs.heatmaps.float()  # numpy has no bf16
         detections = self._processor.post_process_pose_estimation(
             outputs, boxes=[boxes]
@@ -122,8 +121,7 @@ class PoseControlMap(ControlMap):
         inputs = processor(images=image, return_tensors="pt").to(
             self.device, self.DETECTOR_DTYPE
         )
-        with torch.no_grad():
-            outputs = model(**inputs)
+        outputs = model(**inputs)
         detections = processor.post_process_object_detection(
             outputs,
             threshold=options.threshold,

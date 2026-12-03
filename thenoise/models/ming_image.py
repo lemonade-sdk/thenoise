@@ -21,7 +21,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, VAEPixelUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.lora import FUSE_QKV
 from thenoise.utils.math import round_up
 from thenoise.utils.safetensors import Header
@@ -55,6 +55,8 @@ class MingImageModel(PixelModel):
         "guidance_scale": 1.0,
         "sampler": "euler",
     }
+
+    LATENT_UPSCALE = UpscalerSpec("vae-round-trip", scale=2)
 
     lora_fusions = FUSE_QKV
 
@@ -208,11 +210,6 @@ class MingImageModel(PixelModel):
         # Pixel dims must be a multiple of the VAE compression * DiT patch size.
         align = self.vae.spatial_compression * self.dit.patch_size
         return round_up(width, align), round_up(height, align)
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        """Weight-free VAE round trip: decode, bicubic-upscale the pixels, re-encode."""
-        return VAEPixelUpscaler(self.vae, scale=self.UPSCALE_SCALE)
 
 
 __all__ = ["MingConditioning", "MingImageModel"]

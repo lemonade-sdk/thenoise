@@ -75,7 +75,7 @@ def test_cli_generate_parses(parse):
         "--lora", "style.safetensors:0.8",
         "--lora", "pose.safetensors:1.0",
         "--pixel-upscaler", "/models/RealESRGAN_x4.safetensors",
-        "--upscale-type", "no-refiner",
+        "--refine-steps", "2", "--refine-denoise", "0.1",
     ])
     assert args.command == "generate"
     assert args.prompt == "a fox"
@@ -83,16 +83,17 @@ def test_cli_generate_parses(parse):
     assert args.out == "x.png"
     assert args.lora == ["style.safetensors:0.8", "pose.safetensors:1.0"]
     assert args.pixel_upscaler == "/models/RealESRGAN_x4.safetensors"
-    assert args.upscale_type == "no-refiner"
+    assert args.upscale is None  # nobody spoke: the model's declaration answers
+    assert (args.refine_steps, args.refine_denoise) == (2, 0.1)
     # ``generate`` takes a one-shot path, not a server directory.
     assert not hasattr(args, "upscaler_dir")
 
 
 def test_cli_generate_rejects_removed_types_and_flags(parse):
-    """The 'fast' upscale type and ``--esrgan`` are removed."""
+    """The removed flags are gone, not merely renamed."""
     base = ["generate", *PATHS, "--prompt", "x"]
     with pytest.raises(SystemExit):
-        parse(base + ["--upscale-type", "fast"])
+        parse(base + ["--upscale-factor", "2"])
     with pytest.raises(SystemExit):
         parse(base + ["--esrgan", "/models/x.safetensors"])
 
@@ -194,12 +195,14 @@ def test_cli_video_leaves_every_knob_to_the_model(parse):
     assert (args.out, args.dit_low, args.lora, args.lora_low) == ("out.mp4", "", [], [])
 
 
-def test_cli_video_requires_a_prompt_and_takes_no_image_edit_flags(parse):
+def test_cli_video_requires_a_prompt_and_takes_no_pixel_pass(parse):
     with pytest.raises(SystemExit):
         parse(["video", *PATHS])
-    # A clip has no latent refine or pixel upscaler: those are the still commands'.
-    with pytest.raises(SystemExit):
-        parse(["video", *PATHS, "--prompt", "x", "--upscale"])
+    # A clip runs the latent pass and sizes its cleaning, like a still. What it has no
+    # pixel tail for is D4: the mux streams frames, and a pixel pass wants the clip.
+    asked = parse(["video", *PATHS, "--prompt", "x", "--upscale", "--refine-steps", "2"])
+    assert (asked.upscale, asked.refine_steps) == (True, 2)
+    assert parse(["video", *PATHS, "--prompt", "x", "--no-upscale"]).upscale is False
     with pytest.raises(SystemExit):
         parse(["video", *PATHS, "--prompt", "x", "--pixel-upscaler", "u.safetensors"])
 

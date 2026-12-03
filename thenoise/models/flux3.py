@@ -36,7 +36,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
 
@@ -64,6 +64,8 @@ class Flux3Model(PixelModel):
     # ``vision`` or a latent method. Offering the method would therefore start running
     # the tower on ordinary edits — so it stays latent-only until the encoder is told.
     REF_METHODS = LATENT_REF_METHODS
+
+    LATENT_UPSCALE = UpscalerSpec("sesqui:flux2")
 
     # The DiT fuses q/k/v even where the checkpoint does not; a LoRA trained on the
     # separate projections is stacked onto it before matching.
@@ -302,10 +304,6 @@ class Flux3Model(PixelModel):
         return tokens, image_ids(
             latents.shape[-2], latents.shape[-1], -ref_index, device=dev
         )
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("flux2", device=self.device, dtype=self.dtype)
 
 
 __all__ = ["Flux3Model"]

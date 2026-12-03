@@ -19,7 +19,7 @@ from typing import Any, Union
 
 import torch
 
-from .base import LatentUpscaler
+from .base import UPSCALER_ROLE, LatentUpscaler
 from .transcode_net import LatentTranscodeNet
 from thenoise.inference import freeze
 from thenoise.utils.loader import load_module_state
@@ -52,8 +52,7 @@ class Qwen21TranscodeUpscaler(LatentUpscaler):
     """Qwen-Image 2.1 latent upscale: canonical latent in, canonical latent out.
 
     Holds the adapter's *own* VAE instance — already resident, and the one thing
-    guaranteed to be where the upscale runs. The bridge (~6 M parameters) is placed
-    once at construction and stays put.
+    guaranteed to be where the upscale runs.
     """
 
     # Fixed by the network: both interpolate calls are 2x.
@@ -81,6 +80,7 @@ class Qwen21TranscodeUpscaler(LatentUpscaler):
         self.device = torch.device(device)
         self.dtype = dtype
         self.net = _load_net(self.device, dtype)
+        self.components = {UPSCALER_ROLE: self.net}
 
         if vae.z_dim != self.net.latent_channels:
             raise ValueError(

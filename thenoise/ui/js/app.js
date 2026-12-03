@@ -2,35 +2,45 @@
 let currentUrl = null;
 let currentMeta = null;
 
+/* The latent pass /health says the loaded model ships. The preview is the server's own
+   arithmetic on the server's own numbers. */
+let latentPass = null;
+
+/* The latent pass's own gain as a form asks for it: an unset select takes the loaded
+   model's answer, which for a release whose recipe is the pass means that it runs. */
+function latentFactor(prefix) {
+  const asked = parseTriState($(prefix + 'upscale').value);
+  return latentPass && (asked === true || (asked === null && latentPass.default))
+    ? latentPass.scale : 1;
+}
+
+function upscaleFactor(prefix) {
+  let factor = latentFactor(prefix);
+  const name = $(prefix + 'pixel_upscaler').value;
+  if (name) factor *= upscalerScales[name] || 1;
+  return factor;
+}
+
 function updateFinalRes(prefix) {
   if (prefix === 'edit_') { updateEditFinalRes(); return; }
   const w = parseInt($('width').value, 10);
   const h = parseInt($('height').value, 10);
-  const factor = parseFloat($('upscale_factor').value) || 1;
-  renderRes($('final_res'), w, h, factor);
+  renderRes($('final_res'), w, h, upscaleFactor(''));
 }
 
-function updateUpscaleMax(prefix) {
-  const slider = $(prefix + 'upscale_factor');
-  const type = $(prefix + 'upscale_type').value;
-  const name = $(prefix + 'pixel_upscaler').value;
-  const scale = name ? (upscalerScales[name] || 2) : 0;
-  const max = type === 'no-refiner'
-    ? (scale || 1)
-    : (scale ? LATENT_SCALE * scale : LATENT_SCALE);
-  clampSlider(slider, max);
-  rangeLabel(prefix + 'upscale_factor', prefix + 'upscale_factor_val');
-  updateFinalRes(prefix);
+function updateEditFinalRes() {
+  const d = editTargetDims();
+  renderRes($('edit_final_res'), d && d.w, d && d.h, upscaleFactor('edit_'));
 }
 
 ['', 'edit_'].forEach(p => {
-  $(p + 'upscale_type').addEventListener('change', () => updateUpscaleMax(p));
-  $(p + 'pixel_upscaler').addEventListener('change', () => updateUpscaleMax(p));
-  $(p + 'upscale_factor').addEventListener('input', () => {
-    rangeLabel(p + 'upscale_factor', p + 'upscale_factor_val');
-    updateFinalRes(p);
-  });
+  $(p + 'upscale').addEventListener('change', () => updateFinalRes(p));
+  $(p + 'pixel_upscaler').addEventListener('change', () => updateFinalRes(p));
 });
+
+/* Panes outside app.js register their size preview here: the loaded model's pass is what
+   scales it, and that answer can arrive after the pane first drew. */
+const RES_PREVIEW = [];
 $('width').addEventListener('input', () => updateFinalRes(''));
 $('height').addEventListener('input', () => updateFinalRes(''));
 
@@ -42,11 +52,6 @@ function editTargetDims() {
   return ew && eh ? { w: ew, h: eh } : null;
 }
 
-function updateEditFinalRes() {
-  const d = editTargetDims();
-  const factor = parseFloat($('edit_upscale_factor').value) || 1;
-  renderRes($('edit_final_res'), d && d.w, d && d.h, factor);
-}
 $('edit_width').addEventListener('input', updateEditFinalRes);
 $('edit_height').addEventListener('input', updateEditFinalRes);
 
@@ -74,21 +79,21 @@ function applySettings(prefix, meta) {
   if (meta.seed != null) $(p + 'seed').value = meta.seed;
   if (meta.sampler) $(p + 'sampler').value = meta.sampler;
   if (meta.attention) $(p + 'attention').value = meta.attention;
-  if (meta.upscale_factor != null) {
-    setRange(p + 'upscale_factor', p + 'upscale_factor_val', meta.upscale_factor);
-  } else if (meta.upscale === true) {
-    setRange(p + 'upscale_factor', p + 'upscale_factor_val', 2);
-    $(p + 'upscale_type').value = 'refined';
+  if (meta.upscale) {
+    /* Ask again for the passes the file says it made; the refine knobs are left alone,
+       being what they resolved to rather than what the caller typed. A bare boolean is a
+       PNG from before the pass list, where true could only have meant the latent pass. */
+    const passes = meta.upscale.passes || [];
+    const latent = meta.upscale === true || passes.some((x) => x.domain === 'latent');
+    $(p + 'upscale').value = latent ? 'true' : 'false';
+    const pixel = passes.find((x) => x.domain === 'pixel');
+    if (pixel) $(p + 'pixel_upscaler').value = pixel.name;
   }
-  if (meta.upscale_type) $(p + 'upscale_type').value = meta.upscale_type;
   restoreKnobs('postprocess', p, meta);
   if (Array.isArray(meta.lora_specs)) {
     $(p + 'lora_specs').value = meta.lora_specs.join('\n');
   }
-  if (meta.pixel_upscaler) {
-    $(p + 'pixel_upscaler').value = meta.pixel_upscaler;
-  }
-  updateUpscaleMax(p);
+  updateFinalRes(p);
 }
 
 bindSwap('swap', 'width', 'height');
@@ -119,16 +124,8 @@ async function loadUpscalers() {
   $('no_upscaler').classList.toggle('hidden', !noUpscalers);
   for (const p of ['', 'edit_']) {
     $(p + 'pixel_upscaler_field').classList.toggle('hidden', noUpscalers);
-    const noRefiner = $(p + 'no_refiner_opt');
-    if (noUpscalers) {
-      if (noRefiner.parentElement) noRefiner.remove();
-      if ($(p + 'upscale_type').value === 'no-refiner') $(p + 'upscale_type').value = 'refined';
-    } else if (!$(p + 'upscale_type').contains(noRefiner)) {
-      $(p + 'upscale_type').appendChild(noRefiner);
-    }
+    updateFinalRes(p);
   }
-  updateUpscaleMax('');
-  updateUpscaleMax('edit_');
 }
 
 initLora('');
@@ -143,8 +140,6 @@ document.addEventListener('click', e => {
 loadUpscalers();
 registerKnobs('postprocess', '/postprocess');
 loadKnobs('postprocess', ['', 'edit_']);
-updateUpscaleMax('');
-updateUpscaleMax('edit_');
 
 const MODEL_VIEWS = ['generate', 'video', 'mesh', 'edit'];
 
@@ -252,9 +247,25 @@ async function applyModelState() {
   const views = (mesh && mesh.mv2d) || 1;
   $('mesh_file').multiple = views > 1;
   $('mesh_views_hint').classList.toggle('hidden', views < 2);
+  const up = caps.upscale || null;
+  latentPass = up && up.passes && up.passes.length
+    ? { scale: up.passes[0].scale, default: !!up.default } : null;
+  for (const p of ['', 'edit_', 'video_']) {
+    $(p + 'upscale_field').classList.toggle('hidden', !latentPass);
+    $(p + 'refine_field').classList.toggle('hidden', !latentPass);
+    if (!latentPass) {
+      // A knob left filled would ask this model for the pass it does not have.
+      $(p + 'upscale').value = '';
+      $(p + 'refine_steps').value = '';
+      $(p + 'refine_denoise').value = '';
+    }
+  }
   fillSamplers(samplers);
   fillAttention(caps.attention_methods);
   fillKnobs(knobs);
+  updateFinalRes('');
+  updateEditFinalRes();
+  RES_PREVIEW.forEach((refresh) => refresh());
 }
 applyModelState();
 const genJob = { id: null };

@@ -31,6 +31,8 @@ os.environ["TORCHDYNAMO_DISABLE"] = "1"
 import pytest  # noqa: E402
 
 from thenoise.dit.quantized import QuantizedLinear  # noqa: E402
+from thenoise.upscale import (  # noqa: E402
+    STRATEGIES, UPSCALER_ROLE, Refine, Strategy, UpscalerSpec)
 from thenoise.utils.safetensors import Header  # noqa: E402
 from thenoise.models import (  # noqa: E402
     MODEL_CATALOG,
@@ -1015,8 +1017,10 @@ class StubLatentUpscaler(LatentUpscaler):
     def __call__(self, latents: torch.Tensor) -> torch.Tensor:
         self.calls += 1
         h, w = latents.shape[-2:]
+        # Whatever leads the spatial grid stays put: a clip latent has a frame axis and a
+        # spatial pass does not touch it.
         return torch.full(
-            (latents.shape[0], latents.shape[1], self.scale * h, self.scale * w),
+            (*latents.shape[:-2], self.scale * h, self.scale * w),
             self.value,
             dtype=latents.dtype,
             device=latents.device,
@@ -1046,9 +1050,6 @@ class StubVideo(VideoModel):
     @staticmethod
     def detect(_checkpoint):
         return False
-
-    def _create_upscaler(self):
-        raise NotImplementedError(f"{self.name} has no latent upscaler")
 
     def _clear_weights(self):
         self.dit = None
@@ -1083,6 +1084,12 @@ class StubVideo(VideoModel):
                               latents.shape[4] * self.SCALE)
 
 
+# A transform for the stubs to name, so a stub reaches its mock by the road an
+# adapter takes rather than by overriding it.
+STRATEGIES["test:mock"] = Strategy(
+    2, lambda model, spec: StubLatentUpscaler(spec.resolved_scale))
+
+
 class StubModel(PixelModel):
     """A fully functional weight-free adapter for pipeline/sampler tests.
 
@@ -1105,9 +1112,8 @@ class StubModel(PixelModel):
     LATENT_CHANNELS = 4
     _VAE_SCALE = 8
     REF_METHODS = LATENT_REF_METHODS
-    UPSCALE_SCALE = 2
-    REFINE_STEPS = 1
-    REFINE_DENOISE = 0.1
+    LATENT_UPSCALE = UpscalerSpec("test:mock",
+                                 refine=Refine(ladder=(0.1, 0.0)))
 
     def __init__(
         self,
@@ -1188,9 +1194,6 @@ class StubModel(PixelModel):
         self.calls["switch_loras"] += 1
         self.lora_switches.append(list(lora_specs) if lora_specs else None)
         return super().switch_loras(lora_specs, module, role)
-
-    def _create_upscaler(self) -> LatentUpscaler:
-        return StubLatentUpscaler(self.UPSCALE_SCALE)
 
 
 class EditingStubModel(StubModel):
@@ -1310,6 +1313,7 @@ def fake_model_cls():
             "unload": lambda self: None,
             # A model that declares no capability; tests override it via ``**attrs``.
             "CAPABILITIES": {},
+            "upscale_capability": lambda self: False,
             "REF_METHODS": (),
             "ATTENTION_METHODS": ATTENTION_METHODS,
             "attention_methods": lambda self: self.ATTENTION_METHODS,
@@ -1426,3 +1430,17 @@ def edge_multiplicity(faces) -> torch.Tensor:
     span = int(faces.max().item()) + 1
     keys = pairs.min(dim=1).values * span + pairs.max(dim=1).values
     return torch.unique(keys, return_counts=True)[1]
+
+
+# ----------------------------------------------------------------- a transform with weights
+
+
+class StubNetUpscaler(StubLatentUpscaler):
+    """The mock transform with a network of its own, so the residency of a lazily built
+    net can be tested without a checkpoint.
+    """
+
+    def __init__(self, scale: int, nbytes: int = 4096):
+        super().__init__(scale)
+        self.net = TrackedModule(nbytes, device="meta")
+        self.components = {UPSCALER_ROLE: self.net}

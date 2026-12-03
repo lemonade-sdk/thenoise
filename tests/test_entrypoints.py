@@ -278,7 +278,7 @@ def test_generate_wires_settings_paths_and_request(monkeypatch, fake_runtime):
             "--lora", "style:0.8",
             "--pixel-upscaler", "models/realesrgan.safetensors",
             "--upscale",
-            "--upscale-factor", "4",
+            "--refine-denoise", "0.1",
             "--sampler", "er_sde",
             "--qwen-vae-enhance",
             "--film-grain", "0.5",
@@ -301,7 +301,7 @@ def test_generate_wires_settings_paths_and_request(monkeypatch, fake_runtime):
     assert req.guidance_scale == 7.5
     assert req.seed == 99
     assert req.upscale is True
-    assert req.upscale_factor == 4.0
+    assert req.refine_denoise == 0.1
     assert req.sampler == "er_sde"
     assert req.qwen_vae_enhance is True
     assert req.film_grain == 0.5

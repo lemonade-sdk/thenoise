@@ -11,6 +11,7 @@ from PIL import Image
 from safetensors.torch import save_file
 
 from conftest import tiny_ltx_video_vae
+from thenoise.upscale import STRATEGIES
 from thenoise.dit.ltx_video import checkpoint
 
 
@@ -369,38 +370,84 @@ def test_the_real_trunk_takes_the_pins_and_the_marker():
 
 
 def test_starting_frame_is_encoded_in_the_codecs_own_dtype():
-    """A BF16 codec handed the fp32 frame the resize produced.
+    """A BF16 codec handed the fp32 frame the request pinned.
 
-    The cast is the codec's own, at its own boundary, so neither half of it can be
-    forgotten: the adapter passes what it has, and the latents come back in the
-    precision the rest of the run continues in.
+    The cast is the codec's own, at its own boundary, so it cannot be forgotten: the
+    adapter passes what it has, and the latent comes back in the precision the rest of the
+    run continues in.
     """
     from thenoise.models.ltx_video import LTXVideo
 
     model = object.__new__(LTXVideo)
     model.device = "cpu"
     model.vae = tiny_ltx_video_vae().to(torch.bfloat16)
-    low, high = model.encode_references([torch.zeros(3, 64, 64)])
-    assert low.dtype is torch.bfloat16 and high.dtype is torch.bfloat16
-    assert (low.shape, high.shape) == ((1, 8, 1, 4, 4), (1, 8, 1, 8, 8))
+    model.upscaler = _DoublingNet()
+    encoded, = model.encode_references([torch.zeros(3, 64, 64)])
+    assert encoded.dtype is torch.bfloat16
+    assert encoded.shape == (1, 8, 1, 8, 8)
 
 
-def test_each_endpoint_is_encoded_at_the_grids_that_render_it():
-    """Low resolution first, then high, per frame: what ``prepare_latent`` reads in pairs.
+def test_each_pinned_frame_is_encoded_once_at_the_canvas_the_spans_sample():
+    """One encode per frame the request pins, whatever the plan says.
 
-    The two stages of the released recipe sample on different grids, so each frame has to
-    reach the codec twice -- and the second frame has to be the second frame.
+    What a cleaning wants at its own canvas it encodes for itself, so a run that declines
+    the pass pays no second encode and one that takes it pays it inside the pass.
     """
     from thenoise.models.ltx_video import LTXVideo
 
     model = object.__new__(LTXVideo)
     model.device = "cpu"
     model.vae = tiny_ltx_video_vae()
-    start_low, start_high, end_low, end_high = model.encode_references(
+    model.upscaler = _DoublingNet()
+    start, end = model.encode_references(
         [torch.zeros(3, 64, 64), torch.ones(3, 64, 64)])
-    assert (start_low.shape, start_high.shape) == ((1, 8, 1, 4, 4), (1, 8, 1, 8, 8))
-    assert (end_low.shape, end_high.shape) == ((1, 8, 1, 4, 4), (1, 8, 1, 8, 8))
-    assert not torch.equal(start_high, end_high)
+    assert (start.shape, end.shape) == ((1, 8, 1, 8, 8), (1, 8, 1, 8, 8))
+    assert not torch.equal(start, end)
+
+
+def test_no_upscaler_checkpoint_means_no_pass_to_offer_or_decline():
+    """The checkpoint is the pass: its absence is `/health` answering false, a plan with
+    nothing in it, and a request for the pass refused rather than a run that quietly
+    doubles nothing.
+    """
+    from thenoise.models.ltx_video import LTX25Video
+    from thenoise.video.spec import VideoSpec
+
+    model = object.__new__(LTX25Video)
+    model.checkpoint_prefs = {}
+    model.upscaler = None
+    model.vae = SimpleNamespace(spatial_compression_ratio=32,
+                                temporal_compression_ratio=8)
+    assert model.latent_pass() is None
+    assert model.upscale_capability() is False
+
+    clip = model.resolve_video(VideoSpec(prompt="moving fox"))
+    assert clip.plan.passes == ()
+    assert clip.delivered == (clip.width, clip.height)
+    for asked in ({"upscale": True}, {"refine_steps": 2}, {"refine_denoise": 0.2}):
+        with pytest.raises(ValueError, match="has no latent upscale pass"):
+            model.resolve_video(VideoSpec(prompt="moving fox", **asked))
+
+
+def test_the_cleaning_encodes_the_frame_it_must_re_pin():
+    """The re-expression of a pinned frame happens where it is re-injected.
+
+    A resample of the low encode is not the picture the request handed over, so the codec
+    runs again on the resampled pixels, at the canvas the cleaning walks.
+    """
+    from thenoise.models.ltx_video import Clip, LTXVideo
+
+    seen = []
+    model = object.__new__(LTXVideo)
+    model.device = "cpu"
+    model._clip = Clip()
+    model.vae = SimpleNamespace(
+        spatial_compression_ratio=8, temporal_compression_ratio=8,
+        encode_pixels_to_latents=lambda frame: seen.append(frame) or torch.zeros(1, 2, 1, 2, 2))
+    model.enter_refine(torch.zeros(1, 8, 2), None,
+                       SimpleNamespace(frames=9, height=16, width=16),
+                       frames=(torch.zeros(3, 8, 8),))
+    assert [tuple(frame.shape) for frame in seen] == [(1, 3, 1, 16, 16)]
 
 
 def _png(color, size=(64, 64)) -> bytes:
@@ -423,29 +470,25 @@ def test_the_two_ends_are_written_and_the_clip_between_them_is_left_alone():
     model = object.__new__(LTX25Video)
     model.vae = SimpleNamespace(latent_channels=2, spatial_compression_ratio=8,
                                 temporal_compression_ratio=8)
-    params = SimpleNamespace(frames=17, height=32, width=32)
+    params = SimpleNamespace(frames=17, height=16, width=16)
     # Three latent frames of 2x2 tokens, then five audio tokens.
     wanted = torch.arange(17 * 2, dtype=torch.float32).reshape(1, 17, 2)
     clip = wanted.clone()
-    start_low, start_high = (torch.full((1, 2, 1, 2, 2), 3.0),
-                             torch.full((1, 2, 1, 4, 4), 3.0))
-    end_low, end_high = (torch.full((1, 2, 1, 2, 2), 7.0),
-                         torch.full((1, 2, 1, 4, 4), 7.0))
+    start, end = (torch.full((1, 2, 1, 2, 2), 3.0),
+                  torch.full((1, 2, 1, 2, 2), 7.0))
 
-    out = model.prepare_latent(clip, None, params,
-                               ref=[start_low, start_high, end_low, end_high],
+    out = model.prepare_latent(clip, None, params, ref=[start, end],
                                ref_method="index_timestep_zero")
     assert torch.equal(out[:, :4], torch.full((1, 4, 2), 3.0))
     assert torch.equal(out[:, 8:12], torch.full((1, 4, 2), 7.0))
     assert torch.equal(out[:, 4:8], clip[:, 4:8])
     assert torch.equal(out[:, 12:], clip[:, 12:])
     assert torch.equal(clip, wanted), "the run's latent is copied, not written through"
-    assert torch.equal(model._clip.start.high, start_high)
-    assert torch.equal(model._clip.end.high, end_high)
+    assert torch.equal(model._clip.start.low, start)
+    assert torch.equal(model._clip.end.low, end)
 
     # A request that names no ending frame leaves the clip's last frame to the run.
-    one = model.prepare_latent(clip.clone(), None, params,
-                               ref=[start_low, start_high],
+    one = model.prepare_latent(clip.clone(), None, params, ref=[start],
                                ref_method="index_timestep_zero")
     assert torch.equal(one[:, 8:12], clip[:, 8:12])
     assert model._clip.end == Frame()
@@ -454,8 +497,8 @@ def test_the_two_ends_are_written_and_the_clip_between_them_is_left_alone():
 def test_the_frame_that_ends_the_clip_is_the_second_one_the_controller_reads():
     """The reference latents are one flat positional list, so their order is a contract.
 
-    The controller reads ``image`` then ``end_image``; the pairs have to follow it, or a
-    clip silently ends on the frame it was meant to start from.
+    The controller reads ``image`` then ``end_image``; the list has to follow it, or a clip
+    silently ends on the frame it was meant to start from.
     """
     from thenoise.models.ltx_video import LTX25Video
     from thenoise.video.controller import VideoPipelineController
@@ -463,6 +506,7 @@ def test_the_frame_that_ends_the_clip_is_the_second_one_the_controller_reads():
 
     model = object.__new__(LTX25Video)
     model.device = "cpu"
+    model.upscaler = _DoublingNet()
     model.vae = SimpleNamespace(
         latent_channels=2, spatial_compression_ratio=8, temporal_compression_ratio=8,
         encode_pixels_to_latents=lambda pixels: pixels[:, :1, :, :1, :1])
@@ -472,7 +516,7 @@ def test_the_frame_that_ends_the_clip_is_the_second_one_the_controller_reads():
 
     keyframes, references = controller._encode_references(
         controller._reference_images(spec), controller._guides(spec), spec)
-    assert [latent.item() for latent in keyframes] == [1.0, 1.0, -1.0, -1.0]
+    assert [latent.item() for latent in keyframes] == [1.0, -1.0]
     assert references == []
 
 
@@ -487,7 +531,7 @@ def test_a_reference_the_adapter_cannot_place_is_refused():
     with pytest.raises(ValueError, match="no 'index' path"):
         model.prepare_latent(torch.zeros(1, 12, 2), None, params,
                              ref=[torch.zeros(1, 2, 1, 2, 2)] * 2, ref_method="index")
-    with pytest.raises(ValueError, match="low- and a"):
+    with pytest.raises(ValueError, match="at most, the frame it ends on"):
         model.prepare_latent(torch.zeros(1, 12, 2), None, params,
                              ref=[torch.zeros(1, 2, 1, 2, 2)] * 3,
                              ref_method="index_timestep_zero")
@@ -498,43 +542,133 @@ def test_a_reference_the_adapter_cannot_place_is_refused():
     assert model._clip == Clip(), "a refused reference leaves no half-written clip"
 
 
-def test_the_refine_pass_is_handed_both_pinned_frames():
-    """The stage boundary upsamples and re-noises, then writes the endpoints again."""
-    from thenoise.models.ltx_video import Clip, Frame, LTX25Video, _unpack
+class _DoublingNet:
+    """A stand-in spatial net: nearest-neighbour x2 in space, as the shipped one is."""
 
-    class Stage:
-        def __enter__(self):
-            return self
+    dtype = torch.float32
 
-        def __exit__(self, *exc):
-            return False
+    def __call__(self, raw):
+        return torch.nn.functional.interpolate(raw, scale_factor=(1, 2, 2), mode="nearest")
 
-        def run(self, _module, raw):
-            return torch.nn.functional.interpolate(raw, scale_factor=(1, 2, 2),
-                                                   mode="nearest")
+
+def _clip_adapter():
+    """A bare LTX adapter over a clip latent: three frames of 2x2 video tokens and five
+    audio tokens, with the frames the request pinned held as the spans wrote them.
+    """
+    from thenoise.models.ltx_video import Clip, Frame, LTX25Video
 
     model = object.__new__(LTX25Video)
     model.device = "cpu"
     model.vae = SimpleNamespace(latent_channels=2, spatial_compression_ratio=8,
                                 temporal_compression_ratio=8,
-                                from_canonical=lambda x: x, to_canonical=lambda x: x)
-    model.upscaler = SimpleNamespace(dtype=torch.float32)
-    model.memory = SimpleNamespace(stage=lambda *names, **kw: Stage())
-    params = SimpleNamespace(frames=17, height=32, width=32, seed=0)
+                                from_canonical=lambda z: z, to_canonical=lambda z: z,
+                                encode_pixels_to_latents=lambda pixels: torch.full(
+                                    (1, 2, 1, 4, 4), float(pixels.mean())))
+    model.upscaler = _DoublingNet()
+    model._clip = Clip(start=Frame(low=torch.full((1, 2, 1, 2, 2), 3.0)),
+                       end=Frame(low=torch.full((1, 2, 1, 2, 2), 7.0)))
+    model._segment = SimpleNamespace(params=SimpleNamespace(frames=17, height=16, width=16))
     low = torch.randn(1, 2, 3, 2, 2)
     audio = torch.randn(1, 5, 2)
-    x = torch.cat((low.permute(0, 2, 3, 4, 1).flatten(1, 3), audio), dim=1)
-    model._clip = Clip(start=Frame(high=torch.full((1, 2, 1, 4, 4), 3.0)),
-                       end=Frame(high=torch.full((1, 2, 1, 4, 4), 7.0)))
+    return model, torch.cat((low.permute(0, 2, 3, 4, 1).flatten(1, 3), audio), dim=1), audio
 
-    out = model.transition_segment(x, None, None, params,
-                                   SimpleNamespace(check=lambda: None))
 
-    video = _unpack(out[:, :3 * 4 * 4], 3, 4, 4)
-    assert torch.equal(video[:, :, :1], model._clip.start.high)
-    assert torch.equal(video[:, :, -1:], model._clip.end.high)
+def test_the_sound_is_read_off_the_end_of_the_clip_latent():
+    """The audio half is what follows the video tokens of the canvas being decoded."""
+    model, x, audio = _clip_adapter()
+    heard = []
+
+    class _Vocoder(torch.nn.Identity):
+        dtype = torch.float32
+        output_sampling_rate = 24000
+
+    model.audio_vae = SimpleNamespace(
+        decode_to_mel=lambda a: heard.append(a) or torch.zeros(1, 2, 4))
+    model.vocoder = _Vocoder()
+
+    sound = model.decode_audio(x, model._segment.params)
+    assert torch.equal(heard[0], audio)
+    assert sound.sample_rate == 24000
+
+
+def test_the_pass_answer_follows_the_loaded_upscaler():
+    """`/health` asks the adapter each time, so a pass that is a checkpoint follows it --
+    the answer cannot have been written down before the component was read.
+    """
+    from thenoise.models.ltx_video import LTX25Video
+
+    model = object.__new__(LTX25Video)
+    model.checkpoint_prefs = {}
+    model.vae = SimpleNamespace(spatial_compression_ratio=32,
+                                temporal_compression_ratio=8)
+    model.upscaler = None
+    assert model.upscale_capability() is False
+
+    model.upscaler = _DoublingNet()
+    offered = model.upscale_capability()
+    assert offered["default"] is True
+    assert offered["passes"][0]["scale"] == 2 and offered["passes"][0]["name"] == "ltx:spatial"
+
+
+def test_the_pass_grows_the_picture_and_leaves_the_sound_alone():
+    """The video half doubles, the sound rides through untouched."""
+    from thenoise.models.ltx_video import LTX25Video, _unpack
+
+    model, x, audio = _clip_adapter()
+
+    grown = STRATEGIES["ltx:spatial"].build(model, LTX25Video.LATENT_UPSCALE)(x)
+
+    assert _unpack(grown[:, :3 * 4 * 4], 3, 4, 4).shape == (1, 2, 3, 4, 4)
+    assert torch.equal(grown[:, 3 * 4 * 4:], audio)
+
+
+def test_a_cleaning_of_a_draft_it_never_sampled_still_pins_its_frames():
+    """The frames come with the request, not with the spans that wrote them.
+
+    A run that hit the span cache never called :meth:`prepare_latent`, so the run state
+    holds nothing of the request's frames. Reading them off it would leave the cleaning to
+    denoise the first frame like any other and deliver a clip that starts elsewhere.
+    """
+    from thenoise.models.ltx_video import Clip, _unpack
+
+    model, x, _ = _clip_adapter()
+    model._clip = Clip()
+    grown = STRATEGIES["ltx:spatial"].build(model, model.LATENT_UPSCALE)(x)
+
+    cleaned = model.enter_refine(grown, None,
+                                 SimpleNamespace(frames=17, height=32, width=32),
+                                 frames=(torch.full((3, 16, 16), 3.0),
+                                         torch.full((3, 16, 16), 7.0)))
+
+    video = _unpack(cleaned[:, :3 * 4 * 4], 3, 4, 4)
+    assert torch.equal(video[:, :, :1], torch.full((1, 2, 1, 4, 4), 3.0))
+    assert torch.equal(video[:, :, -1:], torch.full((1, 2, 1, 4, 4), 7.0))
+
+
+def test_the_cleaning_re_writes_both_pinned_frames_at_the_new_grid():
+    """Entering the cleaning re-expresses the pinned frames at the canvas it runs on,
+    after the re-noise, and the trunk reads that canvas from the run state.
+    """
+    from thenoise.models.ltx_video import _unpack
+
+    model, x, audio = _clip_adapter()
+    grown = STRATEGIES["ltx:spatial"].build(model, model.LATENT_UPSCALE)(x)
+    # The frames the request pinned, as the controller holds them: pixels, at the canvas
+    # the spans sampled.
+    frames = (torch.full((3, 16, 16), 3.0), torch.full((3, 16, 16), 7.0))
+
+    cleaned = model.enter_refine(grown, None,
+                                 SimpleNamespace(frames=17, height=32, width=32),
+                                 frames=frames)
+
+    video = _unpack(cleaned[:, :3 * 4 * 4], 3, 4, 4)
+    assert torch.equal(video[:, :, :1], torch.full((1, 2, 1, 4, 4), 3.0))
+    assert torch.equal(video[:, :, -1:], torch.full((1, 2, 1, 4, 4), 7.0))
     assert (video[:, :, 1] != 3.0).any() and (video[:, :, 1] != 7.0).any()
-    assert out[:, 3 * 4 * 4:].shape == audio.shape
+    assert cleaned[:, 3 * 4 * 4:].shape == audio.shape
+    assert model.step_params.height == 32
+    # And the boundary reads the same frames from here on.
+    assert torch.equal(model._clip.start.high, video[:, :, :1])
 
 
 def test_denoise_guidance_runs_both_branches_with_one_scale():
@@ -889,6 +1023,15 @@ def test_a_file_naming_a_part_without_fitting_it_is_not_taken_for_it(tmp_path, m
         _load(m, {"": monolith, "upscaler": upscaler})
 
 
+def test_the_spatial_upscaler_is_optional_at_load(tmp_path, monkeypatch):
+    """The one part worth having and nothing to refuse a load over: no weights, no pass."""
+    m = _tiny_components(monkeypatch)
+    monolith = _save(tmp_path / "all-in-one.safetensors", _monolith_keys(torch.ones(2, 2)))
+    parts, sources = _load(m, {"": monolith})
+    assert "upscaler" not in parts and "upscaler" not in sources
+    assert {"dit", "vae", "audio_vae", "vocoder"} <= set(parts)
+
+
 def test_a_part_no_given_file_holds_names_the_flag(tmp_path, monkeypatch):
     m = _tiny_components(monkeypatch)
     weight = torch.ones(2, 2)
@@ -992,15 +1135,22 @@ def test_a_connector_pair_split_across_two_files_is_still_completed(tmp_path, mo
 
 def test_released_grids_survive_their_own_resampling():
     """The default step count must reproduce the published ladder, not approximate it."""
-    from thenoise.dit.ltx_video.sampling import MAIN_GRID, REFINE_GRID, stage_grids
+    from thenoise.dit.ltx_video.sampling import MAIN_GRID, REFINE_GRID
+    from thenoise.models.ltx_video import LTX25Video
+    from thenoise.samplers import sigma_ladder
 
-    assert stage_grids(8) == (list(MAIN_GRID), list(REFINE_GRID))
+    assert sigma_ladder(MAIN_GRID, 8) == list(MAIN_GRID)
+    recipe = LTX25Video.LATENT_UPSCALE.refine
+    assert recipe.resolved(8).grid() == list(REFINE_GRID)
     for steps in (1, 2, 3, 5, 7, 9, 16):
-        main, refine = stage_grids(steps)
-        assert len(main) == steps + 1 and len(refine) >= 2
-        assert main[0] == 1.0 and main[-1] == 0.0 and refine[-1] == 0.0
+        main = sigma_ladder(MAIN_GRID, steps)
+        assert len(main) == steps + 1
+        assert main[0] == 1.0 and main[-1] == 0.0
         assert all(a > b for a, b in zip(main, main[1:]))
-        assert refine[0] == REFINE_GRID[0]  # the hand-over re-noise level is fixed
+        walked = recipe.resolved(steps).grid()
+        assert walked[-1] == 0.0 and len(walked) == recipe.steps_for(steps) + 1
+        # The hand-over re-noise level is the published one, however long the tail is.
+        assert walked[0] == REFINE_GRID[0]
 
 
 def test_a_clip_decoded_whole_asks_for_the_pixels_it_holds():
@@ -1014,9 +1164,18 @@ def test_a_clip_decoded_whole_asks_for_the_pixels_it_holds():
 
     model = object.__new__(LTX25Video)
     model.checkpoint_prefs = {}
+    model.upscaler = _DoublingNet()
     model.vae = SimpleNamespace(spatial_compression_ratio=32, temporal_compression_ratio=8)
     clip = model.resolve_video(VideoSpec(prompt="moving fox", frames=34))
-    assert model.decoded_pixels(clip) == clip.width * clip.height * clip.frame_count
+
+    assert clip.delivered == (clip.width * 2, clip.height * 2)
+    assert model.decoded_pixels(clip) == (clip.delivered[0] * clip.delivered[1]
+                                          * clip.frame_count)
+
+    # Decline the pass and the file is what the run sampled, headroom and all.
+    plain = model.resolve_video(VideoSpec(prompt="moving fox", frames=34, upscale=False))
+    assert plain.delivered == (plain.width, plain.height)
+    assert model.decoded_pixels(plain) == plain.width * plain.height * plain.frame_count
 
 
 def test_ltx_variants_resolve_with_shared_video_contract_and_fixed_refinement():
@@ -1031,6 +1190,7 @@ def test_ltx_variants_resolve_with_shared_video_contract_and_fixed_refinement():
         model.checkpoint_prefs = {}
         model.device = "cpu"
         model.dit = torch.nn.Identity()
+        model.upscaler = _DoublingNet()
         model.vae = SimpleNamespace(spatial_compression_ratio=32,
                                     temporal_compression_ratio=8)
 
@@ -1052,19 +1212,27 @@ def test_ltx_variants_resolve_with_shared_video_contract_and_fixed_refinement():
         explicit = model.resolve_video(VideoSpec(prompt="moving fox", frames=34))
         assert explicit.frame_count == 41  # explicit frame request rounds up to 8n+1
 
+        # One span of the published ladder at the canvas the request named, then the
+        # pass's own cleaning: the second span the release describes is not a second
+        # transformer, so nothing splits the schedule here.
         schedule = model.schedule(params_for(resolved))
         spans = model.segments(params_for(resolved), schedule, 1.0)
+        assert len(spans) == 1
         assert len(schedule) == resolved.steps == len(spans[0].steps)
-        # A second stage, entered below pure noise.
-        assert 0 < len(spans[1].steps) <= len(spans[0].steps)
-        assert float(spans[1].steps[0].t) < 1.0
+        # D1: the request's numbers are the sampled canvas, and the file lands on double.
+        assert (resolved.width, resolved.height) == (768, 512)
+        assert resolved.delivered == (1536, 1024)
         # The released recipe is the default, not a floor: another count resamples the
-        # published grid and the refine pass keeps its share of it.
-        for steps, refine in ((1, 1), (4, 2), (16, 6)):
+        # published grid and the cleaning keeps its share of it.
+        for steps, refine in ((1, 1), (4, 2), (8, 3), (16, 6)):
             other = model.resolve_video(VideoSpec(prompt="moving fox", steps=steps))
             assert other.steps == steps
-            spans = model.segments(other, model.schedule(params_for(other)), 1.0)
-            assert [len(s.steps) for s in spans] == [steps, refine]
+            assert [len(s.steps) for s in
+                    model.segments(other, model.schedule(params_for(other)), 1.0)] == [steps]
+            assert other.plan.pre_decode[0].refine.count == refine
+        # The pass is the default and it is declineable: that is the single-stage draft.
+        plain = model.resolve_video(VideoSpec(prompt="moving fox", upscale=False))
+        assert plain.plan.passes == () and plain.plan.delivered == (768, 512)
         # Guidance and a negative prompt belong to the request, not to the adapter.
         guided = model.resolve_video(VideoSpec(prompt="moving fox",
                                                negative_prompt="blurry", guidance_scale=3.5))
@@ -1167,8 +1335,6 @@ def test_the_text_encoder_is_built_where_the_manager_says(monkeypatch):
     """Its weights are written at the residency device, not read onto CPU and carried
     back afterwards: that round trip holds the whole encoder in host RAM while the
     transformer is being read as well."""
-    from pathlib import Path
-
     from thenoise.text_encoders import ltx_video
 
     seen = {}

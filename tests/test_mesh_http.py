@@ -227,12 +227,15 @@ def test_a_controller_refusal_is_a_bad_request_not_a_crash(tmp_path):
         queue.close()
 
 
-def test_a_field_nobody_offers_is_refused_rather_than_ignored(tmp_path):
+def test_a_field_nobody_offers_is_ignored_like_every_other_body(tmp_path):
+    """The lenience is one policy for all four bodies: a field this engine never had
+    does not cost a client its shape.
+    """
     queue = JobQueue(tmp_path)
     try:
         with _client(_controller(), queue) as client:
             answer = client.post("/mesh", json={"image": _b64(), "num_frames": 4})
-            assert answer.status_code == 422
+            assert answer.status_code == 200
     finally:
         queue.close()
 
