@@ -35,6 +35,7 @@ from thenoise.models import Flux3Model
 from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, SamplingParams
 from thenoise.utils.lora import _combine, _normalize_lora_sd
+from thenoise.utils.math import time_shift
 from thenoise.utils.timestep import timestep_embedding
 
 # Two heads of the released 128; ``(2, 2, 2, 2)`` is the released 4-axis split.
@@ -261,8 +262,7 @@ def test_schedule_is_the_reference_shift_of_a_linear_grid():
     assert all(a > b for a, b in zip(ts, ts[1:]))
 
     raw = torch.linspace(1, 0, 5).tolist()
-    shifted = [(s * FLOW_SHIFT) / (1 + (FLOW_SHIFT - 1) * s) for s in raw]
-    assert ts == pytest.approx(shifted)
+    assert ts == pytest.approx([time_shift(s, FLOW_SHIFT) for s in raw])
 
 
 def test_target_times_are_the_grid_each_step_jumps_to():

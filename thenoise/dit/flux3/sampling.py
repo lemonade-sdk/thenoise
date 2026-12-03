@@ -1,9 +1,8 @@
 """Flux.3 sampling helpers.
 
 Flux.3 is a flow-matching model on the Flux.2 grid — ``linspace(1, 0, steps + 1)``
-pushed through a time shift — but the shift is **static**: the released checkpoints
-are trained with one reference shift (ComfyUI's Flux.3 ``sampling_settings``, the
-``ln(6.93)`` timestep shift), not the resolution-dependent ``mu`` Flux.2 Klein fits.
+pushed through a time shift — but the shift is **static**: :data:`FLOW_SHIFT`, the
+release sampler's ``alpha``, not the resolution-dependent ``mu`` Flux.2 Klein fits.
 Every step is an Euler step of the flow ODE.
 
 A *flow map* (``flow_map=True``) is step-conditioned as well as time-conditioned: it
@@ -20,8 +19,8 @@ import torch
 if TYPE_CHECKING:  # pragma: no cover - only for annotations
     from thenoise.samplers import Step
 
-#: The reference timestep shift (ComfyUI's ``Flux3.sampling_settings["shift"]``).
-FLOW_SHIFT = 1.93586
+#: The release sampler's ``alpha`` at launch.
+FLOW_SHIFT = 6.93
 
 __all__ = ["FLOW_SHIFT", "get_schedule", "target_times"]
 

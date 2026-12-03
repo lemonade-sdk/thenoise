@@ -1,6 +1,6 @@
 """Flux.3 adapter — mode-routed flow DiT on the Flux.2 latent, Qwen3-VL-4B conditioned.
 
-The released ``f3-image`` checkpoints are step-distilled **flow maps**: 15 Euler
+The released ``f3-image`` checkpoints are step-distilled **flow maps**: 16 Euler
 steps at guidance 1.0 (the reference default), where every modulation additionally
 carries the timestep the step jumps to. Latent geometry is Flux.2's packed 128-channel latent at 16 pixels per
 token, so the VAE, the token packing and the latent upscaler are all Flux.2's; what is
@@ -46,12 +46,12 @@ logger = logging.getLogger(__name__)
 class Flux3Model(PixelModel):
     name = "flux3"
 
-    # The reference samples this distilled flow map at 15 steps, guidance 1.0 — more
-    # than the other distilled models here, because a flow map is conditioned on the
-    # step size as well as the noise level. A base (CFG) release would want guidance > 1.
+    # The distilled flow map's own recipe: 16 steps, guidance 1.0 — more steps than the
+    # other distilled models here, because a flow map is conditioned on the step size as
+    # well as the noise level. A base (CFG) release would want guidance > 1.
     DEFAULT_PREFS = {
         **PixelModel.DEFAULT_PREFS,
-        "steps": 15,
+        "steps": 16,
         "guidance_scale": 1.0,
         "sampler": "euler",
     }
