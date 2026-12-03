@@ -65,6 +65,19 @@ def test_cli_rejects_removed_flags(parse):
         parse(["serve", "--model", "krea2"])
 
 
+def test_one_ladder_flag_for_every_diffused_command(parse):
+    """``--sigmas`` is the same comma-separated list wherever a ladder is walked."""
+    for command, base in (("generate", PATHS + ["--prompt", "a fox"]),
+                          ("edit", PATHS + ["--prompt", "a fox", "--image", "in.png"]),
+                          ("video", PATHS + ["--prompt", "a fox"]),
+                          ("mesh", ["--dit", "shape.safetensors",
+                                    "--image", "in.png"])):
+        assert parse([command, *base, "--sigmas", "1.0,0.8,0.5"]).sigmas == [
+            1.0, 0.8, 0.5], command
+    with pytest.raises(SystemExit):
+        parse(["generate", *PATHS, "--prompt", "x", "--sigmas", "1.0,mid"])
+
+
 # --------------------------------------------------------------- generate/edit
 
 

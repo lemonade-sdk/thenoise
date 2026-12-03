@@ -307,8 +307,6 @@ class DiffusionModel(LoRASupport, ABC):
         Interpolated on :attr:`_run_sigmas` rather than mapped through an adapter's own
         shift, because the pass may not be walking that ladder: a request's grid, a
         distilled checkpoint's resample and a cleaning pass's short tail each move it.
-        What is being asked is where this run stands — a solver divides by ``1 - sigma``,
-        a routing window gates on a sigma range — and only the ladder being walked says.
         """
         grid = self._run_sigmas
         if not grid:

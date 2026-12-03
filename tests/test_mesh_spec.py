@@ -15,6 +15,7 @@ DEFAULTS = {
     "output_format": "glb",
     "num_latents": 4096,
     "steps": 30,
+    "sigmas": None,
     "guidance_scale": 5.0,
     "sampler": "euler",
     "octree_resolution": 384,
@@ -58,6 +59,35 @@ def test_the_request_values_win_over_the_defaults():
     assert resolved.bounds == 1.5
     assert resolved.mc_level == 0.02
     assert resolved.seed == 7
+
+
+# ------------------------------------------------------------------ the ladder
+
+GRID = [1.0, 0.6, 0.2]
+
+
+def test_a_ladder_answers_how_long_the_run_is():
+    resolved = resolve(sigmas=GRID)
+    assert resolved.sigmas == (*GRID, 0.0)
+    assert resolved.steps == len(GRID), "one step per interval, not the model's default"
+
+
+def test_a_ladder_from_a_checkpoint_steps_aside_for_a_requested_length():
+    """A marker is a defaulted answer; a request asking its own question is newer."""
+    marked = {**DEFAULTS, "sigmas": GRID}
+    assert (MeshSpec(steps=7).resolve(marked).sigmas,
+            MeshSpec(steps=7).resolve(marked).steps) == (None, 7)
+    assert MeshSpec().resolve(marked).sigmas == (*GRID, 0.0)
+
+
+def test_an_empty_ladder_switches_an_inherited_one_off():
+    resolved = MeshSpec(sigmas=[]).resolve({**DEFAULTS, "sigmas": GRID})
+    assert (resolved.sigmas, resolved.steps) == (None, DEFAULTS["steps"])
+
+
+def test_a_ladder_that_is_not_one_is_refused_by_what_makes_it_one():
+    with pytest.raises(ValueError, match="strictly decreasing"):
+        resolve(sigmas=[0.2, 0.9])
 
 
 def test_the_latent_field_is_the_token_count_not_the_image_size():
@@ -105,10 +135,11 @@ def test_the_echo_leaves_the_picture_out():
     public = resolve(image=b"png").public()
     assert "image" not in public
     assert public["mode"] == "i2d"
-    assert set(public) <= {"mode", "from_shape", "latents", "steps", "guidance_scale",
-                           "sampler", "seed", "attention", "output_format",
-                           "octree_resolution", "bounds", "mc_level", "scale", "lora_specs",
-                           "finish"}
+    assert set(public) <= {"mode", "from_shape", "latents", "steps", "sigmas",
+                           "guidance_scale", "sampler", "seed", "attention",
+                           "output_format", "octree_resolution", "bounds", "mc_level",
+                           "scale", "lora_specs", "finish"}
+    assert public["sigmas"] is None, "the ladder is part of what the run answers to"
     # The knobs travel back as the run resolved them, which is how a pane tells a knob that
     # arrived from one that its browser dropped on the floor.
     assert public["finish"] == FINISH_DEFAULTS

@@ -9,7 +9,7 @@ from typing import Callable
 from thenoise.inference import inference
 from thenoise.jobs import Cancellation, stepping
 from thenoise.models.config import EncodePromptArgs, MeshDecodeParams, MeshSamplingParams
-from thenoise.samplers import check_sampler, create_sampler
+from thenoise.samplers import check_sampler, create_sampler, run_schedule
 from thenoise.stages import Stages
 from thenoise.utils.image_tensor import load_image
 from thenoise.utils.lora_roles import check_lora_roles
@@ -117,19 +117,20 @@ class MeshPipelineController:
 
     @classmethod
     def _sampling_key(cls, spec: ResolvedMesh) -> tuple:
-        """Another seed, sampler, attention method, LoRA or token count is another shape."""
+        """Another seed, sampler, attention method, LoRA, token count or ladder is
+        another shape."""
         worn = tuple(sorted((role, tuple(files))
                             for role, files in spec.lora_specs.items()))
-        return (*cls._cache_key(spec), spec.seed, spec.steps, spec.sampler,
-                spec.attention, spec.latents, worn)
+        return (*cls._cache_key(spec), spec.seed, spec.steps, spec.sigmas,
+                spec.sampler, spec.attention, spec.latents, worn)
 
     def _denoise(self, latents, cond, params, spec: ResolvedMesh, token: Cancellation,
                  progress):
         """One solver run, from a fresh solver: a retried stage must not carry history."""
         return create_sampler(params.sampler, self.model).sample(
-            latents, list(self.model.schedule(params)), cond, spec.guidance_scale,
-            params.seed, step_callback=stepping(token, progress, "sampling", 0,
-                                                spec.steps))
+            latents, list(run_schedule(self.model, params, spec.sigmas)), cond,
+            spec.guidance_scale, params.seed,
+            step_callback=stepping(token, progress, "sampling", 0, spec.steps))
 
 
 __all__ = ["MeshPipelineController"]

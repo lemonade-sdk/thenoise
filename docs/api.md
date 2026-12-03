@@ -102,6 +102,35 @@ curl -sS localhost:8000/jobs/$id | jq -r .status      # queued, running, complet
 curl -sS localhost:8000/jobs/$id/content -o fox.png
 ```
 
+## Custom sigmas
+
+Every diffused medium can be told which ladder of noise levels to walk instead of the
+model's own schedule: `sigmas` is a list of decreasing values in `[0.0, 1.0]`, where `1.0`
+is pure noise and `0.0` is clean. The values are the ones the model's own schedule
+produces, so they are used verbatim — no resolution-dependent shift is applied on top.
+
+- The trailing `0.0` is implied: `[1.0, 0.8, 0.5]` and `[1.0, 0.8, 0.5, 0.0]` are the
+  same 3-step schedule (ComfyUI's `BasicScheduler` convention). The grid decides how long
+  the run is — `steps` becomes `len(sigmas) - 1` — and progress, the echo and the cache
+  keys all read that one number.
+- The grid must be strictly decreasing and inside `[0.0, 1.0]`; anything else is rejected
+  with **HTTP 400**.
+- `sigmas: []` switches a grid off explicitly, taking the model's schedule back.
+- A grid can arrive from a checkpoint marker as well as from the request, and which one
+  brought it decides what gives way: a request asking its own `steps` is the newer answer,
+  so a marker's grid steps aside and the model schedule runs, while a grid the request
+  brought wins over `steps` — the server logs a warning when the two disagree.
+- Beside `flow_shift`, a clip's other way of choosing a ladder, `sigmas` is a **400**: the
+  two are one question and answering it twice leaves every later reader to guess which was
+  meant. A model's own default shift is the ladder the grid replaces rather than a second
+  answer, so a grid on its own is fine.
+- A refine pass keeps its own short, low-strength sub-schedule: the ladder is the DiT's.
+- The resolved grid, terminal `0.0` included, is echoed with the run under `sigmas`, and
+  for an image it is recorded in the PNG `generation_data` chunk too.
+
+On the command line the same field is `--sigmas`, on `generate`, `edit`, `video` and
+`mesh`.
+
 ## Video generation
 
 When a video model is loaded, TheNoise serves it through either the synchronous
@@ -122,6 +151,7 @@ defaults when optional fields are omitted.
 | `frames` | integer | Desired frame count |
 | `duration`, `fps` | number, integer | Duration in seconds and frames/second; explicit `frames` takes priority |
 | `steps`, `guidance_scale`, `seed` | number | Sampling parameters |
+| `sigmas` | float[] | A ladder to walk instead of the model's schedule; it settles the step count too, and `flow_shift` is refused beside it (see [Custom sigmas](#custom-sigmas)) |
 | `upscale` | boolean \| null | The clip's latent pass. `null` takes `GET /health`'s `upscale.default` — `true` for a release whose recipe is the pass; `false` delivers what the DiT sampled |
 | `refine_steps`, `refine_denoise` | int, number | How long the cleaning runs and how far it re-noises. Asking for either asks for the pass. See [upscale passes](#upscale-passes) |
 | `flow_shift` | number | Noise schedule shift. Defaults to the model's release value |
@@ -199,6 +229,7 @@ one refuses the second picture.
 | `model` | string | Optional loaded model name, checked if provided |
 | `latents` | integer | Latent tokens to denoise |
 | `steps`, `guidance_scale`, `seed` | number | Sampling parameters |
+| `sigmas` | float[] | A ladder to walk instead of the model's schedule; it settles the step count too (see [Custom sigmas](#custom-sigmas)) |
 | `sampler` | string | Denoising solver — one of `GET /health`'s `samplers` |
 | `octree_resolution` | integer | Finest voxel grid the surface is cut from; the field that costs the most |
 | `bounds` | number | Half-width of the sampled volume, in latent units |
@@ -364,28 +395,6 @@ curl -s localhost:8000/text2image \
   -d '{"prompt":"a fox walking in the snow","steps":8}' \
   --output /tmp/fox.png
 ```
-
-### Custom sigmas
-
-`sigmas` replaces `steps` with an explicit denoising schedule: a list of decreasing
-noise levels in `[0.0, 1.0]`, where `1.0` is pure noise and `0.0` is clean. The values
-are the same ones the model's own schedule produces, so they are used verbatim - no
-resolution-dependent shift is applied on top.
-
-- The trailing `0.0` is implied: `[1.0, 0.8, 0.5]` and `[1.0, 0.8, 0.5, 0.0]` are the
-  same 3-step schedule (ComfyUI's `BasicScheduler` convention). The step count is
-  always `len(sigmas) - 1`.
-- The grid must be strictly decreasing and inside `[0.0, 1.0]`; anything else is
-  rejected with **HTTP 400**.
-- `sigmas` wins over `steps` in the same request. When the two disagree
-  the server logs a warning and runs the grid.
-- `sigmas: []` switches a default grid off explicitly.
-- The refine pass is unaffected: it keeps its own short, low-strength
-  sub-schedule.
-- The resolved grid (terminal `0.0` included) is recorded in the PNG `generation_data`
-  chunk, as is the list of upscale passes with the canvas on each side of it.
-
-There is no CLI flag for `sigmas`: it is an API-only field.
 
 ### Upscale passes
 

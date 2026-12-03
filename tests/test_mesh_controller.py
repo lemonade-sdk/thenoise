@@ -83,6 +83,7 @@ class FakeShapeModel:
         self.dit = object()
         self.lora_calls: list[tuple] = []
         self.seen_args = []
+        self.seen_t: list[float] = []
         self.decode_params = []
         self.cancel_during = cancel_during
         self.token = None
@@ -123,6 +124,7 @@ class FakeShapeModel:
 
     def denoise_step(self, latents, t, cond, guidance_scale, i):
         self.events.append("step")
+        self.seen_t.append(float(t))
         if self.cancel_during == "step":
             self.token.cancel()
         return torch.zeros_like(latents)
@@ -169,6 +171,13 @@ def test_a_resolved_request_reaches_the_volume_knobs():
     assert model.decode_params[0].octree_resolution == 48
     assert model.decode_params[0].bounds == 1.25
     assert model.decode_params[0].mc_level == 0.01
+
+
+def test_a_ladder_the_request_asked_for_is_the_ladder_the_shape_walks():
+    """The grid reaches the solver itself, not just the echo of the request."""
+    model = FakeShapeModel()
+    render(model, sigmas=[1.0, 0.5])
+    assert model.seen_t == [1.0, 0.5], "not the single rung the adapter would answer"
 
 
 def test_the_pictures_reach_the_conditioner_as_one_request():
@@ -366,3 +375,13 @@ def test_a_request_naming_another_attention_method_inherits_no_latents():
     events = renders(model, {}, {"attention": "full"})
     assert events.count("step") == 2
     assert events.count("decode") == 2
+
+
+def test_the_same_ladder_twice_is_one_shape_and_another_ladder_is_not():
+    """A grid is keyed by its values, not its length: same count, different shape."""
+    same = FakeShapeModel()
+    assert renders(same, {"sigmas": [1.0, 0.5, 0.25]},
+                   {"sigmas": [1.0, 0.5, 0.25]}).count("step") == 3
+    other = FakeShapeModel()
+    assert renders(other, {"sigmas": [1.0, 0.5, 0.25]},
+                   {"sigmas": [1.0, 0.75, 0.25]}).count("step") == 6

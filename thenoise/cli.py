@@ -91,9 +91,22 @@ def _add_postprocess_args(p: argparse.ArgumentParser) -> None:
     add_flags(p, PostprocessOptions, bounds=True)
 
 
+def _sigma_ladder(value: str) -> list[float]:
+    """``S1,S2,...`` as a ladder. Whether the numbers make one is the spec's business."""
+    try:
+        return [float(one) for one in value.split(",") if one.strip()]
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"wants comma-separated sigmas (e.g. 1.0,0.8,0.5), got {value!r}") from None
+
+
 def _add_solver_args(p: argparse.ArgumentParser) -> None:
     """What every diffused medium is asked for in the same words, all of them optional."""
     p.add_argument("--steps", type=int)
+    p.add_argument("--sigmas", type=_sigma_ladder, metavar="S1,S2,...",
+                   help="the ladder to walk instead of the model's schedule, decreasing "
+                        "towards 0.0 (implied): one step per interval, so --steps is "
+                        "beside it")
     p.add_argument("--guidance-scale", type=float)
     p.add_argument("--sampler", metavar="NAME",
                    help="denoising solver (default: the model's)")

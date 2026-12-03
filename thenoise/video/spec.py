@@ -15,7 +15,7 @@ from thenoise.utils.lora_roles import LoraSpecs, lora_specs_by_role
 #: What a request can be checked against before any model exists. A value it leaves unset
 #: arrives from the model instead and is checked after the merge, in `resolve`.
 from thenoise.utils.spec import (Picture, Positive, PositiveFinite, Seed, prefer,
-                                resolve_seed)
+                                resolve_ladder, resolve_seed)
 
 
 def frame_grid(wanted: float, *, compression: int, upward: bool) -> int:
@@ -73,6 +73,8 @@ class ResolvedVideo:
     frame_count: int
     fps: int
     steps: int
+    #: The ladder the spans walk, terminal 0 included, or None for the model's own.
+    sigmas: tuple[float, ...] | None
     guidance_scale: float
     #: None = the model walks a ladder no single shift describes.
     flow_shift: float | None
@@ -112,7 +114,10 @@ class ResolvedVideo:
             "delivered_width": delivered[0], "delivered_height": delivered[1],
             "frame_count": self.frame_count, "fps": self.fps,
             "duration": self.frame_count / self.fps, "steps": self.steps,
-            "guidance_scale": self.guidance_scale, "seed": self.seed,
+            "sigmas": list(self.sigmas) if self.sigmas else None,
+            "guidance_scale": self.guidance_scale,
+            "flow_shift": self.flow_shift,
+            "seed": self.seed,
             "output_format": self.output_format,
             "sampler": self.sampler, "attention": self.attention,
             "lora_specs": self.lora_specs,
@@ -138,6 +143,9 @@ class VideoSpec(BaseModel):
     duration: PositiveFinite | None = None
     fps: Positive | None = None
     steps: Positive | None = None
+    #: A ladder to walk instead of the model's own, decreasing towards 0.0 (implied). It
+    #: settles the step count too, and is refused beside ``flow_shift``: ``resolve_ladder``.
+    sigmas: list[float] | None = None
     guidance_scale: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     #: The model's latent pass: unset takes the declaration's default, and a refine knob
     #: without it asks for the pass.
@@ -178,13 +186,16 @@ class VideoSpec(BaseModel):
         if self.end_image is not None and self.image is None:
             raise ValueError("end_image needs image: a clip cannot end before it starts")
         width, height = pref("width"), pref("height")
-        fps, steps = pref("fps"), pref("steps")
-        guidance_scale, flow_shift = pref("guidance_scale"), pref("flow_shift")
+        fps = pref("fps")
+        guidance_scale = pref("guidance_scale")
         output_format, sampler = pref("output_format"), pref("sampler")
+        # The ladder, and the step count that follows it: ``resolve_ladder``.
+        sigmas, steps = resolve_ladder(self, pref, rivals=("flow_shift",))
         if min(width, height, fps, steps) <= 0:
             raise ValueError("width, height, fps and steps must be positive")
         if not math.isfinite(guidance_scale) or guidance_scale < 0:
             raise ValueError("guidance_scale must be finite and nonnegative")
+        flow_shift = pref("flow_shift")
         if flow_shift is not None and (not math.isfinite(flow_shift) or flow_shift <= 0):
             raise ValueError("flow_shift must be finite and positive")
         if not sampler:
@@ -200,7 +211,8 @@ class VideoSpec(BaseModel):
         return ResolvedVideo(
             prompt=self.prompt, negative_prompt=negative_prompt,
             width=width, height=height, frame_count=frames, fps=fps,
-            steps=steps, guidance_scale=guidance_scale, flow_shift=flow_shift,
+            steps=steps, sigmas=sigmas,
+            guidance_scale=guidance_scale, flow_shift=flow_shift,
             seed=seed,
             output_format=output_format, image=self.image, end_image=self.end_image,
             sampler=sampler, lora_specs=lora_specs_by_role(self.lora_specs),

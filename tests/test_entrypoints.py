@@ -78,8 +78,8 @@ class _FakeVideo:
     """A video controller with fixed model defaults, keeping the render it was handed."""
 
     DEFAULTS = {"negative_prompt": "", "width": 480, "height": 272, "frames": 33,
-                "fps": 16, "steps": 40, "guidance_scale": 4.0, "flow_shift": 12.0,
-                "sampler": "euler", "output_format": "mp4",
+                "fps": 16, "steps": 40, "sigmas": None, "guidance_scale": 4.0,
+                "flow_shift": 12.0, "sampler": "euler", "output_format": "mp4",
                 "attention": DEFAULT_ATTENTION}
 
     def __init__(self):
@@ -103,7 +103,7 @@ class _FakeShape:
     """A mesh controller with fixed model defaults, keeping the render it was handed."""
 
     DEFAULTS = {"output_format": "glb", "num_latents": 64,
-                "steps": 12, "guidance_scale": 5.0, "sampler": "euler",
+                "steps": 12, "sigmas": None, "guidance_scale": 5.0, "sampler": "euler",
                 "attention": DEFAULT_ATTENTION,
                 "octree_resolution": 64, "bounds": 1.01, "mc_level": 0.0}
 
@@ -272,6 +272,7 @@ def test_generate_wires_settings_paths_and_request(monkeypatch, fake_runtime):
             "--width", "512",
             "--height", "768",
             "--steps", "30",
+            "--sigmas", "1.0,0.8,0.5",
             "--guidance-scale", "7.5",
             "--seed", "99",
             "--out", "result",
@@ -298,6 +299,7 @@ def test_generate_wires_settings_paths_and_request(monkeypatch, fake_runtime):
     assert req.width == 512
     assert req.height == 768
     assert req.steps == 30
+    assert req.sigmas == [1.0, 0.8, 0.5]
     assert req.guidance_scale == 7.5
     assert req.seed == 99
     assert req.upscale is True
@@ -447,6 +449,14 @@ def test_video_refuses_a_name_promising_another_container(video_runtime, tmp_pat
                           "--out", str(tmp_path / "fox.mp4")]))
 
 
+def test_a_ladder_reaches_a_clip_as_a_ladder(video_runtime, tmp_path):
+    run_video(_parse(["video", *VIDEO_PATHS, "--prompt", "a fox",
+                      "--sigmas", "1.0,0.6,0.2",
+                      "--out", str(tmp_path / "fox.mp4")]))
+    spec = video_runtime[0].pipeline.rendered["spec"]
+    assert (spec.sigmas, spec.steps) == ((1.0, 0.6, 0.2, 0.0), 3)
+
+
 MESH_PATHS = ["--dit", "shape.safetensors"]
 
 
@@ -476,6 +486,7 @@ def test_mesh_wires_the_picture_the_tokens_and_the_volume(mesh_runtime, tmp_path
         "mesh", *MESH_PATHS, "--image", str(picture), "--lora-dir", "loras",
         "--device", "hip",
         "--latents", "1024", "--steps", "6", "--guidance-scale", "2.5",
+        "--sigmas", "1.0,0.8,0.6,0.4,0.2",
         "--sampler", "euler", "--seed", "7", "--octree-resolution", "96",
         "--bounds", "1.2", "--mc-level", "0.01", "--lora", "style:0.7",
         "--out", str(tmp_path / "chair"),
@@ -488,7 +499,8 @@ def test_mesh_wires_the_picture_the_tokens_and_the_volume(mesh_runtime, tmp_path
     rendered = rt.pipeline.rendered
     spec = rendered["spec"]
     assert spec.images == (b"png bytes",)
-    assert (spec.latents, spec.steps, spec.octree_resolution) == (1024, 6, 96)
+    assert (spec.latents, spec.steps, spec.octree_resolution) == (1024, 5, 96)
+    assert spec.sigmas == (1.0, 0.8, 0.6, 0.4, 0.2, 0.0), "the grid settles the length"
     assert (spec.bounds, spec.mc_level, spec.seed) == (1.2, 0.01, 7)
     assert spec.lora_specs == {"dit": ["style:0.7"]}
     assert rendered["output"].suffix == ".glb"

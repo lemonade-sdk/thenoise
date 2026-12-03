@@ -77,6 +77,7 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 | `--width` | no | model default | Output width (omit for auto) |
 | `--height` | no | model default | Output height (omit for auto) |
 | `--steps` | no | model default | Denoising steps |
+| `--sigmas` | no | the model's schedule | The ladder to walk instead: comma-separated decreasing noise levels, `1.0` pure noise to `0.0` clean (implied), e.g. `1.0,0.8,0.5`. One step per interval, so it settles the length and `--steps` is beside it — sending both runs the grid and logs a warning (see [Custom sigmas](api.md#custom-sigmas)) |
 | `--guidance-scale` | no | model default | CFG scale (≤ 1.0 disables CFG) |
 | `--seed` | no | random | Random seed |
 | `--out` | no | `out.png` | Output file path |
@@ -156,6 +157,7 @@ bars the solver's steps and the written frames as it goes.
 | `--duration` | no | — | Clip length in seconds, an alternative to `--frames` |
 | `--fps` | no | model default | Frame rate, both of the clip and of the container |
 | `--steps` | no | model default | Denoising steps |
+| `--sigmas` | no | the model's schedule | The ladder to walk instead of the model's, as for `generate`, and refused beside `--flow-shift`, which asks the same question the other way (see [Custom sigmas](api.md#custom-sigmas)) |
 | `--upscale` / `--no-upscale` | no | the model's answer | Run or decline the model's latent pass (see [Upscaling](#upscaling)). A release whose recipe is the pass answers yes; `--no-upscale` is the cheaper draft |
 | `--refine-steps` | no | the model's recipe | Solver steps the cleaning runs (`0` delivers the transform's output undenoised). Asks for the pass |
 | `--refine-denoise` | no | the model's recipe | How far that cleaning re-noises the grown latent, `0.0`–`1.0`. Asks for the pass |
@@ -192,6 +194,7 @@ flag.
 | `--image` | yes | — | The picture whose shape to reconstruct. Repeat it for the views of one object, which only a model with a multi-view tower accepts |
 | `--latents` | no | model default | Latent tokens to denoise |
 | `--steps`, `--guidance-scale`, `--sampler`, `--seed` | no | model default | Sampling parameters, as for `generate` |
+| `--sigmas` | no | the model's schedule | The ladder to walk instead of the model's, as for `generate`: one step per interval, so it settles the length (see [Custom sigmas](api.md#custom-sigmas)) |
 | `--octree-resolution` | no | model default | Finest voxel grid the surface is cut from; the knob that costs time and memory, and 768 is the ceiling |
 | `--bounds` | no | model default | Half-width of the sampled volume, in latent units |
 | `--mc-level` | no | model default (`1/512`) | The field value the surface is cut at |

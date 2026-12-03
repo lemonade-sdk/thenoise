@@ -209,6 +209,18 @@ def test_a_variant_without_a_reference_mask_refuses_a_last_frame(tmp_path):
         queue.close()
 
 
+def test_a_ladder_and_a_shift_are_one_question_answered_twice(tmp_path):
+    queue = JobQueue(tmp_path)
+    try:
+        with _client(_controller(lambda *a: None), queue) as c:
+            r = c.post("/jobs/video", json={"prompt": "fox", "sigmas": [1.0, 0.5],
+                                            "flow_shift": 3.0})
+            assert r.status_code == 400
+            assert "send one of them" in r.json()["error"]
+    finally:
+        queue.close()
+
+
 def test_video_cancel_running_and_rejection(tmp_path):
     entered, proceed = Event(), Event()
 

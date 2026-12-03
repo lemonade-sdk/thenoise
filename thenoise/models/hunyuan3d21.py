@@ -118,9 +118,13 @@ class Hunyuan3D21ShapeModel(DiffusionModel):
         return torch.randn(shape, generator=generator, device=dev, dtype=self.dtype)
 
     def schedule(self, params: MeshSamplingParams) -> list[Step]:
-        """A uniform sigma grid unless the request brought one; ``t`` is the sigma itself."""
-        grid = self.pref("sigmas") or torch.linspace(1.0, 0.0, params.steps + 1).tolist()
-        return sigma_steps(grid, torch.device(self.device), torch.float32)
+        """Uniform from pure noise to clean; ``t`` is the sigma itself.
+
+        A grid, from the request or a marker, arrives from the controller instead: this is
+        what runs when there is none.
+        """
+        return sigma_steps(torch.linspace(1.0, 0.0, params.steps + 1).tolist(),
+                           torch.device(self.device), torch.float32)
 
     def denoise_step(
         self,

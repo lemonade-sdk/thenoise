@@ -58,6 +58,19 @@ def schedule_sigmas(schedule: Sequence[Step]) -> tuple[float, ...]:
     return tuple(float(step.t) for step in schedule) + (float(last.t) - float(last.delta),)
 
 
+def run_schedule(model, params, sigmas=None) -> list[Step]:
+    """The ladder a run walks: a supplied grid verbatim, or the model's own schedule.
+
+    Decided by whoever drives the solver rather than inside an adapter's ``schedule``, so
+    that a request knob's meaning is not overrideable per adapter. A grid arrives in the
+    model's device and dtype, since ``denoise_step`` consumes ``Step.t`` as it consumes its
+    own schedule's output.
+    """
+    if sigmas is None:
+        return model.schedule(params)
+    return sigma_steps(sigmas, model.device, model.dtype)
+
+
 def sigma_at(grid, t: float) -> float:
     """The sigma at timestep ``t`` (``0`` clean, ``1`` noise), linear in the grid index.
 
@@ -83,4 +96,5 @@ def sigma_ladder(grid, steps: int) -> list[float]:
 
 
 __all__ = ["SAMPLERS", "Sampler", "Step", "check_sampler", "create_sampler",
-           "schedule_sigmas", "sigma_at", "sigma_ladder", "sigma_steps"]
+           "run_schedule", "schedule_sigmas", "sigma_at", "sigma_ladder",
+           "sigma_steps"]

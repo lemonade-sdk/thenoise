@@ -24,7 +24,7 @@ from tqdm import tqdm
 from thenoise.inference import inference
 from thenoise.jobs import Cancellation, stepping
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
-from thenoise.samplers import check_sampler, create_sampler
+from thenoise.samplers import check_sampler, create_sampler, run_schedule
 from thenoise.stages import Stages
 from thenoise.upscale import run_pass
 from thenoise.utils.image_tensor import load_image, pil_to_pixels, pixels_to_pil
@@ -99,9 +99,10 @@ class VideoPipelineController:
 
         ``params`` is the whole of what a span consumes besides its conditioning, and the
         LoRAs travel with the role they were asked for, because a span switches them per
-        expert.
+        expert. The ladder travels beside ``params`` rather than inside it — a grid is the
+        run's business, not an adapter's — so two ladders of one count cannot share a slot.
         """
-        return ("sampling", prompt_key, params,
+        return ("sampling", prompt_key, params, spec.sigmas,
                 tuple(sorted((role, tuple(specs))
                              for role, specs in spec.lora_specs.items())))
 
@@ -194,7 +195,7 @@ class VideoPipelineController:
             done = 0
 
             segments = model.segments(
-                params, model.schedule(params), spec.guidance_scale
+                params, run_schedule(model, params, spec.sigmas), spec.guidance_scale
             )
             # One clock over the spans and whatever cleaning the passes run, so a clip
             # whose recipe is two spans still reports one schedule to completion.

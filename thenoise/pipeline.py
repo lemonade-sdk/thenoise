@@ -19,9 +19,8 @@ what a request means is cheap to learn and running it is not.
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass, replace
-from typing import Mapping, Optional, Sequence, Tuple
+from typing import Mapping, Optional, Tuple
 
 import torch
 from PIL import Image
@@ -31,7 +30,7 @@ from thenoise.jobs import UNCANCELLABLE, Cancellation, Progress, idle, stepping
 from thenoise.models.base import LATENT_REF_METHODS, Conditioning
 from thenoise.models.config import EncodePromptArgs, GenerateRequest, SamplingParams
 from thenoise.models.pixel_base import PixelModel
-from thenoise.samplers import check_sampler, create_sampler, sigma_steps
+from thenoise.samplers import check_sampler, create_sampler, run_schedule
 from thenoise.stages import Stages
 from thenoise.upscale import UpscalePlan, plan_upscale, run_pass
 from thenoise.upscale.pixel import PixelUpscalerManager
@@ -42,7 +41,7 @@ from thenoise.utils.lora_roles import (
     check_lora_roles, flat_lora_specs, lora_specs_by_role,
 )
 from thenoise.utils.png import build_pnginfo
-from thenoise.utils.spec import resolve_seed
+from thenoise.utils.spec import prefer, resolve_ladder, resolve_seed
 
 logger = logging.getLogger(__name__)
 
@@ -121,36 +120,6 @@ def _image_mode(model, *, is_edit: bool) -> str:
     if not model.capability("image")["i2i"]:
         raise ValueError(f"model '{model.name}' does not support image editing")
     return "i2i"
-
-
-def _normalize_sigmas(
-    values: Optional[Sequence[float]],
-) -> Optional[Tuple[float, ...]]:
-    """Validate a sigma grid, returning the full grid (terminal 0 included).
-
-    ``None`` and ``[]`` both mean "no grid": the model's own schedule runs. Values
-    decrease toward 0.0 and the trailing 0.0 is implied, so ``len(grid) - 1`` is the
-    step count. Strictly decreasing keeps the ER-SDE solver's ``logit(sigma)`` and
-    ``1/(1-sigma)`` finite.
-    """
-    if values is None:
-        return None
-    try:
-        grid = [float(s) for s in values]
-    except (TypeError, ValueError):
-        raise ValueError("sigmas must be a list of numbers") from None
-    if not grid:
-        return None
-    for s in grid:
-        if not math.isfinite(s) or not 0.0 <= s <= 1.0:
-            raise ValueError(f"sigmas must be finite values in [0.0, 1.0], got {s!r}")
-    if any(a <= b for a, b in zip(grid, grid[1:])):
-        raise ValueError(f"sigmas must be strictly decreasing, got {grid}")
-    if grid[-1] != 0.0:
-        grid.append(0.0)
-    if len(grid) < 2:
-        raise ValueError("sigmas must contain at least one value above 0.0")
-    return tuple(grid)
 
 
 class PipelineController:
@@ -470,10 +439,7 @@ class PipelineController:
             )
         else:
             x = model.prepare_latent(latents, cond, params)
-        if sigmas is not None:
-            schedule = sigma_steps(sigmas, model.device, model.dtype)
-        else:
-            schedule = model.schedule(params)
+        schedule = run_schedule(model, params, sigmas)
         x = solver.sample(x, schedule, cond, params.guidance_scale, params.seed,
                           step_callback=stepping(token, progress))
         return model.finalize_latent(x, params)
@@ -498,7 +464,6 @@ class PipelineController:
         # Precedence: explicit request > checkpoint marker > model default.
         width = model.pref("width", request.width)
         height = model.pref("height", request.height)
-        steps = model.pref("steps", request.steps)
         guidance_scale = model.pref("guidance_scale", request.guidance_scale)
         effective_sampler = model.pref("sampler", request.sampler)
         attention = model.resolve_attention(model.pref("attention", request.attention))
@@ -513,24 +478,8 @@ class PipelineController:
         # After the merge: a preference can name the solver too.
         check_sampler(effective_sampler)
 
-        sigmas = _normalize_sigmas(model.pref("sigmas", request.sigmas))
-        if sigmas is not None:
-            sigma_steps = len(sigmas) - 1
-            if request.steps is None or request.steps == sigma_steps:
-                steps = sigma_steps
-            elif request.sigmas is not None:
-                logger.warning(
-                    "sigmas=%s overrides steps=%s: running %d steps",
-                    sigmas, request.steps, sigma_steps,
-                )
-                steps = sigma_steps
-            else:
-                logger.info(
-                    "steps=%s drops the inherited %d-step sigma grid: running the "
-                    "model schedule",
-                    request.steps, sigma_steps,
-                )
-                sigmas = None
+        # The ladder, and the step count that follows it: ``resolve_ladder``.
+        sigmas, steps = resolve_ladder(request, prefer(request, model.default_prefs))
 
         if request.kv_cache is None:
             kv_cache = bool(

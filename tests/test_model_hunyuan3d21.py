@@ -114,12 +114,11 @@ def test_the_schedule_descends_and_sums_to_one():
     assert abs(sum(float(step.delta) for step in steps) - 1.0) < 1e-6
 
 
-def test_a_requested_sigma_grid_replaces_the_uniform_one():
-    model = bare()
-    model.checkpoint_prefs = {"sigmas": [1.0, 0.5, 0.0]}
-    steps = model.schedule(params(steps=9))
-    assert len(steps) == 2
-    assert [float(s.t) for s in steps] == [1.0, 0.5]
+def test_the_adapters_own_ladder_is_uniform_over_the_length_asked_for():
+    """A ladder is decided controller-side, so this is what runs when none was asked."""
+    steps = bare().schedule(params(steps=9))
+    assert [float(one.t) for one in steps] == pytest.approx(
+        torch.linspace(1.0, 0.0, 10).tolist()[:-1], abs=1e-6)
 
 
 def test_latents_are_unstructured_tokens_and_seed_fixed():

@@ -190,7 +190,8 @@ def test_reference_conditions_decide_the_mode():
 def test_a_request_carries_its_references_to_the_model():
     resolved = ResolvedVideo(
         prompt="a fox, like this", negative_prompt="", width=64, height=64, frame_count=5,
-        fps=24, steps=4, guidance_scale=1.0, flow_shift=3.0, seed=0, output_format="mp4",
+        fps=24, steps=4, sigmas=None, guidance_scale=1.0, flow_shift=3.0, seed=0,
+        output_format="mp4",
         image=None, end_image=None, sampler="euler", lora_specs={},
         references=(Guide(media=b"ref", frame=-1),))
     assert resolved.mode == "ref2v"
@@ -359,3 +360,46 @@ def test_attention_a_model_does_not_answer_is_refused_by_name(tmp_path):
         model.resolve_video(VideoSpec(prompt="fox", attention="optimized"))
     assert model.resolve_video(VideoSpec(prompt="fox")).attention == DEFAULT_ATTENTION
 
+
+
+# ------------------------------------------------------------------ the ladder
+
+GRID = [1.0, 0.6, 0.2]
+
+
+def _resolve_video(tmp_path, *, marked=False, **overrides):
+    """What a request resolves to against a stub clip model."""
+    model = StubVideo(config=_stub_config(tmp_path))
+    if marked:
+        model.checkpoint_prefs = {"sigmas": GRID}
+    return model.resolve_video(VideoSpec(prompt="a fox", **overrides))
+
+
+def test_a_ladder_answers_how_long_the_clip_is(tmp_path):
+    resolved = _resolve_video(tmp_path, sigmas=GRID)
+    assert resolved.sigmas == (*GRID, 0.0)
+    assert resolved.steps == len(GRID), "one step per interval, not the model's default"
+
+
+def test_a_ladder_a_checkpoint_brought_steps_aside_for_a_requested_length(tmp_path):
+    marked = _resolve_video(tmp_path, marked=True)
+    assert (marked.sigmas, marked.steps) == ((*GRID, 0.0), len(GRID))
+    asked = _resolve_video(tmp_path, marked=True, steps=9)
+    assert (asked.sigmas, asked.steps) == (None, 9)
+
+
+def test_a_ladder_beside_a_shift_is_refused_as_two_answers(tmp_path):
+    """One question about the ladder, however the request phrases it."""
+    with pytest.raises(ValueError, match="two answers to what ladder to walk"):
+        _resolve_video(tmp_path, sigmas=GRID, flow_shift=3.0)
+    # The refusal is about the request. A model that defaults to a shift still accepts a
+    # grid — that number describes the ladder the grid replaces.
+    assert _resolve_video(tmp_path, sigmas=GRID).flow_shift == 5.0
+
+
+def test_the_ladder_and_the_shift_are_both_echoed(tmp_path):
+    """A record says one thing about the run: the grid and the shift it did not use."""
+    public = _resolve_video(tmp_path, sigmas=GRID).public()
+    assert public["sigmas"] == [*GRID, 0.0]
+    assert public["steps"] == len(GRID)
+    assert public["flow_shift"] == 5.0

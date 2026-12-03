@@ -16,7 +16,8 @@ from conftest import StubLatentUpscaler, StubModel, StubNetUpscaler, TrackedModu
 from thenoise.memory import MemoryManager
 from thenoise.models.config import GenerateRequest, SamplingParams
 from thenoise.postprocess import FILTERS, POSTPROCESS_NAMES, PostprocessOptions
-from thenoise.pipeline import PipelineController, _normalize_sigmas
+from thenoise.pipeline import PipelineController
+from thenoise.utils.spec import normalize_sigmas
 from thenoise.samplers import create_sampler
 from thenoise.upscale import (
     LATENT,
@@ -459,13 +460,13 @@ def test_the_cleaning_runs_the_solver_the_recipe_names(monkeypatch, recipe_sampl
 )
 def test_normalize_sigmas_returns_the_full_grid(values, grid):
     """ComfyUI-style: the trailing 0.0 is implied, so N values are N steps."""
-    assert _normalize_sigmas(values) == grid
+    assert normalize_sigmas(values) == grid
 
 
 def test_normalize_sigmas_none_or_empty_is_no_grid():
     """``None`` is "unset", ``[]`` is "switch the grid off"."""
-    assert _normalize_sigmas(None) is None
-    assert _normalize_sigmas([]) is None
+    assert normalize_sigmas(None) is None
+    assert normalize_sigmas([]) is None
 
 
 @pytest.mark.parametrize(
@@ -489,7 +490,7 @@ def test_normalize_sigmas_none_or_empty_is_no_grid():
 )
 def test_normalize_sigmas_rejects_a_bad_grid(values):
     with pytest.raises(ValueError):
-        _normalize_sigmas(values)
+        normalize_sigmas(values)
 
 
 def test_resolve_sigmas_set_the_step_count():
