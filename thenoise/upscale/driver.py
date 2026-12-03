@@ -6,7 +6,7 @@ What differs between a still and a clip lives in ``enter_refine``/``exit_refine`
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, Optional, Sequence, Tuple
 
 import torch
 
@@ -19,7 +19,8 @@ from .recipe import Refine
 
 def run_pass(model, latents: torch.Tensor, cond: Any, params: Any, passed: Pass, *,
              stages, pixels: int, token: Cancellation = UNCANCELLABLE,
-             step_hook: Optional[Callable] = None) -> Tuple[torch.Tensor, Any]:
+             step_hook: Optional[Callable] = None,
+             frames: Sequence[torch.Tensor] = ()) -> Tuple[torch.Tensor, Any]:
     """The transform ``passed`` names, then the cleaning its recipe asks for.
 
     Returns the grown latent and the params of the canvas it was made on, which is what a
@@ -29,6 +30,11 @@ def run_pass(model, latents: torch.Tensor, cond: Any, params: Any, passed: Pass,
     codec and whatever roles the transform registered: an out-of-memory retry must not
     squeeze something the pass is about to ask for. ``step_hook`` is the caller's per-step
     hook, so a clip's cleaning counts on its run's clock rather than a second one.
+    ``frames`` is what the request pinned into the latent. The re-noise writes over it, so
+    a model that conditions by overwriting cells of the latent grid has to re-express them
+    at the canvas it is about to walk; one that conditions by handing the trunk extra rows
+    leaves them, which is every still. They travel as an argument rather than in run state
+    because a cleaning may be handed a draft this run never sampled.
     """
 
     def body():
@@ -40,13 +46,14 @@ def run_pass(model, latents: torch.Tensor, cond: Any, params: Any, passed: Pass,
             # D2: the transform's own output straight to the codec, for a plain zoom.
             return grown, canvas
         token.check()
-        return _refine(model, grown, cond, canvas, refine, step_hook), canvas
+        return (_refine(model, grown, cond, canvas, refine, step_hook, frames),
+                canvas)
 
     return stages.run(body, resident=("dit", "vae", *passed.roles), pixels=pixels)
 
 
 def _refine(model, z: torch.Tensor, cond: Any, params: Any, refine: Refine,
-            step_hook: Optional[Callable]) -> torch.Tensor:
+            step_hook: Optional[Callable], frames: Sequence[torch.Tensor]) -> torch.Tensor:
     """Re-noise a clean latent to the recipe's level and walk it back down to zero."""
     generator = torch.Generator(device=model.device).manual_seed(
         params.seed + refine.seed_offset)
@@ -56,7 +63,7 @@ def _refine(model, z: torch.Tensor, cond: Any, params: Any, refine: Refine,
 
     # No ``ref`` is forwarded, so the cleaning runs unconditioned on an edit reference.
     refine_params = replace(params, steps=refine.count)
-    x = model.enter_refine(noised, cond, refine_params)
+    x = model.enter_refine(noised, cond, refine_params, frames)
     solver = create_sampler(refine.sampler or params.sampler, model)
     x = solver.sample(
         x, refine.schedule(model.device, model.dtype), cond,

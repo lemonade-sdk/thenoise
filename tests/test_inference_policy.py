@@ -1,14 +1,16 @@
 """The inference-only policy: one mechanism, declared at the entry points only."""
 
+import io
+
 import torch
-from torch import nn
 from PIL import Image
+from torch import nn
 
 import thenoise.models as model_catalog
-from conftest import StubLatentUpscaler, StubModel, resolves_to
+from conftest import (StubLatentUpscaler, StubModel, StubVideo, header_of, resolves_to)
 from thenoise.inference import freeze, inference, inference_lock
 from thenoise.memory import MemoryManager
-from thenoise.models.config import GenerateRequest
+from thenoise.models.config import GenerateRequest, ModelConfig
 from thenoise.pipeline import PipelineController
 from thenoise.runtime import ModelPaths, Runtime, Settings
 from thenoise.upscale import Strategy, UpscalerSpec, STRATEGIES
@@ -139,6 +141,124 @@ def test_upscale_and_refine_run_in_inference_mode():
 
     assert model.grad_states["upscale"] is False
     assert model.grad_states["denoise_step"] is False
+
+
+class _SpyingVideo(StubVideo):
+    """Stub clip adapter recording the grad mode each of its kernels runs in."""
+
+    name = "stub-spying-video"
+    CAPABILITIES = {**StubVideo.CAPABILITIES,
+                    "video": {**StubVideo.CAPABILITIES["video"], "i2v": True}}
+
+    def __init__(self, *, config):
+        super().__init__(config=config)
+        self.grad_states: dict[str, bool] = {}
+        self.inference_states: dict[str, bool] = {}
+
+    def spy(self, where: str, *tensors) -> None:
+        self.grad_states[where] = torch.is_grad_enabled()
+        if tensors:
+            self.inference_states[where] = all(
+                torch.is_inference(t) for t in tensors
+            )
+
+    def encode_prompt(self, args):
+        self.spy("encode_prompt")
+        return super().encode_prompt(args)
+
+    def encode_reference(self, pixels):
+        self.spy("encode_reference", pixels)
+        return super().encode_reference(pixels)
+
+    def denoise_step(self, latents, t, cond, guidance_scale, i):
+        self.spy("denoise_step", latents)
+        return super().denoise_step(latents, t, cond, guidance_scale, i)
+
+    def decode_frames(self, latents, params):
+        self.spy("decode_frames", latents)
+        return super().decode_frames(latents, params)
+
+
+def _spying_clip(tmp_path, monkeypatch):
+    from thenoise.jobs import Cancellation
+    from thenoise.video.controller import VideoPipelineController
+
+    model = _SpyingVideo(config=ModelConfig(
+        dit_paths={"": str(tmp_path / "dit")}, vae_path="vae",
+        text_encoder_path="te", device="cpu", offload_device="cpu",
+        headers={"": header_of(["weight"])}))
+
+    def encode(frames, spec, token, out, progress, **kw):
+        # The codec pulls the decode as it drains it, so a container that never reads
+        # would leave the codec's own kernel unrun.
+        list(frames)
+        out.write_bytes(b"clip")
+
+    monkeypatch.setattr("thenoise.video.controller.encode_video", encode)
+    return VideoPipelineController(model), Cancellation()
+
+
+def test_video_render_runs_every_stage_in_inference_mode(tmp_path, monkeypatch):
+    """The clip's boundary is the controller's, so no codec call states a grad mode.
+
+    ``torch.is_inference`` is the part that carries the weight: it answers true only
+    inside ``inference_mode``, so a kernel left outside the boundary — or inside a bare
+    ``no_grad`` — fails here rather than quietly building a graph.
+    """
+    from thenoise.video.spec import VideoSpec
+
+    controller, token = _spying_clip(tmp_path, monkeypatch)
+    spec = controller.model.resolve_video(VideoSpec(prompt="a fox runs", seed=1))
+
+    controller.render(spec, token, lambda *event: None, tmp_path / "clip.webm")
+
+    assert controller.model.grad_states == {
+        "encode_prompt": False,
+        "denoise_step": False,
+        "decode_frames": False,
+    }
+    assert controller.model.inference_states == {"denoise_step": True,
+                                                 "decode_frames": True}
+    assert torch.is_grad_enabled() is True
+
+
+def test_the_clips_reference_encode_is_inside_its_boundary(tmp_path, monkeypatch):
+    """An adapter's reference encoding needs no grad mode of its own."""
+    from thenoise.video.spec import VideoSpec
+
+    picture = io.BytesIO()
+    Image.new("RGB", (64, 64), "red").save(picture, format="PNG")
+    controller, token = _spying_clip(tmp_path, monkeypatch)
+    spec = controller.model.resolve_video(VideoSpec(prompt="a fox runs", seed=1,
+                                                    image=picture.getvalue()))
+
+    controller.render(spec, token, lambda *event: None, tmp_path / "clip.webm")
+
+    assert controller.model.grad_states["encode_reference"] is False
+    assert controller.model.inference_states["encode_reference"] is True
+
+
+def test_mesh_render_reaches_the_codec_in_inference_mode(monkeypatch):
+    """The octree and the marching cubes run inside the boundary the controller opened.
+
+    Both are exported from :mod:`thenoise.mesh` and driven weight-free in their own
+    tests, so nothing else would notice the boundary going missing: the field simply
+    starts carrying grad.
+    """
+    from test_mesh_controller import FakeShapeModel, render
+
+    seen: dict[str, bool] = {}
+    cut = FakeShapeModel.decode_mesh
+
+    def spy(self, latents, params):
+        seen["grad"] = torch.is_grad_enabled()
+        seen["inference"] = torch.is_inference(latents)
+        return cut(self, latents, params)
+
+    monkeypatch.setattr(FakeShapeModel, "decode_mesh", spy)
+    render(FakeShapeModel())
+
+    assert seen == {"grad": False, "inference": True}
 
 
 def test_pixel_upscale_endpoint_is_its_own_boundary(monkeypatch, tmp_path):

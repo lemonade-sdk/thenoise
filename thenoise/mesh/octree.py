@@ -95,7 +95,6 @@ def _evaluate(sdf: SdfFn, points: Tensor, chunk: int) -> Tensor:
     return torch.cat([sdf(part) for part in points.split(chunk)])
 
 
-@torch.no_grad()
 def sample_sdf(sdf: SdfFn, resolution: int, *, device, bounds: float = 1.0,
                level: float = 0.0, chunk: int = CHUNK,
                start: int = MIN_LEVEL_RESOLUTION, band: float = 0.0) -> SdfVolume:

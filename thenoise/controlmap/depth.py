@@ -40,8 +40,7 @@ class DepthControlMap(ControlMap):
         # Control models are RGB: composite any alpha onto white before the processor.
         rgb = flatten_alpha(image)
         inputs = self._processor(images=rgb, return_tensors="pt").to(self.device, self.DTYPE)
-        with torch.no_grad():
-            depth = self._model(**inputs).predicted_depth  # [B, h, w]
+        depth = self._model(**inputs).predicted_depth  # [B, h, w]
         return F.interpolate(
             depth.unsqueeze(1), size=image.size[::-1], mode="bilinear", align_corners=False
         )[0].float()

@@ -256,27 +256,14 @@ class LTXVideo(VideoModel):
         return [cover_crop(image, target[0], target[1]) for image in images]
 
     def encode_references(self, pixels, frames=1):
-        """Each endpoint twice, sampled canvas first: ``[start_low, start_high,
-        end_low, end_high]``, which :meth:`prepare_latent` reads in pairs.
+        """Each frame the request pins, once, at the canvas the spans sample.
 
-        Twice because the first span and the cleaning run on different canvases; the
-        second encode is the pass's gain, not a literal half, and with no pass both slots
-        hold the one latent. The resample is fp32, the codec casting at its own boundary
-        as on decode.
+        A cleaning's own canvas is the pass's to encode, so a run that declines it pays
+        for no second encode. The codec casts at its own boundary, as on decode.
         """
-        passed = self.latent_pass()
-        encoded = []
         with torch.no_grad():
-            for image in pixels:
-                frame = image[None, :, None].to(self.device)
-                low = self.vae.encode_pixels_to_latents(frame)
-                if passed is None:
-                    encoded += [low, low]
-                    continue
-                grown = F.interpolate(frame[:, :, 0], scale_factor=passed.resolved_scale,
-                                      mode="bilinear", align_corners=False)[:, :, None]
-                encoded += [low, self.vae.encode_pixels_to_latents(grown)]
-        return encoded
+            return [self.vae.encode_pixels_to_latents(image[None, :, None].to(self.device))
+                    for image in pixels]
 
     def _geometry(self, params: VideoSamplingParams):
         """Latent (frames, height, width) for the canvas ``params`` names."""
@@ -300,7 +287,7 @@ class LTXVideo(VideoModel):
         return torch.cat((_pack(video), audio), dim=1)
 
     def prepare_latent(self, latents, cond, params, ref=None, ref_method="index"):
-        """Overwrite the clip's endpoints once, and keep both resolutions for the boundary.
+        """Overwrite the clip's endpoints once, and keep them for every step besides.
 
         A pinned frame is never denoised rather than re-injected every step: the per-token
         timestep :meth:`_velocity` takes from the same mask makes its velocity come back
@@ -311,11 +298,11 @@ class LTXVideo(VideoModel):
             if ref_method != "index_timestep_zero":
                 raise ValueError("LTX pins a condition frame at timestep zero; it has no"
                                  f" '{ref_method}' path")
-            if len(ref) not in (2, 4):
-                raise ValueError("LTX takes each condition frame as a low- and a "
-                                 "high-resolution latent, in that order")
-            clip = Clip(start=Frame(*ref[:2]),
-                        end=Frame(*ref[2:]) if len(ref) > 2 else Frame())
+            if len(ref) not in (1, 2):
+                raise ValueError("LTX pins its first frame and, at most, the frame it ends"
+                                 f" on; it was handed {len(ref)}")
+            clip = Clip(start=Frame(low=ref[0]),
+                        end=Frame(low=ref[1]) if len(ref) > 1 else Frame())
             t, h, w = self._geometry(params)
             latents = latents.clone()
             for index, frame in ((0, clip.start), (t - 1, clip.end)):
@@ -335,20 +322,34 @@ class LTXVideo(VideoModel):
         return sigma_steps(sigma_ladder(MAIN_GRID, params.steps),
                            self.device, torch.float32)
 
-    def enter_refine(self, latents: torch.Tensor, cond, params):
+    def _pin_at(self, pixels: torch.Tensor, params: VideoSamplingParams):
+        """A frame the request pinned, resampled in pixels and then encoded — not a grid
+        resample of the encode, which is not the picture the request handed over.
+        """
+        frame = pixels[None, :, None].to(self.device)
+        grown = F.interpolate(frame[:, :, 0], size=(params.height, params.width),
+                              mode="bilinear", align_corners=False)[:, :, None]
+        with torch.no_grad():
+            return self.vae.encode_pixels_to_latents(grown)
+
+    def enter_refine(self, latents, cond, params, frames=()):
         """Write the clip's endpoints at the pass's own resolution.
 
         After the re-noise, or the noise is written over; the trunk re-pins the frame on
         every step besides.
         """
-        x = super().enter_refine(latents, cond, params)
+        x = super().enter_refine(latents, cond, params, frames)
         t, h, w = self._geometry(params)
         video = _unpack(x[:, :t * h * w], t, h, w)
         audio = x[:, t * h * w:]
-        if self._clip.start.high is not None:
-            video[:, :, :1] = self._clip.start.high
-        if self._clip.end.high is not None:
-            video[:, :, -1:] = self._clip.end.high
+        first = self._pin_at(frames[0], params) if len(frames) else None
+        last = self._pin_at(frames[-1], params) if len(frames) > 1 else None
+        if first is not None:
+            video[:, :, :1] = first
+        if last is not None:
+            video[:, :, -1:] = last
+        self._clip = Clip(start=Frame(low=self._clip.start.low, high=first),
+                          end=Frame(low=self._clip.end.low, high=last))
         return torch.cat((_pack(video), audio), dim=1)
 
     def denoise_step(self, latents, t, cond: AVConditioning, guidance_scale: float, i):

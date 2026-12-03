@@ -11,13 +11,20 @@ Two orthogonal knobs, one primitive each:
   BatchNorm running stats) plus ``requires_grad_(False)`` weights, declared once at
   load time.
 
-The mode is set at exactly five boundaries, one per public entry point:
+The mode is set at exactly six boundaries, one per public entry point:
 ``PipelineController.produce``, ``VideoPipelineController.render``,
-``PixelUpscaleController.upscale``, ``ControlMapController.run`` and
-``Runtime.load``. Anything else runs inside one of them
-and inherits the mode — including the pipeline cache, whose inference tensors are written
-and read inside the same boundary. The two helpers that mutate weights in place
-(``utils.lora``, ``upscale.sesqui_net``) open their own boundary.
+``MeshPipelineController.render``, ``PixelUpscaleController.upscale``,
+``ControlMapController.run`` and ``Runtime.load``. Anything else runs inside one
+of them and inherits the mode — including the pipeline cache, whose inference
+tensors are written and read inside the same boundary. The two helpers that
+mutate weights in place (``utils.lora``, ``upscale.sesqui_net``) open their own
+boundary.
+
+Nothing below an entry point declares a grad mode of its own: no adapter, kernel,
+codec or mesh helper carries a ``torch.no_grad``. That is safe because
+``tests/test_inference_policy.py`` reaches every boundary and asks what mode it is
+in — ``torch.is_inference`` distinguishes this mechanism from ``no_grad``, so a kernel
+left outside its boundary fails there rather than quietly building a graph.
 """
 from __future__ import annotations
 
@@ -37,7 +44,7 @@ inference_lock = threading.RLock()
 def inference():
     """The engine's only grad-mode primitive (``torch.inference_mode``).
 
-    Use as ``with inference():`` at the three entry points listed in the module
+    Use as ``with inference():`` at the entry points listed in the module
     docstring, or as ``@inference()`` on a function that mutates weights in place.
     Beyond ``no_grad`` it also drops the autograd version counters, so a tensor
     produced here cannot be smuggled into a graph later.

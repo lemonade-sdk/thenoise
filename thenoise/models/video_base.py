@@ -129,8 +129,12 @@ class VideoModel(PixelModel):
         """
         return self._segment.params if self._refining is None else self._refining
 
-    def enter_refine(self, latents: torch.Tensor, cond, params) -> torch.Tensor:
-        """Nothing crosses for a clip but the canvas, which the run state carries forward."""
+    def enter_refine(self, latents: torch.Tensor, cond, params,
+                     frames: Sequence[torch.Tensor] = ()) -> torch.Tensor:
+        """Nothing crosses for a clip but the canvas, which the run state carries forward.
+
+        An adapter that pins frames into the latent re-writes them here from ``frames``.
+        """
         self._refining = params
         return latents
 

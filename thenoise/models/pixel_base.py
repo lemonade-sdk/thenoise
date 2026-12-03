@@ -162,9 +162,10 @@ class PixelModel(DiffusionModel):
             self._upscaler = built
         return self._upscaler
 
-    def enter_refine(self, latents: torch.Tensor, cond, params) -> torch.Tensor:
+    def enter_refine(self, latents: torch.Tensor, cond, params,
+                     frames: Sequence[torch.Tensor] = ()) -> torch.Tensor:
         """Cross into the cleaning pass: the canonical latent becomes whatever this model
-        steps on internally."""
+        steps on internally. A still has no use for ``frames``."""
         return self.prepare_latent(latents, cond, params)
 
     def exit_refine(self, latents: torch.Tensor, params) -> torch.Tensor:

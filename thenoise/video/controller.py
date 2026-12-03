@@ -81,10 +81,8 @@ class VideoPipelineController:
         encodes it into a clip-long latent, and each reference file's own bytes because a
         reference clip conditions with more than the frame the text encoder is shown.
         """
-        # The plan is in it because a pass makes the model encode each endpoint at the
-        # canvas it cleans at as well as the one it samples at.
         return ("reference", self.model.REFERENCE_SIZING, (spec.width, spec.height),
-                spec.frame_count, spec.plan, content_digest(images),
+                spec.frame_count, content_digest(images),
                 file_digest([guide.media for guide in spec.references]))
 
     @staticmethod
@@ -94,9 +92,10 @@ class VideoPipelineController:
 
         The plan is not in it, which is the point of the slot: the spans walk the same
         ladder whether or not a latent pass follows them, so a request that declined one
-        can be finished at the pass's canvas for the price of the cleaning alone. What a
-        pass does change is the encoded references — each endpoint also at the canvas it
-        cleans at — and those are inside ``prompt_key``.
+        can be finished at the pass's canvas for the price of the cleaning alone. Nor does
+        anything upstream of here depend on the plan, which is what keeps a slot written
+        later from invalidating the spans: ``store`` clears every slot after the one it
+        writes, and the reference encode is upstream of here.
 
         ``params`` is the whole of what a span consumes besides its conditioning, and the
         LoRAs travel with the role they were asked for, because a span switches them per
@@ -157,8 +156,6 @@ class VideoPipelineController:
             )
             images = self._reference_images(spec)
             guides = self._guides(spec)
-            # What the text encoder is shown: a reference clip is one picture to it, for
-            # as long as the presentation of a clip and its sound is unwritten.
             posters = [media.frames[0] for media in guides if media.frames]
             ref_key = None
             if images or guides:
@@ -245,17 +242,22 @@ class VideoPipelineController:
 
                 self._cache.store("sampling", sampling_key, x)
 
+            # Fitted at the canvas the spans sampled; a pass re-expresses them at its own.
+            held = ([pil_to_pixels(frame, model.pixel_channels)
+                     for frame in model.fit_references(images, (spec.width, spec.height))]
+                    if passes and images else [])
             for passed in passes:
                 progress("upscaling")
                 x, params = run_pass(
                     model, x, cond, params, passed, stages=stages,
                     pixels=spec.delivered[0] * spec.delivered[1], token=token,
-                    step_hook=stepping(token, progress, "sampling", done, total_steps))
+                    step_hook=stepping(token, progress, "sampling", done, total_steps),
+                    frames=held)
                 done += passed.refine.count if passed.refine is not None else 0
                 token.check()
 
             x = model.finalize_latent(x, params)
-            del cond_raw, latents, ref
+            del cond_raw, latents, ref, held
 
             # Audio decoding is optional and gets its own residency stage.
             audio = None

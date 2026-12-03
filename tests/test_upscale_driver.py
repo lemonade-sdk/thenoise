@@ -6,7 +6,10 @@ as a cached stage, since a pass is what a second request can afford on its back.
 """
 from __future__ import annotations
 
+import io
+
 from conftest import StubModel, StubNetUpscaler, StubVideo, header_of
+from PIL import Image
 from thenoise.jobs import Cancellation
 from thenoise.models.config import GenerateRequest, ModelConfig
 from thenoise.pipeline import PipelineController
@@ -30,9 +33,23 @@ class _ClipAdapter(StubVideo):
     LATENT_UPSCALE = PASS
 
 
-def _clip_stage(tmp_path, monkeypatch):
+class _KeyedClipAdapter(_ClipAdapter):
+    """The same, able to be shown the frame its clip starts on."""
+
+    name = "stub-keyed-clip-with-pass"
+    CAPABILITIES = {**_ClipAdapter.CAPABILITIES,
+                    "video": {**_ClipAdapter.CAPABILITIES["video"], "i2v": True}}
+
+
+def _png() -> bytes:
+    picture = io.BytesIO()
+    Image.new("RGB", (64, 64), "red").save(picture, format="PNG")
+    return picture.getvalue()
+
+
+def _clip_stage(tmp_path, monkeypatch, cls=_ClipAdapter):
     """A clip adapter, a controller over it, and the residency claims its renders make."""
-    model = _ClipAdapter(config=ModelConfig(
+    model = cls(config=ModelConfig(
         dit_paths={"": str(tmp_path / "dit")}, vae_path="vae",
         text_encoder_path="te", device="cpu", offload_device="cpu",
         headers={"": header_of(["weight"])}))
@@ -179,3 +196,27 @@ def test_the_span_slot_holds_the_run_that_produced_it(tmp_path, monkeypatch):
         _clip(tmp_path, monkeypatch, over=(controller, staged), **asked)
         assert model.calls["denoise_step"] == walked + asked["steps"], asked
         walked = model.calls["denoise_step"]
+
+
+def test_a_keyed_draft_answers_the_pass_as_well(tmp_path, monkeypatch):
+    """Nothing before the spans knows about the plan, which is what makes adding one cheap.
+
+    A pass re-expresses a pinned frame for its own canvas inside the pass, so flipping the
+    plan leaves the reference slot's key alone -- and rewriting that slot is what clears
+    every slot after it, spans included. A run that has seen the draft grows it for the
+    price of the cleaning, and pays for no encode.
+    """
+    steps = 3
+    model, controller, staged = _clip_stage(tmp_path, monkeypatch, cls=_KeyedClipAdapter)
+    _clip(tmp_path, monkeypatch, over=(controller, staged), steps=steps,
+          upscale=False, image=_png())
+    assert model.calls["denoise_step"] == steps
+
+    _clip(tmp_path, monkeypatch, over=(controller, staged), steps=steps,
+          upscale=True, image=_png())
+
+    assert model.calls["encode_reference"] == 1, "the encode was not run for the pass"
+    assert model.calls["encode_prompt"] == 1
+    assert model.calls["denoise_step"] == steps + CLEAN, "and the spans were not walked"
+    assert model.calls["init_latents"] == 1
+    assert model.get_upscaler().calls == 1
