@@ -463,10 +463,12 @@ def test_the_upscale_fields_reach_the_request(client):
     runtime = _runtime()
     client(runtime).post("/text2image", json={
         "prompt": "a fox", "upscale": True, "refine_steps": 0, "refine_denoise": 0.1,
+        "refine_sigmas": [0.4, 0.1],
     })
     request = runtime._pipeline.requests[-1]
     assert (request.upscale, request.refine_steps, request.refine_denoise) == (
         True, 0, 0.1)
+    assert request.refine_sigmas == [0.4, 0.1]
 
     client(runtime).post("/text2image", json={"prompt": "a fox"})
     assert runtime._pipeline.requests[-1].upscale is None

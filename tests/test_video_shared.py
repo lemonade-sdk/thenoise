@@ -8,6 +8,7 @@ from conftest import StubVideo, header_of, wan_adapter
 from test_media_read import RATE, _clip, _wav
 from thenoise.models.config import ModelConfig
 from thenoise.models.video_base import Segment, VideoModel
+from thenoise.upscale import UpscalerSpec
 from thenoise.models.wan_video import VARIANTS, Wan22Model
 from thenoise.vae.wan22 import WAN22_LATENTS_MEAN, WAN22_LATENTS_STD
 from thenoise.vae.wan_video import _comfy_vae_config
@@ -403,3 +404,28 @@ def test_the_ladder_and_the_shift_are_both_echoed(tmp_path):
     assert public["sigmas"] == [*GRID, 0.0]
     assert public["steps"] == len(GRID)
     assert public["flow_shift"] == 5.0
+
+
+CLEANING = [0.4, 0.1]
+
+
+def _resolve_cleaning(tmp_path, **overrides):
+    """A request resolved against a stub clip model that has a latent pass to clean."""
+    model = StubVideo(config=_stub_config(tmp_path))
+    model.LATENT_UPSCALE = UpscalerSpec("test:mock")
+    return model.resolve_video(VideoSpec(prompt="a fox", **overrides))
+
+
+def test_a_clips_cleaning_can_be_written_out(tmp_path):
+    """The tail the caller wrote, walked as written and echoed as a grid."""
+    resolved = _resolve_cleaning(tmp_path, refine_sigmas=CLEANING)
+
+    refine = resolved.plan.passes[0].refine
+    assert (refine.ladder, refine.count) == ((0.4, 0.1, 0.0), 2)
+    assert resolved.public()["upscale"]["passes"][0]["refine"] == {
+        "sigmas": [0.4, 0.1, 0.0]}
+
+
+def test_a_clips_cleaning_written_out_beside_a_knob_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="two answers to how the cleaning runs"):
+        _resolve_cleaning(tmp_path, refine_sigmas=CLEANING, refine_steps=2)

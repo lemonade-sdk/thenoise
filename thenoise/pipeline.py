@@ -525,6 +525,7 @@ class PipelineController:
             upscale=request.upscale,
             refine_steps=request.refine_steps,
             refine_denoise=request.refine_denoise,
+            refine_sigmas=request.refine_sigmas,
             pixel_upscaler=pixel_upscaler,
             pixel_scale=self._pixel_upscalers.scale(pixel_upscaler),
             main_steps=steps,

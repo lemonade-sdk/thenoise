@@ -125,6 +125,8 @@ produces, so they are used verbatim — no resolution-dependent shift is applied
   meant. A model's own default shift is the ladder the grid replaces rather than a second
   answer, so a grid on its own is fine.
 - A refine pass keeps its own short, low-strength sub-schedule: the ladder is the DiT's.
+  `refine_sigmas` writes that tail out, and refuses the same company
+  (see [Upscale passes](#upscale-passes)).
 - The resolved grid, terminal `0.0` included, is echoed with the run under `sigmas`, and
   for an image it is recorded in the PNG `generation_data` chunk too.
 
@@ -175,6 +177,7 @@ defaults when optional fields are omitted.
 | `sigmas` | float[] | A ladder to walk instead of the model's schedule; it settles the step count too, and `flow_shift` is refused beside it (see [Custom sigmas](#custom-sigmas)) |
 | `upscale` | boolean \| null | The clip's latent pass. `null` takes `GET /health`'s `upscale.default` — `true` for a release whose recipe is the pass; `false` delivers what the DiT sampled |
 | `refine_steps`, `refine_denoise` | int, number | How long the cleaning runs and how far it re-noises. Asking for either asks for the pass. See [upscale passes](#upscale-passes) |
+| `refine_sigmas` | float[] | The cleaning's tail written out, `0.0` implied: where it starts and how long it runs. Refused beside the two above |
 | `flow_shift` | number | The model's ladder walked at this bend instead (see [Ladder shifts](#ladder-shifts)) |
 | `sampler` | string | Denoising solver, model default when omitted — one of `GET /health`'s `samplers` |
 | `lora_specs` | string[] \| object | Optional LoRAs, as `name:weight`, looked up in `--lora-dir`. A model with more than one LoRA-able component also takes them by component: `{"dit": ["a:0.8"], "dit_low": ["b"]}` |
@@ -324,7 +327,9 @@ model whose pass *is* a checkpoint that was not loaded.
 its pass unless it is told not to. Each pass names its `domain` (`latent` before the decode,
 `pixel` after it), its `name`, the `scale` it multiplies each side by, and the `refine`
 that cleans what it grew — `denoise` being the sigma that starts from. These are the same
-keys a request sets and a PNG records, so a client reads one vocabulary everywhere.
+keys a request sets and a PNG records, so a client reads one vocabulary everywhere. A tail
+the caller wrote out is recorded as the grid it is (`{"sigmas": [0.4, 0.1, 0.0]}`), since
+`steps` and `denoise` both follow from it.
 
 `ref2v` is whether the loaded model has anywhere in its packing for a picture the clip is
 asked to resemble — as opposed to the frames it starts or ends on, which are `i2v` and
@@ -388,6 +393,7 @@ index_timestep_zero` (see [`/edit`](#post-edit)).
 | `upscale` | `bool\|null` | the model's answer | Run the model's latent upscale pass: its own transform of the latent, then the low-strength refine that cleans it. `null` takes the answer `GET /health` reports as `upscale.default`; `false` decodes what the DiT sampled |
 | `refine_steps` | `int\|null` | the model's recipe | Solver steps the refine runs; `0` hands the transform's output to the codec undenoised. Asking for it also asks for the latent pass |
 | `refine_denoise` | `float\|null` | the model's recipe | How far the refine re-noises the grown latent, in `[0.0, 1.0]` — the sigma it starts from, so it means the same on a shifted schedule. Asking for it also asks for the latent pass |
+| `refine_sigmas` | `float[]\|null` | the model's recipe | The cleaning's ladder written out, decreasing to an implied `0.0`: where it starts and how long it runs. Refused beside the two above. Asks for the latent pass |
 | `pixel_upscaler` | `string` | `null` | Pixel upscaler name (no `.safetensors` suffix) from `--upscaler-dir`, run after the decode. Its own scale comes off its file |
 | `sampler` | `string` | model default | Denoising solver — one of `GET /health`'s `samplers` |
 | `attention` | `string` | model default | How attention is computed — one of `GET /health`'s `attention_methods`. Every medium takes it; a model with one way to compute it answers only `auto` and `full` |
@@ -445,9 +451,10 @@ cannot deliver, and what a caller gets back is what ran:
 what those fields are charged for on every medium — and `delivered` is what the file
 holds. An upscale that names nothing leaves both equal and `passes` empty.
 
-`upscale: false` alongside `refine_steps` or `refine_denoise` is a **400**: the two knobs
-size a pass the same request has declined. Asking for a latent pass from a model that has
-none is a **400** naming the model.
+`upscale: false` alongside `refine_steps`, `refine_denoise` or `refine_sigmas` is a **400**:
+those size a pass the request declined. So is `refine_sigmas` beside either of the other two,
+whose answers a grid already gives. Asking for a latent pass from a model that has none is a
+**400** naming the model.
 
 There used to be `upscale_factor` and `upscale_type` here. What a run delivers follows from
 the passes and the weights behind them, so there is nothing left to ask for: the factor is

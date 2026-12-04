@@ -11,8 +11,9 @@ release's published tail — LTX's ``REFINE_GRID`` — for a shaped one.
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
-from typing import Dict, Optional
+from typing import Dict, Optional, Sequence
 
 from thenoise.samplers import Step, sigma_ladder, sigma_steps
 
@@ -35,6 +36,9 @@ class Refine:
     #: None = inherit the run's solver. :data:`DEFAULT_REFINE` names ``"euler"``, which is
     #: what a cleaning of this strength is walked with here.
     sampler: str | None = None
+    #: The ladder is a caller's grid rather than the release's, which is what
+    #: :meth:`describe` records: resampled to the same length, the two look identical.
+    verbatim: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "ladder", tuple(float(s) for s in self.ladder))
@@ -82,8 +86,7 @@ class Refine:
         """
         if self.share is None:
             return self
-        return Refine(ladder=self.ladder, steps=self.steps_for(main_steps),
-                      seed_offset=self.seed_offset, sampler=self.sampler)
+        return dataclasses.replace(self, steps=self.steps_for(main_steps), share=None)
 
     def grid(self) -> list[float]:
         """The sigmas walked, ending on ``0.0``: the ladder resampled to :attr:`count`.
@@ -98,24 +101,43 @@ class Refine:
         """One :class:`~thenoise.samplers.Step` per rung, in the model's device and dtype."""
         return sigma_steps(self.grid(), device, dtype)
 
-    def describe(self) -> Dict[str, int]:
-        """Keyed by the names a caller sets to ask for the cleaning."""
+    def describe(self) -> Dict[str, object]:
+        """Keyed by the names a caller sets to ask for the cleaning — or by the grid, when a
+        caller wrote one: ``steps`` and ``denoise`` are both derivable from it.
+        """
+        if self.verbatim:
+            return {"sigmas": list(self.ladder)}
         return {"steps": self.count, "denoise": self.sigma}
 
     def with_request(self, *, steps: Optional[int] = None,
-                     denoise: Optional[float] = None) -> "Refine":
+                     denoise: Optional[float] = None,
+                     sigmas: Optional[Sequence[float]] = None) -> "Refine":
         """This recipe as a request sized it, unset knobs leaving it alone. ``denoise``
         re-anchors the ladder and leaves a shaped one its own tail; a request to re-noise
         by nothing is the same decline as ``steps=0``, not a ladder of zeroes.
+
+        A grid is the tail verbatim — its first rung the level, its length the count — so it
+        is refused beside either knob and ends the recipe's ``share``. It arrives normalized:
+        descending, ending on ``0.0``.
         """
+        if sigmas is not None:
+            rival = "refine_steps" if steps is not None else "refine_denoise"
+            if steps is not None or denoise is not None:
+                raise ValueError(
+                    f"refine_sigmas and {rival} are two answers to how the cleaning runs: "
+                    "send one of them")
+            return dataclasses.replace(self, ladder=tuple(sigmas),
+                                       steps=len(sigmas) - 1, share=None,
+                                       verbatim=True)
         if denoise == 0.0:
             steps = 0
         if steps is None and denoise is None:
             return self
-        return Refine(
+        return dataclasses.replace(
+            self,
             ladder=self.ladder if denoise is None else (denoise, *self.ladder[1:]),
             steps=self.count if steps is None else steps,
-            seed_offset=self.seed_offset, sampler=self.sampler,
+            share=None,
         )
 
 

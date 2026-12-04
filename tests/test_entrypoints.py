@@ -281,6 +281,7 @@ def test_generate_wires_settings_paths_and_request(monkeypatch, fake_runtime):
             "--pixel-upscaler", "models/realesrgan.safetensors",
             "--upscale",
             "--refine-denoise", "0.1",
+            "--flow-shift", "2.5",
             "--sampler", "er_sde",
             "--qwen-vae-enhance",
             "--film-grain", "0.5",
@@ -301,6 +302,7 @@ def test_generate_wires_settings_paths_and_request(monkeypatch, fake_runtime):
     assert req.height == 768
     assert req.steps == 30
     assert req.sigmas == [1.0, 0.8, 0.5]
+    assert req.flow_shift == 2.5
     assert req.guidance_scale == 7.5
     assert req.seed == 99
     assert req.upscale is True
@@ -365,6 +367,7 @@ def test_edit_wires_images_into_the_request(fake_runtime, tmp_path):
                 "--text-encoder", "t",
                 "--prompt", "make it sunny",
                 "--image", str(img_path),
+                "--flow-shift", "2.5",
                 "--seed", "7",
             ]
         )
@@ -372,6 +375,7 @@ def test_edit_wires_images_into_the_request(fake_runtime, tmp_path):
     rt = fake_runtime[0]
     req = rt.pipeline.edit_request
     assert req.prompt == "make it sunny"
+    assert req.flow_shift == 2.5
     assert isinstance(req.image, list)
     assert len(req.image) == 1
     assert req.image[0].size == (64, 64)
@@ -408,6 +412,7 @@ def test_video_wires_paths_frames_and_lora_roles(video_runtime, tmp_path):
         "--prompt", "a fox turns into a cat", "--negative-prompt", "blur",
         "--width", "704", "--height", "480", "--frames", "9", "--fps", "24",
         "--steps", "8", "--guidance-scale", "3.5", "--flow-shift", "5",
+        "--refine-sigmas", "0.4,0.1",
         "--sampler", "unipc", "--seed", "7",
         "--image", str(first), "--end-image", str(last),
         "--lora", "high_lora:0.8", "--lora-low", "low_lora",
@@ -425,6 +430,7 @@ def test_video_wires_paths_frames_and_lora_roles(video_runtime, tmp_path):
     assert (spec.frames, spec.fps, spec.steps, spec.sampler, spec.seed) == (
         9, 24, 8, "unipc", 7)
     assert (spec.width, spec.height, spec.flow_shift) == (704, 480, 5.0)
+    assert spec.refine_sigmas == [0.4, 0.1]
 
     rendered = rt.pipeline.rendered
     assert rendered["spec"].mode == "flf2v"

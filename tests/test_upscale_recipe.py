@@ -112,3 +112,45 @@ def test_a_recipe_is_a_value_the_decode_cache_key_can_hold():
 def test_a_ladder_that_is_not_a_descent_to_zero_is_refused(ladder):
     with pytest.raises(ValueError):
         Refine(ladder=ladder)
+
+
+# ------------------------------------------------------- the tail written out
+
+
+def test_a_written_out_tail_is_walked_as_written():
+    """Its first rung is where the cleaning starts, its span how long."""
+    recipe = Refine(ladder=(0.909375, 0.5, 0.0), steps=3, seed_offset=5, sampler="unipc")
+
+    written = recipe.with_request(sigmas=(0.4, 0.2, 0.0))
+
+    assert (written.sigma, written.count) == (0.4, 2)
+    assert written.grid() == [0.4, 0.2, 0.0]
+    # What the grid says nothing about stays the recipe's.
+    assert (written.seed_offset, written.sampler) == (5, "unipc")
+
+
+def test_a_written_out_tail_answers_the_share_of_the_run_it_ends():
+    shared = Refine(ladder=(0.909375, 0.5, 0.25, 0.0), share=3 / 8)
+
+    written = shared.resolved(8).with_request(sigmas=(0.6, 0.0))
+
+    assert (written.share, written.count) == (None, 1)
+
+
+def test_a_written_out_tail_is_recorded_as_one_however_ordinary_it_looks():
+    """Resampled to the same rungs, a recipe and a caller's grid are the same numbers, so
+    it is the provenance the record carries.
+    """
+    written = Refine(ladder=(0.25, 0.0)).with_request(sigmas=(0.25, 0.125, 0.0))
+    recipe = Refine(ladder=(0.25, 0.0), steps=2)
+
+    assert written.grid() == recipe.grid()
+    assert written.describe() == {"sigmas": [0.25, 0.125, 0.0]}
+    assert recipe.describe() == {"steps": 2, "denoise": 0.25}
+
+
+@pytest.mark.parametrize("knob", [{"steps": 2}, {"denoise": 0.1}, {"denoise": 0.0}],
+                         ids=["steps", "denoise", "declined"])
+def test_a_written_out_tail_and_a_knob_are_two_answers_to_one_question(knob):
+    with pytest.raises(ValueError, match="two answers to how the cleaning runs"):
+        Refine(ladder=(0.25, 0.0)).with_request(sigmas=(0.4, 0.0), **knob)

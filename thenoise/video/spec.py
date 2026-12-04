@@ -153,6 +153,8 @@ class VideoSpec(BaseModel):
     upscale: bool | None = None
     refine_steps: Annotated[int, Field(ge=0)] | None = None
     refine_denoise: Annotated[float, Field(ge=0, le=1)] | None = None
+    #: The cleaning's tail written out; refused beside the two knobs above.
+    refine_sigmas: list[float] | None = None
     flow_shift: PositiveFinite | None = None
     seed: Seed = None
     output_format: Literal["mp4", "webm"] | None = None

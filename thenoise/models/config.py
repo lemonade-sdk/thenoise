@@ -125,11 +125,13 @@ class GenerateRequest:
     flow_shift: Optional[float] = None
     guidance_scale: Optional[float] = None
     seed: Optional[int] = None
-    #: ``None`` is the model's own answer to all three. Either refine knob also asks
+    #: ``None`` is the model's own answer to all of these. Either refine knob also asks
     #: for the latent pass, and ``refine_steps: 0`` hands the transform's own output on.
     upscale: Optional[bool] = None
     refine_steps: Optional[int] = None
     refine_denoise: Optional[float] = None
+    #: The cleaning's tail written out; refused beside the two knobs above.
+    refine_sigmas: Optional[List[float]] = None
     sampler: Optional[str] = None
     lora_specs: LoraSpecs = None
     pixel_upscaler: Optional[str] = None

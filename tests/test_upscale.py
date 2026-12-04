@@ -119,9 +119,29 @@ def test_a_refine_knob_asks_for_the_pass_it_sizes():
     assert _plan(spec=LATENT_2X, refine_denoise=0.2).upscaled
 
 
+def test_a_written_out_tail_is_the_cleaning_and_asks_for_the_pass():
+    """Nothing of the recipe's own ladder survives it."""
+    shaped = UpscalerSpec("sesqui:flux2", refine=Refine(ladder=(1.0, 0.5, 0.2, 0.0)))
+
+    plan = _plan(spec=shaped, refine_sigmas=[0.4, 0.1])
+
+    refine = plan.pre_decode[0].refine
+    assert plan.upscaled
+    assert (refine.ladder, refine.count) == ((0.4, 0.1, 0.0), 2)
+
+
+def test_an_empty_written_out_tail_asks_for_nothing():
+    """An empty grid says nothing, as on the main ladder; the decline is ``refine_steps: 0``."""
+    plan = _plan(spec=LATENT_2X, refine_sigmas=[])
+
+    assert not plan.upscaled
+    assert plan.pre_decode == ()
+
+
 @pytest.mark.parametrize("asked", [
     {"upscale": False, "refine_steps": 2},
     {"upscale": False, "refine_denoise": 0.2},
+    {"upscale": False, "refine_sigmas": [0.4, 0.1]},
 ])
 def test_declining_the_pass_while_sizing_its_cleaning_is_refused(asked):
     """The one contradiction between these fields."""
@@ -133,6 +153,7 @@ def test_declining_the_pass_while_sizing_its_cleaning_is_refused(asked):
     {"upscale": True},
     {"refine_steps": 2},
     {"refine_denoise": 0.2},
+    {"refine_sigmas": [0.4, 0.1]},
 ])
 def test_asking_a_model_with_no_latent_pass_for_one_names_the_model(asked):
     with pytest.raises(ValueError, match=r"'toy' has no latent upscale pass"):

@@ -8,7 +8,9 @@ and a PNG records about the upscale.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple
+
+from thenoise.utils.spec import normalize_sigmas
 
 from .recipe import Refine
 
@@ -89,6 +91,7 @@ def plan_upscale(
     upscale: Optional[bool] = None,
     refine_steps: Optional[int] = None,
     refine_denoise: Optional[float] = None,
+    refine_sigmas: Optional[Sequence[float]] = None,
     pixel_upscaler: Optional[str] = None,
     pixel_scale: int = 0,
     main_steps: int = 0,
@@ -98,13 +101,15 @@ def plan_upscale(
     ``spec`` is the model's declaration or ``None``, ``pixel_scale`` the native scale read
     off the named pixel net's file, ``0`` when there is no net. ``main_steps`` sizes a
     recipe whose length is a share of the run; a model whose recipe states its own count
-    never reads it.
+    never reads it, and neither does a request that wrote the tail out.
     """
-    asked_refine = refine_steps is not None or refine_denoise is not None
+    grid = normalize_sigmas(refine_sigmas)
+    asked_refine = (refine_steps is not None or refine_denoise is not None
+                    or grid is not None)
     if upscale is False and asked_refine:
         raise ValueError(
-            "refine_steps and refine_denoise size the latent pass, which this request "
-            "declined with upscale: false"
+            "refine_steps, refine_denoise and refine_sigmas size the latent pass, which "
+            "this request declined with upscale: false"
         )
     # Unstated is the declaration's answer, not the caller's; and sizing the cleaning
     # is asking for the thing being cleaned.
@@ -116,7 +121,7 @@ def plan_upscale(
     passes: List[Pass] = []
     if latent:  # refused above if the model has no pass to give
         recipe = spec.refine.resolved(main_steps).with_request(
-            steps=refine_steps, denoise=refine_denoise)
+            steps=refine_steps, denoise=refine_denoise, sigmas=grid)
         passes.append(spec.as_pass(recipe))
     if pixel_upscaler and pixel_scale > 0:
         passes.append(Pass(PIXEL, pixel_upscaler, pixel_scale))

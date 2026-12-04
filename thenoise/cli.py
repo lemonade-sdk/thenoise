@@ -187,6 +187,10 @@ def _add_latent_pass_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--refine-denoise", type=float, default=None, metavar="SIGMA",
                    help="how far the refine re-noises the grown latent, 0.0-1.0 "
                         "(default: the model's own recipe). Asks for the latent pass")
+    p.add_argument("--refine-sigmas", type=_sigma_ladder, metavar="S1,S2,...",
+                   help="the cleaning's ladder written out, decreasing towards 0.0 "
+                        "(implied): where it starts and how long, so it is refused beside "
+                        "the two above. Asks for the latent pass")
 
 
 def _add_video_args(p: argparse.ArgumentParser) -> None:

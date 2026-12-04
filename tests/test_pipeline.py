@@ -137,6 +137,24 @@ def test_a_model_with_no_latent_pass_refuses_the_flag_by_name():
         _controller(model)._resolve_pipeline(_request(upscale=True), is_edit=False)
 
 
+def test_a_cleaning_written_out_reaches_the_plan_and_the_echo():
+    """Echoed as the grid it is, not as the pair of knobs it answers for."""
+    resolved = _controller()._resolve_pipeline(
+        _request(refine_sigmas=[0.4, 0.1]), is_edit=False)
+
+    refine = resolved.plan.passes[0].refine
+    assert (refine.ladder, refine.count) == ((0.4, 0.1, 0.0), 2)
+    assert resolved.public()["upscale"]["passes"][0]["refine"] == {
+        "sigmas": [0.4, 0.1, 0.0]}
+
+
+def test_a_cleaning_written_out_beside_a_knob_is_refused_as_two_answers():
+    for other in ({"refine_steps": 2}, {"refine_denoise": 0.2}):
+        with pytest.raises(ValueError, match="two answers to how the cleaning runs"):
+            _controller()._resolve_pipeline(_request(refine_sigmas=[0.4, 0.1], **other),
+                                            is_edit=False)
+
+
 def test_resolve_drops_pixel_upscaler_when_no_dir_is_configured(tmp_path):
     """A requested pixel upscaler is silently ignored without ``--upscaler-dir``.
 
@@ -285,6 +303,11 @@ def test_the_decode_key_carries_the_passes_before_the_decode():
     lighter = _plan(model, upscale=True, refine_denoise=0.05)
     assert controller._cache_key_decode(sampling_key, refined) != \
         controller._cache_key_decode(sampling_key, lighter)
+
+    # A tail written out is a different thing handed to the codec, at the same count.
+    written = _plan(model, upscale=True, refine_sigmas=[0.25, 0.05])
+    assert controller._cache_key_decode(sampling_key, refined) != \
+        controller._cache_key_decode(sampling_key, written)
 
 
 def test_a_refined_run_is_not_a_cache_hit_of_a_plain_one():
