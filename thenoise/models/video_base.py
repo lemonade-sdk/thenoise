@@ -116,7 +116,8 @@ class VideoModel(PixelModel):
         plan = plan_upscale(
             model=self.name, sampled=(width, height), spec=self.latent_pass(),
             upscale=spec.upscale, refine_steps=spec.refine_steps,
-            refine_denoise=spec.refine_denoise, main_steps=resolved.steps)
+            refine_denoise=spec.refine_denoise, refine_sigmas=spec.refine_sigmas,
+            main_steps=resolved.steps)
         # Attached whatever it says: a declined pass echoes an empty list, not silence.
         resolved = dataclasses.replace(resolved, width=width, height=height, plan=plan)
         return resolved

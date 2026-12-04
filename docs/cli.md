@@ -77,6 +77,8 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 | `--width` | no | model default | Output width (omit for auto) |
 | `--height` | no | model default | Output height (omit for auto) |
 | `--steps` | no | model default | Denoising steps |
+| `--sigmas` | no | the model's schedule | The ladder to walk instead: comma-separated decreasing noise levels, `1.0` pure noise to `0.0` clean (implied), e.g. `1.0,0.8,0.5`. One step per interval, so it settles the length and `--steps` is beside it — sending both runs the grid and logs a warning (see [Custom sigmas](api.md#custom-sigmas)) |
+| `--flow-shift` | no | model default | The model's ladder walked at this bend instead; refused beside `--sigmas` (see [Ladder shifts](api.md#ladder-shifts)) |
 | `--guidance-scale` | no | model default | CFG scale (≤ 1.0 disables CFG) |
 | `--seed` | no | random | Random seed |
 | `--out` | no | `out.png` | Output file path |
@@ -85,6 +87,7 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 | `--no-upscale` | no | — | Decode what the DiT sampled, on a model that runs a latent upscale pass by default |
 | `--refine-steps` | no | the model's recipe | Solver steps the refine runs (`0` hands the grown latent to the codec undenoised). Asks for the latent pass |
 | `--refine-denoise` | no | the model's recipe | How far the refine re-noises the grown latent, `0.0`–`1.0`. Asks for the latent pass |
+| `--refine-sigmas` | no | the model's recipe | The cleaning's ladder written out, comma-separated down to an implied `0.0`: where it starts and how long it runs. Refused beside the two above. Asks for the latent pass |
 | `--pixel-upscaler` | no | — | Full path to the pixel upscaler model (one-shot; e.g. a Real-ESRGAN `.safetensors`) |
 | `--sampler` | no | model default | Solver: `er_sde`, `euler` or `unipc` |
 | `--qwen-vae-enhance` | no | off | Nyquist notch post-filter (removes 2px grid artifacts) |
@@ -156,11 +159,13 @@ bars the solver's steps and the written frames as it goes.
 | `--duration` | no | — | Clip length in seconds, an alternative to `--frames` |
 | `--fps` | no | model default | Frame rate, both of the clip and of the container |
 | `--steps` | no | model default | Denoising steps |
+| `--sigmas` | no | the model's schedule | The ladder to walk instead of the model's, as for `generate`, and refused beside `--flow-shift`, which asks the same question the other way (see [Custom sigmas](api.md#custom-sigmas)) |
 | `--upscale` / `--no-upscale` | no | the model's answer | Run or decline the model's latent pass (see [Upscaling](#upscaling)). A release whose recipe is the pass answers yes; `--no-upscale` is the cheaper draft |
 | `--refine-steps` | no | the model's recipe | Solver steps the cleaning runs (`0` delivers the transform's output undenoised). Asks for the pass |
 | `--refine-denoise` | no | the model's recipe | How far that cleaning re-noises the grown latent, `0.0`–`1.0`. Asks for the pass |
+| `--refine-sigmas` | no | the model's recipe | That cleaning's ladder written out, `0.0` implied; refused beside the two above. Asks for the pass |
 | `--guidance-scale` | no | model default | CFG; on a two-expert model, of the high-noise half |
-| `--flow-shift` | no | model default | Schedule shift; a distilled LoRA wants the one it ships with |
+| `--flow-shift` | no | model default | The model's ladder walked at this bend instead; a distilled LoRA wants the one it ships with (see [Ladder shifts](api.md#ladder-shifts)) |
 | `--sampler` | no | model default | Denoising solver: `er_sde`, `euler` or `unipc` |
 | `--seed` | no | random | Random seed |
 | `--image` | no | — | image the clip starts on |
@@ -192,6 +197,8 @@ flag.
 | `--image` | yes | — | The picture whose shape to reconstruct. Repeat it for the views of one object, which only a model with a multi-view tower accepts |
 | `--latents` | no | model default | Latent tokens to denoise |
 | `--steps`, `--guidance-scale`, `--sampler`, `--seed` | no | model default | Sampling parameters, as for `generate` |
+| `--sigmas` | no | the model's schedule | The ladder to walk instead of the model's, as for `generate`: one step per interval, so it settles the length (see [Custom sigmas](api.md#custom-sigmas)) |
+| `--flow-shift` | no | model default | The model's ladder walked at this bend instead; refused beside `--sigmas` (see [Ladder shifts](api.md#ladder-shifts)) |
 | `--octree-resolution` | no | model default | Finest voxel grid the surface is cut from; the knob that costs time and memory, and 768 is the ceiling |
 | `--bounds` | no | model default | Half-width of the sampled volume, in latent units |
 | `--mc-level` | no | model default (`1/512`) | The field value the surface is cut at |
@@ -327,6 +334,10 @@ the same thing whatever the model's schedule is shifted to, and `--refine-steps 
 the transform's own output to the codec undenoised. Either one asks for the latent pass by
 itself, so `--refine-denoise 0.08` is a lighter cleaning of the model's own 2×, not a
 different amount of zoom.
+
+`--refine-sigmas` replaces the recipe instead of reshaping it — the tail written out, `0.0`
+implied — so it answers both of the questions the other two ask, and sending it with either is
+refused.
 
 Every image release today waits to be told; LTX runs its pass by default — when its
 `--spatial-upscaler` was loaded — and is declined with `--no-upscale`, which runs the whole

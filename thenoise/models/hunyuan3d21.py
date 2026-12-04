@@ -21,6 +21,7 @@ from thenoise.dit.hunyuan3d21 import (
 from thenoise.mesh.extract import Mesh, extract_surface
 from thenoise.mesh.octree import sample_sdf
 from thenoise.mesh.spec import DEFAULT_MESH_SCALE
+from thenoise.utils.math import time_shift
 from thenoise.models.base import (
     Conditioning,
     DiffusionModel,
@@ -118,8 +119,18 @@ class Hunyuan3D21ShapeModel(DiffusionModel):
         return torch.randn(shape, generator=generator, device=dev, dtype=self.dtype)
 
     def schedule(self, params: MeshSamplingParams) -> list[Step]:
-        """A uniform sigma grid unless the request brought one; ``t`` is the sigma itself."""
-        grid = self.pref("sigmas") or torch.linspace(1.0, 0.0, params.steps + 1).tolist()
+        """Uniform from pure noise to clean; ``t`` is the sigma itself.
+
+        A grid, from the request or a marker, arrives from the controller instead: this is
+        what runs when there is none. The released sampler shifts nothing, so a requested
+        shift walks this same ladder shifted and says so.
+        """
+        grid = torch.linspace(1.0, 0.0, params.steps + 1).tolist()
+        shift = params.flow_shift
+        if shift is not None:
+            self.warn_off_release_ladder(shift, "its uniform ladder shifted, where the "
+                                                "released sampler shifts nothing")
+            grid = [time_shift(one, shift) for one in grid]
         return sigma_steps(grid, torch.device(self.device), torch.float32)
 
     def denoise_step(

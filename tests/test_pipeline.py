@@ -16,7 +16,8 @@ from conftest import StubLatentUpscaler, StubModel, StubNetUpscaler, TrackedModu
 from thenoise.memory import MemoryManager
 from thenoise.models.config import GenerateRequest, SamplingParams
 from thenoise.postprocess import FILTERS, POSTPROCESS_NAMES, PostprocessOptions
-from thenoise.pipeline import PipelineController, _normalize_sigmas
+from thenoise.pipeline import PipelineController
+from thenoise.utils.spec import normalize_sigmas
 from thenoise.samplers import create_sampler
 from thenoise.upscale import (
     LATENT,
@@ -134,6 +135,24 @@ def test_a_model_with_no_latent_pass_refuses_the_flag_by_name():
     model.LATENT_UPSCALE = None
     with pytest.raises(ValueError, match="no latent upscale pass"):
         _controller(model)._resolve_pipeline(_request(upscale=True), is_edit=False)
+
+
+def test_a_cleaning_written_out_reaches_the_plan_and_the_echo():
+    """Echoed as the grid it is, not as the pair of knobs it answers for."""
+    resolved = _controller()._resolve_pipeline(
+        _request(refine_sigmas=[0.4, 0.1]), is_edit=False)
+
+    refine = resolved.plan.passes[0].refine
+    assert (refine.ladder, refine.count) == ((0.4, 0.1, 0.0), 2)
+    assert resolved.public()["upscale"]["passes"][0]["refine"] == {
+        "sigmas": [0.4, 0.1, 0.0]}
+
+
+def test_a_cleaning_written_out_beside_a_knob_is_refused_as_two_answers():
+    for other in ({"refine_steps": 2}, {"refine_denoise": 0.2}):
+        with pytest.raises(ValueError, match="two answers to how the cleaning runs"):
+            _controller()._resolve_pipeline(_request(refine_sigmas=[0.4, 0.1], **other),
+                                            is_edit=False)
 
 
 def test_resolve_drops_pixel_upscaler_when_no_dir_is_configured(tmp_path):
@@ -284,6 +303,11 @@ def test_the_decode_key_carries_the_passes_before_the_decode():
     lighter = _plan(model, upscale=True, refine_denoise=0.05)
     assert controller._cache_key_decode(sampling_key, refined) != \
         controller._cache_key_decode(sampling_key, lighter)
+
+    # A tail written out is a different thing handed to the codec, at the same count.
+    written = _plan(model, upscale=True, refine_sigmas=[0.25, 0.05])
+    assert controller._cache_key_decode(sampling_key, refined) != \
+        controller._cache_key_decode(sampling_key, written)
 
 
 def test_a_refined_run_is_not_a_cache_hit_of_a_plain_one():
@@ -459,13 +483,13 @@ def test_the_cleaning_runs_the_solver_the_recipe_names(monkeypatch, recipe_sampl
 )
 def test_normalize_sigmas_returns_the_full_grid(values, grid):
     """ComfyUI-style: the trailing 0.0 is implied, so N values are N steps."""
-    assert _normalize_sigmas(values) == grid
+    assert normalize_sigmas(values) == grid
 
 
 def test_normalize_sigmas_none_or_empty_is_no_grid():
     """``None`` is "unset", ``[]`` is "switch the grid off"."""
-    assert _normalize_sigmas(None) is None
-    assert _normalize_sigmas([]) is None
+    assert normalize_sigmas(None) is None
+    assert normalize_sigmas([]) is None
 
 
 @pytest.mark.parametrize(
@@ -489,7 +513,7 @@ def test_normalize_sigmas_none_or_empty_is_no_grid():
 )
 def test_normalize_sigmas_rejects_a_bad_grid(values):
     with pytest.raises(ValueError):
-        _normalize_sigmas(values)
+        normalize_sigmas(values)
 
 
 def test_resolve_sigmas_set_the_step_count():
@@ -848,7 +872,8 @@ def test_pnginfo_json_block_covers_every_field():
             tint=-0.1, sharpening=0.2, film_grain=0.5,
         ),
         lora_specs=["a:1.0"],
-        sigmas=[1.0, 0.5, 0.0], ref_method="index_timestep_zero", kv_cache=True,
+        sigmas=[1.0, 0.5, 0.0], flow_shift=2.0,
+        ref_method="index_timestep_zero", kv_cache=True,
     )
     data = json.loads(_chunk_text(info, "generation_data"))
     assert data == {
@@ -865,7 +890,8 @@ def test_pnginfo_json_block_covers_every_field():
         "vibrance": -0.2, "temperature": 0.3, "tint": -0.1,
         "sharpening": 0.2, "film_grain": 0.5,
         "lora_specs": ["a:1.0"],
-        "sigmas": [1.0, 0.5, 0.0], "ref_method": "index_timestep_zero",
+        "sigmas": [1.0, 0.5, 0.0], "flow_shift": 2.0,
+        "ref_method": "index_timestep_zero",
         "kv_cache": True,
     }
 
@@ -1260,3 +1286,75 @@ def test_the_upscale_stage_holds_the_weights_the_pass_builds(monkeypatch):
 
     assert ("dit", "vae", UPSCALER_ROLE) in [names for names, _ in asked]
     assert model.memory.component(UPSCALER_ROLE) is not None
+
+
+# ------------------------------------------------------------------ the shift
+
+
+class _ShiftedModel(StubModel):
+    """An adapter whose ladder is walked at a shift of its own."""
+
+    DEFAULT_PREFS = {**StubModel.DEFAULT_PREFS, "flow_shift": 4.0}
+
+
+def test_a_shift_reaches_the_adapter_that_walks_it():
+    model = StubModel()
+    _controller(model).generate(_request(flow_shift=2.0))
+
+    assert model.params_seen[-1].flow_shift == 2.0
+
+
+def test_the_models_own_shift_answers_a_request_that_asks_for_none():
+    model = _ShiftedModel()
+    resolved = _controller(model)._resolve_pipeline(_request(), is_edit=False)
+    assert resolved.flow_shift == 4.0
+
+    _controller(model).generate(_request())
+    assert model.params_seen[-1].flow_shift == 4.0
+
+    asked = _controller(model)._resolve_pipeline(_request(flow_shift=2.0), is_edit=False)
+    assert asked.flow_shift == 2.0
+
+
+def test_a_shift_beside_a_ladder_is_refused_as_two_answers():
+    """One question about the ladder, however the request phrases it."""
+    with pytest.raises(ValueError, match="two answers to what ladder to walk"):
+        _controller()._resolve_pipeline(
+            _request(sigmas=[1.0, 0.5], flow_shift=2.0), is_edit=False)
+
+
+def test_a_shift_the_solver_cannot_walk_is_refused():
+    for asked in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="finite and positive"):
+            _controller()._resolve_pipeline(_request(flow_shift=asked), is_edit=False)
+
+
+def test_the_shift_is_echoed_with_the_ladder_it_did_not_use():
+    resolved = _controller(_ShiftedModel())._resolve_pipeline(
+        _request(sigmas=[1.0, 0.5]), is_edit=False)
+
+    public = resolved.public()
+    assert (public["sigmas"], public["flow_shift"], public["steps"]) == (
+        [1.0, 0.5, 0.0], 4.0, 2)
+
+
+def test_another_shift_is_another_run_over_the_same_seed():
+    """Same seed, same grid, different ladder: the latents are not reusable."""
+    controller = _controller(_ShiftedModel())
+    controller.generate(_request(flow_shift=4.0))
+    controller.generate(_request(flow_shift=4.0))
+    assert controller.model.calls["denoise_step"] == 2
+
+    apart = _controller(_ShiftedModel())
+    apart.generate(_request(flow_shift=4.0))
+    apart.generate(_request(flow_shift=2.0))
+    assert apart.model.calls["denoise_step"] == 4
+
+
+def test_finalize_records_the_shift_the_ladder_was_walked_at():
+    controller = _controller(_ShiftedModel())
+    image = controller.generate(_request(flow_shift=2.0))
+
+    record = json.loads(_all_texts(image._pnginfo)["generation_data"])
+    assert (record["flow_shift"], record["sigmas"]) == (2.0, None)
+    assert "Flow shift: 2" in _all_texts(image._pnginfo)["parameters"]

@@ -91,9 +91,26 @@ def _add_postprocess_args(p: argparse.ArgumentParser) -> None:
     add_flags(p, PostprocessOptions, bounds=True)
 
 
+def _sigma_ladder(value: str) -> list[float]:
+    """``S1,S2,...`` as a ladder. Whether the numbers make one is the spec's business."""
+    try:
+        return [float(one) for one in value.split(",") if one.strip()]
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"wants comma-separated sigmas (e.g. 1.0,0.8,0.5), got {value!r}") from None
+
+
 def _add_solver_args(p: argparse.ArgumentParser) -> None:
     """What every diffused medium is asked for in the same words, all of them optional."""
     p.add_argument("--steps", type=int)
+    p.add_argument("--sigmas", type=_sigma_ladder, metavar="S1,S2,...",
+                   help="the ladder to walk instead of the model's schedule, decreasing "
+                        "towards 0.0 (implied): one step per interval, so --steps is "
+                        "beside it")
+    p.add_argument("--flow-shift", type=float,
+                   help="the model's ladder walked at this shift instead of its own; a "
+                        "model whose ladder is a published grid has no shift in it, and "
+                        "answers by walking its family's shiftable one")
     p.add_argument("--guidance-scale", type=float)
     p.add_argument("--sampler", metavar="NAME",
                    help="denoising solver (default: the model's)")
@@ -170,6 +187,10 @@ def _add_latent_pass_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--refine-denoise", type=float, default=None, metavar="SIGMA",
                    help="how far the refine re-noises the grown latent, 0.0-1.0 "
                         "(default: the model's own recipe). Asks for the latent pass")
+    p.add_argument("--refine-sigmas", type=_sigma_ladder, metavar="S1,S2,...",
+                   help="the cleaning's ladder written out, decreasing towards 0.0 "
+                        "(implied): where it starts and how long, so it is refused beside "
+                        "the two above. Asks for the latent pass")
 
 
 def _add_video_args(p: argparse.ArgumentParser) -> None:
@@ -186,8 +207,6 @@ def _add_video_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--fps", type=int)
     _add_solver_args(p)
     _add_latent_pass_args(p)
-    p.add_argument("--flow-shift", type=float,
-                   help="schedule shift; a distilled LoRA wants the one it ships with")
     p.add_argument("--output-format", choices=["mp4", "webm"],
                    help="container; --out's extension is taken when this is left out")
     p.add_argument("--image", metavar="PATH",

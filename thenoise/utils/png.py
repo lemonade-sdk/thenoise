@@ -46,6 +46,7 @@ def build_pnginfo(
     postprocess: PostprocessOptions,
     lora_specs: Optional[List[str]],
     sigmas: Optional[List[float]] = None,
+    flow_shift: Optional[float] = None,
     ref_method: Optional[str] = None,
     kv_cache: Optional[bool] = None,
     source: Optional["PIL.Image.Image"] = None,
@@ -68,6 +69,8 @@ def build_pnginfo(
         **option_values(postprocess),
         "lora_specs": lora_specs,
         "sigmas": sigmas,
+        # Both answers to what ladder, since a grid says nothing about the other one.
+        "flow_shift": flow_shift,
         "ref_method": ref_method,
         "kv_cache": kv_cache,
     }
@@ -98,6 +101,8 @@ def build_pnginfo(
         meta_parts.append(f"LoRA: {'; '.join(lora_specs)}")
     if sigmas:
         meta_parts.append(f"Sigmas: {'/'.join(f'{s:g}' for s in sigmas)}")
+    if flow_shift is not None:
+        meta_parts.append(f"Flow shift: {flow_shift:g}")
     parts.append(", ".join(meta_parts))
     pnginfo.add_text("parameters", "\n".join(parts))
 

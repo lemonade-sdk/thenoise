@@ -65,6 +65,19 @@ def test_cli_rejects_removed_flags(parse):
         parse(["serve", "--model", "krea2"])
 
 
+def test_one_ladder_flag_for_every_diffused_command(parse):
+    """``--sigmas`` is the same comma-separated list wherever a ladder is walked."""
+    for command, base in (("generate", PATHS + ["--prompt", "a fox"]),
+                          ("edit", PATHS + ["--prompt", "a fox", "--image", "in.png"]),
+                          ("video", PATHS + ["--prompt", "a fox"]),
+                          ("mesh", ["--dit", "shape.safetensors",
+                                    "--image", "in.png"])):
+        assert parse([command, *base, "--sigmas", "1.0,0.8,0.5"]).sigmas == [
+            1.0, 0.8, 0.5], command
+    with pytest.raises(SystemExit):
+        parse(["generate", *PATHS, "--prompt", "x", "--sigmas", "1.0,mid"])
+
+
 # --------------------------------------------------------------- generate/edit
 
 
@@ -76,6 +89,7 @@ def test_cli_generate_parses(parse):
         "--lora", "pose.safetensors:1.0",
         "--pixel-upscaler", "/models/RealESRGAN_x4.safetensors",
         "--refine-steps", "2", "--refine-denoise", "0.1",
+        "--refine-sigmas", "0.4,0.1",
     ])
     assert args.command == "generate"
     assert args.prompt == "a fox"
@@ -85,6 +99,7 @@ def test_cli_generate_parses(parse):
     assert args.pixel_upscaler == "/models/RealESRGAN_x4.safetensors"
     assert args.upscale is None  # nobody spoke: the model's declaration answers
     assert (args.refine_steps, args.refine_denoise) == (2, 0.1)
+    assert args.refine_sigmas == [0.4, 0.1]
     # ``generate`` takes a one-shot path, not a server directory.
     assert not hasattr(args, "upscaler_dir")
 
@@ -200,8 +215,10 @@ def test_cli_video_requires_a_prompt_and_takes_no_pixel_pass(parse):
         parse(["video", *PATHS])
     # A clip runs the latent pass and sizes its cleaning, like a still. What it has no
     # pixel tail for is D4: the mux streams frames, and a pixel pass wants the clip.
-    asked = parse(["video", *PATHS, "--prompt", "x", "--upscale", "--refine-steps", "2"])
-    assert (asked.upscale, asked.refine_steps) == (True, 2)
+    asked = parse(["video", *PATHS, "--prompt", "x", "--upscale", "--refine-steps", "2",
+                   "--refine-sigmas", "0.4,0.1"])
+    assert (asked.upscale, asked.refine_steps, asked.refine_sigmas) == (
+        True, 2, [0.4, 0.1])
     assert parse(["video", *PATHS, "--prompt", "x", "--no-upscale"]).upscale is False
     with pytest.raises(SystemExit):
         parse(["video", *PATHS, "--prompt", "x", "--pixel-upscaler", "u.safetensors"])
@@ -310,3 +327,21 @@ def test_out_defaults_to_png_when_no_extension(out, expected):
     from thenoise.utils.paths import ensure_png_extension
 
     assert ensure_png_extension(out) == expected
+
+
+def test_one_shift_flag_for_every_diffused_command(parse):
+    """``--flow-shift`` asks the same question of a still, a clip and a shape."""
+    for command, base in (("generate", PATHS + ["--prompt", "a fox"]),
+                          ("edit", PATHS + ["--prompt", "a fox", "--image", "in.png"]),
+                          ("video", PATHS + ["--prompt", "a fox"]),
+                          ("mesh", ["--dit", "shape.safetensors", "--image", "in.png"])):
+        assert parse([command, *base, "--flow-shift", "2.5"]).flow_shift == 2.5, command
+
+    assert parse(["generate", *PATHS, "--prompt", "x"]).flow_shift is None
+
+
+def test_a_shift_and_a_ladder_arrive_as_two_answers_to_one_question(parse):
+    """The refusal is the resolve's, not the parser's, wherever both are offered."""
+    args = parse(["generate", *PATHS, "--prompt", "x", "--sigmas", "1.0,0.5",
+                   "--flow-shift", "2.5"])
+    assert (args.sigmas, args.flow_shift) == ([1.0, 0.5], 2.5)

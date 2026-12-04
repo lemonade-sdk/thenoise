@@ -24,7 +24,7 @@ import torch
 
 from thenoise.dit.fibo2.encoder import load_fibo2_text_encoder
 from thenoise.dit.fibo2.models import Fibo2Params, gist_count, sequence_positions
-from thenoise.dit.fibo2.sampling import get_sigmas, shift
+from thenoise.dit.fibo2.sampling import SHIFT as FIBO_SHIFT, get_sigmas
 from thenoise.dit.fibo2.sizes import trained_size
 from thenoise.dit.fibo2.utils import FIBO2_SIGNATURE, detect_params, load_fibo2_dit
 from thenoise.models.base import (
@@ -57,6 +57,7 @@ class Fibo2Model(PixelModel):
         "guidance_scale": 1.0,
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
+        "flow_shift": FIBO_SHIFT,
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": True,
@@ -175,7 +176,8 @@ class Fibo2Model(PixelModel):
         return self.dit.gist_tokens(context)
 
     def schedule(self, params: SamplingParams) -> list[Step]:
-        ts = get_sigmas(params.steps, torch.device(self.device))
+        ts = get_sigmas(params.steps, torch.device(self.device),
+                        self.ladder_shift(params))
         # Step.t is the flow timestep (1 -> 0); delta = t_i - t_{i+1}.
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(params.steps)]
 
@@ -252,10 +254,5 @@ class Fibo2Model(PixelModel):
         # One token per latent cell, so the VAE's own compression is the grid step.
         align = self.vae.spatial_compression
         return round_up(width, align), round_up(height, align)
-
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma under the model's flow shift (ER-SDE needs sigma_0 < 1)."""
-        return shift(1.0 - percent)
-
 
 __all__ = ["Fibo2Model"]

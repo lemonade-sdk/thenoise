@@ -209,7 +209,8 @@ class QwenImageModel(PixelModel):
         image_seq_len = (params.height // self._pixels_per_token) * (
             params.width // self._pixels_per_token
         )
-        ts = qwen_sampling.get_schedule(params.steps, image_seq_len)
+        ts = qwen_sampling.get_schedule(params.steps, image_seq_len,
+                                     flow_shift=self.ladder_shift(params))
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(params.steps)]
 
     def denoise_step(

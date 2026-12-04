@@ -19,9 +19,8 @@ what a request means is cheap to learn and running it is not.
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass, replace
-from typing import Mapping, Optional, Sequence, Tuple
+from typing import Mapping, Optional, Tuple
 
 import torch
 from PIL import Image
@@ -31,7 +30,7 @@ from thenoise.jobs import UNCANCELLABLE, Cancellation, Progress, idle, stepping
 from thenoise.models.base import LATENT_REF_METHODS, Conditioning
 from thenoise.models.config import EncodePromptArgs, GenerateRequest, SamplingParams
 from thenoise.models.pixel_base import PixelModel
-from thenoise.samplers import check_sampler, create_sampler, sigma_steps
+from thenoise.samplers import check_sampler, create_sampler, run_schedule
 from thenoise.stages import Stages
 from thenoise.upscale import UpscalePlan, plan_upscale, run_pass
 from thenoise.upscale.pixel import PixelUpscalerManager
@@ -42,7 +41,8 @@ from thenoise.utils.lora_roles import (
     check_lora_roles, flat_lora_specs, lora_specs_by_role,
 )
 from thenoise.utils.png import build_pnginfo
-from thenoise.utils.spec import resolve_seed
+from thenoise.utils.spec import (check_flow_shift, prefer, resolve_ladder,
+                             resolve_seed)
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,9 @@ class ResolvedImage:
     # Normalized custom sigma grid (terminal 0 included), or None for the model's
     # own schedule.
     sigmas: Optional[Tuple[float, ...]]
+    #: The shift the ladder is walked at, or None where the model's own ladder describes
+    #: no single shift: a published grid, or a derivation from the canvas.
+    flow_shift: Optional[float]
     guidance_scale: float
     #: The passes between the DiT and the file, and the canvases on each side of them.
     plan: UpscalePlan
@@ -99,6 +102,7 @@ class ResolvedImage:
         return {
             "mode": self.mode, "width": self.width, "height": self.height,
             "steps": self.steps, "sigmas": list(self.sigmas) if self.sigmas else None,
+            "flow_shift": self.flow_shift,
             "guidance_scale": self.guidance_scale, "sampler": self.effective_sampler,
             "attention": self.attention,
             "seed": self.seed, "upscale": self.plan.describe(),
@@ -121,36 +125,6 @@ def _image_mode(model, *, is_edit: bool) -> str:
     if not model.capability("image")["i2i"]:
         raise ValueError(f"model '{model.name}' does not support image editing")
     return "i2i"
-
-
-def _normalize_sigmas(
-    values: Optional[Sequence[float]],
-) -> Optional[Tuple[float, ...]]:
-    """Validate a sigma grid, returning the full grid (terminal 0 included).
-
-    ``None`` and ``[]`` both mean "no grid": the model's own schedule runs. Values
-    decrease toward 0.0 and the trailing 0.0 is implied, so ``len(grid) - 1`` is the
-    step count. Strictly decreasing keeps the ER-SDE solver's ``logit(sigma)`` and
-    ``1/(1-sigma)`` finite.
-    """
-    if values is None:
-        return None
-    try:
-        grid = [float(s) for s in values]
-    except (TypeError, ValueError):
-        raise ValueError("sigmas must be a list of numbers") from None
-    if not grid:
-        return None
-    for s in grid:
-        if not math.isfinite(s) or not 0.0 <= s <= 1.0:
-            raise ValueError(f"sigmas must be finite values in [0.0, 1.0], got {s!r}")
-    if any(a <= b for a, b in zip(grid, grid[1:])):
-        raise ValueError(f"sigmas must be strictly decreasing, got {grid}")
-    if grid[-1] != 0.0:
-        grid.append(0.0)
-    if len(grid) < 2:
-        raise ValueError("sigmas must contain at least one value above 0.0")
-    return tuple(grid)
 
 
 class PipelineController:
@@ -230,6 +204,7 @@ class PipelineController:
         ref_method: Optional[str] = None,
         kv_cache: bool = False,
         sigmas: Optional[Tuple[float, ...]] = None,
+        flow_shift: Optional[float] = None,
     ) -> Tuple:
         """Cache key for the sampling (denoise stage).
 
@@ -239,7 +214,8 @@ class PipelineController:
         it cannot reuse an incompatible sampling result -- and so is the attention
         method, since a routed attention is a different function over the same rows.
         """
-        base = (prompt_key, width, height, steps, seed, sampler, attention, sigmas)
+        base = (prompt_key, width, height, steps, seed, sampler, attention, sigmas,
+                flow_shift)
         if ref_method is None:
             return ("sampling",) + base + (kv_cache,)
         return ("sampling_edit",) + base + (ref_method, kv_cache)
@@ -369,6 +345,7 @@ class PipelineController:
         sampling_key = self._cache_key_sampling(
             prompt_key, r.width, r.height, r.steps, r.seed, r.effective_sampler,
             r.attention, ref_method=r.ref_method, kv_cache=r.kv_cache, sigmas=r.sigmas,
+            flow_shift=r.flow_shift,
         )
         decode_key = self._cache_key_decode(sampling_key, r.plan)
 
@@ -402,6 +379,7 @@ class PipelineController:
                 height=r.height, width=r.width, steps=r.steps, seed=r.seed,
                 guidance_scale=r.guidance_scale, sampler=r.effective_sampler,
                 attention=r.attention, kv_cache=r.kv_cache,
+                flow_shift=r.flow_shift,
             )
             token.check()
 
@@ -470,10 +448,7 @@ class PipelineController:
             )
         else:
             x = model.prepare_latent(latents, cond, params)
-        if sigmas is not None:
-            schedule = sigma_steps(sigmas, model.device, model.dtype)
-        else:
-            schedule = model.schedule(params)
+        schedule = run_schedule(model, params, sigmas)
         x = solver.sample(x, schedule, cond, params.guidance_scale, params.seed,
                           step_callback=stepping(token, progress))
         return model.finalize_latent(x, params)
@@ -498,7 +473,6 @@ class PipelineController:
         # Precedence: explicit request > checkpoint marker > model default.
         width = model.pref("width", request.width)
         height = model.pref("height", request.height)
-        steps = model.pref("steps", request.steps)
         guidance_scale = model.pref("guidance_scale", request.guidance_scale)
         effective_sampler = model.pref("sampler", request.sampler)
         attention = model.resolve_attention(model.pref("attention", request.attention))
@@ -513,24 +487,11 @@ class PipelineController:
         # After the merge: a preference can name the solver too.
         check_sampler(effective_sampler)
 
-        sigmas = _normalize_sigmas(model.pref("sigmas", request.sigmas))
-        if sigmas is not None:
-            sigma_steps = len(sigmas) - 1
-            if request.steps is None or request.steps == sigma_steps:
-                steps = sigma_steps
-            elif request.sigmas is not None:
-                logger.warning(
-                    "sigmas=%s overrides steps=%s: running %d steps",
-                    sigmas, request.steps, sigma_steps,
-                )
-                steps = sigma_steps
-            else:
-                logger.info(
-                    "steps=%s drops the inherited %d-step sigma grid: running the "
-                    "model schedule",
-                    request.steps, sigma_steps,
-                )
-                sigmas = None
+        # The ladder, and the step count that follows it: ``resolve_ladder``. A requested
+        # shift is the other answer to what ladder to walk, so the two are never both sent.
+        flow_shift = check_flow_shift(model.pref("flow_shift", request.flow_shift))
+        sigmas, steps = resolve_ladder(request, prefer(request, model.default_prefs),
+                                       rivals=("flow_shift",))
 
         if request.kv_cache is None:
             kv_cache = bool(
@@ -564,6 +525,7 @@ class PipelineController:
             upscale=request.upscale,
             refine_steps=request.refine_steps,
             refine_denoise=request.refine_denoise,
+            refine_sigmas=request.refine_sigmas,
             pixel_upscaler=pixel_upscaler,
             pixel_scale=self._pixel_upscalers.scale(pixel_upscaler),
             main_steps=steps,
@@ -584,6 +546,7 @@ class PipelineController:
 
         return ResolvedImage(
             width=width, height=height, steps=steps, sigmas=sigmas,
+            flow_shift=flow_shift,
             guidance_scale=guidance_scale,
             plan=plan,
             effective_sampler=effective_sampler, attention=attention, seed=seed,
@@ -632,6 +595,7 @@ class PipelineController:
             postprocess=postprocess,
             lora_specs=flat_lora_specs(r.lora_specs) or None,
             sigmas=list(r.sigmas) if r.sigmas else None,
+            flow_shift=r.flow_shift,
             ref_method=r.ref_method,
             kv_cache=r.kv_cache,
             source=source,

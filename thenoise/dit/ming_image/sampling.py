@@ -48,10 +48,15 @@ def get_sigmas(
     height: int,
     width: int,
     device: Union[str, torch.device],
+    flow_shift: float | None = None,
 ) -> torch.Tensor:
-    """Shifted grid from 1 down to ``1/steps``, plus the trailing 0 the loop ends on."""
+    """Shifted grid from 1 down to ``1/steps``, plus the trailing 0 the loop ends on.
+
+    ``flow_shift`` pins the shift this pixel size would otherwise derive.
+    """
+    mu = dynamic_mu(height, width) if flow_shift is None else math.log(flow_shift)
     sigmas = generalized_time_shift(
-        torch.linspace(1.0, 1.0 / steps, steps), dynamic_mu(height, width), 1.0
+        torch.linspace(1.0, 1.0 / steps, steps), mu, 1.0
     )
     sigmas = torch.cat([sigmas, torch.zeros(1)])
     return sigmas.to(device)

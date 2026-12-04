@@ -7,6 +7,7 @@ size alignment) live in ``test_detect.py`` / ``test_schedules.py`` / ``test_cata
 from __future__ import annotations
 
 import contextlib
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -43,6 +44,7 @@ from thenoise.models import Fibo2Model
 from thenoise.memory import MemoryManager
 from thenoise.models.base import Conditioning, VISION_REF_METHOD
 from thenoise.models.config import EncodePromptArgs, SamplingParams
+from thenoise.samplers import sigma_steps
 from thenoise.upscale import SesquiLSRUpscaler
 
 # The released rope split covers a 128-wide head and nothing narrower, so the tiny
@@ -293,7 +295,12 @@ def test_schedule_is_the_shift_of_a_uniform_grid():
     assert ts.shape == (5,)
     assert float(ts[0]) == pytest.approx(1.0)
     assert float(ts[-1]) == 0.0
-    expected = [shift(float(s)) for s in torch.linspace(1.0, 0.0, 5)]
+    # The release states the shift as a μ — ComfyUI's ``{"shift": 1.15}`` on a
+    # ModelType.FLUX model — so the shift itself is its exponential, and that exponential
+    # is what the wire's ``flow_shift`` carries.
+    assert SHIFT == pytest.approx(math.exp(1.15))
+    expected = [SHIFT * float(s) / (1.0 + (SHIFT - 1.0) * float(s))
+                for s in torch.linspace(1.0, 0.0, 5)]
     assert ts.tolist() == pytest.approx(expected)
     # The shift pulls every interior point towards noise, and 1 onto itself.
     # Above 1 the shift holds every interior point closer to noise than the uniform
@@ -303,11 +310,29 @@ def test_schedule_is_the_shift_of_a_uniform_grid():
     assert SHIFT > 1.0
 
 
-def test_percent_to_sigma_is_the_same_shift():
+def test_a_requested_shift_is_read_as_a_shift_not_as_an_exponent():
+    """1.15 on the wire is a weaker ladder than the release's, which is exp(1.15)."""
+    release = get_sigmas(4, torch.device("cpu")).tolist()
+
+    assert get_sigmas(4, torch.device("cpu"), 1.15).tolist() != pytest.approx(release)
+    assert get_sigmas(4, torch.device("cpu"), math.exp(1.15)).tolist() == pytest.approx(
+        release)
+
+
+def test_percent_to_sigma_is_read_on_the_ladder_being_walked():
     model = _bare(vae=FakeVAE())
+    schedule = model.schedule(_params(steps=4))
+    model.begin_sampling(schedule)
+
     assert model.percent_to_sigma(0.0) == 1.0
     assert model.percent_to_sigma(1.0) == 0.0
-    assert model.percent_to_sigma(0.4) == shift(0.6)
+    # A rung of the model's own shifted ladder reads as itself.
+    assert model.percent_to_sigma(0.25) == pytest.approx(float(schedule[1].t))
+
+    # And it is the ladder that answers, not the shift: a grid from elsewhere moves it.
+    model.begin_sampling(sigma_steps([1.0, 0.5, 0.0], torch.device("cpu"), torch.float32))
+    assert model.percent_to_sigma(0.5) == pytest.approx(0.5)
+    assert model.percent_to_sigma(0.5) != pytest.approx(shift(0.5))
 
 
 # --------------------------------------------------------------- checkpoint loading

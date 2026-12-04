@@ -41,6 +41,7 @@ class ZImageModel(PixelModel):
         "steps": 8,
         "guidance_scale": 1.0,
         "sampler": "euler",
+        "flow_shift": zimage_sampling.SHIFT,
     }
 
     MAX_SEQUENCE_LENGTH = 512
@@ -150,7 +151,8 @@ class ZImageModel(PixelModel):
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         dev = torch.device(self.device)
-        sigmas = zimage_sampling.get_sigmas(params.steps, dev)
+        sigmas = zimage_sampling.get_sigmas(params.steps, dev,
+                                                 self.ladder_shift(params))
         # Step.t carries the sigma grid (1 -> 0); the model timestep t = 1 - sigma is
         # derived in ``denoise_step``.
         return [
@@ -192,7 +194,3 @@ class ZImageModel(PixelModel):
         # Pixel dims must be a multiple of the VAE compression * DiT patch size.
         align = self.vae.spatial_compression * self.dit.patch_size
         return round_up(width, align), round_up(height, align)
-
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma (ER-SDE needs sigma_0 < 1)."""
-        return 1.0 - percent

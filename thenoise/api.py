@@ -69,13 +69,17 @@ class _Text2ImageBody(BaseModel):
 
     steps: Optional[int] = None
     sigmas: Optional[List[float]] = None
+    #: A ladder shift over the model's own, or null for the model's own ladder.
+    flow_shift: Optional[float] = None
     guidance_scale: Optional[float] = None
     seed: Optional[int] = None
-    # Null on all three is the model's own answer. Either refine knob also asks for
+    # Null on all of these is the model's own answer. Either refine knob also asks for
     # the latent pass, without saying so.
     upscale: Optional[bool] = None
     refine_steps: Optional[int] = Field(default=None, ge=0)
     refine_denoise: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    #: The cleaning's tail written out; refused beside the two knobs above.
+    refine_sigmas: Optional[List[float]] = None
     sampler: Optional[str] = None
     # ["filename.safetensors:0.8", ...], or by role on a model with more than one
     # LoRA-able component: {"dit": [...], "dit_low": [...]}.
@@ -97,11 +101,13 @@ class _Text2ImageBody(BaseModel):
             height=self.height,
             steps=self.steps,
             sigmas=self.sigmas,
+            flow_shift=self.flow_shift,
             guidance_scale=self.guidance_scale,
             seed=self.seed,
             upscale=self.upscale,
             refine_steps=self.refine_steps,
             refine_denoise=self.refine_denoise,
+            refine_sigmas=self.refine_sigmas,
             sampler=self.sampler,
             **flat_options(self),
             lora_specs=self.lora_specs,

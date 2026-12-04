@@ -120,13 +120,18 @@ class GenerateRequest:
     height: Optional[int] = None
     steps: Optional[int] = None
     sigmas: Optional[List[float]] = None
+    #: The ladder walked at this shift instead of the model's own. ``None`` is the model's
+    #: own ladder or derivation.
+    flow_shift: Optional[float] = None
     guidance_scale: Optional[float] = None
     seed: Optional[int] = None
-    #: ``None`` is the model's own answer to all three. Either refine knob also asks
+    #: ``None`` is the model's own answer to all of these. Either refine knob also asks
     #: for the latent pass, and ``refine_steps: 0`` hands the transform's own output on.
     upscale: Optional[bool] = None
     refine_steps: Optional[int] = None
     refine_denoise: Optional[float] = None
+    #: The cleaning's tail written out; refused beside the two knobs above.
+    refine_sigmas: Optional[List[float]] = None
     sampler: Optional[str] = None
     lora_specs: LoraSpecs = None
     pixel_upscaler: Optional[str] = None
@@ -159,6 +164,10 @@ class SamplingParams:
     attention: str = DEFAULT_ATTENTION
     # Resolved K/V caching preference for this sampling run.
     kv_cache: bool = False
+    #: The ladder's shift, or ``None`` for "the model's own": the resolved value, which a
+    #: model with a shift of its own never sees as ``None``, and one whose ladder is a
+    #: published grid does.
+    flow_shift: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -170,7 +179,6 @@ class VideoSamplingParams(SamplingParams):
     """
 
     frames: int = 1
-    flow_shift: float = 1.0
     fps: int = 24
 
 

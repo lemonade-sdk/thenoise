@@ -54,6 +54,7 @@ class MageFlowModel(PixelModel):
         "steps": 4,
         "guidance_scale": 1.0,
         "sampler": "euler",
+        "flow_shift": mage_sampling.SHIFT,
     }
 
     # The single-row timestep embedding modulates the references at ``t``, so their
@@ -168,7 +169,7 @@ class MageFlowModel(PixelModel):
     def schedule(self, params: SamplingParams) -> list[Step]:
         # Static shift (resolution independent); Step.t is the shifted sigma the DiT
         # is fed.
-        ts = mage_sampling.get_schedule(params.steps)
+        ts = mage_sampling.get_schedule(params.steps, shift=self.ladder_shift(params))
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(params.steps)]
 
     def denoise_step(
