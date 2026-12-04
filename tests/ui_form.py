@@ -88,6 +88,13 @@ def holds(names, group, tier, table=None):
                is (tier == "fine") for name in names)
 
 
+def scripts():
+    """Every UI script, by name: they share one global scope, loaded in index.html's order."""
+    return {name: read("js", name)
+            for name in sorted(os.listdir(os.path.join(_UI_DIR, "js")))
+            if name.endswith(".js")}
+
+
 def page():
     return read("index.html")
 

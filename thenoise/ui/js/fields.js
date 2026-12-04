@@ -395,10 +395,30 @@ function fieldRows(meta, names) {
   return rows;
 }
 
-/* A tail folded over something says so on its own summary, so nothing hides a value the
-   request will carry. A tail whose knobs the loaded model all took away has nothing left to
-   fold, and goes; a pair whose two knobs both went goes with them. */
-function refreshTails() {
+/* What a pane shows of itself once the loaded model has had its say: a tail admits in its
+   summary what it holds when folded, and anything with nothing left in it goes — a fold whose
+   knobs the model all took away, a pair whose two knobs both went, and a whole category whose
+   heading, rule and fields would otherwise stand over an empty box.
+
+   Hiding is the `.hidden` class, never the `hidden` attribute: the stylesheet displays
+   `.group`, `.collapse` and `.row` as flex, which beats the attribute's browser rule. */
+const SHOWN = '.field, .range, .check';
+
+function shown(box) {
+  const controls = Array.from(box.querySelectorAll(SHOWN));
+  return controls.length > 0 && controls.some(one => !one.classList.contains('hidden'));
+}
+
+function tuck(box, away) {
+  box.classList.toggle('hidden', away);
+  const heading = box.previousElementSibling;
+  if (heading?.tagName !== 'DIV' || !heading.classList.contains('label')) return;
+  heading.classList.toggle('hidden', away);
+  const rule = heading.previousElementSibling;
+  if (rule && rule.classList.contains('divider')) rule.classList.toggle('hidden', away);
+}
+
+function refreshForm() {
   for (const [prefix, names] of Object.entries(PANES)) {
     for (const group of new Set(names.map(name => FIELDS[name].group))) {
       const note = $(prefix + group + '_note');
@@ -409,11 +429,11 @@ function refreshTails() {
         .map(name => fieldLabel(name).toLowerCase()).join(' · ');
     }
   }
-  for (const box of document.querySelectorAll('details.collapse[data-pref], .row')) {
-    const fields = box.querySelectorAll('.field');
-    if (fields.length) {
-      box.hidden = Array.from(fields).every(one => one.classList.contains('hidden'));
-    }
+  for (const fold of document.querySelectorAll('[data-pane] details.collapse, [data-pane] .row')) {
+    fold.classList.toggle('hidden', !shown(fold));
+  }
+  for (const box of document.querySelectorAll('[data-fields], [data-tail]')) {
+    tuck(box, !shown(box));
   }
 }
 
@@ -434,7 +454,7 @@ function fillFields(prefix, names, meta) {
                : value;
     }
   }
-  refreshTails();
+  refreshForm();
 }
 
 function formatLoraInput(specs) {
@@ -461,4 +481,4 @@ function fillPixelUpscaler(el, meta) {
 }
 
 /* A tail's summary follows what its fields hold, however they changed hands. */
-document.addEventListener('input', refreshTails);
+document.addEventListener('input', refreshForm);

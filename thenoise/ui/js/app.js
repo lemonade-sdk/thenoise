@@ -100,6 +100,7 @@ async function loadUpscalers() {
     $(p + 'pixel_upscaler_field').classList.toggle('hidden', noUpscalers);
     updateFinalRes(p);
   }
+  refreshForm();
 }
 
 initLora('');
@@ -243,7 +244,7 @@ async function applyModelState() {
   fillSamplers(samplers);
   fillAttention(caps.attention_methods);
   fillKnobs(knobs);
-  refreshTails();
+  refreshForm();
   updateFinalRes('');
   updateEditFinalRes();
   RES_PREVIEW.forEach((refresh) => refresh());

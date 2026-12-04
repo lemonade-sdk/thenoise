@@ -6,7 +6,7 @@ stops being sent, and a control the markup writes by hand is a second descriptio
 import re
 
 from ui_form import categories, field_detail, fields, holds, mounts, page, page_ids, panes
-from ui_form import table_source
+from ui_form import scripts, table_source
 
 
 def test_the_page_holds_a_place_for_every_category_the_table_names():
@@ -97,6 +97,15 @@ def test_the_table_builds_the_ids_the_rest_of_the_page_looks_up_by():
         assert built in source, f"the table no longer builds {built}"
     assert page_ids() >= {f"{prefix}{name}_field"
                           for prefix, names in panes().items() for name in names}
+
+
+def test_a_container_the_page_lays_out_is_tucked_away_by_class():
+    """`.group`, `.collapse` and `.row` are flex in the stylesheet, and an author rule beats
+    the browser's own `[hidden]` one — so the only thing that hides a container is the
+    `.hidden` class."""
+    attributed = [name for name, source in scripts().items()
+                  if re.search(r"\.hidden\s*=", source)]
+    assert not attributed, f"{attributed} hide with the attribute, which a flex box ignores"
 
 
 def test_the_table_is_loaded_before_the_scripts_that_read_it():

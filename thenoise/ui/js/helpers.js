@@ -137,7 +137,7 @@ function buildKnobs(name, prefix) {
     box.append(option.type === 'boolean'
       ? checkControl(prefix, option) : rangeControl(prefix, option));
   }
-  box.hidden = !knobSets[name].options.length;
+  tuck(box, !knobSets[name].options.length);
 }
 
 function knobNote(name, prefix) {
@@ -224,6 +224,7 @@ async function loadKnobs(name, prefixes) {
   knobSets[name].prefixes = prefixes;
   for (const prefix of prefixes) buildKnobs(name, prefix);
   refreshKnobNotes();
+  refreshForm();
 }
 
 let loras = [];

@@ -26,7 +26,7 @@ from thenoise.postprocess import POSTPROCESS_NAMES, PostprocessOptions
 from thenoise.runtime import Runtime, Settings
 from thenoise.samplers import SAMPLERS
 from thenoise.utils.attention import ATTENTION_METHODS
-from ui_form import fields, menu_names, page_ids, pane_html, panes, read
+from ui_form import fields, menu_names, page_ids, pane_html, panes, read, scripts
 
 
 class FakePipeline:
@@ -258,13 +258,8 @@ def test_ui_scripts_only_look_up_ids_the_page_has():
     ids = page_ids()
     assert ids
 
-    js_dir = os.path.join(_UI_DIR, "js")
     checked = 0
-    for name in sorted(os.listdir(js_dir)):
-        if not name.endswith(".js"):
-            continue
-        with open(os.path.join(js_dir, name), encoding="utf-8") as f:
-            script = f.read()
+    for name, script in scripts().items():
         for ref in re.findall(r"\$\('([A-Za-z0-9_]+)'\)", script):
             assert ref in ids, f"{name} looks up #{ref}, which the page does not have"
             checked += 1
