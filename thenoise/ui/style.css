@@ -318,6 +318,7 @@ body.sidebar-right .sidebar {
 
 .collapse > summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: .5rem;
   cursor: pointer;
@@ -944,11 +945,18 @@ body.rgba_out .stage img {
 .swap-row {
   display: flex;
   gap: .6rem;
-  align-items: center;
+  align-items: flex-start;
 }
 
 .swap-row .field {
   flex: 1;
+}
+
+/* The button sits on the input row, so it wears a label of its own that says nothing: a
+   field with a hint under its input is taller than one without, and centring against the
+   row would drop the arrow onto whichever pane wrote it. */
+.swap-row .swap-field {
+  flex: none;
 }
 
 .swap {

@@ -231,16 +231,19 @@ async function applyModelState() {
   for (const p of ['', 'edit_', 'video_']) {
     $(p + 'upscale_field').classList.toggle('hidden', !latentPass);
     $(p + 'refine_field').classList.toggle('hidden', !latentPass);
+    $(p + 'refine_sigmas_field').classList.toggle('hidden', !latentPass);
     if (!latentPass) {
       // A knob left filled would ask this model for the pass it does not have.
       $(p + 'upscale').value = '';
       $(p + 'refine_steps').value = '';
       $(p + 'refine_denoise').value = '';
+      $(p + 'refine_sigmas').value = '';
     }
   }
   fillSamplers(samplers);
   fillAttention(caps.attention_methods);
   fillKnobs(knobs);
+  refreshTails();
   updateFinalRes('');
   updateEditFinalRes();
   RES_PREVIEW.forEach((refresh) => refresh());
@@ -251,7 +254,7 @@ const GEN_PROGRESS = { root: 'genprogress', label: 'genprogress_label', bar: 'ge
   labels: { conditioning: 'reading the prompt', sampling: 'drawing',
             decoding: 'finishing the image' } };
 $('generate').addEventListener('click', () => {
-  if (!checkFields('', PANES[''], paneFail('timer', 'timer_text'))) return;
+  if (!checkPane('', PANES[''], paneFail('timer', 'timer_text'))) return;
   runQueuedJob({
     job: genJob,
     submit: '/jobs/text2image',
@@ -432,7 +435,7 @@ const EDIT_PROGRESS = { root: 'editprogress', label: 'editprogress_label', bar: 
             decoding: 'finishing the image' } };
 $('edit_btn').addEventListener('click', () => {
   if (editRefs.length === 0) return;
-  if (!checkFields('edit_', PANES.edit_, paneFail('etimer', 'etimer_text'))) return;
+  if (!checkPane('edit_', PANES.edit_, paneFail('etimer', 'etimer_text'))) return;
   runQueuedJob({
     job: editJob,
     submit: '/jobs/edit',

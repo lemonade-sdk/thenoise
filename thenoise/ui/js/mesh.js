@@ -110,7 +110,7 @@ function validateMeshInputs() {
       ? 'a shape needs an image \u2014 or pick one from History to bring its pictures back'
       : 'a shape needs an image');
   }
-  return checkFields('mesh_', PANES.mesh_, meshFail);
+  return checkPane('mesh_', PANES.mesh_, meshFail);
 }
 
 function meshName(meta) {

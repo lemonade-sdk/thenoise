@@ -327,11 +327,13 @@ def test_ui_divides_the_shape_pane_by_what_a_knob_changes():
     """The shape, the cut and the file are decided in three different places, and a knob
     sits under the heading of the one it moves: density cannot change a shape, and a
     different seed is not a finer mesh."""
-    shape = {"mesh_latents", "mesh_steps", "mesh_guidance_scale", "mesh_sampler",
-             "mesh_seed"}
+    shape = {"mesh_latents"}
+    sampling = {"mesh_steps", "mesh_guidance_scale", "mesh_sampler",
+                "mesh_flow_shift", "mesh_sigmas"}
     surface = {"mesh_octree_resolution", "mesh_bounds", "mesh_mc_level"}
     file_out = {"mesh_scale", "mesh_output_format"}
     finish = {"mesh_finish_controls"}
+    seed = {"mesh_seed"}
 
     with open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8") as f:
         page = f.read()
@@ -339,16 +341,21 @@ def test_ui_divides_the_shape_pane_by_what_a_knob_changes():
     marks = [(one.group(1), one.start())
              for one in re.finditer(r'<div class="label">([A-Za-z ]+)</div>', mesh)]
     names = [name for name, _ in marks]
-    assert names == ["Shape", "Surface", "Finish", "File"], names
-    sections = {name: set(re.findall(r'id="(mesh_[a-z_]+)"',
-                                     mesh[start:marks[i + 1][1] if i + 1 < len(marks)
-                                          else len(mesh)]))
+    assert names == ["Shape", "Sampling", "Surface", "Finish", "File", "Seed"], names
+    sections = {name: {found for found in re.findall(
+                    r'id="(mesh_[a-z_]+)"',
+                    mesh[start:marks[i + 1][1] if i + 1 < len(marks) else len(mesh)])
+                    if not found.endswith("_note")}
                 for i, (name, start) in enumerate(marks)}
     assert sections["Shape"] == shape, sections
-    assert not shape & surface and not surface & finish and not finish & file_out
+    assert sections["Sampling"] == sampling, sections
     assert sections["Surface"] == surface, sections
     assert sections["Finish"] == finish, sections
-    assert file_out <= sections["File"], sections
+    assert seed <= sections["Seed"], sections
+    parts = [shape, sampling, surface, finish, file_out, seed]
+    for index, one in enumerate(parts):
+        for other in parts[index + 1:]:
+            assert not one & other, (one, other)
 
 
 def test_ui_keeps_the_picture_the_only_mandatory_shape_input():

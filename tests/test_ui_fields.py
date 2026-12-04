@@ -36,6 +36,8 @@ def _fields():
         found[name] = {
             "group": re.search(r"group: '([a-z_]+)'", detail)[1],
             "kind": re.search(r"kind: '([a-z]+)'", detail)[1],
+            "label": re.search(r"label: '([^']+)'", detail)[1].lower(),
+            "tier": (re.search(r"tier: '([a-z]+)'", detail) or (None, "core"))[1],
             "check": bound.group(1) if bound else None,
         }
     return found
@@ -126,6 +128,122 @@ def test_a_refusal_says_what_the_control_itself_allows():
                         f"#{prefix + name} accepts {word}={typed.group(1)} "
                         f"while its refusal says {bound[word]}"
                     )
+
+
+_VIEWS = {"generate": "", "edit": "edit_", "video": "video_", "mesh": "mesh_"}
+_TAIL = re.compile(r'<details class="collapse" data-pref="thenoise-fine-([a-z]+)">'
+                   r'(.*?)</details>', re.S)
+
+
+def _pane_html(prefix):
+    """One pane's slice of the page, so a field cannot be counted in the wrong form."""
+    html = _read("index.html")
+    marks = [(m.start(), m.group(1))
+             for m in re.finditer(r'<div class="view[^>]*id="view-([a-z]+)"', html)]
+    for index, (start, view) in enumerate(marks):
+        if _VIEWS.get(view) == prefix and view in _VIEWS:
+            end = marks[index + 1][0] if index + 1 < len(marks) else len(html)
+            return html[start:end]
+    raise AssertionError(f"index.html has no pane for {prefix!r}")
+
+
+def _tails(prefix):
+    """The category tails one pane folds, by category."""
+    return {m.group(1): m.group(2) for m in _TAIL.finditer(_pane_html(prefix))}
+
+
+def test_a_fine_field_is_folded_into_its_own_category_tail():
+    fields = _fields()
+    for prefix, names in _panes().items():
+        tails = _tails(prefix)
+        for name in names:
+            if fields[name]["tier"] != "fine":
+                continue
+            group = fields[name]["group"]
+            assert f'id="{prefix + name}"' in tails.get(group, ""), (
+                f"#{prefix + name} belongs to {group}'s tail but the markup does not fold "
+                "it there")
+
+
+def test_a_field_the_table_leaves_unfolded_is_left_unfolded():
+    fields = _fields()
+    for prefix, names in _panes().items():
+        tails = _tails(prefix)
+        for name in names:
+            if fields[name]["tier"] == "fine":
+                continue
+            inside = [group for group, block in tails.items()
+                      if f'id="{prefix + name}"' in block]
+            assert not inside, (
+                f"#{prefix + name} is {fields[name]['group']} asked outright, "
+                f"yet sits in its {inside[0]} tail")
+
+
+def test_a_pane_folds_only_a_category_that_has_something_to_fold():
+    """An empty tail is an affordance that opens onto nothing."""
+    fields = _fields()
+    for prefix, names in _panes().items():
+        asked = {fields[name]["group"] for name in names if fields[name]["tier"] == "fine"}
+        assert set(_tails(prefix)) == asked, (
+            f"{prefix or 'the still '}pane folds {sorted(set(_tails(prefix)))}, "
+            f"the table marks fine in {sorted(asked)}")
+
+
+def test_a_tail_names_where_its_note_goes():
+    """The summary admits to what a closed tail holds; the table writes it into that span."""
+    fields = _fields()
+    for prefix, names in _panes().items():
+        for group, block in _tails(prefix).items():
+            assert f'id="{prefix}{group}_note"' in block, (
+                f"{prefix}{group}'s tail has no #{prefix}{group}_note to write into")
+
+
+def test_a_tail_advertises_exactly_what_it_holds():
+    """A knob cannot be folded into a tail quietly: the summary names its tail's fields, in
+    the pane's own words, which may shorten a phrase but not skip one."""
+    fields = _fields()
+    for prefix, names in _panes().items():
+        html = _pane_html(prefix)
+        for group, block in _tails(prefix).items():
+            shown = re.search(r'<span class="hint">([^<]*)</span>', block)
+            assert shown, f"{prefix}{group}'s tail says nothing about what it holds"
+            parts = [part.strip().lower() for part in shown.group(1).split("\u00b7")]
+            members = [fields[name]["label"] for name in names
+                       if fields[name]["group"] == group and fields[name]["tier"] == "fine"
+                       and f'id="{prefix + name}"' in html]
+            assert len(parts) == len(members), (
+                f"{prefix}{group}'s summary reads {parts} over {members}")
+            for part in parts:
+                assert any(one.endswith(part) for one in members), (
+                    f"{prefix}{group}'s summary advertises {part!r}, its tail holds {members}")
+            for one in members:
+                assert any(one.endswith(part) for part in parts), (
+                    f"{prefix}{group} folds {one!r}, its summary reads {parts}")
+
+
+def test_the_markup_lays_a_panes_fields_out_in_the_order_the_table_names_them():
+    fields = _fields()
+    for prefix, names in _panes().items():
+        html = _pane_html(prefix)
+        place = {name: html.index(f'id="{prefix + name}"') for name in names}
+        groups = []
+        for name in names:
+            if not groups or groups[-1] != fields[name]["group"]:
+                groups.append(fields[name]["group"])
+        laid_out = []
+        for name in sorted(names, key=lambda name: place[name]):
+            if not laid_out or laid_out[-1] != fields[name]["group"]:
+                laid_out.append(fields[name]["group"])
+        assert laid_out == groups, (
+            f"{prefix or 'the still '}pane lays its categories out as {laid_out}, "
+            f"the table names them {groups}")
+        for group in groups:
+            for fine in (False, True):
+                tier = [n for n in names if fields[n]["group"] == group
+                        and (fields[n]["tier"] == "fine") == fine]
+                assert sorted(tier, key=lambda name: place[name]) == tier, (
+                    f"the {group} category of {prefix or 'the still '}pane reads "
+                    f"{sorted(tier, key=lambda name: place[name])}, not {tier}")
 
 
 def test_the_table_is_loaded_before_the_scripts_that_read_it():

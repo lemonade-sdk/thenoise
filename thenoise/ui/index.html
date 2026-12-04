@@ -39,14 +39,29 @@
     <span class="kbd">--text-encoder</span> to enable it.</div>
 </div>
 <aside class="sidebar">
-  <div class="field">
-    <label class="label" for="prompt">Prompt</label>
-    <textarea id="prompt" placeholder="Describe the image…"></textarea>
-  </div>
+  <div class="label">Prompt</div>
+  <div class="group">
+    <div class="field">
+      <label class="label" for="prompt">Prompt</label>
+      <textarea id="prompt" placeholder="Describe the image…"></textarea>
+    </div>
 
-  <div class="field">
-    <label class="label" for="negative_prompt">Negative prompt <span class="hint">optional</span></label>
-    <textarea id="negative_prompt" placeholder=""></textarea>
+    <div class="field lora-field">
+      <label class="label" for="lora_specs">LoRA specs <span class="hint">type to autocomplete</span></label>
+      <textarea id="lora_specs" rows="2" placeholder="e.g. style:0.8, one per line"></textarea>
+      <div class="lora-ac" id="lora_ac"></div>
+    </div>
+
+    <details class="collapse" data-pref="thenoise-fine-prompt">
+      <summary class="label">Advanced <span class="hint">negative prompt</span>
+        <span class="collapse-note" id="prompt_note"></span></summary>
+      <div class="group">
+        <div class="field">
+          <label class="label" for="negative_prompt">Negative prompt <span class="hint">optional</span></label>
+          <textarea id="negative_prompt" placeholder=""></textarea>
+        </div>
+      </div>
+    </details>
   </div>
 
   <div class="divider"></div>
@@ -54,46 +69,107 @@
   <div class="swap-row">
     <div class="field">
       <label class="label" for="width">Width</label>
-      <input type="number" id="width" placeholder="auto" value="1024" min="1">
+      <input type="number" id="width" placeholder="auto" min="1">
     </div>
-    <button class="swap ctrl" id="swap" title="Swap width and height"
-      aria-label="Swap width and height">&#8646;</button>
+    <div class="field swap-field">
+      <span class="label" aria-hidden="true">&nbsp;</span>
+      <button class="swap ctrl" id="swap" title="Swap width and height"
+        aria-label="Swap width and height">&#8646;</button>
+    </div>
     <div class="field">
       <label class="label" for="height">Height</label>
-      <input type="number" id="height" placeholder="auto" value="1024" min="1">
+      <input type="number" id="height" placeholder="auto" min="1">
     </div>
   </div>
 
-  <div class="row">
-    <div class="field">
-      <label class="label" for="steps">Steps</label>
-      <input type="number" id="steps" placeholder="auto" min="1">
+  <div class="range">
+    <span class="final-res" id="final_res"></span>
+  </div>
+
+  <div class="label">Sampling</div>
+  <div class="group">
+    <div class="row">
+      <div class="field">
+        <label class="label" for="steps">Steps</label>
+        <input type="number" id="steps" placeholder="auto" min="1">
+      </div>
+      <div class="field">
+        <label class="label" for="guidance_scale">Guidance</label>
+        <input type="number" id="guidance_scale" step="0.1" placeholder="auto" min="0">
+      </div>
     </div>
-    <div class="field">
-      <label class="label" for="guidance_scale">Guidance</label>
-      <input type="number" id="guidance_scale" step="0.1" placeholder="auto" min="0">
+
+    <details class="collapse" data-pref="thenoise-fine-sampling">
+      <summary class="label">Advanced <span class="hint">sampler · attention · flow shift · sigmas</span>
+        <span class="collapse-note" id="sampling_note"></span></summary>
+      <div class="group">
+        <div class="row">
+          <div class="field">
+            <label class="label" for="sampler">Sampler</label>
+            <select id="sampler">
+              <option value="">auto</option>
+            </select>
+          </div>
+          <div class="field" id="attention_field">
+            <label class="label" for="attention">Attention</label>
+            <select id="attention">
+              <option value="">auto</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label class="label" for="flow_shift">Flow shift <span class="hint">ladder shift</span></label>
+            <input type="number" id="flow_shift" placeholder="auto" min="0" step="any">
+          </div>
+          <div class="field">
+            <label class="label" for="sigmas">Sigmas <span class="hint">the ladder, top first</span></label>
+            <input type="text" id="sigmas" placeholder="auto" autocomplete="off">
+          </div>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <div class="divider"></div>
+
+  <div class="label">Upscale</div>
+  <div class="group">
+    <div class="field" id="upscale_field">
+      <label class="label" for="upscale">Upscale <span class="hint">(the latent pass
+      this model ships, plus the low-strength denoise that cleans it)</span></label>
+      <select id="upscale">
+        <option value="">auto</option>
+        <option value="true">enabled</option>
+        <option value="false">disabled</option>
+      </select>
     </div>
-  </div>
 
-  <div class="field">
-    <label class="label" for="sampler">Sampler</label>
-
-    <select id="sampler">
-      <option value="">auto</option>
-    </select>
-  </div>
-
-  <div class="field" id="attention_field">
-    <label class="label" for="attention">Attention</label>
-
-    <select id="attention">
-      <option value="">auto</option>
-    </select>
-  </div>
-
-  <div class="field">
-    <label class="label" for="seed">Seed</label>
-    <input type="number" id="seed" placeholder="random" min="0">
+    <details class="collapse" data-pref="thenoise-fine-upscale">
+      <summary class="label">Advanced <span class="hint">refine steps · strength · ladder · pixel upscaler</span>
+        <span class="collapse-note" id="upscale_note"></span></summary>
+      <div class="group">
+        <div class="field" id="refine_field">
+          <label class="label" for="refine_steps">Refine steps <span class="hint">(blank:
+          the model's recipe; 0 hands the grown latent on undenoised)</span></label>
+          <input type="number" id="refine_steps" placeholder="auto" min="0" step="1">
+          <label class="label" for="refine_denoise">Refine strength <span class="hint">(0-1:
+          how far the grown latent is re-noised)</span></label>
+          <input type="number" id="refine_denoise" placeholder="auto" min="0" max="1" step="0.05">
+        </div>
+        <div class="field" id="refine_sigmas_field">
+          <label class="label" for="refine_sigmas">Refine ladder <span class="hint">the tail,
+          top first</span></label>
+          <input type="text" id="refine_sigmas" placeholder="auto" autocomplete="off">
+        </div>
+        <div class="field" id="pixel_upscaler_field">
+          <label class="label" for="pixel_upscaler">Pixel upscaler <span class="hint">(from --upscaler-dir)</span></label>
+          <select id="pixel_upscaler">
+            <option value="">none</option>
+          </select>
+        </div>
+      </div>
+    </details>
   </div>
 
   <div class="divider"></div>
@@ -103,42 +179,9 @@
     <div class="group" id="postprocess_controls"></div>
   </details>
 
-  <div class="field" id="upscale_field">
-    <label class="label" for="upscale">Upscale <span class="hint">(the latent pass
-    this model ships, plus the low-strength denoise that cleans it)</span></label>
-    <select id="upscale">
-      <option value="">auto</option>
-      <option value="true">enabled</option>
-      <option value="false">disabled</option>
-    </select>
-  </div>
-
-  <div class="field" id="refine_field">
-    <label class="label" for="refine_steps">Refine steps <span class="hint">(blank:
-    the model's recipe; 0 hands the grown latent on undenoised)</span></label>
-    <input type="number" id="refine_steps" placeholder="auto" min="0" step="1">
-    <label class="label" for="refine_denoise">Refine strength <span class="hint">(0-1:
-    how far the grown latent is re-noised)</span></label>
-    <input type="number" id="refine_denoise" placeholder="auto" min="0" max="1" step="0.05">
-  </div>
-
-  <div class="field" id="pixel_upscaler_field">
-    <label class="label" for="pixel_upscaler">Pixel upscaler <span class="hint">(from --upscaler-dir)</span></label>
-    <select id="pixel_upscaler">
-      <option value="">none</option>
-    </select>
-  </div>
-
-  <div class="range">
-    <span class="final-res" id="final_res"></span>
-  </div>
-
-  <div class="divider"></div>
-
-  <div class="field lora-field">
-    <label class="label" for="lora_specs">LoRA specs <span class="hint">type to autocomplete</span></label>
-    <textarea id="lora_specs" rows="2" placeholder="e.g. style:0.8, one per line"></textarea>
-    <div class="lora-ac" id="lora_ac"></div>
+  <div class="field">
+    <label class="label" for="seed">Seed</label>
+    <input type="number" id="seed" placeholder="random" min="0">
   </div>
 
   <button class="btn" id="generate">Generate</button>
@@ -184,23 +227,62 @@
   <div class="no-model-sub">The loaded model does not support image editing.</div>
 </div>
 <aside class="sidebar">
-  <div class="field">
-    <label class="label" for="edit_file">Reference image(s)</label>
-    <div class="dropzone" id="edit_dropzone">
-      <input type="file" id="edit_file" accept="image/*" multiple hidden>
-      <div class="dz-hint" id="edit_dz_hint">Drag &amp; drop images here, <span class="kbd">click to browse</span>, or paste with <span class="kbd">Ctrl/⌘+V</span></div>
+  <div class="label">Reference</div>
+  <div class="group">
+    <div class="field">
+      <label class="label" for="edit_file">Reference image(s)</label>
+      <div class="dropzone" id="edit_dropzone">
+        <input type="file" id="edit_file" accept="image/*" multiple hidden>
+        <div class="dz-hint" id="edit_dz_hint">Drag &amp; drop images here, <span class="kbd">click to browse</span>, or paste with <span class="kbd">Ctrl/⌘+V</span></div>
+      </div>
+      <div class="ref-thumbs" id="edit_refs"></div>
     </div>
-    <div class="ref-thumbs" id="edit_refs"></div>
+
+    <details class="collapse" data-pref="thenoise-fine-reference">
+      <summary class="label">Advanced <span class="hint">reference method · KV cache</span>
+        <span class="collapse-note" id="edit_reference_note"></span></summary>
+      <div class="group">
+        <div class="field">
+          <label class="label" for="edit_ref_method">Reference method</label>
+          <select id="edit_ref_method">
+            <option value="">auto</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="label" for="edit_kv_cache">KV cache <span class="hint">(freeze reference K/V across steps; faster edits)</span></label>
+          <select id="edit_kv_cache">
+            <option value="">auto</option>
+            <option value="true">enabled</option>
+            <option value="false">disabled</option>
+          </select>
+        </div>
+      </div>
+    </details>
   </div>
 
-  <div class="field">
-    <label class="label" for="edit_prompt">Prompt</label>
-    <textarea id="edit_prompt" placeholder="Describe the edit…"></textarea>
-  </div>
+  <div class="label">Prompt</div>
+  <div class="group">
+    <div class="field">
+      <label class="label" for="edit_prompt">Prompt</label>
+      <textarea id="edit_prompt" placeholder="Describe the edit…"></textarea>
+    </div>
 
-  <div class="field">
-    <label class="label" for="edit_negative_prompt">Negative prompt <span class="hint">optional</span></label>
-    <textarea id="edit_negative_prompt"></textarea>
+    <div class="field lora-field">
+      <label class="label" for="edit_lora_specs">LoRA specs <span class="hint">type to autocomplete</span></label>
+      <textarea id="edit_lora_specs" rows="2" placeholder="e.g. style:0.8, one per line"></textarea>
+      <div class="lora-ac" id="edit_lora_ac"></div>
+    </div>
+
+    <details class="collapse" data-pref="thenoise-fine-prompt">
+      <summary class="label">Advanced <span class="hint">negative prompt</span>
+        <span class="collapse-note" id="edit_prompt_note"></span></summary>
+      <div class="group">
+        <div class="field">
+          <label class="label" for="edit_negative_prompt">Negative prompt <span class="hint">optional</span></label>
+          <textarea id="edit_negative_prompt"></textarea>
+        </div>
+      </div>
+    </details>
   </div>
 
   <div class="divider"></div>
@@ -210,8 +292,11 @@
       <label class="label" for="edit_width">Width</label>
       <input type="number" id="edit_width" placeholder="auto" value="" min="1">
     </div>
-    <button class="swap ctrl" id="eswap" title="Swap width and height"
-      aria-label="Swap width and height">&#8646;</button>
+    <div class="field swap-field">
+      <span class="label" aria-hidden="true">&nbsp;</span>
+      <button class="swap ctrl" id="eswap" title="Swap width and height"
+        aria-label="Swap width and height">&#8646;</button>
+    </div>
     <div class="field">
       <label class="label" for="edit_height">Height</label>
       <input type="number" id="edit_height" placeholder="auto" value="" min="1">
@@ -219,51 +304,96 @@
   </div>
   <span class="hint">Leave empty to let the loaded model choose the size from the first reference image.</span>
 
-  <div class="row">
-    <div class="field">
-      <label class="label" for="edit_steps">Steps</label>
-      <input type="number" id="edit_steps" placeholder="auto" min="1">
+  <div class="range">
+    <span class="final-res" id="edit_final_res"></span>
+  </div>
+
+  <div class="divider"></div>
+
+  <div class="label">Sampling</div>
+  <div class="group">
+    <div class="row">
+      <div class="field">
+        <label class="label" for="edit_steps">Steps</label>
+        <input type="number" id="edit_steps" placeholder="auto" min="1">
+      </div>
+      <div class="field">
+        <label class="label" for="edit_guidance_scale">Guidance</label>
+        <input type="number" id="edit_guidance_scale" step="0.1" placeholder="auto" min="0">
+      </div>
     </div>
-    <div class="field">
-      <label class="label" for="edit_guidance_scale">Guidance</label>
-      <input type="number" id="edit_guidance_scale" step="0.1" placeholder="auto" min="0">
+
+    <details class="collapse" data-pref="thenoise-fine-sampling">
+      <summary class="label">Advanced <span class="hint">sampler · attention · flow shift · sigmas</span>
+        <span class="collapse-note" id="edit_sampling_note"></span></summary>
+      <div class="group">
+        <div class="row">
+          <div class="field">
+            <label class="label" for="edit_sampler">Sampler</label>
+            <select id="edit_sampler">
+              <option value="">auto</option>
+            </select>
+          </div>
+          <div class="field" id="edit_attention_field">
+            <label class="label" for="edit_attention">Attention</label>
+            <select id="edit_attention">
+              <option value="">auto</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label class="label" for="edit_flow_shift">Flow shift <span class="hint">ladder shift</span></label>
+            <input type="number" id="edit_flow_shift" placeholder="auto" min="0" step="any">
+          </div>
+          <div class="field">
+            <label class="label" for="edit_sigmas">Sigmas <span class="hint">the ladder, top first</span></label>
+            <input type="text" id="edit_sigmas" placeholder="auto" autocomplete="off">
+          </div>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <div class="divider"></div>
+
+  <div class="label">Upscale</div>
+  <div class="group">
+    <div class="field" id="edit_upscale_field">
+      <label class="label" for="edit_upscale">Upscale <span class="hint">(the latent pass
+      this model ships, plus the low-strength denoise that cleans it)</span></label>
+      <select id="edit_upscale">
+        <option value="">auto</option>
+        <option value="true">enabled</option>
+        <option value="false">disabled</option>
+      </select>
     </div>
-  </div>
 
-  <div class="field">
-    <label class="label" for="edit_sampler">Sampler</label>
-    <select id="edit_sampler">
-      <option value="">auto</option>
-    </select>
-  </div>
-
-  <div class="field" id="edit_attention_field">
-    <label class="label" for="edit_attention">Attention</label>
-
-    <select id="edit_attention">
-      <option value="">auto</option>
-    </select>
-  </div>
-
-  <div class="field">
-    <label class="label" for="edit_ref_method">Reference method</label>
-    <select id="edit_ref_method">
-      <option value="">auto</option>
-    </select>
-  </div>
-
-  <div class="field">
-    <label class="label" for="edit_kv_cache">KV cache <span class="hint">(freeze reference K/V across steps; faster edits)</span></label>
-    <select id="edit_kv_cache">
-      <option value="">auto</option>
-      <option value="true">enabled</option>
-      <option value="false">disabled</option>
-    </select>
-  </div>
-
-  <div class="field">
-    <label class="label" for="edit_seed">Seed</label>
-    <input type="number" id="edit_seed" placeholder="random" min="0">
+    <details class="collapse" data-pref="thenoise-fine-upscale">
+      <summary class="label">Advanced <span class="hint">refine steps · strength · ladder · pixel upscaler</span>
+        <span class="collapse-note" id="edit_upscale_note"></span></summary>
+      <div class="group">
+        <div class="field" id="edit_refine_field">
+          <label class="label" for="edit_refine_steps">Refine steps <span class="hint">(blank:
+          the model's recipe; 0 hands the grown latent on undenoised)</span></label>
+          <input type="number" id="edit_refine_steps" placeholder="auto" min="0" step="1">
+          <label class="label" for="edit_refine_denoise">Refine strength <span class="hint">(0-1:
+          how far the grown latent is re-noised)</span></label>
+          <input type="number" id="edit_refine_denoise" placeholder="auto" min="0" max="1" step="0.05">
+        </div>
+        <div class="field" id="edit_refine_sigmas_field">
+          <label class="label" for="edit_refine_sigmas">Refine ladder <span class="hint">the tail,
+          top first</span></label>
+          <input type="text" id="edit_refine_sigmas" placeholder="auto" autocomplete="off">
+        </div>
+        <div class="field" id="edit_pixel_upscaler_field">
+          <label class="label" for="edit_pixel_upscaler">Pixel upscaler <span class="hint">(from --upscaler-dir)</span></label>
+          <select id="edit_pixel_upscaler">
+            <option value="">none</option>
+          </select>
+        </div>
+      </div>
+    </details>
   </div>
 
   <div class="divider"></div>
@@ -273,42 +403,9 @@
     <div class="group" id="edit_postprocess_controls"></div>
   </details>
 
-  <div class="field" id="edit_upscale_field">
-    <label class="label" for="edit_upscale">Upscale <span class="hint">(the latent pass
-    this model ships, plus the low-strength denoise that cleans it)</span></label>
-    <select id="edit_upscale">
-      <option value="">auto</option>
-      <option value="true">enabled</option>
-      <option value="false">disabled</option>
-    </select>
-  </div>
-
-  <div class="field" id="edit_refine_field">
-    <label class="label" for="edit_refine_steps">Refine steps <span class="hint">(blank:
-    the model's recipe; 0 hands the grown latent on undenoised)</span></label>
-    <input type="number" id="edit_refine_steps" placeholder="auto" min="0" step="1">
-    <label class="label" for="edit_refine_denoise">Refine strength <span class="hint">(0-1:
-    how far the grown latent is re-noised)</span></label>
-    <input type="number" id="edit_refine_denoise" placeholder="auto" min="0" max="1" step="0.05">
-  </div>
-
-  <div class="field" id="edit_pixel_upscaler_field">
-    <label class="label" for="edit_pixel_upscaler">Pixel upscaler <span class="hint">(from --upscaler-dir)</span></label>
-    <select id="edit_pixel_upscaler">
-      <option value="">none</option>
-    </select>
-  </div>
-
-  <div class="range">
-    <span class="final-res" id="edit_final_res"></span>
-  </div>
-
-  <div class="divider"></div>
-
-  <div class="field lora-field">
-    <label class="label" for="edit_lora_specs">LoRA specs <span class="hint">type to autocomplete</span></label>
-    <textarea id="edit_lora_specs" rows="2" placeholder="e.g. style:0.8, one per line"></textarea>
-    <div class="lora-ac" id="edit_lora_ac"></div>
+  <div class="field">
+    <label class="label" for="edit_seed">Seed</label>
+    <input type="number" id="edit_seed" placeholder="random" min="0">
   </div>
 
   <button class="btn" id="edit_btn" disabled>Edit</button>
@@ -373,14 +470,29 @@
     </div>
   </div>
 
-  <div class="field">
-    <label class="label" for="video_prompt">Prompt</label>
-    <textarea id="video_prompt" placeholder="Describe the video…"></textarea>
-  </div>
+  <div class="label">Prompt</div>
+  <div class="group">
+    <div class="field">
+      <label class="label" for="video_prompt">Prompt</label>
+      <textarea id="video_prompt" placeholder="Describe the video…"></textarea>
+    </div>
 
-  <div class="field">
-    <label class="label" for="video_negative_prompt">Negative prompt <span class="hint">optional</span></label>
-    <textarea id="video_negative_prompt"></textarea>
+    <div class="field lora-field">
+      <label class="label" for="video_lora_specs">LoRA specs <span class="hint">type to autocomplete</span></label>
+      <textarea id="video_lora_specs" rows="2" placeholder="e.g. style:0.8, one per line"></textarea>
+      <div class="lora-ac" id="video_lora_ac"></div>
+    </div>
+
+    <details class="collapse" data-pref="thenoise-fine-prompt">
+      <summary class="label">Advanced <span class="hint">negative prompt</span>
+        <span class="collapse-note" id="video_prompt_note"></span></summary>
+      <div class="group">
+        <div class="field">
+          <label class="label" for="video_negative_prompt">Negative prompt <span class="hint">optional</span></label>
+          <textarea id="video_negative_prompt"></textarea>
+        </div>
+      </div>
+    </details>
   </div>
 
   <div class="divider"></div>
@@ -391,8 +503,11 @@
       <input type="number" id="video_width" placeholder="auto" min="1">
       <span class="hint">rounded down to the model's grid</span>
     </div>
-    <button class="swap ctrl" id="video_swap" title="Swap width and height"
-      aria-label="Swap width and height">&#8646;</button>
+    <div class="field swap-field">
+      <span class="label" aria-hidden="true">&nbsp;</span>
+      <button class="swap ctrl" id="video_swap" title="Swap width and height"
+        aria-label="Swap width and height">&#8646;</button>
+    </div>
     <div class="field">
       <label class="label" for="video_height">Height</label>
       <input type="number" id="video_height" placeholder="auto" min="1">
@@ -400,98 +515,126 @@
     </div>
   </div>
 
-  <div class="field" id="video_upscale_field">
-    <label class="label" for="video_upscale">Upscale <span class="hint">(the latent pass
-    this release ships, plus the low-strength denoise that cleans it)</span></label>
-    <select id="video_upscale">
-      <option value="">auto</option>
-      <option value="true">enabled</option>
-      <option value="false">disabled</option>
-    </select>
-  </div>
-
-  <div class="field" id="video_refine_field">
-    <label class="label" for="video_refine_steps">Refine steps <span class="hint">(blank:
-    the release's recipe; 0 delivers the grown clip undenoised)</span></label>
-    <input type="number" id="video_refine_steps" placeholder="auto" min="0" step="1">
-    <label class="label" for="video_refine_denoise">Refine strength <span class="hint">(0-1:
-    how far the grown latent is re-noised)</span></label>
-    <input type="number" id="video_refine_denoise" placeholder="auto" min="0" max="1" step="0.05">
-  </div>
-
   <div class="range">
     <span class="final-res" id="video_final_res"></span>
   </div>
 
-  <div class="row">
+  <div class="divider"></div>
+
+  <div class="label">Length</div>
+  <div class="group">
     <div class="field">
       <label class="label" for="video_duration">Duration <span class="hint">seconds</span></label>
       <input type="number" id="video_duration" placeholder="auto" min="0" step="0.5">
     </div>
-    <div class="field">
-      <label class="label" for="video_frames">Frames <span class="hint">overrides duration</span></label>
-      <input type="number" id="video_frames" placeholder="auto" min="1">
-    </div>
+    <details class="collapse" data-pref="thenoise-fine-length">
+      <summary class="label">Advanced <span class="hint">frames · fps</span>
+        <span class="collapse-note" id="video_length_note"></span></summary>
+      <div class="group">
+        <div class="row">
+          <div class="field">
+            <label class="label" for="video_frames">Frames <span class="hint">overrides duration</span></label>
+            <input type="number" id="video_frames" placeholder="auto" min="1">
+          </div>
+          <div class="field">
+            <label class="label" for="video_fps">FPS</label>
+            <input type="number" id="video_fps" placeholder="auto" min="1">
+          </div>
+        </div>
+      </div>
+    </details>
   </div>
 
-  <div class="row">
-    <div class="field">
-      <label class="label" for="video_fps">FPS</label>
-      <input type="number" id="video_fps" placeholder="auto" min="1">
+  <div class="label">Sampling</div>
+  <div class="group">
+    <div class="row">
+      <div class="field">
+        <label class="label" for="video_steps">Steps</label>
+        <input type="number" id="video_steps" placeholder="auto" min="1">
+      </div>
+      <div class="field">
+        <label class="label" for="video_guidance_scale">Guidance</label>
+        <input type="number" id="video_guidance_scale" step="0.1" placeholder="auto" min="0">
+      </div>
     </div>
-    <div class="field">
-      <label class="label" for="video_steps">Steps</label>
-      <input type="number" id="video_steps" placeholder="auto" min="1">
-    </div>
+    <details class="collapse" data-pref="thenoise-fine-sampling">
+      <summary class="label">Advanced <span class="hint">sampler · attention · flow shift · sigmas</span>
+        <span class="collapse-note" id="video_sampling_note"></span></summary>
+      <div class="group">
+        <div class="row">
+          <div class="field">
+            <label class="label" for="video_sampler">Sampler</label>
+            <select id="video_sampler">
+              <option value="">auto</option>
+            </select>
+          </div>
+          <div class="field" id="video_attention_field">
+            <label class="label" for="video_attention">Attention</label>
+            <select id="video_attention">
+              <option value="">auto</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label class="label" for="video_flow_shift">Flow shift <span class="hint">ladder shift</span></label>
+            <input type="number" id="video_flow_shift" placeholder="auto" min="0" step="any">
+          </div>
+          <div class="field">
+            <label class="label" for="video_sigmas">Sigmas <span class="hint">the ladder, top first</span></label>
+            <input type="text" id="video_sigmas" placeholder="auto" autocomplete="off">
+          </div>
+        </div>
+      </div>
+    </details>
   </div>
 
-  <div class="row">
-    <div class="field">
-      <label class="label" for="video_guidance_scale">Guidance</label>
-      <input type="number" id="video_guidance_scale" step="0.1" placeholder="auto" min="0">
-    </div>
-    <div class="field">
-      <label class="label" for="video_flow_shift">Flow shift <span class="hint">noise schedule</span></label>
-      <input type="number" id="video_flow_shift" placeholder="auto" min="0" step="any">
-    </div>
-  </div>
-
-  <div class="row">
-    <div class="field">
-      <label class="label" for="video_seed">Seed</label>
-      <input type="number" id="video_seed" placeholder="random" min="0">
-    </div>
-    <div class="field">
-      <label class="label" for="video_sampler">Sampler</label>
-      <select id="video_sampler">
+  <div class="label">Upscale</div>
+  <div class="group">
+    <div class="field" id="video_upscale_field">
+      <label class="label" for="video_upscale">Upscale <span class="hint">(the latent pass
+      this release ships, plus the low-strength denoise that cleans it)</span></label>
+      <select id="video_upscale">
         <option value="">auto</option>
+        <option value="true">enabled</option>
+        <option value="false">disabled</option>
       </select>
     </div>
+    <details class="collapse" data-pref="thenoise-fine-upscale">
+      <summary class="label">Advanced <span class="hint">refine steps · strength · ladder</span>
+        <span class="collapse-note" id="video_upscale_note"></span></summary>
+      <div class="group">
+        <div class="field" id="video_refine_field">
+          <label class="label" for="video_refine_steps">Refine steps <span class="hint">(blank:
+          the release's recipe; 0 delivers the grown clip undenoised)</span></label>
+          <input type="number" id="video_refine_steps" placeholder="auto" min="0" step="1">
+          <label class="label" for="video_refine_denoise">Refine strength <span class="hint">(0-1:
+          how far the grown latent is re-noised)</span></label>
+          <input type="number" id="video_refine_denoise" placeholder="auto" min="0" max="1" step="0.05">
+        </div>
+        <div class="field" id="video_refine_sigmas_field">
+          <label class="label" for="video_refine_sigmas">Refine ladder <span class="hint">the tail,
+          top first</span></label>
+          <input type="text" id="video_refine_sigmas" placeholder="auto" autocomplete="off">
+        </div>
+      </div>
+    </details>
   </div>
 
-  <div class="row">
-    <div class="field">
-      <label class="label" for="video_output_format">Output</label>
-      <select id="video_output_format">
-        <option value="">auto</option>
-        <option value="webm">webm</option>
-        <option value="mp4">mp4</option>
-      </select>
-    </div>
-    <div class="field" id="video_attention_field">
-      <label class="label" for="video_attention">Attention</label>
-      <select id="video_attention">
-        <option value="">auto</option>
-      </select>
-    </div>
+  <div class="field">
+    <label class="label" for="video_output_format">Output</label>
+    <select id="video_output_format">
+      <option value="">auto</option>
+      <option value="webm">webm</option>
+      <option value="mp4">mp4</option>
+    </select>
   </div>
 
   <div class="divider"></div>
 
-  <div class="field lora-field">
-    <label class="label" for="video_lora_specs">LoRA specs <span class="hint">type to autocomplete</span></label>
-    <textarea id="video_lora_specs" rows="2" placeholder="e.g. style:0.8, one per line"></textarea>
-    <div class="lora-ac" id="video_lora_ac"></div>
+  <div class="field">
+    <label class="label" for="video_seed">Seed</label>
+    <input type="number" id="video_seed" placeholder="random" min="0">
   </div>
 
   <button class="btn" id="video_generate">Generate video</button>
@@ -536,69 +679,88 @@
     <div class="hint hidden" id="mesh_views_hint">Views of one shape: front, left, back, right.</div>
   </div>
 
-  <div class="divider"></div>
-
-  <div id="mesh_shape_knobs">
-    <div class="label">Shape</div>
-    <div class="group">
-      <div class="row">
-        <div class="field">
-          <label class="label" for="mesh_latents">Detail level</label>
-          <select id="mesh_latents">
-            <option value="">auto</option>
-          </select>
-        </div>
-        <div class="field">
-          <label class="label" for="mesh_steps">Steps</label>
-          <input type="number" id="mesh_steps" placeholder="auto" min="1">
-        </div>
-      </div>
-
-      <div class="row">
-        <div class="field">
-          <label class="label" for="mesh_guidance_scale">Guidance</label>
-          <input type="number" id="mesh_guidance_scale" step="0.1" placeholder="auto" min="0">
-        </div>
-        <div class="field">
-          <label class="label" for="mesh_sampler">Sampler</label>
-          <select id="mesh_sampler">
-            <option value="">auto</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="field">
-        <label class="label" for="mesh_seed">Seed</label>
-        <input type="number" id="mesh_seed" placeholder="random" min="0">
-      </div>
-  </div>
+  <div class="field lora-field">
+    <label class="label" for="mesh_lora_specs">LoRA specs <span class="hint">type to autocomplete</span></label>
+    <textarea id="mesh_lora_specs" rows="2" placeholder="e.g. style:0.8, one per line"></textarea>
+    <div class="lora-ac" id="mesh_lora_ac"></div>
   </div>
 
   <div class="divider"></div>
 
-  <div class="label">Surface</div>
+  <div class="label">Shape</div>
   <div class="group">
-    <div class="row">
-      <div class="field">
-        <label class="label" for="mesh_octree_resolution">Voxel resolution</label>
-        <select id="mesh_octree_resolution">
-          <option value="">auto</option>
-        </select>
-      </div>
-      <div class="field">
-        <label class="label" for="mesh_bounds">Bounding volume</label>
-        <select id="mesh_bounds">
-          <option value="">auto</option>
-        </select>
-      </div>
-    </div>
-
     <div class="field">
-      <label class="label" for="mesh_mc_level">Surface offset</label>
-      <select id="mesh_mc_level">
+      <label class="label" for="mesh_latents">Detail level</label>
+      <select id="mesh_latents">
         <option value="">auto</option>
       </select>
     </div>
+  </div>
+
+  <div class="label">Sampling</div>
+  <div class="group">
+    <div class="row">
+      <div class="field">
+        <label class="label" for="mesh_steps">Steps</label>
+        <input type="number" id="mesh_steps" placeholder="auto" min="1">
+      </div>
+      <div class="field">
+        <label class="label" for="mesh_guidance_scale">Guidance</label>
+        <input type="number" id="mesh_guidance_scale" step="0.1" placeholder="auto" min="0">
+      </div>
+    </div>
+    <details class="collapse" data-pref="thenoise-fine-sampling">
+      <summary class="label">Advanced <span class="hint">sampler · flow shift · sigmas</span>
+        <span class="collapse-note" id="mesh_sampling_note"></span></summary>
+      <div class="group">
+        <div class="row">
+          <div class="field">
+            <label class="label" for="mesh_sampler">Sampler</label>
+            <select id="mesh_sampler">
+              <option value="">auto</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="mesh_flow_shift">Flow shift <span class="hint">ladder shift</span></label>
+            <input type="number" id="mesh_flow_shift" placeholder="auto" min="0" step="any">
+          </div>
+        </div>
+        <div class="field">
+          <label class="label" for="mesh_sigmas">Sigmas <span class="hint">the ladder, top first</span></label>
+          <input type="text" id="mesh_sigmas" placeholder="auto" autocomplete="off">
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <div class="label">Surface</div>
+  <div class="group">
+    <div class="field">
+      <label class="label" for="mesh_octree_resolution">Voxel resolution</label>
+      <select id="mesh_octree_resolution">
+        <option value="">auto</option>
+      </select>
+    </div>
+    <details class="collapse" data-pref="thenoise-fine-surface">
+      <summary class="label">Advanced <span class="hint">bounding volume · surface offset</span>
+        <span class="collapse-note" id="mesh_surface_note"></span></summary>
+      <div class="group">
+        <div class="row">
+          <div class="field">
+            <label class="label" for="mesh_bounds">Bounding volume</label>
+            <select id="mesh_bounds">
+              <option value="">auto</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="mesh_mc_level">Surface offset</label>
+            <select id="mesh_mc_level">
+              <option value="">auto</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </details>
   </div>
 
   <div class="divider"></div>
@@ -609,28 +771,36 @@
   <div class="divider"></div>
 
   <div class="label">File</div>
-  <div class="field">
-    <label class="label" for="mesh_scale">Export scale</label>
-    <select id="mesh_scale">
-      <option value="">auto</option>
-    </select>
-  </div>
-  <div class="field">
-    <label class="label" for="mesh_output_format">Output</label>
-    <select id="mesh_output_format">
-      <option value="">auto</option>
-      <option value="glb">glb</option>
-      <option value="obj">obj</option>
-      <option value="stl">stl</option>
-    </select>
+  <div class="group">
+    <div class="field">
+      <label class="label" for="mesh_output_format">Output</label>
+      <select id="mesh_output_format">
+        <option value="">auto</option>
+        <option value="glb">glb</option>
+        <option value="obj">obj</option>
+        <option value="stl">stl</option>
+      </select>
+    </div>
+    <details class="collapse" data-pref="thenoise-fine-output">
+      <summary class="label">Advanced <span class="hint">export scale</span>
+        <span class="collapse-note" id="mesh_output_note"></span></summary>
+      <div class="group">
+        <div class="field">
+          <label class="label" for="mesh_scale">Export scale</label>
+          <select id="mesh_scale">
+            <option value="">auto</option>
+          </select>
+        </div>
+      </div>
+    </details>
   </div>
 
   <div class="divider"></div>
 
-  <div class="field lora-field">
-    <label class="label" for="mesh_lora_specs">LoRA specs <span class="hint">type to autocomplete</span></label>
-    <textarea id="mesh_lora_specs" rows="2" placeholder="e.g. style:0.8, one per line"></textarea>
-    <div class="lora-ac" id="mesh_lora_ac"></div>
+  <div class="label">Seed</div>
+  <div class="field">
+    <label class="label" for="mesh_seed">Seed</label>
+    <input type="number" id="mesh_seed" placeholder="random" min="0">
   </div>
 
   <button class="btn" id="mesh_generate">Generate shape</button>

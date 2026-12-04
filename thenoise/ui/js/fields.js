@@ -10,6 +10,7 @@ const COUNT = {whole: true, min: 0, must: 'be a whole number of 0 or more'};
 const REAL = {min: 0, must: 'be a number of 0 or more'};
 const TAU = {min: 0, max: 1, must: 'be between 0 and 1'};
 const ABOVE = {min: 0, above: true, must: 'be positive'};
+const GRID = {grid: true, must: 'be numbers separated by commas, 1 down to 0'};
 
 const DEFAULT_HINT = 'leave empty for the model default';
 
@@ -36,6 +37,9 @@ const FIELDS = {
   attention: {label: 'Attention', group: 'sampling', tier: 'fine', kind: 'select'},
   flow_shift: {label: 'Flow shift', group: 'sampling', tier: 'fine', kind: 'real',
                check: ABOVE, resolved: true},
+  sigmas: {label: 'Sigmas', group: 'sampling', tier: 'fine', kind: 'grid', check: GRID,
+           hint: 'leave empty for the model ladder', rivals: ['flow_shift'],
+           quarrel: 'what ladder to walk', resolved: true},
 
   upscale: {label: 'Upscale', group: 'upscale', kind: 'tri', restore: fillUpscale,
             info: (v) => formatUpscale(v)},
@@ -43,6 +47,10 @@ const FIELDS = {
                  check: COUNT, hint: 'leave empty for the model recipe', resolved: true},
   refine_denoise: {label: 'Refine strength', group: 'upscale', tier: 'fine', kind: 'real',
                    check: TAU, hint: 'leave empty for the model recipe', resolved: true},
+  refine_sigmas: {label: 'Refine ladder', group: 'upscale', tier: 'fine', kind: 'grid',
+                  check: GRID, hint: 'leave empty for the model recipe',
+                  rivals: ['refine_steps', 'refine_denoise'],
+                  quarrel: 'how the cleaning runs', resolved: true},
   pixel_upscaler: {label: 'Pixel upscaler', group: 'upscale', tier: 'fine', kind: 'select',
                    restore: fillPixelUpscaler},
 
@@ -67,17 +75,19 @@ const FIELDS = {
    so a category can be laid out as one block. */
 const PANES = {
   '': ['prompt', 'negative_prompt', 'lora_specs', 'width', 'height', 'steps',
-       'guidance_scale', 'sampler', 'attention', 'upscale', 'refine_steps',
-       'refine_denoise', 'pixel_upscaler', 'seed'],
-  'edit_': ['prompt', 'negative_prompt', 'lora_specs', 'ref_method', 'kv_cache',
+       'guidance_scale', 'sampler', 'attention', 'flow_shift', 'sigmas', 'upscale',
+       'refine_steps', 'refine_denoise', 'refine_sigmas', 'pixel_upscaler', 'seed'],
+  'edit_': ['ref_method', 'kv_cache', 'prompt', 'negative_prompt', 'lora_specs',
             'width', 'height', 'steps', 'guidance_scale', 'sampler', 'attention',
-            'upscale', 'refine_steps', 'refine_denoise', 'pixel_upscaler', 'seed'],
+            'flow_shift', 'sigmas', 'upscale', 'refine_steps', 'refine_denoise',
+            'refine_sigmas', 'pixel_upscaler', 'seed'],
   'video_': ['prompt', 'negative_prompt', 'lora_specs', 'width', 'height', 'duration',
              'frames', 'fps', 'steps', 'guidance_scale', 'sampler', 'attention',
-             'flow_shift', 'upscale', 'refine_steps', 'refine_denoise', 'output_format',
-             'seed'],
-  'mesh_': ['lora_specs', 'latents', 'steps', 'guidance_scale', 'sampler',
-            'octree_resolution', 'bounds', 'mc_level', 'output_format', 'scale', 'seed'],
+             'flow_shift', 'sigmas', 'upscale', 'refine_steps', 'refine_denoise',
+             'refine_sigmas', 'output_format', 'seed'],
+  'mesh_': ['lora_specs', 'latents', 'steps', 'guidance_scale', 'sampler', 'flow_shift',
+            'sigmas', 'octree_resolution', 'bounds', 'mc_level', 'output_format', 'scale',
+            'seed'],
 };
 
 /* Labels for the names only a finished run uses: what the server resolved is not always
@@ -107,12 +117,22 @@ function fieldValues(prefix, names) {
       if (asked !== null) body[name] = asked;
     } else if (field.kind === 'select') {
       if (value) body[name] = value;
+    } else if (field.kind === 'grid') {
+      const grid = parseGrid(value);
+      if (grid) body[name] = grid;
     } else if (field.kind === 'lora') {
       const specs = parseLora(value);
       if (specs) body[name] = specs;
     }
   }
   return body;
+}
+
+/* A ladder typed out; an empty box is no ladder asked. The server decides what a legal one
+   looks like — this only splits the words. */
+function parseGrid(value) {
+  const parts = value.split(',').map(part => part.trim()).filter(part => part !== '');
+  return parts.length ? parts.map(Number) : null;
 }
 
 /* Every field's own sentence, in the pane's order, through the pane's own channel for
@@ -122,17 +142,44 @@ function checkFields(prefix, names, fail) {
     const field = FIELDS[name];
     const el = $(prefix + name);
     if (!field.check || el.disabled || el.value === '') continue;
-    const number = Number(el.value);
     const bound = field.check;
-    if ((bound.whole && !Number.isInteger(number)) || !Number.isFinite(number)
-        || (bound.min !== undefined && number < bound.min)
-        || (bound.above && number <= bound.min)
-        || (bound.max !== undefined && number > bound.max)) {
+    if (offside(bound, el.value)) {
       return fail(fieldLabel(name).toLowerCase() + ' must ' + bound.must
                   + ' (' + (field.hint || DEFAULT_HINT) + ')');
     }
   }
   return true;
+}
+
+function offside(bound, value) {
+  if (bound.grid) {
+    return value.split(',').some(part => part.trim() !== '' && !Number.isFinite(Number(part)));
+  }
+  const number = Number(value);
+  return !Number.isFinite(number) || (bound.whole && !Number.isInteger(number))
+    || (bound.min !== undefined && number < bound.min)
+    || (bound.above && number <= bound.min)
+    || (bound.max !== undefined && number > bound.max);
+}
+
+/* A pair that answers one question twice, as the form left them. The server refuses these
+   too; saying it here saves a job. */
+function checkRivals(prefix, names, fail) {
+  for (const name of names) {
+    if ($(prefix + name).value === '') continue;
+    const rival = (FIELDS[name].rivals || [])
+      .find(other => names.includes(other) && $(prefix + other).value !== '');
+    if (rival) {
+      return fail(fieldLabel(name).toLowerCase() + ' and '
+                  + fieldLabel(rival).toLowerCase() + ' are two answers to '
+                  + FIELDS[name].quarrel + ': send one of them');
+    }
+  }
+  return true;
+}
+
+function checkPane(prefix, names, fail) {
+  return checkFields(prefix, names, fail) && checkRivals(prefix, names, fail);
 }
 
 /* How a pane refuses: its own timer, not a dialog that stops the page. Returns false so a
@@ -156,6 +203,28 @@ function fieldRows(meta, names) {
   return rows;
 }
 
+/* A tail folded over something says so on its own summary, so nothing hides a value the
+   request will carry. A tail whose fields the loaded model all took away has nothing left to
+   fold, and goes. */
+function refreshTails() {
+  for (const [prefix, names] of Object.entries(PANES)) {
+    for (const group of new Set(names.map(name => FIELDS[name].group))) {
+      const note = $(prefix + group + '_note');
+      if (!note) continue;
+      note.textContent = names.filter(name => FIELDS[name].group === group
+          && FIELDS[name].tier === 'fine'
+          && !$(prefix + name).disabled && $(prefix + name).value !== '')
+        .map(name => fieldLabel(name).toLowerCase()).join(' \u00b7 ');
+    }
+  }
+  for (const tail of document.querySelectorAll('details.collapse[data-pref]')) {
+    const boxes = Array.from(tail.querySelectorAll('.field'));
+    if (boxes.length) {
+      tail.hidden = !boxes.some(box => !box.classList.contains('hidden'));
+    }
+  }
+}
+
 /* A run's record back into the form, so a history entry is a starting point. A `resolved`
    field is left alone outright: the record holds what the release made of it, and putting
    that back would be an explicit ask for what the caller left to the model. */
@@ -173,6 +242,7 @@ function fillFields(prefix, names, meta) {
                : value;
     }
   }
+  refreshTails();
 }
 
 function formatLoraInput(specs) {
@@ -197,3 +267,6 @@ function fillPixelUpscaler(el, meta) {
   const pixel = ((meta.upscale || {}).passes || []).find(pass => pass.domain === 'pixel');
   if (pixel) el.value = pixel.name;
 }
+
+/* A tail's summary follows what its fields hold, however they changed hands. */
+document.addEventListener('input', refreshTails);

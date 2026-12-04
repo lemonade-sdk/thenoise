@@ -123,7 +123,7 @@ function collectVideoSettings() {
 const videoFail = paneFail('vtimer', 'vtimer_text');
 function validateVideoInputs() {
   if (!$('video_prompt').value.trim()) return videoFail('enter a prompt');
-  return checkFields('video_', PANES.video_, videoFail);
+  return checkPane('video_', PANES.video_, videoFail);
 }
 $('video_generate').addEventListener('click', () => {
   if (!validateVideoInputs()) return;
