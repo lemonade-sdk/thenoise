@@ -27,7 +27,7 @@ from thenoise.dit.flux3.models import (
     text_ids,
     tokens_to_latent,
 )
-from thenoise.dit.flux3.sampling import get_schedule, target_times
+from thenoise.dit.flux3.sampling import FLOW_SHIFT, get_schedule, target_times
 from thenoise.dit.flux3.utils import FLUX3_SIGNATURE, detect_params, load_flux3_dit
 from thenoise.models.base import (
     LATENT_REF_METHODS,
@@ -54,6 +54,7 @@ class Flux3Model(PixelModel):
         "steps": 16,
         "guidance_scale": 1.0,
         "sampler": "euler",
+        "flow_shift": FLOW_SHIFT,
     }
 
     # Reference-latent editing, no KV cache (see the module docstring).
@@ -211,7 +212,7 @@ class Flux3Model(PixelModel):
         self._targets = target_times(schedule)
 
     def schedule(self, params: SamplingParams) -> list[Step]:
-        image_ts = get_schedule(params.steps)
+        image_ts = get_schedule(params.steps, shift=self.ladder_shift(params))
         # Step.t is the flow timestep (1 -> 0); delta = t_i - t_{i+1}.
         return [Step(t=image_ts[i], delta=image_ts[i] - image_ts[i + 1])
                 for i in range(params.steps)]

@@ -23,6 +23,7 @@ from thenoise.dit.h3.checkpoint import (
     detect_params,
     load_h3_image_dit,
 )
+from thenoise.dit.h3 import sampling as h3_sampling
 from thenoise.dit.h3.layout import PATCH_SIZE, Layout, pad_to_patch
 from thenoise.dit.h3.trunk import H3Params
 from thenoise.models.base import (
@@ -199,8 +200,19 @@ class H3ImageModel(PixelModel):
         self._sample_sigmas = torch.tensor(self._run_sigmas, dtype=torch.float32)
 
     def schedule(self, params: SamplingParams) -> list[Step]:
-        """Uniform in the distilled grid's index — the grid itself at ``pdd_steps`` steps."""
-        ladder = sigma_ladder(self.params.pdd_sigmas, params.steps)
+        """Uniform in the distilled grid's index — the grid itself at ``pdd_steps`` steps.
+
+        The grid has no shift in it to bend, so a requested one walks the audiovisual
+        model's instead, which is this repo's only other H3 recipe.
+        """
+        shift = params.flow_shift
+        if shift is None:
+            ladder = sigma_ladder(self.params.pdd_sigmas, params.steps)
+        else:
+            ladder = h3_sampling.get_sigmas(params.steps, shift=shift)
+            self.warn_off_release_ladder(
+                shift, "the audiovisual model's grid, while its output heads are the "
+                       f"{self.params.pdd_steps} points of the distilled one")
         return [Step(t=ladder[i], delta=ladder[i] - ladder[i + 1])
                 for i in range(params.steps)]
 

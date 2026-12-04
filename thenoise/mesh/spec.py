@@ -12,8 +12,9 @@ from thenoise.mesh.finish.options import MeshFinishOptions, options_from
 from thenoise.utils.lora_roles import LoraSpecs, lora_specs_by_role
 from thenoise.utils.options import wire_fields
 
-from thenoise.utils.spec import (Picture, Positive, PositiveFinite, Seed, prefer,
-                                resolve_ladder, resolve_seed)
+from thenoise.utils.spec import (Picture, Positive, PositiveFinite, Seed,
+                                check_flow_shift, prefer, resolve_ladder,
+                                resolve_seed)
 
 OUTPUT_FORMATS = ("glb", "obj", "stl")
 DEFAULT_MESH_SCALE = 1.0
@@ -82,6 +83,8 @@ class ResolvedMesh:
     steps: int
     #: The ladder the shape is denoised on, terminal 0 included, or None for the model's.
     sigmas: tuple[float, ...] | None
+    #: The shift that ladder was walked at, or None for the model's own.
+    flow_shift: float | None
     guidance_scale: float
     sampler: str
     attention: str
@@ -103,6 +106,7 @@ class ResolvedMesh:
             "mode": self.mode,
             "latents": self.latents, "steps": self.steps,
             "sigmas": list(self.sigmas) if self.sigmas else None,
+            "flow_shift": self.flow_shift,
             "guidance_scale": self.guidance_scale, "sampler": self.sampler,
             "attention": self.attention,
             "seed": self.seed, "output_format": self.output_format,
@@ -121,6 +125,9 @@ class _MeshBody(BaseModel):
     #: A ladder to walk instead of the model's, decreasing towards 0.0 (implied). It
     #: settles the step count too, and a checkpoint marker carries one the same way.
     sigmas: list[float] | None = None
+    #: The model's ladder walked at this shift. The shape's own ladder has no shift in it,
+    #: so a request that asks for one is asking for it shifted.
+    flow_shift: PositiveFinite | None = None
     guidance_scale: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     sampler: Annotated[str, Field(min_length=1)] | None = None
     #: ``auto``, ``full`` or ``optimized``.
@@ -151,7 +158,8 @@ class _MeshBody(BaseModel):
 
         latents = pref("latents", "num_latents")
         # The ladder, and the step count that follows it: ``resolve_ladder``.
-        sigmas, steps = resolve_ladder(self, pref)
+        flow_shift = check_flow_shift(pref("flow_shift"))
+        sigmas, steps = resolve_ladder(self, pref, rivals=("flow_shift",))
         guidance_scale, sampler = pref("guidance_scale"), pref("sampler")
         attention = pref("attention")
         output_format = pref("output_format")
@@ -178,6 +186,7 @@ class _MeshBody(BaseModel):
         return ResolvedMesh(
             images=self.images,
             latents=latents, steps=steps, sigmas=sigmas,
+            flow_shift=flow_shift,
             guidance_scale=guidance_scale, sampler=sampler, attention=attention,
             seed=resolve_seed(self.seed),
             output_format=output_format, octree_resolution=octree_resolution,

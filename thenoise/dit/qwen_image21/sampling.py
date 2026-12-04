@@ -6,6 +6,7 @@ tokens, landing on the ``mu = 0.69`` the reference ships as a fixed shift.
 """
 from __future__ import annotations
 
+import math
 from typing import List
 
 import torch
@@ -33,9 +34,15 @@ def compute_mu(image_seq_len: int) -> float:
     return calculate_shift(image_seq_len)
 
 
-def get_schedule(steps: int, image_seq_len: int) -> List[torch.Tensor]:
-    """Return ``steps+1`` flow timesteps in ``[0, 1]`` (the last is the terminal 0)."""
-    sigmas = get_sigmas(steps, image_seq_len, compute_mu(image_seq_len))
+def get_schedule(steps: int, image_seq_len: int,
+                 flow_shift: float | None = None) -> List[torch.Tensor]:
+    """Return ``steps+1`` flow timesteps in ``[0, 1]`` (the last is the terminal 0).
+
+    ``flow_shift`` pins the shift the token count would otherwise derive.
+    """
+    mu = (compute_mu(image_seq_len) if flow_shift is None
+          else math.log(flow_shift))
+    sigmas = get_sigmas(steps, image_seq_len, mu)
     return [sigmas[i] for i in range(steps)] + [torch.zeros((), dtype=sigmas.dtype)]
 
 

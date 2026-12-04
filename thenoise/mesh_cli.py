@@ -26,7 +26,7 @@ def run_mesh(args) -> None:
     try:
         spec = MeshSpec(
             image=[read_media(path, "mesh") for path in args.image], latents=args.latents,
-            steps=args.steps, sigmas=args.sigmas,
+            steps=args.steps, sigmas=args.sigmas, flow_shift=args.flow_shift,
             guidance_scale=args.guidance_scale, sampler=args.sampler,
             attention=args.attention,
             seed=args.seed,

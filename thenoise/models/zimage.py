@@ -41,6 +41,7 @@ class ZImageModel(PixelModel):
         "steps": 8,
         "guidance_scale": 1.0,
         "sampler": "euler",
+        "flow_shift": zimage_sampling.SHIFT,
     }
 
     MAX_SEQUENCE_LENGTH = 512
@@ -150,7 +151,8 @@ class ZImageModel(PixelModel):
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         dev = torch.device(self.device)
-        sigmas = zimage_sampling.get_sigmas(params.steps, dev)
+        sigmas = zimage_sampling.get_sigmas(params.steps, dev,
+                                                 self.ladder_shift(params))
         # Step.t carries the sigma grid (1 -> 0); the model timestep t = 1 - sigma is
         # derived in ``denoise_step``.
         return [

@@ -61,6 +61,7 @@ class MeshPipelineController:
                 height=0, width=0, steps=spec.steps, seed=spec.seed,
                 guidance_scale=spec.guidance_scale, sampler=spec.sampler,
                 attention=spec.attention, num_latents=spec.latents,
+                flow_shift=spec.flow_shift,
             )
             stages = Stages(model, self._cache)
             # A shape moves no pixel grid of its own: its token count sizes the claim.
@@ -117,12 +118,12 @@ class MeshPipelineController:
 
     @classmethod
     def _sampling_key(cls, spec: ResolvedMesh) -> tuple:
-        """Another seed, sampler, attention method, LoRA, token count or ladder is
+        """Another seed, sampler, attention method, LoRA, token count, ladder or shift is
         another shape."""
         worn = tuple(sorted((role, tuple(files))
                             for role, files in spec.lora_specs.items()))
         return (*cls._cache_key(spec), spec.seed, spec.steps, spec.sigmas,
-                spec.sampler, spec.attention, spec.latents, worn)
+                spec.flow_shift, spec.sampler, spec.attention, spec.latents, worn)
 
     def _denoise(self, latents, cond, params, spec: ResolvedMesh, token: Cancellation,
                  progress):

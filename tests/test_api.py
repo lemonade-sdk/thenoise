@@ -983,3 +983,12 @@ def test_static_blocks_path_traversal():
 def test_static_missing_file_returns_404():
     res = _endpoint(create_app(_empty_runtime()), "/static/{filename:path}")("nope.txt")
     assert res.status_code == 404
+
+
+def test_text2image_carries_the_shift_the_ladder_is_walked_at(client, tmp_path):
+    runtime = _runtime(tmp_path)
+    res = client(runtime).post("/text2image",
+                               json={"prompt": "a fox", "flow_shift": 2.5})
+
+    assert res.status_code == 200
+    assert runtime._pipeline.requests[-1].flow_shift == 2.5

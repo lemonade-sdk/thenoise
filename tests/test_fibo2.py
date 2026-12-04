@@ -7,6 +7,7 @@ size alignment) live in ``test_detect.py`` / ``test_schedules.py`` / ``test_cata
 from __future__ import annotations
 
 import contextlib
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -294,7 +295,12 @@ def test_schedule_is_the_shift_of_a_uniform_grid():
     assert ts.shape == (5,)
     assert float(ts[0]) == pytest.approx(1.0)
     assert float(ts[-1]) == 0.0
-    expected = [shift(float(s)) for s in torch.linspace(1.0, 0.0, 5)]
+    # The release states the shift as a μ — ComfyUI's ``{"shift": 1.15}`` on a
+    # ModelType.FLUX model — so the shift itself is its exponential, and that exponential
+    # is what the wire's ``flow_shift`` carries.
+    assert SHIFT == pytest.approx(math.exp(1.15))
+    expected = [SHIFT * float(s) / (1.0 + (SHIFT - 1.0) * float(s))
+                for s in torch.linspace(1.0, 0.0, 5)]
     assert ts.tolist() == pytest.approx(expected)
     # The shift pulls every interior point towards noise, and 1 onto itself.
     # Above 1 the shift holds every interior point closer to noise than the uniform
@@ -302,6 +308,15 @@ def test_schedule_is_the_shift_of_a_uniform_grid():
     grid = torch.linspace(1.0, 0.0, 5)
     assert (ts[1:-1] > grid[1:-1]).all()
     assert SHIFT > 1.0
+
+
+def test_a_requested_shift_is_read_as_a_shift_not_as_an_exponent():
+    """1.15 on the wire is a weaker ladder than the release's, which is exp(1.15)."""
+    release = get_sigmas(4, torch.device("cpu")).tolist()
+
+    assert get_sigmas(4, torch.device("cpu"), 1.15).tolist() != pytest.approx(release)
+    assert get_sigmas(4, torch.device("cpu"), math.exp(1.15)).tolist() == pytest.approx(
+        release)
 
 
 def test_percent_to_sigma_is_read_on_the_ladder_being_walked():

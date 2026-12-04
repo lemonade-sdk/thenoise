@@ -81,6 +81,14 @@ def normalize_sigmas(values: Sequence[float] | None) -> tuple[float, ...] | None
     return tuple(grid)
 
 
+def check_flow_shift(value: Any) -> Any:
+    """A requested shift is a positive finite number or absent: the shift maps divide by it."""
+    if value is not None and (not isinstance(value, (int, float))
+                              or not math.isfinite(value) or value <= 0):
+        raise ValueError("flow_shift must be finite and positive")
+    return value
+
+
 def resolve_ladder(spec: BaseModel, pref: Callable[..., Any],
                    rivals: Sequence[str] = ()) -> tuple[tuple[float, ...] | None, int]:
     """The grid a run walks, and the step count that follows it.

@@ -195,7 +195,8 @@ class QwenImage21Model(PixelModel):
         # One token per latent cell, so the shift's token count is the 16x grid.
         comp = self.vae.spatial_compression
         image_seq_len = (params.height // comp) * (params.width // comp)
-        ts = qwen21_sampling.get_schedule(params.steps, image_seq_len)
+        ts = qwen21_sampling.get_schedule(params.steps, image_seq_len,
+                                       flow_shift=self.ladder_shift(params))
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(params.steps)]
 
     def denoise_step(

@@ -14,8 +14,9 @@ from thenoise.utils.lora_roles import LoraSpecs, lora_specs_by_role
 
 #: What a request can be checked against before any model exists. A value it leaves unset
 #: arrives from the model instead and is checked after the merge, in `resolve`.
-from thenoise.utils.spec import (Picture, Positive, PositiveFinite, Seed, prefer,
-                                resolve_ladder, resolve_seed)
+from thenoise.utils.spec import (Picture, Positive, PositiveFinite, Seed,
+                                check_flow_shift, prefer, resolve_ladder,
+                                resolve_seed)
 
 
 def frame_grid(wanted: float, *, compression: int, upward: bool) -> int:
@@ -195,9 +196,7 @@ class VideoSpec(BaseModel):
             raise ValueError("width, height, fps and steps must be positive")
         if not math.isfinite(guidance_scale) or guidance_scale < 0:
             raise ValueError("guidance_scale must be finite and nonnegative")
-        flow_shift = pref("flow_shift")
-        if flow_shift is not None and (not math.isfinite(flow_shift) or flow_shift <= 0):
-            raise ValueError("flow_shift must be finite and positive")
+        flow_shift = check_flow_shift(pref("flow_shift"))
         if not sampler:
             raise ValueError("sampler must not be empty")
         if output_format not in OUTPUT_FORMATS:

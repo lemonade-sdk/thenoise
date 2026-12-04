@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 
 import torch
 from einops import rearrange
@@ -27,12 +28,17 @@ logger = logging.getLogger(__name__)
 class Krea2Model(PixelModel):
     name = "krea2"
 
+    #: The μ the distilled checkpoint was trained at, which is how the release states it;
+    #: the wire's field is linear, so the declaration below is its exponential.
+    DEFAULT_MU = 1.15
+
     # Model-owned defaults, including the schedule shaping constants below.
     DEFAULT_PREFS = {
         **PixelModel.DEFAULT_PREFS,
         "steps": 8,
         "guidance_scale": 1.0,
         "ref_method": VISION_REF_METHOD,
+        "flow_shift": math.exp(DEFAULT_MU),
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,
@@ -48,7 +54,6 @@ class Krea2Model(PixelModel):
     REFERENCE_SIZING = ReferenceSizing(cap=384 * 384, align=32)
     DEFAULT_Y1 = 0.5
     DEFAULT_Y2 = 1.15
-    DEFAULT_MU = 1.15
 
     # Resolution-aware schedule interpolation endpoints (image-token counts).
     DEFAULT_MINRES = 256
@@ -185,7 +190,7 @@ class Krea2Model(PixelModel):
         x2 = (self.DEFAULT_MAXRES // align) ** 2
         ts = timesteps(
             seq_len, params.steps, x1, x2,
-            y1=self.DEFAULT_Y1, y2=self.DEFAULT_Y2, mu=self.DEFAULT_MU,
+            y1=self.DEFAULT_Y1, y2=self.DEFAULT_Y2, mu=self.ladder_mu(params),
         )
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(len(ts) - 1)]
 

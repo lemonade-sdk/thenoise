@@ -849,7 +849,8 @@ def test_pnginfo_json_block_covers_every_field():
             tint=-0.1, sharpening=0.2, film_grain=0.5,
         ),
         lora_specs=["a:1.0"],
-        sigmas=[1.0, 0.5, 0.0], ref_method="index_timestep_zero", kv_cache=True,
+        sigmas=[1.0, 0.5, 0.0], flow_shift=2.0,
+        ref_method="index_timestep_zero", kv_cache=True,
     )
     data = json.loads(_chunk_text(info, "generation_data"))
     assert data == {
@@ -866,7 +867,8 @@ def test_pnginfo_json_block_covers_every_field():
         "vibrance": -0.2, "temperature": 0.3, "tint": -0.1,
         "sharpening": 0.2, "film_grain": 0.5,
         "lora_specs": ["a:1.0"],
-        "sigmas": [1.0, 0.5, 0.0], "ref_method": "index_timestep_zero",
+        "sigmas": [1.0, 0.5, 0.0], "flow_shift": 2.0,
+        "ref_method": "index_timestep_zero",
         "kv_cache": True,
     }
 
@@ -1261,3 +1263,75 @@ def test_the_upscale_stage_holds_the_weights_the_pass_builds(monkeypatch):
 
     assert ("dit", "vae", UPSCALER_ROLE) in [names for names, _ in asked]
     assert model.memory.component(UPSCALER_ROLE) is not None
+
+
+# ------------------------------------------------------------------ the shift
+
+
+class _ShiftedModel(StubModel):
+    """An adapter whose ladder is walked at a shift of its own."""
+
+    DEFAULT_PREFS = {**StubModel.DEFAULT_PREFS, "flow_shift": 4.0}
+
+
+def test_a_shift_reaches_the_adapter_that_walks_it():
+    model = StubModel()
+    _controller(model).generate(_request(flow_shift=2.0))
+
+    assert model.params_seen[-1].flow_shift == 2.0
+
+
+def test_the_models_own_shift_answers_a_request_that_asks_for_none():
+    model = _ShiftedModel()
+    resolved = _controller(model)._resolve_pipeline(_request(), is_edit=False)
+    assert resolved.flow_shift == 4.0
+
+    _controller(model).generate(_request())
+    assert model.params_seen[-1].flow_shift == 4.0
+
+    asked = _controller(model)._resolve_pipeline(_request(flow_shift=2.0), is_edit=False)
+    assert asked.flow_shift == 2.0
+
+
+def test_a_shift_beside_a_ladder_is_refused_as_two_answers():
+    """One question about the ladder, however the request phrases it."""
+    with pytest.raises(ValueError, match="two answers to what ladder to walk"):
+        _controller()._resolve_pipeline(
+            _request(sigmas=[1.0, 0.5], flow_shift=2.0), is_edit=False)
+
+
+def test_a_shift_the_solver_cannot_walk_is_refused():
+    for asked in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="finite and positive"):
+            _controller()._resolve_pipeline(_request(flow_shift=asked), is_edit=False)
+
+
+def test_the_shift_is_echoed_with_the_ladder_it_did_not_use():
+    resolved = _controller(_ShiftedModel())._resolve_pipeline(
+        _request(sigmas=[1.0, 0.5]), is_edit=False)
+
+    public = resolved.public()
+    assert (public["sigmas"], public["flow_shift"], public["steps"]) == (
+        [1.0, 0.5, 0.0], 4.0, 2)
+
+
+def test_another_shift_is_another_run_over_the_same_seed():
+    """Same seed, same grid, different ladder: the latents are not reusable."""
+    controller = _controller(_ShiftedModel())
+    controller.generate(_request(flow_shift=4.0))
+    controller.generate(_request(flow_shift=4.0))
+    assert controller.model.calls["denoise_step"] == 2
+
+    apart = _controller(_ShiftedModel())
+    apart.generate(_request(flow_shift=4.0))
+    apart.generate(_request(flow_shift=2.0))
+    assert apart.model.calls["denoise_step"] == 4
+
+
+def test_finalize_records_the_shift_the_ladder_was_walked_at():
+    controller = _controller(_ShiftedModel())
+    image = controller.generate(_request(flow_shift=2.0))
+
+    record = json.loads(_all_texts(image._pnginfo)["generation_data"])
+    assert (record["flow_shift"], record["sigmas"]) == (2.0, None)
+    assert "Flow shift: 2" in _all_texts(image._pnginfo)["parameters"]

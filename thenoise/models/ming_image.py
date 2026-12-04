@@ -161,7 +161,8 @@ class MingImageModel(PixelModel):
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         dev = torch.device(self.device)
-        sigmas = ming_sampling.get_sigmas(params.steps, params.height, params.width, dev)
+        sigmas = ming_sampling.get_sigmas(params.steps, params.height, params.width,
+                                        dev, self.ladder_shift(params))
         # ``Step.t`` carries the sigma grid; the model timestep ``t = 1 - sigma`` is
         # derived in ``denoise_step``.
         return [

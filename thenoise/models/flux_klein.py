@@ -205,7 +205,8 @@ class FluxKleinModel(PixelModel):
         image_seq_len = (params.width // self.vae.spatial_compression) * (
             params.height // self.vae.spatial_compression
         )
-        ts = get_schedule(params.steps, image_seq_len)
+        ts = get_schedule(params.steps, image_seq_len,
+                        flow_shift=self.ladder_shift(params))
         # Step.t is the flow timestep (1 -> 0); delta = t_i - t_{i+1}.
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(params.steps)]
 

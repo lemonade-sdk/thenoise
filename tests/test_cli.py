@@ -323,3 +323,21 @@ def test_out_defaults_to_png_when_no_extension(out, expected):
     from thenoise.utils.paths import ensure_png_extension
 
     assert ensure_png_extension(out) == expected
+
+
+def test_one_shift_flag_for_every_diffused_command(parse):
+    """``--flow-shift`` asks the same question of a still, a clip and a shape."""
+    for command, base in (("generate", PATHS + ["--prompt", "a fox"]),
+                          ("edit", PATHS + ["--prompt", "a fox", "--image", "in.png"]),
+                          ("video", PATHS + ["--prompt", "a fox"]),
+                          ("mesh", ["--dit", "shape.safetensors", "--image", "in.png"])):
+        assert parse([command, *base, "--flow-shift", "2.5"]).flow_shift == 2.5, command
+
+    assert parse(["generate", *PATHS, "--prompt", "x"]).flow_shift is None
+
+
+def test_a_shift_and_a_ladder_arrive_as_two_answers_to_one_question(parse):
+    """The refusal is the resolve's, not the parser's, wherever both are offered."""
+    args = parse(["generate", *PATHS, "--prompt", "x", "--sigmas", "1.0,0.5",
+                   "--flow-shift", "2.5"])
+    assert (args.sigmas, args.flow_shift) == ([1.0, 0.5], 2.5)

@@ -385,3 +385,13 @@ def test_the_same_ladder_twice_is_one_shape_and_another_ladder_is_not():
     other = FakeShapeModel()
     assert renders(other, {"sigmas": [1.0, 0.5, 0.25]},
                    {"sigmas": [1.0, 0.75, 0.25]}).count("step") == 6
+
+
+def test_the_same_shift_twice_is_one_shape_and_another_shift_is_not():
+    """A shift is a different ladder over the same seed, so the latents are not reusable.
+    The stub's own ladder is one step long, which is what makes a second visible.
+    """
+    same = FakeShapeModel()
+    assert renders(same, {"flow_shift": 2.0}, {"flow_shift": 2.0}).count("step") == 1
+    other = FakeShapeModel()
+    assert renders(other, {"flow_shift": 2.0}, {"flow_shift": 4.0}).count("step") == 2

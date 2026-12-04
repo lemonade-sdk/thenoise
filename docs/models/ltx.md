@@ -9,7 +9,7 @@ two frames a clip runs between.
 | Transformer | 22 B distilled, video and audio in one pack | the same |
 | Codec | 128-channel video at 32× spatial / 8× temporal, plus an audio codec and vocoder | the same |
 | Text encoder | Gemma 3 12B, connector weights separate | Gemma 4 12B, projections inside |
-| Defaults | 768×512 sampled → 1536×1024 written, 33 frames, 24 FPS, 8 steps + a 3-step refine, CFG 1.0, Euler, flow shift 1, WebM | the same |
+| Defaults | 768×512 sampled → 1536×1024 written, 33 frames, 24 FPS, 8 steps + a 3-step refine, CFG 1.0, Euler, WebM | the same |
 
 Output is MP4/H.264 or WebM/VP9 on an **`8n+1`** frame grid; sound is AAC in `mp4` and
 Opus in `webm`. `--width`/`--height` is where the DiT samples, rounded down to multiples of

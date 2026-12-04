@@ -21,7 +21,8 @@ from thenoise.dit.ltx_video.checkpoint import (
     VERSION_23, VERSION_25, load_original_components,
 )
 from thenoise.dit.ltx_video.keys import SIGNATURE_23, SIGNATURE_25
-from thenoise.dit.ltx_video.sampling import MAIN_GRID, REFINE_GRID
+from thenoise.dit.ltx_video.sampling import (FULL_TERMINAL, MAIN_GRID, REFINE_GRID,
+                                             full_sigmas)
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
 from thenoise.models.video_base import VideoModel, Waveform
 from thenoise.samplers import Step, sigma_ladder, sigma_steps
@@ -152,7 +153,7 @@ class LTXVideo(VideoModel):
     DEFAULT_PREFS = {
         **VideoModel.DEFAULT_PREFS,
         "width": 768, "height": 512, "frames": 33, "fps": 24,
-        "steps": 8, "guidance_scale": 1.0, "flow_shift": 1.0,
+        "steps": 8, "guidance_scale": 1.0,
         "sampler": "euler", "ref_method": "index_timestep_zero",
     }
 
@@ -318,9 +319,17 @@ class LTXVideo(VideoModel):
         """The published main ladder, resampled to the request's ``steps``.
 
         The cleaning tail is not in it: the pass's own recipe walks ``REFINE_GRID``.
+
+        The distilled grid is eight published points with nothing in them to shift, so a
+        requested shift asks for the other release: the full model's scheduler.
         """
-        return sigma_steps(sigma_ladder(MAIN_GRID, params.steps),
-                           self.device, torch.float32)
+        shift = params.flow_shift
+        grid = (full_sigmas(params.steps, shift)
+                if shift is not None else sigma_ladder(MAIN_GRID, params.steps))
+        if shift is not None:
+            self.warn_off_release_ladder(shift, "the full model's ladder, stretched to"
+                                                f" {FULL_TERMINAL}")
+        return sigma_steps(grid, self.device, torch.float32)
 
     def _pin_at(self, pixels: torch.Tensor, params: VideoSamplingParams):
         """A frame the request pinned, resampled in pixels and then encoded — not a grid

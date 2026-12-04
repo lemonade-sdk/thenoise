@@ -16,6 +16,7 @@ DEFAULTS = {
     "num_latents": 4096,
     "steps": 30,
     "sigmas": None,
+    "flow_shift": None,
     "guidance_scale": 5.0,
     "sampler": "euler",
     "octree_resolution": 384,
@@ -136,7 +137,8 @@ def test_the_echo_leaves_the_picture_out():
     assert "image" not in public
     assert public["mode"] == "i2d"
     assert set(public) <= {"mode", "from_shape", "latents", "steps", "sigmas",
-                           "guidance_scale", "sampler", "seed", "attention",
+                           "flow_shift", "guidance_scale", "sampler", "seed",
+                           "attention",
                            "output_format", "octree_resolution", "bounds", "mc_level",
                            "scale", "lora_specs", "finish"}
     assert public["sigmas"] is None, "the ladder is part of what the run answers to"
@@ -234,3 +236,36 @@ def test_a_scale_that_is_not_a_positive_number_refuses_the_request():
     for bad in (0.0, -1.0):
         with pytest.raises(ValueError):
             MeshSpec(scale=bad)
+
+
+# ----------------------------------------------------------------- the shift
+
+def test_a_shift_is_the_models_own_unless_the_request_asks():
+    assert resolve().flow_shift is None
+    assert resolve(flow_shift=2.5).flow_shift == 2.5
+    declared = {**DEFAULTS, "flow_shift": 4.0}
+    assert MeshSpec().resolve(declared).flow_shift == 4.0
+    assert MeshSpec(flow_shift=2.5).resolve(declared).flow_shift == 2.5
+
+
+def test_a_shift_beside_a_ladder_is_refused_as_two_answers():
+    """One question about the ladder, however the request phrases it."""
+    with pytest.raises(ValueError, match="two answers to what ladder to walk"):
+        resolve(sigmas=GRID, flow_shift=2.0)
+    # A model that answers with a shift still takes a grid: its own number describes
+    # the ladder the grid replaces.
+    assert MeshSpec(sigmas=GRID).resolve({**DEFAULTS, "flow_shift": 4.0}).sigmas == (
+        *GRID, 0.0)
+
+
+def test_a_shift_a_shape_cannot_walk_is_refused_by_what_makes_it_one():
+    with pytest.raises(Exception, match="greater than"):
+        MeshSpec(flow_shift=0)
+    with pytest.raises(Exception, match="finite"):
+        MeshSpec(flow_shift=float("nan"))
+
+
+def test_the_shift_is_echoed_with_the_ladder_it_did_not_use():
+    public = MeshSpec(sigmas=GRID).resolve({**DEFAULTS, "flow_shift": 4.0}).public()
+    assert (public["sigmas"], public["flow_shift"], public["steps"]) == (
+        [*GRID, 0.0], 4.0, len(GRID))

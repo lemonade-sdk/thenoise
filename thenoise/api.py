@@ -69,6 +69,8 @@ class _Text2ImageBody(BaseModel):
 
     steps: Optional[int] = None
     sigmas: Optional[List[float]] = None
+    #: A ladder shift over the model's own, or null for the model's own ladder.
+    flow_shift: Optional[float] = None
     guidance_scale: Optional[float] = None
     seed: Optional[int] = None
     # Null on all three is the model's own answer. Either refine knob also asks for
@@ -97,6 +99,7 @@ class _Text2ImageBody(BaseModel):
             height=self.height,
             steps=self.steps,
             sigmas=self.sigmas,
+            flow_shift=self.flow_shift,
             guidance_scale=self.guidance_scale,
             seed=self.seed,
             upscale=self.upscale,

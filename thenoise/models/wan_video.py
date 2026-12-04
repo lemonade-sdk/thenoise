@@ -401,8 +401,9 @@ class Wan22Model(VideoModel):
         return latents
 
     def schedule(self, params) -> list[Step]:
-        return sigma_steps(wan_sampling.get_sigmas(params.steps, shift=params.flow_shift),
-                           self.device, torch.float32)
+        return sigma_steps(
+            wan_sampling.get_sigmas(params.steps, shift=self.ladder_shift(params)),
+            self.device, torch.float32)
 
     #: The whole clip's ladder, which the routing window is read on. A percent is a
     #: fraction of the descent, and a two-expert run walks one descent in two spans.

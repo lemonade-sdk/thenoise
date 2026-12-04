@@ -120,8 +120,8 @@ produces, so they are used verbatim — no resolution-dependent shift is applied
   brought it decides what gives way: a request asking its own `steps` is the newer answer,
   so a marker's grid steps aside and the model schedule runs, while a grid the request
   brought wins over `steps` — the server logs a warning when the two disagree.
-- Beside `flow_shift`, a clip's other way of choosing a ladder, `sigmas` is a **400**: the
-  two are one question and answering it twice leaves every later reader to guess which was
+- Beside `flow_shift`, the other way of choosing a ladder, `sigmas` is a **400**: the two
+  are one question and answering it twice leaves every later reader to guess which was
   meant. A model's own default shift is the ladder the grid replaces rather than a second
   answer, so a grid on its own is fine.
 - A refine pass keeps its own short, low-strength sub-schedule: the ladder is the DiT's.
@@ -129,6 +129,27 @@ produces, so they are used verbatim — no resolution-dependent shift is applied
   for an image it is recorded in the PNG `generation_data` chunk too.
 
 On the command line the same field is `--sigmas`, on `generate`, `edit`, `video` and
+`mesh`.
+
+## Ladder shifts
+
+Every diffused medium can also be told how the model's own ladder is bent, rather than which
+ladder to walk: `flow_shift` re-weights the schedule the model would have used and leaves
+`steps` the length of the run. It is the other answer to *what ladder*, so it is refused
+beside `sigmas`.
+
+The number is the linear form of the shift; where a model was released by the exponential form,
+the conversion happens inside that adapter, and the wire, the CLI and the record all carry the
+linear one. A model that derives its shift from the size of the canvas keeps deriving it until a
+request answers the question, and then walks one ladder at every size. A model whose released
+ladder has no shift in it honours the field with the ladder its family shifts, and says once in
+the log that it left the release's.
+
+The shift a run settled on is echoed with it under `flow_shift` — even beside a `sigmas` grid,
+where it describes the ladder the grid replaced — and for an image it is recorded in the PNG
+`generation_data` chunk too.
+
+On the command line the same field is `--flow-shift`, on `generate`, `edit`, `video` and
 `mesh`.
 
 ## Video generation
@@ -154,7 +175,7 @@ defaults when optional fields are omitted.
 | `sigmas` | float[] | A ladder to walk instead of the model's schedule; it settles the step count too, and `flow_shift` is refused beside it (see [Custom sigmas](#custom-sigmas)) |
 | `upscale` | boolean \| null | The clip's latent pass. `null` takes `GET /health`'s `upscale.default` — `true` for a release whose recipe is the pass; `false` delivers what the DiT sampled |
 | `refine_steps`, `refine_denoise` | int, number | How long the cleaning runs and how far it re-noises. Asking for either asks for the pass. See [upscale passes](#upscale-passes) |
-| `flow_shift` | number | Noise schedule shift. Defaults to the model's release value |
+| `flow_shift` | number | The model's ladder walked at this bend instead (see [Ladder shifts](#ladder-shifts)) |
 | `sampler` | string | Denoising solver, model default when omitted — one of `GET /health`'s `samplers` |
 | `lora_specs` | string[] \| object | Optional LoRAs, as `name:weight`, looked up in `--lora-dir`. A model with more than one LoRA-able component also takes them by component: `{"dit": ["a:0.8"], "dit_low": ["b"]}` |
 | `output_format` | string | `mp4` or `webm` (model default when omitted) |
@@ -229,7 +250,8 @@ one refuses the second picture.
 | `model` | string | Optional loaded model name, checked if provided |
 | `latents` | integer | Latent tokens to denoise |
 | `steps`, `guidance_scale`, `seed` | number | Sampling parameters |
-| `sigmas` | float[] | A ladder to walk instead of the model's schedule; it settles the step count too (see [Custom sigmas](#custom-sigmas)) |
+| `sigmas` | float[] | A ladder to walk instead of the model's schedule; it settles the step count too, and `flow_shift` is refused beside it (see [Custom sigmas](#custom-sigmas)) |
+| `flow_shift` | number | The model's ladder walked at this bend instead (see [Ladder shifts](#ladder-shifts)) |
 | `sampler` | string | Denoising solver — one of `GET /health`'s `samplers` |
 | `octree_resolution` | integer | Finest voxel grid the surface is cut from; the field that costs the most |
 | `bounds` | number | Half-width of the sampled volume, in latent units |
@@ -360,6 +382,7 @@ index_timestep_zero` (see [`/edit`](#post-edit)).
 | `height` | `int` | model default | Output height in pixels |
 | `steps` | `int` | model default | Number of denoising steps |
 | `sigmas` | `float[]` | model default | Custom sigma grid, replacing `steps` (see [Custom sigmas](#custom-sigmas)) |
+| `flow_shift` | `float` | model default | The model's ladder walked at this bend instead; refused beside `sigmas` (see [Ladder shifts](#ladder-shifts)) |
 | `guidance_scale` | `float` | model default | CFG scale (≤ 1.0 disables CFG) |
 | `seed` | `int` | random | Random seed (`-1` for random) |
 | `upscale` | `bool\|null` | the model's answer | Run the model's latent upscale pass: its own transform of the latent, then the low-strength refine that cleans it. `null` takes the answer `GET /health` reports as `upscale.default`; `false` decodes what the DiT sampled |

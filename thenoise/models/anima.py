@@ -30,8 +30,8 @@ class AnimaModel(PixelModel):
         **PixelModel.DEFAULT_PREFS,
         "steps": 8,
         "guidance_scale": 1,
+        "flow_shift": 3.0,
     }
-    DEFAULT_FLOW_SHIFT = 3.0
 
     SIGNATURE = anima_utils.ANIMA_SIGNATURE
 
@@ -138,7 +138,8 @@ class AnimaModel(PixelModel):
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         dev = torch.device(self.device)
-        timesteps, sigmas = anima_sampling.get_timesteps_sigmas(params.steps, self.DEFAULT_FLOW_SHIFT, dev)
+        timesteps, sigmas = anima_sampling.get_timesteps_sigmas(
+            params.steps, self.ladder_shift(params), dev)
         timesteps = (timesteps / 1000).to(dev, dtype=self.dtype)
         sigmas = sigmas.to(dev)
         return [

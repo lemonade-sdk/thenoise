@@ -41,7 +41,8 @@ from thenoise.utils.lora_roles import (
     check_lora_roles, flat_lora_specs, lora_specs_by_role,
 )
 from thenoise.utils.png import build_pnginfo
-from thenoise.utils.spec import prefer, resolve_ladder, resolve_seed
+from thenoise.utils.spec import (check_flow_shift, prefer, resolve_ladder,
+                             resolve_seed)
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,9 @@ class ResolvedImage:
     # Normalized custom sigma grid (terminal 0 included), or None for the model's
     # own schedule.
     sigmas: Optional[Tuple[float, ...]]
+    #: The shift the ladder is walked at, or None where the model's own ladder describes
+    #: no single shift: a published grid, or a derivation from the canvas.
+    flow_shift: Optional[float]
     guidance_scale: float
     #: The passes between the DiT and the file, and the canvases on each side of them.
     plan: UpscalePlan
@@ -98,6 +102,7 @@ class ResolvedImage:
         return {
             "mode": self.mode, "width": self.width, "height": self.height,
             "steps": self.steps, "sigmas": list(self.sigmas) if self.sigmas else None,
+            "flow_shift": self.flow_shift,
             "guidance_scale": self.guidance_scale, "sampler": self.effective_sampler,
             "attention": self.attention,
             "seed": self.seed, "upscale": self.plan.describe(),
@@ -199,6 +204,7 @@ class PipelineController:
         ref_method: Optional[str] = None,
         kv_cache: bool = False,
         sigmas: Optional[Tuple[float, ...]] = None,
+        flow_shift: Optional[float] = None,
     ) -> Tuple:
         """Cache key for the sampling (denoise stage).
 
@@ -208,7 +214,8 @@ class PipelineController:
         it cannot reuse an incompatible sampling result -- and so is the attention
         method, since a routed attention is a different function over the same rows.
         """
-        base = (prompt_key, width, height, steps, seed, sampler, attention, sigmas)
+        base = (prompt_key, width, height, steps, seed, sampler, attention, sigmas,
+                flow_shift)
         if ref_method is None:
             return ("sampling",) + base + (kv_cache,)
         return ("sampling_edit",) + base + (ref_method, kv_cache)
@@ -338,6 +345,7 @@ class PipelineController:
         sampling_key = self._cache_key_sampling(
             prompt_key, r.width, r.height, r.steps, r.seed, r.effective_sampler,
             r.attention, ref_method=r.ref_method, kv_cache=r.kv_cache, sigmas=r.sigmas,
+            flow_shift=r.flow_shift,
         )
         decode_key = self._cache_key_decode(sampling_key, r.plan)
 
@@ -371,6 +379,7 @@ class PipelineController:
                 height=r.height, width=r.width, steps=r.steps, seed=r.seed,
                 guidance_scale=r.guidance_scale, sampler=r.effective_sampler,
                 attention=r.attention, kv_cache=r.kv_cache,
+                flow_shift=r.flow_shift,
             )
             token.check()
 
@@ -478,8 +487,11 @@ class PipelineController:
         # After the merge: a preference can name the solver too.
         check_sampler(effective_sampler)
 
-        # The ladder, and the step count that follows it: ``resolve_ladder``.
-        sigmas, steps = resolve_ladder(request, prefer(request, model.default_prefs))
+        # The ladder, and the step count that follows it: ``resolve_ladder``. A requested
+        # shift is the other answer to what ladder to walk, so the two are never both sent.
+        flow_shift = check_flow_shift(model.pref("flow_shift", request.flow_shift))
+        sigmas, steps = resolve_ladder(request, prefer(request, model.default_prefs),
+                                       rivals=("flow_shift",))
 
         if request.kv_cache is None:
             kv_cache = bool(
@@ -533,6 +545,7 @@ class PipelineController:
 
         return ResolvedImage(
             width=width, height=height, steps=steps, sigmas=sigmas,
+            flow_shift=flow_shift,
             guidance_scale=guidance_scale,
             plan=plan,
             effective_sampler=effective_sampler, attention=attention, seed=seed,
@@ -581,6 +594,7 @@ class PipelineController:
             postprocess=postprocess,
             lora_specs=flat_lora_specs(r.lora_specs) or None,
             sigmas=list(r.sigmas) if r.sigmas else None,
+            flow_shift=r.flow_shift,
             ref_method=r.ref_method,
             kv_cache=r.kv_cache,
             source=source,

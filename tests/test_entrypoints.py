@@ -103,7 +103,8 @@ class _FakeShape:
     """A mesh controller with fixed model defaults, keeping the render it was handed."""
 
     DEFAULTS = {"output_format": "glb", "num_latents": 64,
-                "steps": 12, "sigmas": None, "guidance_scale": 5.0, "sampler": "euler",
+                "steps": 12, "sigmas": None, "flow_shift": None,
+                "guidance_scale": 5.0, "sampler": "euler",
                 "attention": DEFAULT_ATTENTION,
                 "octree_resolution": 64, "bounds": 1.01, "mc_level": 0.0}
 

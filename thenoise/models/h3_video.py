@@ -403,7 +403,7 @@ class H3VideoModel(VideoModel):
             if sound is not None:
                 sound_rows.append(sound)
         self._streams_ = streams
-        self._shift = float(params.flow_shift)
+        self._shift = float(self.ladder_shift(params))
         self._seed = params.seed
         self._keyframes = [one.to(dev, self.dtype) for one in [*video_rows, *ahead_video]]
         self._condition_audio = [one.to(dev, self.dtype)
@@ -428,7 +428,8 @@ class H3VideoModel(VideoModel):
 
     def schedule(self, params: VideoSamplingParams) -> list[Step]:
         """The video stream's shifted ladder; the audio rides it, re-shifted per step."""
-        ladder = h3_sampling.get_sigmas(params.steps, shift=params.flow_shift)
+        ladder = h3_sampling.get_sigmas(params.steps,
+                                         shift=self.ladder_shift(params))
         return [Step(t=ladder[i], delta=ladder[i] - ladder[i + 1])
                 for i in range(params.steps)]
 
@@ -500,7 +501,7 @@ class H3VideoModel(VideoModel):
         ``S`` times the latent it was trained on.
         """
         _, carried = self._streams(params).split(latents)
-        own = h3_sampling.carry(carried, 0.0, shift=params.flow_shift)
+        own = h3_sampling.carry(carried, 0.0, shift=self.ladder_shift(params))
         pcm = self.audio_vae.decode_to_pcm(own.to(self.device))
         return Waveform(pcm[0].float(), self.audio_vae.sample_rate)
 

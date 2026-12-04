@@ -107,6 +107,10 @@ def _add_solver_args(p: argparse.ArgumentParser) -> None:
                    help="the ladder to walk instead of the model's schedule, decreasing "
                         "towards 0.0 (implied): one step per interval, so --steps is "
                         "beside it")
+    p.add_argument("--flow-shift", type=float,
+                   help="the model's ladder walked at this shift instead of its own; a "
+                        "model whose ladder is a published grid has no shift in it, and "
+                        "answers by walking its family's shiftable one")
     p.add_argument("--guidance-scale", type=float)
     p.add_argument("--sampler", metavar="NAME",
                    help="denoising solver (default: the model's)")
@@ -199,8 +203,6 @@ def _add_video_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--fps", type=int)
     _add_solver_args(p)
     _add_latent_pass_args(p)
-    p.add_argument("--flow-shift", type=float,
-                   help="schedule shift; a distilled LoRA wants the one it ships with")
     p.add_argument("--output-format", choices=["mp4", "webm"],
                    help="container; --out's extension is taken when this is left out")
     p.add_argument("--image", metavar="PATH",
