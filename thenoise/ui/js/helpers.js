@@ -633,9 +633,14 @@ function seedName(meta, fallback) {
   return meta && meta.seed != null ? meta.seed : fallback;
 }
 
+/* Fill a menu the server answers. A menu drawn with a blank first choice — the field asking
+   for nothing — keeps it, so a filled menu can still ask for nothing. */
 function fillSelect(sel, names, label) {
+  const blank = Array.from(sel.options).find(one => one.value === '');
   sel.innerHTML = '';
+  if (blank) sel.appendChild(blank);
   for (const name of names) {
+    if (name === '') continue;
     const opt = document.createElement('option');
     opt.value = name;
     opt.textContent = label ? label(name) : name;

@@ -75,7 +75,7 @@ function applySettings(prefix, meta) {
 }
 
 bindSwap('swap', 'width', 'height');
-bindSwap('eswap', 'edit_width', 'edit_height', updateEditFinalRes);
+bindSwap('edit_swap', 'edit_width', 'edit_height', updateEditFinalRes);
 
 $('download').addEventListener('click', () =>
   download(currentUrl, `thenoise_${seedName(currentMeta, 'x')}.png`));
@@ -90,11 +90,7 @@ async function loadUpscalers() {
     upscalerScales = data.scales || {};
   }
   for (const p of ['', 'edit_']) {
-    const sel = $(p + 'pixel_upscaler');
-    const none = sel.firstElementChild;
-    sel.innerHTML = '';
-    sel.appendChild(none);
-    fillSelect(sel, names);
+    fillSelect($(p + 'pixel_upscaler'), names);
   }
   fillSelect($('upscaler_model'), names);
   applyUpscalerDefaults();
@@ -139,7 +135,7 @@ function fillSamplers(names) {
   for (const id of ['sampler', 'edit_sampler', 'video_sampler', 'mesh_sampler']) {
     const sel = $(id);
     const keep = sel.value;
-    fillSelect(sel, ['', ...names], name => name || 'auto');
+    fillSelect(sel, names);
     sel.value = keep === '' || names.includes(keep) ? keep : '';
   }
 }
@@ -151,7 +147,7 @@ function fillAttention(methods) {
     const sel = $(id);
     if (!sel) continue;
     const keep = sel.value;
-    fillSelect(sel, ['', ...words], (m) => m || 'auto');
+    fillSelect(sel, words);
     sel.value = choice && words.includes(keep) ? keep : '';
     $(id + '_field').classList.toggle('hidden', !choice);
   }
@@ -172,7 +168,7 @@ function fillKnobs(knobs) {
     const words = new Map(steps.map(step => [String(step.value), step.name]));
     const offered = [...words.keys()];
     const keep = sel.value;
-    fillSelect(sel, ['', ...offered], value => words.get(value) || 'auto');
+    fillSelect(sel, offered, value => words.get(value));
     sel.value = offered.includes(keep) ? keep : '';
   }
 }
@@ -230,8 +226,12 @@ async function applyModelState() {
     ? { scale: up.passes[0].scale, default: !!up.default } : null;
   for (const p of ['', 'edit_', 'video_']) {
     $(p + 'upscale_field').classList.toggle('hidden', !latentPass);
-    $(p + 'refine_field').classList.toggle('hidden', !latentPass);
-    $(p + 'refine_sigmas_field').classList.toggle('hidden', !latentPass);
+    /* The refine knobs say what to do with the grown latent; with no latent pass nothing
+       grows. */
+    for (const [name, field] of Object.entries(FIELDS)) {
+      if (field.onlyWith !== 'latent pass' || !$(p + name + '_field')) continue;
+      $(p + name + '_field').classList.toggle('hidden', !latentPass);
+    }
     if (!latentPass) {
       // A knob left filled would ask this model for the pass it does not have.
       $(p + 'upscale').value = '';
@@ -294,7 +294,7 @@ async function loadUpscaleFile(file) {
     singleImg: 'usingle_img', single: 'usingle', result: 'uresult',
     placeholder: 'uplaceholder', dzName: 'dz_name', dzHint: 'dz_hint',
   });
-  $('upscale').disabled = false;
+  $('upscale_run').disabled = false;
   applyUpscalerDefaults();
 }
 bindDropzone('dropzone', 'file', files => loadUpscaleFile(files[0]));
@@ -328,7 +328,7 @@ function renderUpscaleInfo(meta) {
   }
   renderInfoRows(rows);
 }
-$('upscale').addEventListener('click', () => {
+$('upscale_run').addEventListener('click', () => {
   const model = $('upscaler_model').value;
   const factor = Math.max(1, parseFloat($('u_factor').value) || 1);
   if (!model || !uInputB64) {

@@ -1,7 +1,14 @@
-/* One description per request field: how its input is read, what a value must satisfy, what
+/* One description per request field: how its input is built, what a value must satisfy, what
    a finished run calls it, and where the pane puts it (`group`, and `tier: 'fine'` for the
-   tail of that group). A pane names its fields in `PANES`, and the form collects, checks,
-   echoes and restores exactly what its pane names. */
+   tail of that group). A pane names its fields in `PANES`; the page holds one mount per
+   category, and this file fills it — so a knob is written down once, in one place, and the
+   form collects, checks, echoes and restores exactly what its pane names.
+
+   A `note` (the prose under a label), a `placeholder` or an `options` list that is an object
+   answers per pane, keyed by the pane's prefix with `default` as the fallback. `blank` is
+   what a menu's first choice says when choosing nothing has a name of its own, and
+   `onlyWith` what a model must be able to do for the field to mean anything.
+*/
 
 /* The sentences a value can fail. A field's `hint` is the other answer: what it will do if
    nobody types anything. */
@@ -15,64 +22,90 @@ const GRID = {grid: true, must: 'be numbers separated by commas, 1 down to 0'};
 const DEFAULT_HINT = 'leave empty for the model default';
 
 const FIELDS = {
-  prompt: {label: 'Prompt', group: 'prompt', kind: 'text', cls: 'prompt'},
+  prompt: {label: 'Prompt', group: 'prompt', kind: 'text', cls: 'prompt',
+           placeholder: {'': 'Describe the image…', edit_: 'Describe the edit…',
+                         video_: 'Describe the video…'}},
   negative_prompt: {label: 'Negative prompt', group: 'prompt', tier: 'fine',
-                    kind: 'text', cls: 'prompt'},
-  lora_specs: {label: 'LoRA', group: 'prompt', kind: 'lora', cls: 'prompt',
+                    kind: 'text', cls: 'prompt', note: 'optional', placeholder: ''},
+  lora_specs: {label: 'LoRA specs', group: 'prompt', kind: 'lora', cls: 'prompt',
+               note: 'type to autocomplete', rows: 2,
+               placeholder: 'e.g. style:0.8, one per line',
                info: (v) => formatLora(v)},
 
-  width: {label: 'Width', group: 'canvas', kind: 'int', check: WHOLE},
-  height: {label: 'Height', group: 'canvas', kind: 'int', check: WHOLE},
+  width: {label: 'Width', group: 'canvas', kind: 'int', check: WHOLE, swap: true,
+          readout: 'final_res', note: {video_: "rounded down to the model's grid"}},
+  height: {label: 'Height', group: 'canvas', kind: 'int', check: WHOLE,
+           note: {video_: "rounded down to the model's grid"}},
 
-  duration: {label: 'Duration', group: 'length', kind: 'real', check: ABOVE,
-             info: (v) => Number(v).toFixed(2) + ' s'},
+  duration: {label: 'Duration', group: 'length', kind: 'real', check: ABOVE, step: 0.5,
+             note: 'seconds', info: (v) => Number(v).toFixed(2) + ' s'},
   frames: {label: 'Frames', group: 'length', tier: 'fine', kind: 'int', check: WHOLE,
-           metaKey: 'frame_count', resolved: true},
+           note: 'overrides duration', metaKey: 'frame_count', resolved: true},
   fps: {label: 'FPS', group: 'length', tier: 'fine', kind: 'int', check: WHOLE,
         resolved: true},
 
   steps: {label: 'Steps', group: 'sampling', kind: 'int', check: WHOLE},
-  guidance_scale: {label: 'Guidance', group: 'sampling', kind: 'real', check: REAL},
+  guidance_scale: {label: 'Guidance', group: 'sampling', kind: 'real', check: REAL,
+                   step: 0.1},
   sampler: {label: 'Sampler', group: 'sampling', tier: 'fine', kind: 'select'},
   attention: {label: 'Attention', group: 'sampling', tier: 'fine', kind: 'select'},
   flow_shift: {label: 'Flow shift', group: 'sampling', tier: 'fine', kind: 'real',
-               check: ABOVE, resolved: true},
+               check: ABOVE, step: 'any', note: 'ladder shift', resolved: true},
   sigmas: {label: 'Sigmas', group: 'sampling', tier: 'fine', kind: 'grid', check: GRID,
-           hint: 'leave empty for the model ladder', rivals: ['flow_shift'],
-           quarrel: 'what ladder to walk', resolved: true},
+           hint: 'leave empty for the model ladder', note: 'the ladder, top first',
+           rivals: ['flow_shift'], quarrel: 'what ladder to walk', resolved: true},
 
   upscale: {label: 'Upscale', group: 'upscale', kind: 'tri', restore: fillUpscale,
+            note: {default: '(the latent pass this model ships, plus the low-strength '
+                            + 'denoise that cleans it)',
+                   video_: '(the latent pass this release ships, plus the low-strength '
+                           + 'denoise that cleans it)'},
             info: (v) => formatUpscale(v)},
   refine_steps: {label: 'Refine steps', group: 'upscale', tier: 'fine', kind: 'int',
-                 check: COUNT, hint: 'leave empty for the model recipe', resolved: true},
+                 check: COUNT, step: 1, hint: 'leave empty for the model recipe',
+                 onlyWith: 'latent pass',
+                 note: {default: "(blank: the model's recipe; 0 hands the grown latent "
+                                 + 'on undenoised)',
+                        video_: "(blank: the release's recipe; 0 delivers the grown clip "
+                                + 'undenoised)'},
+                 resolved: true},
   refine_denoise: {label: 'Refine strength', group: 'upscale', tier: 'fine', kind: 'real',
-                   check: TAU, hint: 'leave empty for the model recipe', resolved: true},
+                   check: TAU, step: 0.05, hint: 'leave empty for the model recipe',
+                   onlyWith: 'latent pass',
+                   note: '(0-1: how far the grown latent is re-noised)', resolved: true},
   refine_sigmas: {label: 'Refine ladder', group: 'upscale', tier: 'fine', kind: 'grid',
-                  check: GRID, hint: 'leave empty for the model recipe',
-                  rivals: ['refine_steps', 'refine_denoise'],
+                  check: GRID, hint: 'leave empty for the model recipe', wide: true,
+                  onlyWith: 'latent pass',
+                  note: 'the tail, top first', rivals: ['refine_steps', 'refine_denoise'],
                   quarrel: 'how the cleaning runs', resolved: true},
   pixel_upscaler: {label: 'Pixel upscaler', group: 'upscale', tier: 'fine', kind: 'select',
+                   wide: true, blank: 'none', note: '(from --upscaler-dir)',
                    restore: fillPixelUpscaler},
 
   ref_method: {label: 'Reference method', group: 'reference', tier: 'fine', kind: 'select'},
-  kv_cache: {label: 'KV cache', group: 'reference', tier: 'fine', kind: 'tri'},
+  kv_cache: {label: 'KV cache', group: 'reference', tier: 'fine', kind: 'tri', wide: true,
+             note: '(freeze reference K/V across steps; faster edits)'},
 
-  latents: {label: 'Detail level', group: 'shape', kind: 'int', check: WHOLE},
+  latents: {label: 'Detail level', group: 'shape', kind: 'int', check: WHOLE,
+            control: 'select'},
   octree_resolution: {label: 'Voxel resolution', group: 'surface', kind: 'int',
-                      check: WHOLE},
-  bounds: {label: 'Bounding volume', group: 'surface', tier: 'fine', kind: 'real'},
+                      check: WHOLE, control: 'select'},
+  bounds: {label: 'Bounding volume', group: 'surface', tier: 'fine', kind: 'real',
+           control: 'select'},
   mc_level: {label: 'Surface offset', group: 'surface', tier: 'fine', kind: 'real',
-             info: (v) => knobLabel('mc_level', v)},
+             control: 'select', info: (v) => knobLabel('mc_level', v)},
 
-  output_format: {label: 'Output', group: 'output', kind: 'select'},
-  scale: {label: 'Export scale', group: 'output', tier: 'fine', kind: 'real'},
+  output_format: {label: 'Output', group: 'output', kind: 'select',
+                  options: {video_: ['webm', 'mp4'], mesh_: ['glb', 'obj', 'stl']}},
+  scale: {label: 'Export scale', group: 'output', tier: 'fine', kind: 'real',
+          control: 'select'},
 
   seed: {label: 'Seed', group: 'seed', kind: 'int', check: COUNT,
-         hint: 'leave empty for random'},
+         placeholder: 'random', hint: 'leave empty for random'},
 };
 
 /* What each form asks, in the order its sidebar asks it: one category's fields together,
-   so a category can be laid out as one block. */
+   so a category is laid out as one block. */
 const PANES = {
   '': ['prompt', 'negative_prompt', 'lora_specs', 'width', 'height', 'steps',
        'guidance_scale', 'sampler', 'attention', 'flow_shift', 'sigmas', 'upscale',
@@ -90,6 +123,12 @@ const PANES = {
             'seed'],
 };
 
+/* What a field of each kind is asked with. A field's `kind` is how its value is read, which
+   is not always the control: a shape's menus hold numbers the loaded model filled. */
+const CONTROL = {text: 'textarea', int: 'number', real: 'number', grid: 'text',
+                 select: 'select', tri: 'tri', lora: 'lora'};
+const FULL_WIDTH = ['textarea', 'tri', 'lora'];
+
 /* Labels for the names only a finished run uses: what the server resolved is not always
    what the request called it. */
 const RECORD_LABELS = {mode: 'Mode', frame_count: 'Frames', references: 'References',
@@ -99,17 +138,171 @@ function fieldLabel(name) {
   return (FIELDS[name] || {}).label || RECORD_LABELS[name] || name;
 }
 
+/* ---------- building the form ---------- */
+
+/* Every builder returns markup flush to the left and indented within itself; a mount point
+   puts it where the page asked for the category. */
+const pad = (html, at) => html.split('\n').map(line => (line ? at + line : line)).join('\n');
+
+function forPane(spec, prefix) {
+  if (spec === undefined || spec === null) return spec;
+  if (typeof spec !== 'object' || Array.isArray(spec)) return spec;
+  return prefix in spec ? spec[prefix] : spec.default;
+}
+
+function controlOf(field) {
+  return field.control || CONTROL[field.kind];
+}
+
+function inputHtml(prefix, name) {
+  const field = FIELDS[name];
+  const id = prefix + name;
+  const control = controlOf(field);
+  const asked = forPane(field.placeholder, prefix)
+    ?? (control === 'select' || control === 'tri' ? null : 'auto');
+  const attrs = ` id="${id}"` + (asked ? ` placeholder="${asked}"` : '');
+  const menu = (choices) => `<select${attrs}>
+  ${choices.map(([one, shown]) => `<option value="${one}">${shown}</option>`).join('\n  ')}
+</select>`;
+  if (control === 'tri') {
+    return menu([['', 'auto'], ['true', 'enabled'], ['false', 'disabled']]);
+  }
+  if (control === 'select') {
+    return menu([['', field.blank || 'auto']]
+      .concat((forPane(field.options, prefix) || []).map(one => [one, one])));
+  }
+  if (control === 'text') return `<input type="text"${attrs} autocomplete="off">`;
+  if (control === 'textarea' || control === 'lora') {
+    return `<textarea${attrs}${field.rows ? ` rows="${field.rows}"` : ''}></textarea>`;
+  }
+  const bound = field.check || {};
+  return `<input type="number"${attrs}`
+    + (bound.min === undefined ? '' : ` min="${bound.min}"`)
+    + (bound.max === undefined ? '' : ` max="${bound.max}"`)
+    + (field.step === undefined ? '' : ` step="${field.step}"`)
+    + '>';
+}
+
+function fieldHtml(prefix, name) {
+  const field = FIELDS[name];
+  const id = prefix + name;
+  const note = forPane(field.note, prefix);
+  return `<div class="field${field.kind === 'lora' ? ' lora-field' : ''}" id="${id}_field">
+  <label class="label" for="${id}">${field.label}${
+    note ? ` <span class="hint">${note}</span>` : ''}</label>
+  ${inputHtml(prefix, name)}${field.kind === 'lora'
+    ? `\n  <div class="lora-ac" id="${prefix}lora_ac"></div>` : ''}
+</div>`;
+}
+
+function rowHtml(blocks) {
+  return blocks.length > 1 ? `<div class="row">
+${pad(blocks.join('\n'), '  ')}
+</div>` : blocks[0];
+}
+
+function swapHtml(prefix, first, second) {
+  return `<div class="swap-row">
+  ${pad(fieldHtml(prefix, first), '  ')}
+  <div class="field swap-field">
+    <span class="label" aria-hidden="true">&nbsp;</span>
+    <button class="swap ctrl" id="${prefix}swap" title="Swap width and height"
+      aria-label="Swap width and height">&#8646;</button>
+  </div>
+  ${pad(fieldHtml(prefix, second), '  ')}
+</div>`;
+}
+
+/* Two knobs to a line where both fit on one; the ones that need the width of the sidebar
+   take it, as does the arrow that trades the two sizes. */
+function fieldsHtml(prefix, names, group, tier = 'core') {
+  const members = names.filter(name => FIELDS[name].group === group
+    && (FIELDS[name].tier === 'fine') === (tier === 'fine'));
+  const blocks = [];
+  let pair = [];
+  const flush = () => {
+    if (pair.length) blocks.push(rowHtml(pair));
+    pair = [];
+  };
+  for (let i = 0; i < members.length; i += 1) {
+    const name = members[i];
+    const field = FIELDS[name];
+    if (field.swap && members[i + 1]) {
+      flush();
+      blocks.push(swapHtml(prefix, name, members[i + 1]));
+      i += 1;
+      continue;
+    }
+    if (field.wide || FULL_WIDTH.includes(controlOf(field))) {
+      flush();
+      blocks.push(fieldHtml(prefix, name));
+      continue;
+    }
+    pair.push(fieldHtml(prefix, name));
+    if (pair.length === 2) flush();
+  }
+  flush();
+  const readout = members.map(name => FIELDS[name].readout).find(one => one);
+  if (readout) {
+    blocks.push(`<div class="range">
+  <span class="final-res" id="${prefix}${readout}"></span>
+</div>`);
+  }
+  return blocks.join('\n');
+}
+
+/* A category's tail: the knobs that are not the obvious ask, folded under a summary that
+   names them, sharing its open state with the same category on every other pane. */
+function tailHtml(prefix, names, group) {
+  const fine = fieldsHtml(prefix, names, group, 'fine');
+  if (!fine) return '';
+  const held = names.filter(name => FIELDS[name].group === group
+    && FIELDS[name].tier === 'fine').map(name => FIELDS[name].label.toLowerCase());
+  return `<details class="collapse" data-pref="thenoise-fine-${group}">
+  <summary class="label">Advanced <span class="hint">${held.join(' \u00b7 ')}</span>
+    <span class="collapse-note" id="${prefix}${group}_note"></span></summary>
+  <div class="group">
+${pad(fine, '    ')}
+  </div>
+</details>`;
+}
+
+/* The page says where each category goes; the fields arrive here. An id the rest of the
+   code looks up — `#upscale_field`, `#video_final_res` — is a field's, so this runs before
+   anything reads one. */
+function mountFields() {
+  for (const box of document.querySelectorAll('[data-fields], [data-tail]')) {
+    const prefix = box.closest('[data-pane]').dataset.pane;
+    const names = PANES[prefix];
+    if (!names) throw new Error(`the table names no pane ${prefix || 'the still'}`);
+    const html = (box.dataset.fields
+      ? fieldsHtml(prefix, names, box.dataset.fields) : '')
+      + (box.dataset.tail ? tailHtml(prefix, names, box.dataset.tail) : '');
+    box.innerHTML = html ? `\n${html}\n` : '';
+  }
+}
+
+mountFields();
+
+/* ---------- reading it back ---------- */
+
 /* The values a pane's fields hold, keyed as the wire names them. An empty field is absent
-   rather than null: the model answers what nobody asked about. A disabled control has been
-   taken away by the loaded model, so it asks nothing however the form was left. */
+   rather than null: the model answers what nobody asked about. A control asks nothing when
+   the loaded model took it away (disabled) or has no use for it at all (its field hidden). */
+function asking(prefix, name) {
+  const el = $(prefix + name);
+  return !el.disabled
+    && !($(prefix + name + '_field') || el).classList.contains('hidden');
+}
+
 function fieldValues(prefix, names) {
   const body = {};
   for (const name of names) {
     const field = FIELDS[name];
+    if (!asking(prefix, name)) continue;
     const el = $(prefix + name);
-    if (el.disabled) continue;
     const value = el.value;
-    if (field.kind === 'text') body[name] = value;
+    if (field.kind === 'text') { if (value) body[name] = value; }
     else if (field.kind === 'int' && value !== '') body[name] = parseInt(value, 10);
     else if (field.kind === 'real' && value !== '') body[name] = parseFloat(value);
     else if (field.kind === 'tri') {
@@ -141,10 +334,9 @@ function checkFields(prefix, names, fail) {
   for (const name of names) {
     const field = FIELDS[name];
     const el = $(prefix + name);
-    if (!field.check || el.disabled || el.value === '') continue;
-    const bound = field.check;
-    if (offside(bound, el.value)) {
-      return fail(fieldLabel(name).toLowerCase() + ' must ' + bound.must
+    if (!field.check || !asking(prefix, name) || el.value === '') continue;
+    if (offside(field.check, el.value)) {
+      return fail(fieldLabel(name).toLowerCase() + ' must ' + field.check.must
                   + ' (' + (field.hint || DEFAULT_HINT) + ')');
     }
   }
@@ -166,7 +358,7 @@ function offside(bound, value) {
    too; saying it here saves a job. */
 function checkRivals(prefix, names, fail) {
   for (const name of names) {
-    if ($(prefix + name).value === '') continue;
+    if (!asking(prefix, name) || $(prefix + name).value === '') continue;
     const rival = (FIELDS[name].rivals || [])
       .find(other => names.includes(other) && $(prefix + other).value !== '');
     if (rival) {
@@ -204,8 +396,8 @@ function fieldRows(meta, names) {
 }
 
 /* A tail folded over something says so on its own summary, so nothing hides a value the
-   request will carry. A tail whose fields the loaded model all took away has nothing left to
-   fold, and goes. */
+   request will carry. A tail whose knobs the loaded model all took away has nothing left to
+   fold, and goes; a pair whose two knobs both went goes with them. */
 function refreshTails() {
   for (const [prefix, names] of Object.entries(PANES)) {
     for (const group of new Set(names.map(name => FIELDS[name].group))) {
@@ -213,14 +405,14 @@ function refreshTails() {
       if (!note) continue;
       note.textContent = names.filter(name => FIELDS[name].group === group
           && FIELDS[name].tier === 'fine'
-          && !$(prefix + name).disabled && $(prefix + name).value !== '')
-        .map(name => fieldLabel(name).toLowerCase()).join(' \u00b7 ');
+          && asking(prefix, name) && $(prefix + name).value !== '')
+        .map(name => fieldLabel(name).toLowerCase()).join(' · ');
     }
   }
-  for (const tail of document.querySelectorAll('details.collapse[data-pref]')) {
-    const boxes = Array.from(tail.querySelectorAll('.field'));
-    if (boxes.length) {
-      tail.hidden = !boxes.some(box => !box.classList.contains('hidden'));
+  for (const box of document.querySelectorAll('details.collapse[data-pref], .row')) {
+    const fields = box.querySelectorAll('.field');
+    if (fields.length) {
+      box.hidden = Array.from(fields).every(one => one.classList.contains('hidden'));
     }
   }
 }
