@@ -441,19 +441,6 @@ async function decodeMeta(blob, keyword) {
   return meta;
 }
 
-const FIELD_LABELS = {
-  model: 'Model', prompt: 'Prompt', negative_prompt: 'Negative prompt',
-  width: 'Width', height: 'Height', steps: 'Steps',
-  guidance_scale: 'CFG scale', seed: 'Seed',
-  sampler: 'Sampler', lora_specs: 'LoRA',
-  mode: 'Mode', frame_count: 'Frames', fps: 'FPS', duration: 'Duration',
-  references: 'References', attention: 'Attention',
-  flow_shift: 'Flow shift', output_format: 'Output',
-  latents: 'Detail level', octree_resolution: 'Voxel resolution',
-  bounds: 'Bounding volume', mc_level: 'Surface offset', scale: 'Export scale',
-  picture: 'Reference image',
-};
-
 function addRow(grid, label, value, cls) {
   const dt = document.createElement('dt'); dt.textContent = label;
   const dd = document.createElement('dd'); if (cls) dd.className = cls;
@@ -478,7 +465,7 @@ function formatUpscale(upscale) {
   return w ? `${passes} -> ${w}x${h}` : passes;
 }
 
-function renderInfo(meta) {
+function renderInfo(meta, names) {
   if (!meta || typeof meta !== 'object') {
     const grid = $('info_modal_grid');
     grid.innerHTML = '';
@@ -489,12 +476,9 @@ function renderInfo(meta) {
     return;
   }
   const rows = [];
-  for (const key of ['model','prompt','negative_prompt','width','height','steps','sampler','guidance_scale','seed']) {
-    if (key in meta) rows.push([FIELD_LABELS[key], meta[key], key === 'prompt' || key === 'negative_prompt' ? 'prompt' : '']);
-  }
-  if ('upscale' in meta) rows.push(['Upscale', formatUpscale(meta.upscale), '']);
+  if (meta.model) rows.push(['Model', meta.model, '']);
+  rows.push(...fieldRows(meta, names || PANES['']));
   rows.push(...knobInfoRows('postprocess', meta));
-  if ('lora_specs' in meta && meta.lora_specs) rows.push([FIELD_LABELS.lora_specs, formatLora(meta.lora_specs), '']);
   renderInfoRows(rows);
 }
 
@@ -844,45 +828,11 @@ async function runWithBusy({ btn, overlay, timerEl, timerTextEl, request, onSucc
   });
 }
 
-function validateDims(prefix) {
-  for (const f of ['width', 'height']) {
-    const v = $(prefix + f).value === '' ? null : parseInt($(prefix + f).value, 10);
-    if (v !== null && !(v >= 1)) {
-      alert(`error: ${f} must be at least 1 (got ${v}).`);
-      return false;
-    }
-  }
-  return true;
-}
-
-function addNumbers(body, prefix, ints, floats) {
-  for (const f of ints) {
-    const v = $(prefix + f).value;
-    if (v !== '') body[f] = parseInt(v, 10);
-  }
-  for (const f of floats) {
-    const v = $(prefix + f).value;
-    if (v !== '') body[f] = parseFloat(v);
-  }
-  return body;
-}
-
 function collectSettings(prefix, extra) {
   const body = {
-    prompt: $(prefix + 'prompt').value,
-    negative_prompt: $(prefix + 'negative_prompt').value,
-    pixel_upscaler: $(prefix + 'pixel_upscaler').value || null,
+    ...fieldValues(prefix, PANES[prefix]),
     ...collectKnobs('postprocess', prefix),
-    lora_specs: parseLora($(prefix + 'lora_specs').value),
   };
-  addNumbers(body, prefix, ['width', 'height', 'steps', 'seed', 'refine_steps'],
-             ['guidance_scale', 'refine_denoise']);
-  const upscale = parseTriState($(prefix + 'upscale').value);
-  if (upscale !== null) body.upscale = upscale;
-  const samplerVal = $(prefix + 'sampler').value;
-  if (samplerVal) body.sampler = samplerVal;
-  const attention = $(prefix + 'attention');
-  if (attention && attention.value) body.attention = attention.value;
   Object.assign(body, extra);
   return body;
 }

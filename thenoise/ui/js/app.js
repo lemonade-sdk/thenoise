@@ -69,31 +69,9 @@ const genHist = makeHistory({
 
 function applySettings(prefix, meta) {
   if (!meta) return;
-  const p = prefix ? prefix + '_' : '';
-  $(p + 'prompt').value = meta.prompt ?? '';
-  $(p + 'negative_prompt').value = meta.negative_prompt ?? '';
-  if (meta.width != null) $(p + 'width').value = meta.width;
-  if (meta.height != null) $(p + 'height').value = meta.height;
-  if (meta.steps != null) $(p + 'steps').value = meta.steps;
-  if (meta.guidance_scale != null) $(p + 'guidance_scale').value = meta.guidance_scale;
-  if (meta.seed != null) $(p + 'seed').value = meta.seed;
-  if (meta.sampler) $(p + 'sampler').value = meta.sampler;
-  if (meta.attention) $(p + 'attention').value = meta.attention;
-  if (meta.upscale) {
-    /* Ask again for the passes the file says it made; the refine knobs are left alone,
-       being what they resolved to rather than what the caller typed. A bare boolean is a
-       PNG from before the pass list, where true could only have meant the latent pass. */
-    const passes = meta.upscale.passes || [];
-    const latent = meta.upscale === true || passes.some((x) => x.domain === 'latent');
-    $(p + 'upscale').value = latent ? 'true' : 'false';
-    const pixel = passes.find((x) => x.domain === 'pixel');
-    if (pixel) $(p + 'pixel_upscaler').value = pixel.name;
-  }
-  restoreKnobs('postprocess', p, meta);
-  if (Array.isArray(meta.lora_specs)) {
-    $(p + 'lora_specs').value = meta.lora_specs.join('\n');
-  }
-  updateFinalRes(p);
+  fillFields(prefix, PANES[prefix], meta);
+  restoreKnobs('postprocess', prefix, meta);
+  updateFinalRes(prefix);
 }
 
 bindSwap('swap', 'width', 'height');
@@ -273,7 +251,7 @@ const GEN_PROGRESS = { root: 'genprogress', label: 'genprogress_label', bar: 'ge
   labels: { conditioning: 'reading the prompt', sampling: 'drawing',
             decoding: 'finishing the image' } };
 $('generate').addEventListener('click', () => {
-  if (!validateDims('')) return;
+  if (!checkFields('', PANES[''], paneFail('timer', 'timer_text'))) return;
   runQueuedJob({
     job: genJob,
     submit: '/jobs/text2image',
@@ -438,21 +416,15 @@ const editHist = makeHistory({
     eOutUrl = item.url;
     eOutMeta = item.meta;
     showResult('e_img', 'eplaceholder', item.url);
-    renderInfo(item.meta);
-    applySettings('edit', item.meta);
+    renderInfo(item.meta, PANES.edit_);
+    applySettings('edit_', item.meta);
     setStageActions($('edownload'), $('einfo_btn'), true);
   },
 });
 function editExtras() {
-  const extra = {
+  return {
     image: editRefs.length === 1 ? editRefs[0].b64 : editRefs.map(r => r.b64),
   };
-  const kvSelect = $('edit_kv_cache');
-  const kv = kvSelect.disabled ? null : parseTriState(kvSelect.value);
-  if (kv !== null) extra.kv_cache = kv;
-  const method = $('edit_ref_method').value;
-  if (method) extra.ref_method = method;
-  return extra;
 }
 const editJob = { id: null };
 const EDIT_PROGRESS = { root: 'editprogress', label: 'editprogress_label', bar: 'editbar',
@@ -460,7 +432,7 @@ const EDIT_PROGRESS = { root: 'editprogress', label: 'editprogress_label', bar: 
             decoding: 'finishing the image' } };
 $('edit_btn').addEventListener('click', () => {
   if (editRefs.length === 0) return;
-  if (!validateDims('edit_')) return;
+  if (!checkFields('edit_', PANES.edit_, paneFail('etimer', 'etimer_text'))) return;
   runQueuedJob({
     job: editJob,
     submit: '/jobs/edit',
@@ -476,7 +448,7 @@ $('edit_btn').addEventListener('click', () => {
       showResult('e_img', 'eplaceholder', eOutUrl);
       setStageActions($('edownload'), $('einfo_btn'), true);
       eOutMeta = await decodeMeta(blob, 'edit_data');
-      renderInfo(eOutMeta);
+      renderInfo(eOutMeta, PANES.edit_);
       editHist.add(eOutUrl, eOutMeta);
     },
   });
@@ -486,7 +458,8 @@ $('edownload').addEventListener('click', () =>
   download(eOutUrl, `thenoise_edit_${seedName(eOutMeta, 'x')}.png`));
 $('info_btn').addEventListener('click', () => openInfo('Image info', () => renderInfo(currentMeta)));
 $('uinfo_btn').addEventListener('click', () => openInfo('Upscale info', () => renderUpscaleInfo(uOutMeta)));
-$('einfo_btn').addEventListener('click', () => openInfo('Edit info', () => renderInfo(eOutMeta)));
+$('einfo_btn').addEventListener('click', () =>
+  openInfo('Edit info', () => renderInfo(eOutMeta, PANES.edit_)));
 $('info_modal_close').addEventListener('click', closeInfo);
 $('info_backdrop').addEventListener('click', closeInfo);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeInfo(); });
