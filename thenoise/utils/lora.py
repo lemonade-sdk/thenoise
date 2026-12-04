@@ -311,6 +311,8 @@ _RENAMES = (
     (".lora_up.weight", ".lora_B.weight"),
     (".lora.down.weight", ".lora_A.weight"),   # ComfyUI
     (".lora.up.weight", ".lora_B.weight"),
+    (".lora_A", ".lora_A.weight"),             # no leaf name
+    (".lora_B", ".lora_B.weight"),
 )
 
 

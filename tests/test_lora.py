@@ -140,6 +140,8 @@ def test_lora_spec_hash_is_order_insensitive():
         ("blocks.0.attn.lora_up.weight", "blocks.0.attn.lora_B.weight"),
         ("blocks.0.attn.lora.down.weight", "blocks.0.attn.lora_A.weight"),
         ("blocks.0.attn.lora.up.weight", "blocks.0.attn.lora_B.weight"),
+        ("blocks.0.attn.lora_A", "blocks.0.attn.lora_A.weight"),
+        ("blocks.0.attn.lora_B", "blocks.0.attn.lora_B.weight"),
         # PEFT puts the adapter name between the factor and the leaf, and it is
         # whatever the trainer called the adapter, not always "default".
         ("blocks.0.attn.to_q.lora_A.default.weight", "blocks.0.attn.to_q.lora_A.weight"),
@@ -190,6 +192,11 @@ NAMING_CONVENTIONS = {
     "diffusion_model-prefixed": f"diffusion_model.{_TARGET}",
     "model.diffusion_model-prefixed": f"model.diffusion_model.{_TARGET}",
     "transformer-prefixed": f"transformer.{_TARGET}",
+    "PEFT-wrapped": f"base_model.model.{_TARGET}",
+    "doubly-prefixed": f"diffusion_model.transformer.{_TARGET}",
+    "lycoris": f"lycoris_{_TARGET.replace('.', '_')}",
+    "lora_transformer": f"lora_transformer_{_TARGET.replace('.', '_')}",
+    "lora_unet-double-underscore": f"lora_unet__{_TARGET.replace('.', '_')}",
 }
 
 
