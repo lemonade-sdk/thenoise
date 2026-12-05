@@ -529,7 +529,10 @@ def test_the_fit_check_keeps_the_reserve_of_every_split_device():
     room = {d: 12 * gib for d in four}
     # 4 x (12 - 2) less the VAE and the stages leaves 31 GiB beside the encoder: not 35
     assert multigpu.default_placement(["dit"], names, four, sizes, room)["text_encoder"] == "cpu"
-    sizes["dit"] = 30 * gib
+    sizes["dit"] = 30 * gib       # fits beside it on the primary: it stays managed there
+    assert multigpu.default_placement(["dit"], names, four, sizes, room)["text_encoder"] == "cuda:0"
+    sizes["text_encoder"] = 9 * gib   # 8 GiB left on the primary: pinned on another card
+    sizes["dit"] = 20 * gib
     assert multigpu.default_placement(["dit"], names, four, sizes, room)["text_encoder"] == "cuda:1"
 
 
@@ -538,6 +541,10 @@ def test_an_explicit_placement_counts_on_its_own_device():
     names = ["dit", "text_encoder", "vae"]
     sizes = {"dit": 3 * gib, "text_encoder": 9 * gib, "vae": 8 * gib}
     room = {D0: 12 * gib, D1: 16 * gib, D2: 12 * gib}
+    plan = multigpu.default_placement(["dit"], names, [D0, D1, D2], sizes, room,
+                                      placed={"vae": "cuda:1"})
+    assert plan["text_encoder"] == "cuda:0"        # 9 GiB left on the primary holds it
+    room[D0] = 10 * gib                            # 7 GiB left there: not the primary
     plan = multigpu.default_placement(["dit"], names, [D0, D1, D2], sizes, room,
                                       placed={"vae": "cuda:1"})
     assert plan["text_encoder"] == "cuda:2"        # cuda:1 already holds the 8 GiB VAE
@@ -560,11 +567,41 @@ def test_a_split_leaves_room_for_a_component_not_yet_on_the_primary(monkeypatch)
     model.memory.register("dit", _ToyDiT())
     model.memory.register("text_encoder", encoder)
 
-    def spread(module, devices, caps=None, hold=None):
-        seen.update(hold)
+    def spread(module, devices, caps=None, hold=None, keep=None):
+        seen.update(hold=hold, keep=keep)
         return multigpu.Spread([])
 
     monkeypatch.setattr(multigpu, "spread", spread)
     multigpu.apply(model, multigpu.DeviceSpec(devices=[D0, D1]),
                    {"dit": "split", "text_encoder": "cuda:0"})
-    assert seen == {D0: multigpu.weight_bytes(encoder)}
+    assert seen == {"hold": {D0: multigpu.weight_bytes(encoder)}, "keep": {D0: multigpu._PRIMARY_STAGE}}
+
+
+def test_the_split_keeps_the_stage_room_the_encoder_choice_assumed(monkeypatch):
+    class Model:
+        memory = MemoryManager("cpu", "meta")
+
+    model, seen = Model(), {}
+    model.memory.register("dit", _ToyDiT())
+
+    def spread(module, devices, caps=None, hold=None, keep=None):
+        seen.update(hold=hold, keep=keep)
+        return multigpu.Spread([])
+
+    monkeypatch.setattr(multigpu, "spread", spread)
+    multigpu.apply(model, multigpu.DeviceSpec(devices=[D0, D1]), {"dit": "split"})
+    # nothing pending: the primary still keeps the stage room, and only the primary does
+    assert seen == {"hold": None, "keep": {D0: multigpu._PRIMARY_STAGE}}
+
+
+def test_level_counts_the_room_after_a_passing_component_but_caps_by_it():
+    gib = 1 << 30
+    # 13 GiB of room on each card at denoise time; the primary must also fit a 9 GiB
+    # encoder beside its share while encoding, so it may take at most 4 GiB.
+    out = multigpu._level([13 * gib, 13 * gib], 7 * gib, limits=[4 * gib, 13 * gib])
+    assert abs(out[0] - 3.5 * gib) < 1e6 and abs(out[1] - 3.5 * gib) < 1e6   # level: cap not hit
+    out = multigpu._level([13 * gib, 13 * gib], 10 * gib, limits=[4 * gib, 13 * gib])
+    assert abs(out[0] - 4 * gib) < 1e6 and abs(out[1] - 6 * gib) < 1e6       # cap hit: the rest moves
+    # without the change the 9 GiB counted as taken: almost everything left the primary
+    old = multigpu._level([4 * gib, 13 * gib], 7 * gib)
+    assert old[0] < 0.1 * gib

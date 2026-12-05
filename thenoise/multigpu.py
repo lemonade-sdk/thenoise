@@ -29,6 +29,10 @@ from thenoise.utils.device import get_available_memory
 
 logger = logging.getLogger(__name__)
 
+# What the primary keeps free over the base reserve: it runs the stages (VAE, encoders,
+# latents), so a split and the encoder choice both leave it a stage's room.
+_PRIMARY_STAGE = reserve_bytes(1_000_000) - RESERVE_BASE_BYTES
+
 _GIB = 1 << 30
 
 
@@ -117,10 +121,13 @@ def default_placement(dit_roles: Iterable[str], components: Iterable[str],
                       room: Optional[Mapping[torch.device, int]] = None,
                       placed: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
     """Split every DiT; the VAE stays on the primary device with the latents. The text
-    encoder goes where it leaves the most room after its weights and a stage's reserve
-    (``sizes`` and ``room`` known), else on the last device. It goes to cpu when no
-    device can hold it beside the DiT. ``placed`` is what ``--place`` fixed: those
-    components count where they were put, and a placed text encoder is left alone."""
+    encoder goes on the primary when it fits there beside the primary's share of the DiT
+    (``sizes`` and ``room`` known): there it stays managed like any component on the
+    compute device, so it leaves while the blocks run and costs them no room. Otherwise
+    it goes, pinned, where it leaves the most room after its weights; to cpu when no
+    device can hold it beside the DiT; on the last device when sizes are unknown.
+    ``placed`` is what ``--place`` fixed: those components count where they were put,
+    and a placed text encoder is left alone."""
     plan: Dict[str, str] = {}
     if len(devices) < 2:
         return plan
@@ -137,7 +144,7 @@ def default_placement(dit_roles: Iterable[str], components: Iterable[str],
         return plan
     # What a split may use: _budgets() keeps the base reserve free on every device.
     left = {d: room[d] - RESERVE_BASE_BYTES for d in devices}
-    stage = reserve_bytes(1_000_000) - RESERVE_BASE_BYTES    # a stage's room over the base
+    stage = _PRIMARY_STAGE
     dit = 0
     for name in components:
         if name == "text_encoder":
@@ -148,7 +155,14 @@ def default_placement(dit_roles: Iterable[str], components: Iterable[str],
         elif torch.device(where).type != "cpu":
             left[with_index(where)] -= sizes.get(name, 0)
     left[devices[0]] -= stage                                # the primary runs the stages
-    need = sizes.get("text_encoder", 0) + stage
+    encoder = sizes.get("text_encoder", 0)
+    primary = devices[0]
+    others = sum(max(0, left[d]) for d in devices if d != primary)
+    # On the primary it only has to fit beside the primary's blocks while it encodes.
+    if left[primary] >= encoder and max(0, left[primary] - encoder) + others >= dit:
+        plan["text_encoder"] = str(primary)
+        return plan
+    need = encoder + stage
     best = max(devices, key=lambda d: left[d])
     beside = left[best] - need + sum(max(0, left[d]) for d in devices if d != best)
     if left[best] < need or beside < dit:
@@ -207,37 +221,44 @@ def split_units(module: nn.Module) -> List[Tuple[str, nn.Module, bool]]:
     return units
 
 
-def _level(budgets: Sequence[int], total: int) -> List[float]:
+def _level(budgets: Sequence[int], total: int,
+           limits: Optional[Sequence[int]] = None) -> List[float]:
     """Bytes for each device so that every device keeps the same room after its share,
-    as near as the budgets allow. Each device runs its blocks' activations, which are the
-    same size on every device, so equal room beats shares in proportion to the budget."""
-    if total >= sum(budgets):
-        return [float(b) for b in budgets]
+    as near as the budgets allow, and no device takes more than its limit. Each device
+    runs its blocks' activations, which are the same size on every device, so equal room
+    beats shares in proportion to the budget."""
+    limits = list(limits) if limits is not None else list(budgets)
+    tops = [min(b, l) for b, l in zip(budgets, limits)]
+    if total >= sum(tops):
+        return [float(t) for t in tops]
     lo, hi = 0.0, float(max(budgets))
     for _ in range(64):
         mid = (lo + hi) / 2
-        if sum(max(0.0, b - mid) for b in budgets) > total:
+        if sum(min(t, max(0.0, b - mid)) for b, t in zip(budgets, tops)) > total:
             lo = mid
         else:
             hi = mid
-    return [max(0.0, b - hi) for b in budgets]
+    return [min(t, max(0.0, b - hi)) for b, t in zip(budgets, tops)]
 
 
 def assign(units: Sequence[Tuple[str, nn.Module, bool]], devices: Sequence[torch.device],
-           budgets: Sequence[int]) -> List[torch.device]:
+           budgets: Sequence[int], limits: Optional[Sequence[int]] = None) -> List[torch.device]:
     """Deal blocks to devices in order, leaving each device the same room where the
-    budgets allow (capped by them; the last device takes any remainder). Non-block units
-    stay on the primary device, so their bytes come out of its budget first."""
+    budgets allow (capped by them and by ``limits``; the last device takes any remainder).
+    Non-block units stay on the primary device, so their bytes come out of its budget
+    first."""
     assert len(devices) == len(budgets) and devices
     sizes = [weight_bytes(u) for _, u, _ in units]
     block_total = sum(s for s, (_, _, b) in zip(sizes, units) if b)
     glue = sum(s for s, (_, _, b) in zip(sizes, units) if not b)
     budgets = [max(0, budgets[0] - glue), *budgets[1:]]
-    budget_sum = sum(budgets)
+    if limits is not None:
+        limits = [max(0, limits[0] - glue), *limits[1:]]
+    budget_sum = sum(budgets if limits is None else map(min, budgets, limits))
     if block_total > budget_sum:
         logger.warning("split: %.1f GiB of blocks over %.1f GiB of budget; the last device "
                        "takes the rest and may run out", block_total / _GIB, budget_sum / _GIB)
-    targets = _level(budgets, block_total)
+    targets = _level(budgets, block_total, limits)
     out: List[torch.device] = []
     di, used = 0, 0
     for size, (_name, _unit, is_block) in zip(sizes, units):
@@ -417,17 +438,24 @@ def _budgets(module: nn.Module, devices: Sequence[torch.device],
 
 def spread(module: Any, devices: Sequence[torch.device],
            caps: Optional[Mapping[torch.device, int]] = None,
-           hold: Optional[Mapping[torch.device, int]] = None) -> Spread:
+           hold: Optional[Mapping[torch.device, int]] = None,
+           keep: Optional[Mapping[torch.device, int]] = None) -> Spread:
     """Split ``module`` over ``devices`` (first = primary) and wrap its units. ``hold`` is
-    bytes to leave free on a device for a component that will load there later."""
+    bytes to leave free on a device for a component that loads there for its own stage
+    and leaves again: it caps that device's share, but the leveling counts the room the
+    device has once it has gone, which is when the blocks run. ``keep`` is bytes a device
+    keeps free throughout (the primary's stages)."""
     held = held_modules(module)
     if len(held) != 1:
         raise ValueError(f"cannot split a component holding {len(held)} modules")
     module = held[0]
     primary = devices[0]
     units = split_units(module)
-    budgets = _budgets(module, devices, caps or {}, hold)
-    where = assign(units, devices, budgets)
+    keep = dict(keep or {})
+    budgets = _budgets(module, devices, caps or {}, keep)
+    both = {d: keep.get(d, 0) + (hold or {}).get(d, 0) for d in set(keep) | set(hold or {})}
+    limits = _budgets(module, devices, caps or {}, both) if hold else None
+    where = assign(units, devices, budgets, limits)
     cache = _Shared()
     for _n, p in module.named_parameters(recurse=False):
         p.data = p.data.to(primary)
@@ -477,6 +505,9 @@ def apply(model: Any, spec: DeviceSpec, plan: Dict[str, str]) -> Dict[str, Sprea
     done: Dict[str, Spread] = {}
     # A component planned for the primary may still be on the offload device. A split
     # leaves its bytes free there: its blocks get pinned, so a later upload could not fit.
+    # It is there only for its own stage, so it caps the primary's share without taking
+    # room from the blocks. The primary also keeps a stage's room, as default_placement
+    # assumed it would.
     pending = 0
     for name, where in plan.items():
         module = memory.component(name)
@@ -488,7 +519,9 @@ def apply(model: Any, spec: DeviceSpec, plan: Dict[str, str]) -> Dict[str, Sprea
         if module is None:
             raise ValueError(f"--place: model has no component {name!r}")
         if where == "split":
-            done[name] = spread(module, spec.devices, caps=spec.caps, hold={primary: pending})
+            done[name] = spread(module, spec.devices, caps=spec.caps,
+                                hold={primary: pending} if pending else None,
+                                keep={primary: _PRIMARY_STAGE})
         else:
             dev = with_index(where)
             if dev == primary:
