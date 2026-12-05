@@ -77,12 +77,12 @@ GFX_ARCH=gfx1151 ./thenoise.sh --help
 
 ### 4. Download a model
 
-Model downloads use `huggingface_hub`, which lives in the `scripts` extra
+Model downloads use `huggingface_hub`, a dependency of the package
 (`thenoise.sh` only installs runtime deps). Install it once, then use the
 venv's Python (a bare system `python` will not work):
 
 ```bash
-uv pip install -e ".[scripts]"
+uv pip install -e .
 .venv/bin/python scripts/download.py --model anima
 ```
 
@@ -112,12 +112,6 @@ install the dev extras:
 uv pip install -e ".[dev]"
 ```
 
-To use the model download helper, install the `scripts` extra (or in
-addition):
-
-```bash
-uv pip install -e ".[scripts]"
-```
 
 > **Never run `uv sync`.** It would replace/break the ROCm `torch` build that
 > `thenoise.sh` installs directly into the venv. `torch` is intentionally *not*

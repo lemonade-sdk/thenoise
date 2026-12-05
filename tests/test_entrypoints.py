@@ -3,6 +3,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 
 import pytest
@@ -719,3 +720,77 @@ def test_main_dispatches_to_the_correct_handler(monkeypatch):
     main(["controlmap", "--input", "i.png", "--type", "canny"])
     main(["serve"])
     assert calls == ["generate", "edit", "video", "upscale", "controlmap", "serve"]
+
+
+# ---------------------------------------------------------------- recipes as the model
+
+
+@pytest.fixture
+def no_server(monkeypatch):
+    """``_serve`` otherwise runs uvicorn for ever; these want the wiring, not a socket."""
+    monkeypatch.setattr("thenoise.api.create_app",
+                        lambda runtime, *, jobs=None: object())
+    monkeypatch.setattr("uvicorn.run", lambda app, host, port: None)
+
+
+def _recipe_here(tmp_path, name: str = "user.Test"):
+    """A recipe whose files are plain files here, so no store is involved."""
+    files = {role: tmp_path / f"{role}.safetensors"
+             for role in ("main", "vae", "text_encoder")}
+    for one in files.values():
+        one.write_bytes(b"x")
+    (tmp_path / "Test.json").write_text(json.dumps(
+        {"model_name": name, "recipe": "thenoise",
+         "checkpoints": {role: str(one) for role, one in files.items()}}))
+    return files
+
+
+def test_serve_loads_the_model_a_recipe_names(no_server, fake_runtime, tmp_path):
+    files = _recipe_here(tmp_path)
+    _serve(_parse(["serve", "--recipe", "user.Test", "--recipe-dir", str(tmp_path)]))
+    loaded = fake_runtime[0].loaded
+    assert loaded == ModelPaths(dit_path=str(files["main"]), vae_path=str(files["vae"]),
+                                text_encoder_path=str(files["text_encoder"]))
+
+
+def test_serve_refuses_a_recipe_it_cannot_find_before_building_a_runtime(
+        fake_runtime):
+    with pytest.raises(SystemExit) as refused:
+        _serve(_parse(["serve", "--recipe", "user.Nope"]))
+    assert "user.Nope" in str(refused.value)
+    assert fake_runtime == []
+
+
+def test_serve_refuses_a_recipe_whose_files_are_absent_and_says_where(
+        fake_runtime, tmp_path):
+    (tmp_path / "Test.json").write_text(json.dumps(
+        {"model_name": "user.Test", "recipe": "thenoise",
+         "checkpoints": {"main": "org/repo:dit/main.safetensors"}}))
+    with pytest.raises(SystemExit) as refused:
+        _serve(_parse(["serve", "--recipe", "user.Test", "--recipe-dir", str(tmp_path),
+                       "--store-dir", str(tmp_path / "empty")]))
+    message = str(refused.value)
+    assert "org/repo:dit/main.safetensors" in message and "--dit" in message
+    assert fake_runtime == []
+
+
+def test_a_one_shot_command_refuses_having_neither_checkpoint_nor_recipe(fake_runtime,
+                                                                          tmp_path):
+    image = tmp_path / "i.png"
+    Image.new("RGB", (8, 8)).save(image)
+    for run, argv in ((run_generate, ["generate", "--prompt", "x", "--out", "o"]),
+                      (run_edit, ["edit", "--prompt", "x", "--image", str(image),
+                                  "--out", "o"]),
+                      (run_video, ["video", "--prompt", "x", "--out", "o.mp4"]),
+                      (run_mesh, ["mesh", "--image", str(image), "--out", "o.glb"])):
+        with pytest.raises(SystemExit) as refused:
+            run(_parse(argv))
+        assert argv[0] in str(refused.value) and "--dit" in str(refused.value), argv
+    assert fake_runtime == []
+
+
+def test_a_recipe_reaches_a_one_shot_command_the_same_way(fake_runtime, tmp_path):
+    files = _recipe_here(tmp_path)
+    run_generate(_parse(["generate", "--prompt", "x", "--out", str(tmp_path / "o"),
+                         "--recipe", "user.Test", "--recipe-dir", str(tmp_path)]))
+    assert fake_runtime[0].loaded.dit_path == str(files["main"])

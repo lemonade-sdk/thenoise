@@ -169,7 +169,6 @@ cd thenoise
 ./thenoise.sh --help
 
 # 3. download a model
-uv pip install -e ".[scripts]"
 .venv/bin/python scripts/download.py --model anima
 
 # 4. generate

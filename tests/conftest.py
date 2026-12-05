@@ -14,6 +14,7 @@ from typing import Optional
 
 import torch
 
+from thenoise.store.recipes import without_prefix
 from thenoise.utils.attention import ATTENTION_METHODS
 
 # Every tensor in the suite is toy-sized, and the intra-op thread pool spends more in
@@ -1479,3 +1480,27 @@ class StubNetUpscaler(StubLatentUpscaler):
         super().__init__(scale)
         self.net = TrackedModule(nbytes, device="meta")
         self.components = {UPSCALER_ROLE: self.net}
+
+
+# ---------------------------------------------------------------------------- recipes
+
+
+def recipe_file(directory: Path, name: str = "user.Test", stem: str = "",
+                **over) -> Path:
+    """One recipe written out, with the fields every recipe has. Returns its file."""
+    document = {"model_name": name, "recipe": "thenoise", "source": "huggingface",
+                "checkpoints": {"main": "org/repo:dit/main.safetensors",
+                                "vae": "org/repo:vae/vae.safetensors"},
+                "labels": ["custom", "image"], "size": 1.25,
+                "recipe_options": {"steps": 8}}
+    document.update(over)
+    path = directory / "family" / f"{stem or without_prefix(name)}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document))
+    return path
+
+
+@pytest.fixture
+def no_shipped_recipes(monkeypatch):
+    """Close off the recipes shipped with the tree, so an index holds only the test's."""
+    monkeypatch.setattr("thenoise.store.recipes.built_in_dir", lambda: None)
