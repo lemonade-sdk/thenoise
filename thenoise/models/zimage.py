@@ -10,7 +10,7 @@ import logging
 
 import torch
 
-from thenoise.dit.lumina.keys import has_learned_pad_tokens, is_s3dit
+from thenoise.dit.lumina.keys import LORA_ALIASES, has_learned_pad_tokens, is_s3dit
 from thenoise.dit.zimage import sampling as zimage_sampling
 from thenoise.dit.zimage.utils import (
     load_zimage_dit,
@@ -24,7 +24,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
-from thenoise.utils.lora import FUSE_QKV
+from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
 from thenoise.utils.safetensors import Header
 from thenoise.vae import load_flux_vae
@@ -48,12 +48,7 @@ class ZImageModel(PixelModel):
 
     LATENT_UPSCALE = UpscalerSpec("sesqui:flux")
 
-    lora_fusions = FUSE_QKV
-
-    def _lora_key_map(self, key: str) -> str:
-        """Diffusers LoRAs name the output projection ``to_out.0``; the model names it
-        ``out``."""
-        return key.replace(".to_out.0", ".out")
+    lora_aliases = (QKV, *LORA_ALIASES)
 
     @classmethod
     def detect(cls, header: Header) -> bool:

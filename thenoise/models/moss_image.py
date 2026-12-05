@@ -29,6 +29,7 @@ from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import Refine, UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
+from thenoise.utils.lora_names import stacked
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
 
@@ -59,7 +60,7 @@ class MossImageModel(PixelModel):
 
     # A LoRA trained on separate q/k/v projections is stacked onto the fused matrix
     # before matching, in that matrix's row order.
-    lora_fusions = {"qkv": ("q", "k", "v")}
+    lora_aliases = (stacked("qkv", ("q", "k", "v")),)
 
     #: Joint blocks the **unconditional** branch does not run: the release recipe
     #: drops one from the negative forward, which measurably sharpens the CFG

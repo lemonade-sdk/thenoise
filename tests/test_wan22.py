@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import sentencepiece as spm
 import torch
-from conftest import (resolves_to, stub_wan_components, video_pipeline, wan_adapter,
+from conftest import (header_of, resolves_to, stub_wan_components, video_pipeline, wan_adapter,
                       wan_raw_key, wan_tiny_params, write_safetensors, write_wan_dit,
                       write_wan_vae)
 from PIL import Image
@@ -50,6 +50,8 @@ from thenoise.text_encoders.wan_video import (
     _T5GatedFFN,
     load_wan_text_encoder,
 )
+from thenoise.utils.loader import checkpoint_names
+from thenoise.utils.lora_names import lora_names
 from thenoise.utils.wan_weights import wan_dit_key, wan_vae21_key, wan_vae_key
 from thenoise.vae.qwen_image import (
     _WAN21_FAMILY_ARCH,
@@ -1010,6 +1012,9 @@ def _expert_pair(tmp_path):
         dit.blocks = torch.nn.ModuleList([torch.nn.Module()])
         dit.blocks[0].attn1 = torch.nn.Module()
         dit.blocks[0].attn1.to_q = QuantizedLinear(4, 4, bias=False)
+        # What the loader records about the checkpoint each expert came from.
+        dit._checkpoint_names = checkpoint_names(header_of(["blocks.0.self_attn.q.weight"]),
+                                                 wan_dit_key)
         return dit, dit.blocks[0].attn1.to_q.weight.detach().clone()
 
     for name, magnitude in (("style", 1.0), ("pose", 2.0)):
@@ -1031,11 +1036,10 @@ def stub_wan_component_loaders(monkeypatch):
 
 @pytest.mark.usefixtures("stub_wan_component_loaders")
 def test_video_loras_use_the_shared_switch():
-    """Listing and switching come from ``LoRASupport``; all the adapter adds is the
-    trainer's key names and a second LoRA-able component for its low-noise expert.
+    """Listing and switching come from ``LoRASupport``; all the adapter adds is a
+    second LoRA-able component for its low-noise expert.
     """
     assert Wan22Model.list_loras is DiffusionModel.list_loras
-    assert Wan22Model._lora_key_map is not DiffusionModel._lora_key_map
     assert sorted(wan_adapter().lora_components()) == ["dit"]
     assert sorted(wan_adapter("t2v_14b").lora_components()) == ["dit", "dit_low"]
 
@@ -1109,14 +1113,19 @@ def test_an_out_of_memory_switch_refuses_only_that_component(tmp_path, monkeypat
 @pytest.mark.parametrize("raw,canonical", [
     ("blocks.0.self_attn.q", "blocks.0.attn1.to_q"),
     ("diffusion_model.blocks.0.cross_attn.v", "blocks.0.attn2.to_v"),
+    ("model.diffusion_model.blocks.0.cross_attn.v", "blocks.0.attn2.to_v"),
     ("lora_unet_blocks_0_self_attn_q", "blocks.0.attn1.to_q"),
     ("blocks.0.ffn.0", "blocks.0.ffn_in"),
     ("blocks.0.ffn.2", "blocks.0.ffn_out"),
 ])
-def test_wan_lora_key_map(raw, canonical):
-    video = wan_adapter()
-    assert video._lora_key_map(raw + ".lora_A.weight") == canonical + ".lora_A.weight"
-    assert video._lora_key_map(raw + ".lora_B.weight") == canonical + ".lora_B.weight"
+def test_wan_loras_reach_layers_by_their_checkpoint_names(raw, canonical):
+    """The loader records the native name of every layer it renames."""
+    native = checkpoint_names(header_of([
+        f"{name}.weight" for name in ("blocks.0.self_attn.q", "blocks.0.cross_attn.v",
+                                      "blocks.0.ffn.0", "blocks.0.ffn.2")
+    ]), wan_dit_key)
+    paths = ["blocks.0.attn1.to_q", "blocks.0.attn2.to_v", "blocks.0.ffn_in", "blocks.0.ffn_out"]
+    assert lora_names(paths, Wan22Model.lora_aliases, native)[raw][1].path == canonical
 
 
 @pytest.mark.usefixtures("stub_wan_component_loaders")
@@ -1127,6 +1136,7 @@ def test_wan_applies_switches_and_undoes_native_lora(tmp_path):
     dit.blocks[0].attn1 = torch.nn.Module()
     dit.blocks[0].attn1.to_q = QuantizedLinear(4, 4, bias=False)
     original = dit.blocks[0].attn1.to_q.weight.detach().clone()
+    dit._checkpoint_names = checkpoint_names(header_of(["blocks.0.self_attn.q.weight"]), wan_dit_key)
     save_file({
         "blocks.0.self_attn.q.lora_A.weight": torch.ones(1, 4),
         "blocks.0.self_attn.q.lora_B.weight": torch.ones(4, 1),

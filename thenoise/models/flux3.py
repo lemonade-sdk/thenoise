@@ -37,6 +37,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
+from thenoise.utils.lora_names import stacked
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
 
@@ -70,7 +71,7 @@ class Flux3Model(PixelModel):
 
     # The DiT fuses q/k/v even where the checkpoint does not; a LoRA trained on the
     # separate projections is stacked onto it before matching.
-    lora_fusions = {"qkv": ("q_proj", "k_proj", "v_proj")}
+    lora_aliases = (stacked("qkv", ("q_proj", "k_proj", "v_proj")),)
 
     #: Flux.3's mode routing is unique among the models here: per-mode blocks and
     #: per-mode joint modulations. (The same fingerprint ComfyUI detects on.)

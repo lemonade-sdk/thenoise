@@ -67,6 +67,15 @@ from thenoise.vae import AutoencoderKLFlux2  # noqa: E402
 # --------------------------------------------------------------- safetensors helpers
 
 
+def place_lora(lora_sd, paths, aliases=(), native=None):
+    """A LoRA's adapters by the layer they land on, among ``paths``: ``{path: adapters}``."""
+    from thenoise.utils.lora import _parse, _place
+    from thenoise.utils.lora_names import lora_names
+
+    placed, _ = _place(_parse(lora_sd)[0], lora_names(paths, aliases, native))
+    return {path: group for path, (_, group) in placed.items()}
+
+
 def header_of(names, path: str = "synthetic.safetensors",
               model_cls: type | None = None) -> Header:
     """A header over bare tensor names, for detection tests that have no file.

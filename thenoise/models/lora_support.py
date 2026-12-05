@@ -9,6 +9,7 @@ from safetensors.torch import load_file
 
 from thenoise.errors import ModelReloadNeeded
 from thenoise.utils.lora import LoRAApplyResult, apply_lora_to_model, undo_lora_on_model
+from thenoise.utils.lora_names import Alias
 from thenoise.utils.lora_roles import DEFAULT_LORA_ROLE
 from thenoise.utils.model_dir import ensure_safetensors, list_safetensors, resolve_in_dir
 
@@ -23,11 +24,8 @@ class LoRASupport:
     one component uses the default and needs no role in its requests.
     """
 
-    lora_fusions: Dict[str, Tuple[str, ...]] = {}
-
-    def _lora_key_map(self, key: str) -> str:
-        """Convert trainer-specific target names to this model's module paths."""
-        return key
+    #: The other names this model's layers go by, beyond the ones every model gets.
+    lora_aliases: Tuple[Alias, ...] = ()
 
     def _init_lora_state(self) -> None:
         # Per role: undoing must use the record of what was applied to the module in
@@ -108,9 +106,7 @@ class LoRASupport:
                     multipliers.append(weight)
 
                 result = apply_lora_to_model(
-                    module, lora_sds, multipliers,
-                    key_map=self._lora_key_map,
-                    fusions=self.lora_fusions,
+                    module, lora_sds, multipliers, aliases=self.lora_aliases,
                 )
                 active_names = ", ".join(
                     self._parse_lora_spec(spec)[0] for spec in lora_specs

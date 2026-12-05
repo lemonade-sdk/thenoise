@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-import re
 from pathlib import Path
 from typing import Any, Iterator, Tuple
 
@@ -29,7 +28,6 @@ from thenoise.text_encoders.wan_video import load_wan_text_encoder
 from thenoise.utils.image_tensor import cover_crop
 from thenoise.utils.safetensors import Header
 from thenoise.utils.sol_attention import SolAttention, routing_unavailable
-from thenoise.utils.wan_weights import wan_dit_key
 from thenoise.vae.wan_video import detect_latent_width, load_wan_video_vae, TEMPORAL_COMPRESSION
 from thenoise.video.spec import ResolvedVideo, VideoSpec, frame_grid
 
@@ -182,28 +180,6 @@ class Wan22Model(VideoModel):
                              "transformer: give the other with --dit-low")
         if Path(checkpoints["low"].path).resolve() == Path(primary.path).resolve():
             raise ValueError("--dit and --dit-low must be different checkpoints")
-
-    def _lora_key_map(self, key: str) -> str:
-        """Map native ComfyUI Wan LoRA projection names to our DiT module paths."""
-        for suffix in (".lora_A.weight", ".lora_B.weight", ".alpha"):
-            if not key.endswith(suffix):
-                continue
-            stem = key[:-len(suffix)]
-            if stem.startswith("lora_unet_"):
-                raw = stem.removeprefix("lora_unet_")
-                match = re.fullmatch(r"blocks_(\d+)_(self_attn|cross_attn)_(q|k|v|o)", raw)
-                ffn = re.fullmatch(r"blocks_(\d+)_ffn_(0|2)", raw)
-                if match:
-                    stem = f"blocks.{match[1]}.{match[2]}.{match[3]}"
-                elif ffn:
-                    stem = f"blocks.{ffn[1]}.ffn.{ffn[2]}"
-                else:
-                    return key  # unknown training schema: never guess a projection
-            stem = (stem.removeprefix("transformer.")
-                    .removeprefix("model.diffusion_model.")
-                    .removeprefix("diffusion_model."))
-            return wan_dit_key(stem + ".weight").removesuffix(".weight") + suffix
-        return key
 
     def __init__(self, *, config):
         super().__init__(config=config)

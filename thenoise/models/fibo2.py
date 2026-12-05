@@ -36,6 +36,7 @@ from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import cover_crop
+from thenoise.utils.lora_names import QKV, stacked
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
 
@@ -69,11 +70,7 @@ class Fibo2Model(PixelModel):
     LATENT_UPSCALE = UpscalerSpec("sesqui:flux2")
 
     #: Fused sub-projections a LoRA may train apart, in each fused matrix's row order.
-    lora_fusions = {
-        "qkv": ("to_q", "to_k", "to_v"),
-        "to_kv": ("to_k", "to_v"),
-        "w13": ("w1", "w3"),
-    }
+    lora_aliases = (QKV, stacked("to_kv", ("to_k", "to_v")), stacked("w13", ("w1", "w3")))
 
     #: The Perceiver's queries, over a single-stream block and a bare head.
     SIGNATURE = FIBO2_SIGNATURE

@@ -13,6 +13,7 @@ import torch
 from accelerate import init_empty_weights
 
 from conftest import comfy_quant, write_safetensors
+from thenoise.utils.lora_names import lora_names
 from thenoise.dit.ming_image.models import MING_IMAGE_DIT_CONFIG, MingImageTransformer2DModel
 from thenoise.dit.ming_image.sampling import (
     dynamic_mu,
@@ -426,16 +427,17 @@ def test_finalize_latent_returns_the_canonical_4d_latent():
 
 
 @pytest.mark.parametrize(
-    "key,expected",
+    "name,path",
     [
         # A LoRA trained against the bf16 release (legacy names)...
-        ("layers.0.attention.to_out.0.lora_up.weight", "layers.0.attention.out.lora_up.weight"),
-        ("layers.0.attention.norm_q.weight", "layers.0.attention.qk_norm.query_norm.weight"),
-        ("all_x_embedder.2-1.weight", "x_embedder.weight"),
-        # ...or against this repo's fused tree: unchanged, both QK spellings.
-        ("layers.0.attention.qkv.lora_up.weight", "layers.0.attention.qkv.lora_up.weight"),
-        ("layers.0.attention.q_norm.weight", "layers.0.attention.qk_norm.query_norm.weight"),
+        ("layers.0.attention.to_out.0", "layers.0.attention.out"),
+        ("all_x_embedder.2-1", "x_embedder"),
+        ("all_final_layer.2-1.linear", "final_layer.linear"),
+        # ...or against this repo's fused tree.
+        ("layers.0.attention.qkv", "layers.0.attention.qkv"),
+        ("layers.0.attention.to_k", "layers.0.attention.qkv"),
     ],
 )
-def test_lora_keys_from_either_generation_resolve(key, expected):
-    assert _bare_model()._lora_key_map(key) == expected
+def test_lora_names_from_either_generation_resolve(name, path):
+    paths = ["layers.0.attention.out", "x_embedder", "final_layer.linear", "layers.0.attention.qkv"]
+    assert lora_names(paths, MingImageModel.lora_aliases)[name][1].path == path

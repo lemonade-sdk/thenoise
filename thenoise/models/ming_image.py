@@ -11,7 +11,7 @@ from typing import Optional, Tuple
 
 import torch
 
-from thenoise.dit.lumina.keys import has_learned_pad_tokens, is_s3dit, lumina_key_map
+from thenoise.dit.lumina.keys import LORA_ALIASES, has_learned_pad_tokens, is_s3dit
 from thenoise.dit.ming_image import sampling as ming_sampling
 from thenoise.dit.ming_image.utils import load_ming_dit
 from thenoise.text_encoders.ming_image import encode_ming_prompt, load_ming_text_encoder
@@ -22,7 +22,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
-from thenoise.utils.lora import FUSE_QKV
+from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
 from thenoise.utils.safetensors import Header
 from thenoise.vae import load_ming_vae
@@ -58,12 +58,7 @@ class MingImageModel(PixelModel):
 
     LATENT_UPSCALE = UpscalerSpec("vae-round-trip", scale=2)
 
-    lora_fusions = FUSE_QKV
-
-    def _lora_key_map(self, key: str) -> str:
-        """Resolve LoRAs named after either generation (``to_out.0``/``norm_q``, or
-        this tree's ``out``/``q_norm``)."""
-        return lumina_key_map(key)
+    lora_aliases = (QKV, *LORA_ALIASES)
 
     @classmethod
     def detect(cls, header: Header) -> bool:
