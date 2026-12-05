@@ -26,21 +26,22 @@ const FIELDS = {
            placeholder: {'': 'Describe the image…', edit_: 'Describe the edit…',
                          video_: 'Describe the video…'}},
   negative_prompt: {label: 'Negative prompt', group: 'prompt', tier: 'fine',
-                    kind: 'text', cls: 'prompt', note: 'optional', placeholder: ''},
+                    kind: 'text', cls: 'prompt', placeholder: ''},
   lora_specs: {label: 'LoRA specs', group: 'prompt', kind: 'lora', cls: 'prompt',
                note: 'type to autocomplete', rows: 2,
                placeholder: 'e.g. style:0.8, one per line',
                info: (v) => formatLora(v)},
+  seed: {label: 'Seed', group: 'prompt', tier: 'fine', kind: 'int', check: COUNT,
+         placeholder: 'random', hint: 'leave empty for random'},
 
   width: {label: 'Width', group: 'canvas', kind: 'int', check: WHOLE, swap: true,
-          readout: 'final_res', note: {video_: "rounded down to the model's grid"}},
-  height: {label: 'Height', group: 'canvas', kind: 'int', check: WHOLE,
-           note: {video_: "rounded down to the model's grid"}},
+          readout: 'final_res'},
+  height: {label: 'Height', group: 'canvas', kind: 'int', check: WHOLE},
 
   duration: {label: 'Duration', group: 'length', kind: 'real', check: ABOVE, step: 0.5,
              note: 'seconds', info: (v) => Number(v).toFixed(2) + ' s'},
   frames: {label: 'Frames', group: 'length', tier: 'fine', kind: 'int', check: WHOLE,
-           note: 'overrides duration', metaKey: 'frame_count', resolved: true},
+           metaKey: 'frame_count', resolved: true},
   fps: {label: 'FPS', group: 'length', tier: 'fine', kind: 'int', check: WHOLE,
         resolved: true},
 
@@ -50,41 +51,28 @@ const FIELDS = {
   sampler: {label: 'Sampler', group: 'sampling', tier: 'fine', kind: 'select'},
   attention: {label: 'Attention', group: 'sampling', tier: 'fine', kind: 'select'},
   flow_shift: {label: 'Flow shift', group: 'sampling', tier: 'fine', kind: 'real',
-               check: ABOVE, step: 'any', note: 'ladder shift', resolved: true},
+               check: ABOVE, step: 'any', resolved: true},
   sigmas: {label: 'Sigmas', group: 'sampling', tier: 'fine', kind: 'grid', check: GRID,
-           hint: 'leave empty for the model ladder', note: 'the ladder, top first',
+           hint: 'leave empty for the model ladder',
            rivals: ['flow_shift'], quarrel: 'what ladder to walk', resolved: true},
 
   upscale: {label: 'Upscale', group: 'upscale', kind: 'tri', restore: fillUpscale,
-            note: {default: '(the latent pass this model ships, plus the low-strength '
-                            + 'denoise that cleans it)',
-                   video_: '(the latent pass this release ships, plus the low-strength '
-                           + 'denoise that cleans it)'},
             info: (v) => formatUpscale(v)},
   refine_steps: {label: 'Refine steps', group: 'upscale', tier: 'fine', kind: 'int',
                  check: COUNT, step: 1, hint: 'leave empty for the model recipe',
-                 onlyWith: 'latent pass',
-                 note: {default: "(blank: the model's recipe; 0 hands the grown latent "
-                                 + 'on undenoised)',
-                        video_: "(blank: the release's recipe; 0 delivers the grown clip "
-                                + 'undenoised)'},
-                 resolved: true},
+                 onlyWith: 'latent pass', resolved: true},
   refine_denoise: {label: 'Refine strength', group: 'upscale', tier: 'fine', kind: 'real',
                    check: TAU, step: 0.05, hint: 'leave empty for the model recipe',
-                   onlyWith: 'latent pass',
-                   note: '(0-1: how far the grown latent is re-noised)', resolved: true},
+                   onlyWith: 'latent pass', resolved: true},
   refine_sigmas: {label: 'Refine ladder', group: 'upscale', tier: 'fine', kind: 'grid',
                   check: GRID, hint: 'leave empty for the model recipe', wide: true,
-                  onlyWith: 'latent pass',
-                  note: 'the tail, top first', rivals: ['refine_steps', 'refine_denoise'],
+                  onlyWith: 'latent pass', rivals: ['refine_steps', 'refine_denoise'],
                   quarrel: 'how the cleaning runs', resolved: true},
-  pixel_upscaler: {label: 'Pixel upscaler', group: 'upscale', tier: 'fine', kind: 'select',
-                   wide: true, blank: 'none', note: '(from --upscaler-dir)',
-                   restore: fillPixelUpscaler},
+  pixel_upscaler: {label: 'Pixel upscaler', group: 'upscale', kind: 'select', wide: true,
+                   blank: 'none', restore: fillPixelUpscaler},
 
   ref_method: {label: 'Reference method', group: 'reference', tier: 'fine', kind: 'select'},
-  kv_cache: {label: 'KV cache', group: 'reference', tier: 'fine', kind: 'tri', wide: true,
-             note: '(freeze reference K/V across steps; faster edits)'},
+  kv_cache: {label: 'KV cache', group: 'reference', tier: 'fine', kind: 'tri', wide: true},
 
   latents: {label: 'Detail level', group: 'shape', kind: 'int', check: WHOLE,
             control: 'select'},
@@ -99,28 +87,25 @@ const FIELDS = {
                   options: {video_: ['webm', 'mp4'], mesh_: ['glb', 'obj', 'stl']}},
   scale: {label: 'Export scale', group: 'output', tier: 'fine', kind: 'real',
           control: 'select'},
-
-  seed: {label: 'Seed', group: 'seed', kind: 'int', check: COUNT,
-         placeholder: 'random', hint: 'leave empty for random'},
 };
 
 /* What each form asks, in the order its sidebar asks it: one category's fields together,
    so a category is laid out as one block. */
 const PANES = {
-  '': ['prompt', 'negative_prompt', 'lora_specs', 'width', 'height', 'steps',
+  '': ['prompt', 'negative_prompt', 'lora_specs', 'seed', 'width', 'height', 'steps',
        'guidance_scale', 'sampler', 'attention', 'flow_shift', 'sigmas', 'upscale',
-       'refine_steps', 'refine_denoise', 'refine_sigmas', 'pixel_upscaler', 'seed'],
-  'edit_': ['ref_method', 'kv_cache', 'prompt', 'negative_prompt', 'lora_specs',
+       'refine_steps', 'refine_denoise', 'refine_sigmas', 'pixel_upscaler'],
+  'edit_': ['ref_method', 'kv_cache', 'prompt', 'negative_prompt', 'lora_specs', 'seed',
             'width', 'height', 'steps', 'guidance_scale', 'sampler', 'attention',
             'flow_shift', 'sigmas', 'upscale', 'refine_steps', 'refine_denoise',
-            'refine_sigmas', 'pixel_upscaler', 'seed'],
-  'video_': ['prompt', 'negative_prompt', 'lora_specs', 'width', 'height', 'duration',
-             'frames', 'fps', 'steps', 'guidance_scale', 'sampler', 'attention',
-             'flow_shift', 'sigmas', 'upscale', 'refine_steps', 'refine_denoise',
-             'refine_sigmas', 'output_format', 'seed'],
-  'mesh_': ['lora_specs', 'latents', 'steps', 'guidance_scale', 'sampler', 'flow_shift',
-            'sigmas', 'octree_resolution', 'bounds', 'mc_level', 'output_format', 'scale',
-            'seed'],
+            'refine_sigmas', 'pixel_upscaler'],
+  'video_': ['prompt', 'negative_prompt', 'lora_specs', 'seed', 'width', 'height',
+             'duration', 'frames', 'fps', 'steps', 'guidance_scale', 'sampler',
+             'attention', 'flow_shift', 'sigmas', 'upscale', 'refine_steps',
+             'refine_denoise', 'refine_sigmas', 'output_format'],
+  'mesh_': ['lora_specs', 'seed', 'latents', 'steps', 'guidance_scale', 'sampler',
+            'flow_shift', 'sigmas', 'octree_resolution', 'bounds', 'mc_level',
+            'output_format', 'scale'],
 };
 
 /* What a field of each kind is asked with. A field's `kind` is how its value is read, which
@@ -398,7 +383,7 @@ function fieldRows(meta, names) {
 /* What a pane shows of itself once the loaded model has had its say: a tail admits in its
    summary what it holds when folded, and anything with nothing left in it goes — a fold whose
    knobs the model all took away, a pair whose two knobs both went, and a whole category whose
-   heading, rule and fields would otherwise stand over an empty box.
+   rule and fields would otherwise stand over an empty box.
 
    Hiding is the `.hidden` class, never the `hidden` attribute: the stylesheet displays
    `.group`, `.collapse` and `.row` as flex, which beats the attribute's browser rule. */
@@ -411,11 +396,8 @@ function shown(box) {
 
 function tuck(box, away) {
   box.classList.toggle('hidden', away);
-  const heading = box.previousElementSibling;
-  if (heading?.tagName !== 'DIV' || !heading.classList.contains('label')) return;
-  heading.classList.toggle('hidden', away);
-  const rule = heading.previousElementSibling;
-  if (rule && rule.classList.contains('divider')) rule.classList.toggle('hidden', away);
+  const rule = box.previousElementSibling;
+  if (rule?.classList.contains('divider')) rule.classList.toggle('hidden', away);
 }
 
 function refreshForm() {
@@ -429,8 +411,11 @@ function refreshForm() {
         .map(name => fieldLabel(name).toLowerCase()).join(' · ');
     }
   }
-  for (const fold of document.querySelectorAll('[data-pane] details.collapse, [data-pane] .row')) {
-    fold.classList.toggle('hidden', !shown(fold));
+  for (const pair of document.querySelectorAll('[data-pane] .row')) {
+    pair.classList.toggle('hidden', !shown(pair));
+  }
+  for (const fold of document.querySelectorAll('[data-pane] details.collapse')) {
+    tuck(fold, !shown(fold));
   }
   for (const box of document.querySelectorAll('[data-fields], [data-tail]')) {
     tuck(box, !shown(box));

@@ -305,30 +305,22 @@ def test_ui_offers_every_container_the_writers_have():
 
 def test_ui_divides_the_shape_pane_by_what_a_knob_changes():
     """The shape, the cut and the file are decided in three different places, and a knob sits
-    under the heading of the one it moves: density cannot change a shape, and a different
-    seed is not a finer mesh."""
-    headings = {"Shape": "shape", "Sampling": "sampling", "Surface": "surface",
-                "Finish": None, "File": "output", "Seed": "seed"}
-    under = {"shape": {"latents"},
+    with the ones it belongs to: density cannot change a shape, and a different seed is not
+    a finer mesh. The finish filters are a place of their own, between the cut and the file."""
+    under = {"prompt": {"lora_specs", "seed"},
+             "shape": {"latents"},
              "sampling": {"steps", "guidance_scale", "sampler", "flow_shift", "sigmas"},
              "surface": {"octree_resolution", "bounds", "mc_level"},
-             "output": {"output_format", "scale"},
-             "seed": {"seed"}}
+             "output": {"output_format", "scale"}}
 
     table, asked = fields(), panes()["mesh_"]
+    for group, members in under.items():
+        together = {one for one in asked if table[one]["group"] == group}
+        assert together == members, (group, together)
+
     mesh = pane_html("mesh_")
-    marks = [(one.group(1), one.start())
-             for one in re.finditer(r'<div class="label">([A-Za-z ]+)</div>', mesh)]
-    assert [name for name, _at in marks] == list(headings), marks
-    for index, (name, start) in enumerate(marks):
-        stop = marks[index + 1][1] if index + 1 < len(marks) else len(mesh)
-        group = headings[name]
-        if group is None:
-            assert 'id="mesh_finish_controls"' in mesh[start:stop], name
-            continue
-        assert f'data-fields="{group}"' in mesh[start:stop], f"{name} mounts nothing"
-        members = {one for one in asked if table[one]["group"] == group}
-        assert members == under[group], (name, members)
+    finish = mesh.index('id="mesh_finish_controls"')
+    assert mesh.index('data-fields="surface"') < finish < mesh.index('data-fields="output"')
 
 
 def test_ui_keeps_the_picture_the_only_mandatory_shape_input():
