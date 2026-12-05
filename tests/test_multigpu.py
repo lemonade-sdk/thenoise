@@ -165,9 +165,10 @@ def test_assign_fills_in_order_and_keeps_glue_on_primary():
     # the primary's glue comes out of its budget: shares of 2, 3 and 3 of the 8 blocks
     where = multigpu.assign(units, [D0, D1, D2], [2 * block + glue, 3 * block, 3 * block])
     assert _blocks(units, where) == [D0, D0, D1, D1, D1, D2, D2, D2]
-    # plenty of room everywhere: still spread in proportion, not all on the first device
+    # plenty of room everywhere: still spread, not all on the first device; the primary
+    # also holds the glue, so equal room leaves it fewer blocks
     where = multigpu.assign(units, [D0, D1], [100 * block, 100 * block])
-    assert _blocks(units, where).count(D0) == 4 and _blocks(units, where).count(D1) == 4
+    assert _blocks(units, where).count(D0) == 3 and _blocks(units, where).count(D1) == 5
     assert where[0] == D0 and where[-1] == D0             # embed and final on primary
 
 
@@ -452,3 +453,69 @@ def test_unknown_headroom_uses_weight_share_and_respects_caps(monkeypatch):
     model = _ToyDiT()
     size = multigpu.weight_bytes(model)
     assert multigpu._budgets(model, [D0, D1], {D0: size // 2}) == [size // 2, size]
+
+
+def test_level_leaves_every_device_the_same_room():
+    shares = multigpu._level([10, 6, 4], 8)
+    assert sum(shares) == pytest.approx(8)
+    rooms = [b - s for b, s in zip([10, 6, 4], shares) if s > 0]
+    assert max(rooms) - min(rooms) < 1e-6                  # equal room where it takes any
+    assert multigpu._level([3, 3], 9) == [3, 3]            # over budget: everything fills
+
+
+def test_assign_with_unequal_room_gives_the_big_device_more():
+    units = multigpu.split_units(_ToyDiT())
+    block = multigpu.weight_bytes(units[1][1])
+    glue = sum(multigpu.weight_bytes(u) for _, u, b in units if not b)
+    # 8 blocks over room of 10 and 4: equal room puts 7 on the first, proportion would put 6
+    where = multigpu.assign(units, [D0, D1], [10 * block + glue, 4 * block])
+    assert _blocks(units, where).count(D0) == 7
+
+
+def test_a_dataclass_input_follows_the_unit():
+    from dataclasses import dataclass as dc
+
+    @dc(frozen=True)
+    class Plan:
+        mode: str
+        mask: torch.Tensor
+
+    plan = Plan("fill", torch.ones(2))
+    meta = torch.device("meta")
+    moved = multigpu._to(plan, meta, None)
+    assert moved.mask.device == meta and moved.mode == "fill"
+    assert plan.mask.device == CPU                         # rebuilt, not edited
+    assert multigpu._to(plan, CPU, None) is plan            # nothing to move: same object
+
+
+def test_text_encoder_goes_where_it_leaves_the_most_room():
+    gib = 1 << 30
+    names = ["dit", "text_encoder", "vae"]
+    sizes = {"dit": 7 * gib, "text_encoder": 9 * gib, "vae": 1 * gib}
+    room = {D0: 11 * gib, D1: 7 * gib, D2: 15 * gib}
+    plan = multigpu.default_placement(["dit"], names, [D0, D1, D2], sizes, room)
+    assert plan == {"dit": "split", "text_encoder": "cuda:2"}
+    small = {D0: 8 * gib, D1: 8 * gib}                     # holds it, but not beside the DiT
+    assert multigpu.default_placement(["dit"], names, [D0, D1], sizes, small)["text_encoder"] == "cpu"
+    # no figures: the last device, as before
+    assert multigpu.default_placement(["dit"], names, [D0, D1])["text_encoder"] == "cuda:1"
+
+
+def test_requests_run_with_the_primary_current(monkeypatch):
+    current = [0]
+
+    class Current:
+        def __init__(self, device):
+            self.device = device.index
+
+        def __enter__(self):
+            self.prev, current[0] = current[0], self.device
+
+        def __exit__(self, *exc):
+            current[0] = self.prev
+
+    monkeypatch.setattr(torch.cuda, "device", Current)
+    runtime = Runtime(Settings(devices="cuda:2,cuda:0"))
+    runtime._pipeline = object()
+    assert runtime.run(lambda pipeline: current[0]) == 2
+    assert current[0] == 0

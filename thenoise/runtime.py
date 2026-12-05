@@ -128,7 +128,7 @@ class Runtime:
 
         self._unload()  # swap: only one model resident at a time
         logger.info("Loading model '%s'", name)
-        with inference():
+        with inference(), multigpu.on_primary(self._stack_spec):
             model = cls(config=config)
             self._stack(model, dit_roles)
         self._model = model
@@ -143,7 +143,11 @@ class Runtime:
         spec = self._stack_spec
         if not spec.devices:
             return
-        plan = multigpu.default_placement(dit_roles, model.memory.component_names(), spec.devices)
+        names = model.memory.component_names()
+        plan = multigpu.default_placement(
+            dit_roles, names, spec.devices,
+            sizes={n: model.memory.weight_bytes(n) for n in names},
+            room=multigpu.device_room(model.memory, spec.devices))
         plan.update(spec.placement)
         logger.info("stacking %s over %s: %s", type(model).__name__,
                     ", ".join(map(str, spec.devices)), plan)
@@ -165,7 +169,7 @@ class Runtime:
         Under the inference lock throughout: a request keeps the model alive until it
         returns, so only a rebuild inside the lock gets its memory back.
         """
-        with inference_lock:
+        with inference_lock, multigpu.on_primary(self._stack_spec):
             if self._pipeline is None:
                 raise NotLoadedError("no model loaded")
 

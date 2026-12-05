@@ -10,6 +10,7 @@ device where code outside the unit reads them. Moved components are pinned in th
 from __future__ import annotations
 
 import copy
+import dataclasses
 import inspect
 import logging
 import threading
@@ -22,8 +23,8 @@ import torch
 from torch import nn
 
 from thenoise.inference import held_modules
-from thenoise.memory import (RESERVE_BASE_BYTES, owned_tensors, tensor_bytes,
-                             weight_bytes, with_index)
+from thenoise.memory import (RESERVE_BASE_BYTES, owned_tensors, reserve_bytes,
+                             tensor_bytes, weight_bytes, with_index)
 from thenoise.utils.device import get_available_memory
 
 logger = logging.getLogger(__name__)
@@ -111,19 +112,60 @@ def check_dit_placement(spec: DeviceSpec, dit_roles: Iterable[str]) -> None:
 
 
 def default_placement(dit_roles: Iterable[str], components: Iterable[str],
-                      devices: Sequence[torch.device]) -> Dict[str, str]:
-    """Split every DiT and put the text encoder on the last device; the VAE stays on the
-    primary device with the latents."""
+                      devices: Sequence[torch.device],
+                      sizes: Optional[Mapping[str, int]] = None,
+                      room: Optional[Mapping[torch.device, int]] = None) -> Dict[str, str]:
+    """Split every DiT; the VAE stays on the primary device with the latents. The text
+    encoder goes where it leaves the most room after its weights and a stage's reserve
+    (``sizes`` and ``room`` known), else on the last device. It goes to cpu when no
+    device can hold it beside the DiT."""
     plan: Dict[str, str] = {}
     if len(devices) < 2:
         return plan
     dit_roles = set(dit_roles)
+    components = list(components)
     for name in components:
         if name in dit_roles:
             plan[name] = "split"
-        elif name == "text_encoder":
-            plan[name] = str(devices[-1])
+    if "text_encoder" not in components:
+        return plan
+    if not sizes or not room or any(room.get(d) is None for d in devices):
+        plan["text_encoder"] = str(devices[-1])
+        return plan
+    left = {d: room[d] for d in devices}
+    # what stays on the primary: everything not split or placed, and its stage
+    left[devices[0]] -= sum(sizes.get(n, 0) for n in components
+                            if n not in dit_roles and n != "text_encoder")
+    left[devices[0]] -= reserve_bytes(1_000_000)
+    need = sizes.get("text_encoder", 0) + reserve_bytes(1_000_000)
+    dit = sum(sizes.get(n, 0) for n in components if n in dit_roles)
+    best = max(devices, key=lambda d: left[d])
+    if left[best] < need or sum(left.values()) - need < dit:
+        logger.warning("text encoder: no device holds %.1f GiB beside the DiT; it runs on cpu",
+                       need / _GIB)
+        plan["text_encoder"] = "cpu"
+    else:
+        plan["text_encoder"] = str(best)
     return plan
+
+
+def device_room(memory: Any, devices: Sequence[torch.device]) -> Optional[Dict[torch.device, int]]:
+    """Free bytes per device as if this model's components were not on it, None when a
+    device cannot say."""
+    room: Dict[torch.device, int] = {}
+    for dev in devices:
+        try:
+            free = get_available_memory(dev)
+        except RuntimeError:            # no driver to ask: the caller falls back
+            free = None
+        if free is None:
+            return None
+        for name in memory.component_names():
+            module = memory.component(name)
+            if module is not None:
+                free += _bytes_on(module, dev)
+        room[dev] = free
+    return room
 
 
 def _bytes_on(module: nn.Module, device: torch.device) -> int:
@@ -154,11 +196,27 @@ def split_units(module: nn.Module) -> List[Tuple[str, nn.Module, bool]]:
     return units
 
 
+def _level(budgets: Sequence[int], total: int) -> List[float]:
+    """Bytes for each device so that every device keeps the same room after its share,
+    as near as the budgets allow. Each device runs its blocks' activations, which are the
+    same size on every device, so equal room beats shares in proportion to the budget."""
+    if total >= sum(budgets):
+        return [float(b) for b in budgets]
+    lo, hi = 0.0, float(max(budgets))
+    for _ in range(64):
+        mid = (lo + hi) / 2
+        if sum(max(0.0, b - mid) for b in budgets) > total:
+            lo = mid
+        else:
+            hi = mid
+    return [max(0.0, b - hi) for b in budgets]
+
+
 def assign(units: Sequence[Tuple[str, nn.Module, bool]], devices: Sequence[torch.device],
            budgets: Sequence[int]) -> List[torch.device]:
-    """Deal blocks to devices in order, in proportion to each device's budget (capped by
-    it; the last device takes any remainder). Non-block units stay on the primary device,
-    so their bytes come out of its budget first."""
+    """Deal blocks to devices in order, leaving each device the same room where the
+    budgets allow (capped by them; the last device takes any remainder). Non-block units
+    stay on the primary device, so their bytes come out of its budget first."""
     assert len(devices) == len(budgets) and devices
     sizes = [weight_bytes(u) for _, u, _ in units]
     block_total = sum(s for s, (_, _, b) in zip(sizes, units) if b)
@@ -168,7 +226,7 @@ def assign(units: Sequence[Tuple[str, nn.Module, bool]], devices: Sequence[torch
     if block_total > budget_sum:
         logger.warning("split: %.1f GiB of blocks over %.1f GiB of budget; the last device "
                        "takes the rest and may run out", block_total / _GIB, budget_sum / _GIB)
-    targets = [min(b, block_total * b / (budget_sum or 1)) for b in budgets]
+    targets = _level(budgets, block_total)
     out: List[torch.device] = []
     di, used = 0, 0
     for size, (_name, _unit, is_block) in zip(sizes, units):
@@ -198,7 +256,8 @@ class _Shared:
 
 
 def _to(obj: Any, device: torch.device, cache: Optional[_Shared]) -> Any:
-    """``obj`` with its tensors on ``device``; containers are rebuilt, never edited."""
+    """``obj`` with its tensors on ``device``; containers (and dataclasses) are rebuilt,
+    never edited."""
     if isinstance(obj, torch.Tensor):
         if obj.device == device:
             return obj
@@ -211,6 +270,12 @@ def _to(obj: Any, device: torch.device, cache: Optional[_Shared]) -> Any:
             cache.copies[key] = (obj, moved)
             return moved
         return obj.to(device, non_blocking=True)
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        fields = {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj) if f.init}
+        moved = {k: _to(v, device, cache) for k, v in fields.items()}
+        if all(moved[k] is fields[k] for k in fields):
+            return obj
+        return dataclasses.replace(obj, **moved)
     if isinstance(obj, tuple):
         if hasattr(obj, "_fields"):  # namedtuple
             return type(obj)(*(_to(o, device, cache) for o in obj))
@@ -231,9 +296,15 @@ def _to(obj: Any, device: torch.device, cache: Optional[_Shared]) -> Any:
     return obj
 
 
-def _current(device: torch.device):
+def _current(device: Optional[torch.device]):
     """Make ``device`` the current one inside a ``with``; restored on any exit."""
-    return torch.cuda.device(device) if device.type == "cuda" else nullcontext()
+    return torch.cuda.device(device) if device is not None and device.type == "cuda" else nullcontext()
+
+
+def on_primary(spec: DeviceSpec):
+    """Make the stack's primary device current for a request. The current device is per
+    thread, and a server thread starts on device 0 whatever ``--devices`` says first."""
+    return _current(spec.primary)
 
 
 def _clear(cache: Optional[_Shared]) -> None:
@@ -406,5 +477,5 @@ def apply(model: Any, spec: DeviceSpec, plan: Dict[str, str]) -> Dict[str, Sprea
 
 
 __all__ = ["DeviceSpec", "parse_devices", "parse_placement", "parse_stack",
-           "check_dit_placement", "default_placement", "split_units", "assign",
+           "check_dit_placement", "default_placement", "device_room", "on_primary", "split_units", "assign",
            "spread", "place", "apply", "Spread"]

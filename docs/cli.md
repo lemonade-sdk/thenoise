@@ -294,8 +294,11 @@ The first device is the primary: inputs, latents and the VAE live there.
 thenoise generate --devices cuda:0,cuda:1 --dit ... --vae ... --text-encoder ... --prompt "..."
 ```
 
-- By default every DiT is **split**: its blocks are dealt out to the devices in order, in
-  proportion to their free memory. The text encoder goes whole on the last device.
+- By default every DiT is **split**: its blocks are dealt out to the devices in order so
+  that each device keeps the same free room, since every device runs its own blocks'
+  activations. The text encoder goes whole on the device where it leaves the most room
+  after its weights, or on cpu when no device can hold it beside the DiT.
+- The first of the `--devices` is current for every request, whichever it is.
 - `--place` overrides that per component: `split`, one of the `--devices`, or `cpu` for
   anything but a DiT, e.g. `--place dit=split,text_encoder=cuda:1`.
 - `cuda:0@6` caps what a split puts on that device at 6 GiB.
