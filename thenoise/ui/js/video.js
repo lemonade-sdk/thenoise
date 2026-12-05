@@ -92,7 +92,7 @@ bindDropzone('video_dropzone', 'video_file', files => loadVideoFrame('image', fi
 bindDropzone('video_end_dropzone', 'video_end_file',
              files => loadVideoFrame('end_image', files[0]));
 bindDropzone('video_ref_dropzone', 'video_ref_file', addVideoRefs);
-bindSwap('video_swap', 'video_width', 'video_height', updateVideoFinalRes);
+bindSwap('video_swap', 'video_width', 'video_height');
 initLora('video_');
 
 /* What this form names is the canvas the DiT samples; a latent pass runs after it and the
@@ -114,59 +114,16 @@ $('video_height').addEventListener('input', updateVideoFinalRes);
 RES_PREVIEW.push(updateVideoFinalRes);
 
 function collectVideoSettings() {
-  const body = {
-    prompt: $('video_prompt').value,
-    negative_prompt: $('video_negative_prompt').value,
-  };
-  addNumbers(body, 'video_', ['width', 'height', 'frames', 'fps', 'steps', 'seed',
-                              'refine_steps'],
-                             ['duration', 'guidance_scale', 'flow_shift',
-                              'refine_denoise']);
-  const upscale = parseTriState($('video_upscale').value);
-  if (upscale !== null) body.upscale = upscale;
-  const sampler = $('video_sampler').value;
-  if (sampler) body.sampler = sampler;
-  const output_format = $('video_output_format').value;
-  if (output_format) body.output_format = output_format;
-  const lora_specs = parseLora($('video_lora_specs').value);
-  if (lora_specs) body.lora_specs = lora_specs;
+  const body = fieldValues('video_', PANES.video_);
   if (vFrames.image.b64) body.image = vFrames.image.b64;
   if (vFrames.end_image.b64) body.end_image = vFrames.end_image.b64;
   if (vRefs.length) body.references = vRefs.map(r => r.b64);
-  const attention = $('video_attention').value;
-  if (attention) body.attention = attention;
   return body;
 }
+const videoFail = paneFail('vtimer', 'vtimer_text');
 function validateVideoInputs() {
-  const fail = (message) => {
-    setTimer('vtimer', 'vtimer_text', 'error', 'error: ' + message);
-    return false;
-  };
-  if (!$('video_prompt').value.trim()) return fail('enter a prompt');
-  const check = (fields, ok, message) => {
-    for (const f of fields) {
-      const v = $('video_' + f).value;
-      if (v !== '' && !ok(Number(v))) {
-        return fail(typeof message === 'function' ? message(f) : message);
-      }
-    }
-    return true;
-  };
-  const whole = (n) => Number.isInteger(n);
-  const real = (n) => Number.isFinite(n);
-  return check(['width', 'height', 'frames', 'fps', 'steps'], n => whole(n) && n >= 1,
-               f => f + ' must be a positive whole number')
-    && check(['seed'], n => whole(n) && n >= 0,
-             'seed must be a nonnegative whole number (leave empty for random)')
-    && check(['duration'], n => real(n) && n > 0,
-             'duration must be positive (leave empty for the model default)')
-    && check(['guidance_scale'], n => real(n) && n >= 0, 'guidance must be a nonnegative number')
-    && check(['flow_shift'], n => real(n) && n > 0,
-             'flow shift must be positive (leave empty for the model default)')
-    && check(['refine_steps'], n => whole(n) && n >= 0,
-             'refine steps must be 0 or more (leave empty for the model recipe)')
-    && check(['refine_denoise'], n => real(n) && n >= 0 && n <= 1,
-             'refine strength must be between 0 and 1');
+  if (!$('video_prompt').value.trim()) return videoFail('enter a prompt');
+  return checkPane('video_', PANES.video_, videoFail);
 }
 $('video_generate').addEventListener('click', () => {
   if (!validateVideoInputs()) return;
@@ -209,22 +166,11 @@ function renderVideoInfo() {
   const m = vOutMeta || {};
   const rows = [];
   if (m.model) rows.push(['Model', m.model, '']);
-  if (m.mode) rows.push([FIELD_LABELS.mode, VIDEO_MODES[m.mode] || m.mode, '']);
-  if (m.prompt) rows.push([FIELD_LABELS.prompt, m.prompt, 'prompt']);
-  if (m.negative_prompt) rows.push([FIELD_LABELS.negative_prompt, m.negative_prompt, 'prompt']);
-  for (const key of ['width', 'height', 'frame_count', 'fps', 'steps', 'guidance_scale',
-                     'flow_shift', 'seed', 'sampler', 'output_format']) {
-    if (m[key] != null && m[key] !== '') rows.push([FIELD_LABELS[key], m[key], '']);
-  }
-  if (m.duration != null) rows.push([FIELD_LABELS.duration, Number(m.duration).toFixed(2) + ' s', '']);
-  if (m.upscale !== undefined) rows.push(['Upscale', formatUpscale(m.upscale), '']);
+  if (m.mode) rows.push([RECORD_LABELS.mode, VIDEO_MODES[m.mode] || m.mode, '']);
+  rows.push(...fieldRows(m, PANES.video_));
   if (Array.isArray(m.references) && m.references.length) {
-    rows.push([FIELD_LABELS.references, m.references.join(', '), '']);
+    rows.push([RECORD_LABELS.references, m.references.join(', '), '']);
   }
-  if (m.attention) rows.push([FIELD_LABELS.attention, m.attention, '']);
-  const lora = m.lora_specs;
-  const hasLora = Array.isArray(lora) ? lora.length : (lora ? Object.keys(lora).length : 0);
-  if (hasLora) rows.push(['LoRA', formatLora(lora), 'prompt']);
   renderInfoRows(rows);
 }
 const vHist = makeHistory({
@@ -232,6 +178,8 @@ const vHist = makeHistory({
   onSelect: (item) => {
     vOutUrl = item.url;
     vOutMeta = item.meta;
+    fillFields('video_', PANES.video_, item.meta);
+    updateVideoFinalRes();
     showVideoResult(item.url);
   },
 });

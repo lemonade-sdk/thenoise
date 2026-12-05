@@ -26,6 +26,7 @@ from thenoise.postprocess import POSTPROCESS_NAMES, PostprocessOptions
 from thenoise.runtime import Runtime, Settings
 from thenoise.samplers import SAMPLERS
 from thenoise.utils.attention import ATTENTION_METHODS
+from ui_form import fields, menu_names, page_ids, pane_html, panes, read, scripts
 
 
 class FakePipeline:
@@ -252,24 +253,19 @@ def test_ui_assets_are_shipped_and_served(client):
 
 
 def test_ui_scripts_only_look_up_ids_the_page_has():
-    """An id the markup stopped having takes the rest of that script's bindings with it."""
-    with open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8") as f:
-        ids = set(re.findall(r'\bid="([^"]+)"', f.read()))
+    """An id the page stopped having takes the rest of that script's bindings with it. The
+    table builds most of the controls, so the ids it builds count too."""
+    ids = page_ids()
     assert ids
 
-    js_dir = os.path.join(_UI_DIR, "js")
     checked = 0
-    for name in sorted(os.listdir(js_dir)):
-        if not name.endswith(".js"):
-            continue
-        with open(os.path.join(js_dir, name), encoding="utf-8") as f:
-            script = f.read()
+    for name, script in scripts().items():
         for ref in re.findall(r"\$\('([A-Za-z0-9_]+)'\)", script):
-            assert ref in ids, f"{name} looks up #{ref}, which index.html does not have"
+            assert ref in ids, f"{name} looks up #{ref}, which the page does not have"
             checked += 1
         for suffix in re.findall(r"\$\((?:prefix|p) \+ '([A-Za-z0-9_]+)'\)", script):
             assert any(i.endswith(suffix) for i in ids), (
-                f"{name} looks up a {suffix!r} control no pane's markup has"
+                f"{name} looks up a {suffix!r} control no pane has"
             )
             checked += 1
         # Ids held by a descriptor are looked up elsewhere, so they match here.
@@ -281,83 +277,59 @@ def test_ui_scripts_only_look_up_ids_the_page_has():
             for refs in re.findall(pattern, script):
                 for ref in refs:
                     assert ref in ids, (
-                        f"{name} names #{ref} in a descriptor, which index.html does not have"
+                        f"{name} names #{ref} in a descriptor, which the page does not have"
                     )
                     checked += 1
     assert checked > 50, f"barely any lookup checked ({checked}): the patterns drifted"
 
 
-@pytest.mark.parametrize("menu", ["sampler", "edit_sampler", "video_sampler",
-                                  "mesh_sampler", "mesh_latents", "mesh_octree_resolution",
-                                  "mesh_bounds", "mesh_mc_level", "mesh_scale"])
-def test_ui_menus_hold_no_list_of_their_own(menu):
-    """A menu like this is the server's to fill — solver names, or a shape knob's realistic
-    range, which is the loaded model's own values scaled. The markup keeps ``auto`` and
-    nothing else, so a model that answers differently needs no change to the page.
-    """
-    with open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8") as f:
-        block = re.search(rf'<select id="{menu}">(.*?)</select>', f.read(), re.S)[1]
-    assert block.count("<option") == 1, block
-    assert '<option value="">auto</option>' in block
+def test_ui_a_menu_the_server_fills_can_still_ask_for_nothing():
+    """A blank first choice is how a menu declines the field — no pixel upscaler, the model's
+    own sampler — so filling it from the server's names has to keep it. Wiped and rebuilt from
+    those names alone, the first one becomes impossible to refuse."""
+    helpers = read("js", "helpers.js")
+    body = helpers[helpers.index("function fillSelect"):]
+    body = body[:body.index("\n}")]
+    assert "value === ''" in body and "appendChild(blank)" in body, body
 
 
-def test_ui_offers_every_container_the_mesh_writer_has():
-    """The shape pane's Output menu is the writer's own list, not a copy of it."""
-    from thenoise.mesh.spec import OUTPUT_FORMATS
+def test_ui_offers_every_container_the_writers_have():
+    """The Output menus are the writers' own containers, not a copy of them."""
+    from thenoise.mesh.spec import OUTPUT_FORMATS as MESH
+    from thenoise.video.spec import OUTPUT_FORMATS as VIDEO
 
-    with open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8") as f:
-        block = re.search(r'<select id="mesh_output_format">(.*?)</select>', f.read(), re.S)[1]
-    offered = [m.group(1) for m in re.finditer(r'<option value="([^"]*)"', block)]
-    assert offered == ["", *OUTPUT_FORMATS], block
-
-
-_PANE_OPEN = re.compile(r'^<div class="view[^>]*id="(view-[a-z]+)"', re.M)
-
-
-def _pane(page: str, view: str) -> str:
-    """One pane: its markup runs to the next pane's opening div, the panes being siblings."""
-    marks = [(one.group(1), one.start()) for one in _PANE_OPEN.finditer(page)]
-    here = [at for name, at in marks if name == view]
-    assert here, f"the page has no pane {view!r}"
-    later = [at for _name, at in marks if at > here[0]]
-    return page[here[0]:later[0]] if later else page[here[0]:]
+    offered = menu_names("output_format")
+    assert set(offered["mesh_"]) == set(MESH), offered
+    assert set(offered["video_"]) == set(VIDEO), offered
 
 
 def test_ui_divides_the_shape_pane_by_what_a_knob_changes():
-    """The shape, the cut and the file are decided in three different places, and a knob
-    sits under the heading of the one it moves: density cannot change a shape, and a
-    different seed is not a finer mesh."""
-    shape = {"mesh_latents", "mesh_steps", "mesh_guidance_scale", "mesh_sampler",
-             "mesh_seed"}
-    surface = {"mesh_octree_resolution", "mesh_bounds", "mesh_mc_level"}
-    file_out = {"mesh_scale", "mesh_output_format"}
-    finish = {"mesh_finish_controls"}
+    """The shape, the cut and the file are decided in three different places, and a knob sits
+    with the ones it belongs to: density cannot change a shape, and a different seed is not
+    a finer mesh. The finish filters are a place of their own, between the cut and the file."""
+    under = {"prompt": {"lora_specs", "seed"},
+             "shape": {"latents"},
+             "sampling": {"steps", "guidance_scale", "sampler", "flow_shift", "sigmas"},
+             "surface": {"octree_resolution", "bounds", "mc_level"},
+             "output": {"output_format", "scale"}}
 
-    with open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8") as f:
-        page = f.read()
-    mesh = _pane(page, "view-mesh")
-    marks = [(one.group(1), one.start())
-             for one in re.finditer(r'<div class="label">([A-Za-z ]+)</div>', mesh)]
-    names = [name for name, _ in marks]
-    assert names == ["Shape", "Surface", "Finish", "File"], names
-    sections = {name: set(re.findall(r'id="(mesh_[a-z_]+)"',
-                                     mesh[start:marks[i + 1][1] if i + 1 < len(marks)
-                                          else len(mesh)]))
-                for i, (name, start) in enumerate(marks)}
-    assert sections["Shape"] == shape, sections
-    assert not shape & surface and not surface & finish and not finish & file_out
-    assert sections["Surface"] == surface, sections
-    assert sections["Finish"] == finish, sections
-    assert file_out <= sections["File"], sections
+    table, asked = fields(), panes()["mesh_"]
+    for group, members in under.items():
+        together = {one for one in asked if table[one]["group"] == group}
+        assert together == members, (group, together)
+
+    mesh = pane_html("mesh_")
+    finish = mesh.index('id="mesh_finish_controls"')
+    assert mesh.index('data-fields="surface"') < finish < mesh.index('data-fields="output"')
 
 
 def test_ui_keeps_the_picture_the_only_mandatory_shape_input():
     """No prompt, no pixel size: a shape needs a picture alone. `mesh_scale` sizes a file."""
-    with open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8") as f:
-        page = f.read()
-    mesh = _pane(page, "view-mesh")
+    mesh = pane_html("mesh_")
     assert 'id="mesh_file"' in mesh
-    for absent in ("mesh_prompt", "mesh_negative_prompt", "mesh_width", "mesh_height"):
+    asked = set(panes()["mesh_"])
+    assert not asked & {"prompt", "negative_prompt", "width", "height"}, asked
+    for absent in ("mesh_prompt", "mesh_width", "mesh_height"):
         assert absent not in mesh, absent
 
 

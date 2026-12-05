@@ -69,35 +69,13 @@ const genHist = makeHistory({
 
 function applySettings(prefix, meta) {
   if (!meta) return;
-  const p = prefix ? prefix + '_' : '';
-  $(p + 'prompt').value = meta.prompt ?? '';
-  $(p + 'negative_prompt').value = meta.negative_prompt ?? '';
-  if (meta.width != null) $(p + 'width').value = meta.width;
-  if (meta.height != null) $(p + 'height').value = meta.height;
-  if (meta.steps != null) $(p + 'steps').value = meta.steps;
-  if (meta.guidance_scale != null) $(p + 'guidance_scale').value = meta.guidance_scale;
-  if (meta.seed != null) $(p + 'seed').value = meta.seed;
-  if (meta.sampler) $(p + 'sampler').value = meta.sampler;
-  if (meta.attention) $(p + 'attention').value = meta.attention;
-  if (meta.upscale) {
-    /* Ask again for the passes the file says it made; the refine knobs are left alone,
-       being what they resolved to rather than what the caller typed. A bare boolean is a
-       PNG from before the pass list, where true could only have meant the latent pass. */
-    const passes = meta.upscale.passes || [];
-    const latent = meta.upscale === true || passes.some((x) => x.domain === 'latent');
-    $(p + 'upscale').value = latent ? 'true' : 'false';
-    const pixel = passes.find((x) => x.domain === 'pixel');
-    if (pixel) $(p + 'pixel_upscaler').value = pixel.name;
-  }
-  restoreKnobs('postprocess', p, meta);
-  if (Array.isArray(meta.lora_specs)) {
-    $(p + 'lora_specs').value = meta.lora_specs.join('\n');
-  }
-  updateFinalRes(p);
+  fillFields(prefix, PANES[prefix], meta);
+  restoreKnobs('postprocess', prefix, meta);
+  updateFinalRes(prefix);
 }
 
 bindSwap('swap', 'width', 'height');
-bindSwap('eswap', 'edit_width', 'edit_height', updateEditFinalRes);
+bindSwap('edit_swap', 'edit_width', 'edit_height');
 
 $('download').addEventListener('click', () =>
   download(currentUrl, `thenoise_${seedName(currentMeta, 'x')}.png`));
@@ -112,11 +90,7 @@ async function loadUpscalers() {
     upscalerScales = data.scales || {};
   }
   for (const p of ['', 'edit_']) {
-    const sel = $(p + 'pixel_upscaler');
-    const none = sel.firstElementChild;
-    sel.innerHTML = '';
-    sel.appendChild(none);
-    fillSelect(sel, names);
+    fillSelect($(p + 'pixel_upscaler'), names);
   }
   fillSelect($('upscaler_model'), names);
   applyUpscalerDefaults();
@@ -126,6 +100,7 @@ async function loadUpscalers() {
     $(p + 'pixel_upscaler_field').classList.toggle('hidden', noUpscalers);
     updateFinalRes(p);
   }
+  refreshForm();
 }
 
 initLora('');
@@ -161,7 +136,7 @@ function fillSamplers(names) {
   for (const id of ['sampler', 'edit_sampler', 'video_sampler', 'mesh_sampler']) {
     const sel = $(id);
     const keep = sel.value;
-    fillSelect(sel, ['', ...names], name => name || 'auto');
+    fillSelect(sel, names);
     sel.value = keep === '' || names.includes(keep) ? keep : '';
   }
 }
@@ -173,7 +148,7 @@ function fillAttention(methods) {
     const sel = $(id);
     if (!sel) continue;
     const keep = sel.value;
-    fillSelect(sel, ['', ...words], (m) => m || 'auto');
+    fillSelect(sel, words);
     sel.value = choice && words.includes(keep) ? keep : '';
     $(id + '_field').classList.toggle('hidden', !choice);
   }
@@ -194,7 +169,7 @@ function fillKnobs(knobs) {
     const words = new Map(steps.map(step => [String(step.value), step.name]));
     const offered = [...words.keys()];
     const keep = sel.value;
-    fillSelect(sel, ['', ...offered], value => words.get(value) || 'auto');
+    fillSelect(sel, offered, value => words.get(value));
     sel.value = offered.includes(keep) ? keep : '';
   }
 }
@@ -252,17 +227,24 @@ async function applyModelState() {
     ? { scale: up.passes[0].scale, default: !!up.default } : null;
   for (const p of ['', 'edit_', 'video_']) {
     $(p + 'upscale_field').classList.toggle('hidden', !latentPass);
-    $(p + 'refine_field').classList.toggle('hidden', !latentPass);
+    /* The refine knobs say what to do with the grown latent; with no latent pass nothing
+       grows. */
+    for (const [name, field] of Object.entries(FIELDS)) {
+      if (field.onlyWith !== 'latent pass' || !$(p + name + '_field')) continue;
+      $(p + name + '_field').classList.toggle('hidden', !latentPass);
+    }
     if (!latentPass) {
       // A knob left filled would ask this model for the pass it does not have.
       $(p + 'upscale').value = '';
       $(p + 'refine_steps').value = '';
       $(p + 'refine_denoise').value = '';
+      $(p + 'refine_sigmas').value = '';
     }
   }
   fillSamplers(samplers);
   fillAttention(caps.attention_methods);
   fillKnobs(knobs);
+  refreshForm();
   updateFinalRes('');
   updateEditFinalRes();
   RES_PREVIEW.forEach((refresh) => refresh());
@@ -273,7 +255,7 @@ const GEN_PROGRESS = { root: 'genprogress', label: 'genprogress_label', bar: 'ge
   labels: { conditioning: 'reading the prompt', sampling: 'drawing',
             decoding: 'finishing the image' } };
 $('generate').addEventListener('click', () => {
-  if (!validateDims('')) return;
+  if (!checkPane('', PANES[''], paneFail('timer', 'timer_text'))) return;
   runQueuedJob({
     job: genJob,
     submit: '/jobs/text2image',
@@ -313,7 +295,7 @@ async function loadUpscaleFile(file) {
     singleImg: 'usingle_img', single: 'usingle', result: 'uresult',
     placeholder: 'uplaceholder', dzName: 'dz_name', dzHint: 'dz_hint',
   });
-  $('upscale').disabled = false;
+  $('upscale_run').disabled = false;
   applyUpscalerDefaults();
 }
 bindDropzone('dropzone', 'file', files => loadUpscaleFile(files[0]));
@@ -347,7 +329,7 @@ function renderUpscaleInfo(meta) {
   }
   renderInfoRows(rows);
 }
-$('upscale').addEventListener('click', () => {
+$('upscale_run').addEventListener('click', () => {
   const model = $('upscaler_model').value;
   const factor = Math.max(1, parseFloat($('u_factor').value) || 1);
   if (!model || !uInputB64) {
@@ -438,21 +420,15 @@ const editHist = makeHistory({
     eOutUrl = item.url;
     eOutMeta = item.meta;
     showResult('e_img', 'eplaceholder', item.url);
-    renderInfo(item.meta);
-    applySettings('edit', item.meta);
+    renderInfo(item.meta, PANES.edit_);
+    applySettings('edit_', item.meta);
     setStageActions($('edownload'), $('einfo_btn'), true);
   },
 });
 function editExtras() {
-  const extra = {
+  return {
     image: editRefs.length === 1 ? editRefs[0].b64 : editRefs.map(r => r.b64),
   };
-  const kvSelect = $('edit_kv_cache');
-  const kv = kvSelect.disabled ? null : parseTriState(kvSelect.value);
-  if (kv !== null) extra.kv_cache = kv;
-  const method = $('edit_ref_method').value;
-  if (method) extra.ref_method = method;
-  return extra;
 }
 const editJob = { id: null };
 const EDIT_PROGRESS = { root: 'editprogress', label: 'editprogress_label', bar: 'editbar',
@@ -460,7 +436,7 @@ const EDIT_PROGRESS = { root: 'editprogress', label: 'editprogress_label', bar: 
             decoding: 'finishing the image' } };
 $('edit_btn').addEventListener('click', () => {
   if (editRefs.length === 0) return;
-  if (!validateDims('edit_')) return;
+  if (!checkPane('edit_', PANES.edit_, paneFail('etimer', 'etimer_text'))) return;
   runQueuedJob({
     job: editJob,
     submit: '/jobs/edit',
@@ -476,7 +452,7 @@ $('edit_btn').addEventListener('click', () => {
       showResult('e_img', 'eplaceholder', eOutUrl);
       setStageActions($('edownload'), $('einfo_btn'), true);
       eOutMeta = await decodeMeta(blob, 'edit_data');
-      renderInfo(eOutMeta);
+      renderInfo(eOutMeta, PANES.edit_);
       editHist.add(eOutUrl, eOutMeta);
     },
   });
@@ -486,7 +462,8 @@ $('edownload').addEventListener('click', () =>
   download(eOutUrl, `thenoise_edit_${seedName(eOutMeta, 'x')}.png`));
 $('info_btn').addEventListener('click', () => openInfo('Image info', () => renderInfo(currentMeta)));
 $('uinfo_btn').addEventListener('click', () => openInfo('Upscale info', () => renderUpscaleInfo(uOutMeta)));
-$('einfo_btn').addEventListener('click', () => openInfo('Edit info', () => renderInfo(eOutMeta)));
+$('einfo_btn').addEventListener('click', () =>
+  openInfo('Edit info', () => renderInfo(eOutMeta, PANES.edit_)));
 $('info_modal_close').addEventListener('click', closeInfo);
 $('info_backdrop').addEventListener('click', closeInfo);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeInfo(); });

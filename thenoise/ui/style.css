@@ -318,6 +318,7 @@ body.sidebar-right .sidebar {
 
 .collapse > summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: .5rem;
   cursor: pointer;
@@ -944,11 +945,69 @@ body.rgba_out .stage img {
 .swap-row {
   display: flex;
   gap: .6rem;
-  align-items: center;
+  align-items: flex-start;
+  position: relative;
 }
 
 .swap-row .field {
   flex: 1;
+}
+
+.swap-row .swap-field {
+  flex: none;
+}
+
+.res-calc {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + .3rem);
+  z-index: 30;
+  display: none;
+  flex-direction: column;
+  gap: .6rem;
+  padding: .7rem .75rem .8rem;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--lora-shadow);
+}
+
+.res-calc.open {
+  display: flex;
+}
+
+.res-set {
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+}
+
+.res-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+
+.res-chip {
+  flex: 1 0 auto;
+  min-width: 42px;
+  padding: .3rem 0;
+  font-family: inherit;
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.res-chip.on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.res-out {
+  font-size: .75rem;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
 }
 
 .swap {

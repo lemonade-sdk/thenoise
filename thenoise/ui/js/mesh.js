@@ -24,10 +24,7 @@ function meshViewLabel(index) {
   return meshCeiling() > 1 ? 'view ' + (index + 1) : 'image';
 }
 
-function meshFail(message) {
-  setTimer('mesh_timer', 'mesh_timer_text', 'error', 'error: ' + message);
-  return false;
-}
+const meshFail = paneFail('mesh_timer', 'mesh_timer_text');
 
 function renderMeshViews() {
   const box = $('mesh_refs');
@@ -78,7 +75,7 @@ async function showMeshShape(item) {
   meshOutMeta = item.meta;
   meshOutUrl = item.url;
   await adoptMeshImages(item.meta);
-  applyMeshSettings(item.meta);
+  fillFields('mesh_', PANES.mesh_, item.meta);
   try {
     const answer = await fetch(item.url);
     if (!answer.ok) throw new Error('the browser has let it go');
@@ -97,27 +94,11 @@ async function adoptMeshImages(meta) {
   renderMeshViews();
 }
 
-function applyMeshSettings(meta) {
-  for (const key of ['latents', 'steps', 'guidance_scale', 'sampler', 'seed',
-                     'octree_resolution', 'bounds', 'mc_level', 'scale', 'output_format']) {
-    const el = $('mesh_' + key);
-    if (el && meta[key] != null && meta[key] !== '') el.value = meta[key];
-  }
-}
-
 registerKnobs('finish', '/postprocess');
 loadKnobs('finish', ['mesh_']);
 
 function collectMeshSettings() {
-  const body = {};
-  addNumbers(body, 'mesh_', ['latents', 'steps', 'seed', 'octree_resolution'],
-                              ['guidance_scale', 'bounds', 'mc_level', 'scale']);
-  for (const [id, key] of [['mesh_sampler', 'sampler'],
-                           ['mesh_output_format', 'output_format']]) {
-    if ($(id).value) body[key] = $(id).value;
-  }
-  const lora_specs = parseLora($('mesh_lora_specs').value);
-  if (lora_specs) body.lora_specs = lora_specs;
+  const body = fieldValues('mesh_', PANES.mesh_);
   body.image = meshViews.length === 1 ? meshViews[0].b64
                                       : meshViews.map(view => view.b64);
   return { ...body, ...collectKnobs('finish', 'mesh_') };
@@ -129,20 +110,7 @@ function validateMeshInputs() {
       ? 'a shape needs an image \u2014 or pick one from History to bring its pictures back'
       : 'a shape needs an image');
   }
-
-  const check = (fields, ok, message) => {
-    for (const f of fields) {
-      const v = $('mesh_' + f).value;
-      if (v !== '' && !ok(Number(v))) return meshFail(message);
-    }
-    return true;
-  };
-  const whole = (n) => Number.isInteger(n) && n >= 1;
-  return check(['steps'], whole, 'steps must be a positive whole number')
-    && check(['seed'], (n) => Number.isInteger(n) && n >= 0,
-             'seed must be a nonnegative whole number (leave empty for random)')
-    && check(['guidance_scale'], (n) => Number.isFinite(n) && n >= 0,
-             'guidance must be a nonnegative number');
+  return checkPane('mesh_', PANES.mesh_, meshFail);
 }
 
 function meshName(meta) {
@@ -227,18 +195,9 @@ function renderMeshInfo() {
   const m = meshOutMeta || {};
   const rows = [];
   if (m.model) rows.push(['Model', m.model, '']);
-  if (m.mode) rows.push([FIELD_LABELS.mode, MESH_MODES[m.mode] || m.mode, '']);
-
-  for (const key of ['latents', 'steps', 'guidance_scale', 'sampler', 'octree_resolution',
-                     'bounds', 'mc_level', 'scale', 'seed', 'output_format']) {
-    if (m[key] != null && m[key] !== '') {
-      rows.push([FIELD_LABELS[key], knobLabel(key, m[key]), '']);
-    }
-  }
-  if (m.picture) rows.push([FIELD_LABELS.picture, m.picture, '']);
-  const lora = m.lora_specs;
-  const hasLora = Array.isArray(lora) ? lora.length : (lora ? Object.keys(lora).length : 0);
-  if (hasLora) rows.push(['LoRA', formatLora(lora), 'prompt']);
+  if (m.mode) rows.push([RECORD_LABELS.mode, MESH_MODES[m.mode] || m.mode, '']);
+  rows.push(...fieldRows(m, PANES.mesh_));
+  if (m.picture) rows.push([RECORD_LABELS.picture, m.picture, '']);
   rows.push(...knobInfoRows('finish', m.finish || {}));
   renderInfoRows(rows);
 }
