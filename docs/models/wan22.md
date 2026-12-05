@@ -26,6 +26,22 @@ temporal grid, with no fixed maximum frame count.
 > On a [portable bundle](../setup.md) use `./bin/thenoise` and
 > `./bin/python3` instead.
 
+## Lemonade recipes
+
+Ready-made [Lemonade](https://lemonade-server.ai/docs/dev/backends-reference/#backends)
+recipes for these models - each pins the checkpoints and the generation defaults:
+
+- [Wan-2.2-TI2V-5B-Turbo-INT8.json](../../recipes/wan2.2/Wan-2.2-TI2V-5B-Turbo-INT8.json) - FastWan 5B INT8-ConvRot DiT and encoder, 4 steps, guidance 1
+- [Wan-2.2-TI2V-5B-Turbo.json](../../recipes/wan2.2/Wan-2.2-TI2V-5B-Turbo.json) - FastWan 5B BF16, 4 steps, guidance 1
+- [Wan-2.2-TI2V-5B.json](../../recipes/wan2.2/Wan-2.2-TI2V-5B.json) - the 5B FP16 release, 12 steps, guidance 5
+- [Wan-2.2-T2V-A14B-Turbo-INT8.json](../../recipes/wan2.2/Wan-2.2-T2V-A14B-Turbo-INT8.json) - the 4-step T2V expert pair, 4 steps, guidance 1
+- [Wan-2.2-T2V-A14B.json](../../recipes/wan2.2/Wan-2.2-T2V-A14B.json) - the T2V expert pair FP16, 40 steps, guidance 4
+- [Wan-2.2-I2V-A14B-Turbo-INT8.json](../../recipes/wan2.2/Wan-2.2-I2V-A14B-Turbo-INT8.json) - the 4-step I2V expert pair, 4 steps, guidance 1
+- [Wan-2.2-I2V-A14B.json](../../recipes/wan2.2/Wan-2.2-I2V-A14B.json) - the I2V expert pair FP16, 40 steps, guidance 3.5
+
+Every A14B recipe names both experts: `main` is the high-noise one, `dit_low` the
+low-noise one.
+
 ## Performance (Strix Halo)
 
 I2V-A14B, BF16, @ 4 steps, CFG 1, flow shift 5:

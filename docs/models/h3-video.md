@@ -17,6 +17,18 @@ to the clip's length.
 > Commands below assume a dev checkout (`./thenoise.sh`, `.venv/bin/python`). On a
 > [portable bundle](../setup.md) use `./bin/thenoise` and `./bin/python3` instead.
 
+## Lemonade recipes
+
+Ready-made [Lemonade](https://lemonade-server.ai/docs/dev/backends-reference/#backends)
+recipes for this model - each pins the checkpoints and the generation defaults:
+
+- [H3-Video-INT8.json](../../recipes/h3video/H3-Video-INT8.json) - fl2va INT8-ConvRot DiT, 20 steps
+- [H3-Video.json](../../recipes/h3video/H3-Video.json) - fl2va BF16 DiT, 20 steps
+- [H3-Video-Ref2V-INT8.json](../../recipes/h3video/H3-Video-Ref2V-INT8.json) - ref2va INT8-ConvRot DiT, which also takes references
+- [H3-Video-Ref2V.json](../../recipes/h3video/H3-Video-Ref2V.json) - ref2va BF16 DiT
+- [H3-Video-Turbo-INT8.json](../../recipes/h3video/H3-Video-Turbo-INT8.json) - TurboH3 distill, turbo merged in, INT8-ConvRot, 4 steps
+- [H3-Video-Ref2V-Turbo-INT8.json](../../recipes/h3video/H3-Video-Ref2V-Turbo-INT8.json) - the same with the ref2va weight delta fused in, so one file also takes references, 4 steps
+
 ## Performance (Strix Halo)
 
 BF16 + [6-steps Pika LoRA](https://huggingface.co/Kijai/MiniMax-H3_comfy/tree/main/loras/Pika), @ 6 steps, CFG 1:

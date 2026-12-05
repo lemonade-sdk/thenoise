@@ -1,0 +1,27 @@
+{
+  "checkpoints": {
+    "main": "thenoise-ai/diffusion-models:fastwan2.2_ti2v-5b_bf16.safetensors",
+    "text_encoder": "Comfy-Org/Wan-2.2:split_files/text_encoders/umt5_xxl_fp16.safetensors",
+    "vae": "Comfy-Org/Wan-2.2:split_files/vae/wan2.2_vae.safetensors"
+  },
+  "labels": [
+    "custom",
+    "video",
+    "image-to-video"
+  ],
+  "recipe": "thenoise",
+  "recipe_options": {
+    "cfg_scale": 1.0,
+    "flow_shift": 5.0,
+    "fps": 24,
+    "height": 704,
+    "sampler": "unipc",
+    "steps": 4,
+    "video_frames": 33,
+    "width": 1280
+  },
+  "registry_source": "huggingface",
+  "size": 21.21,
+  "source": "huggingface",
+  "model_name": "user.Wan-2.2-TI2V-5B-Turbo"
+}

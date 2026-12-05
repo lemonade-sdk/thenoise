@@ -22,6 +22,18 @@ there is nothing to ask for: `/health` answers `upscale: false`. The knobs are t
 > Commands below assume a dev checkout (`./thenoise.sh`, `.venv/bin/python`). On a
 > [portable bundle](../setup.md) use `./bin/thenoise` and `./bin/python3` instead.
 
+## Lemonade recipes
+
+Ready-made [Lemonade](https://lemonade-server.ai/docs/dev/backends-reference/#backends)
+recipes for these models - each pins the checkpoints and the generation defaults:
+
+- [LTX-2.3-22B-Distilled-INT8.json](../../recipes/ltx2.3/LTX-2.3-22B-Distilled-INT8.json) - INT8-ConvRot DiT and Gemma 3, 8 steps
+- [LTX-2.3-22B-Distilled.json](../../recipes/ltx2.3/LTX-2.3-22B-Distilled.json) - BF16 DiT, which carries both codecs and the text projections, 8 steps
+- [LTX-2.5-22B-Distilled-INT8.json](../../recipes/ltx2.5/LTX-2.5-22B-Distilled-INT8.json) - INT8-ConvRot DiT and Gemma 4, 8 steps
+- [LTX-2.5-22B-Distilled.json](../../recipes/ltx2.5/LTX-2.5-22B-Distilled.json) - BF16 DiT and Gemma 4, 8 steps
+
+The size a recipe pins is where the DiT samples, before its spatial upscaler.
+
 ## Performance (Strix Halo)
 
 INT8-ConvRot, @ 8 steps, CFG 1:

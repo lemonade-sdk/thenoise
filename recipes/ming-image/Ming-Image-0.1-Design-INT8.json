@@ -4,12 +4,6 @@
     "text_encoder": "Comfy-Org/Ming-Image:text_encoders/ming_image_0.1_ling_mini_2.0_int8_convrot.safetensors",
     "vae": "Comfy-Org/Ming-Image:vae/ming_image_vae_bf16.safetensors"
   },
-  "image_defaults": {
-    "cfg_scale": 1,
-    "height": 1024,
-    "steps": 12,
-    "width": 1024
-  },
   "labels": [
     "custom",
     "image"

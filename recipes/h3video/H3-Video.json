@@ -1,0 +1,28 @@
+{
+  "checkpoints": {
+    "audio_vae": "Comfy-Org/MiniMax-H3:vae/minimax_h3_audio_vae_fp32.safetensors",
+    "main": "Comfy-Org/MiniMax-H3:diffusion_models/minimax_h3_fl2va_pruned_bf16.safetensors",
+    "text_encoder": "Comfy-Org/MiniMax-H3:text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    "vae": "Comfy-Org/MiniMax-H3:vae/minimax_h3_video_vae_fp16.safetensors"
+  },
+  "labels": [
+    "custom",
+    "video",
+    "image-to-video"
+  ],
+  "recipe": "thenoise",
+  "recipe_options": {
+    "cfg_scale": 1.0,
+    "flow_shift": 12.0,
+    "fps": 24,
+    "height": 480,
+    "sampler": "euler",
+    "steps": 20,
+    "video_frames": 124,
+    "width": 832
+  },
+  "registry_source": "huggingface",
+  "size": 68.15,
+  "source": "huggingface",
+  "model_name": "user.H3-Video"
+}

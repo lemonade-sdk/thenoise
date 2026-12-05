@@ -1,0 +1,29 @@
+{
+  "checkpoints": {
+    "audio_vae": "comfyicu/LTX-2.5:vae/ltx-2.5-audio-vae-bf16.safetensors",
+    "main": "comfyicu/LTX-2.5:diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+    "spatial_upscaler": "comfyicu/LTX-2.5:latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+    "text_encoder": "comfyicu/LTX-2.5:text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+    "vae": "comfyicu/LTX-2.5:vae/ltx-2.5-video-vae-conv-bf16.safetensors"
+  },
+  "labels": [
+    "custom",
+    "video",
+    "image-to-video"
+  ],
+  "recipe": "thenoise",
+  "recipe_options": {
+    "cfg_scale": 1,
+    "flow_shift": 1.0,
+    "fps": 24,
+    "height": 512,
+    "sampler": "euler",
+    "steps": 8,
+    "video_frames": 33,
+    "width": 768
+  },
+  "registry_source": "huggingface",
+  "size": 36.96,
+  "source": "huggingface",
+  "model_name": "user.LTX-2.5-22B-Distilled-INT8"
+}
