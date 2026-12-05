@@ -71,6 +71,7 @@ class Runtime:
         self._device = str(self._stack_spec.primary or settings.device)
         self._spreads: dict[str, multigpu.Spread] = {}
         self._paths: Optional[ModelPaths] = None
+        self._recipe: Any = None
         self._model: Any = None
         self._model_name: Optional[str] = None
         # Shared pixel-domain upscaler pool (model-free, server-level).
@@ -85,7 +86,8 @@ class Runtime:
         self._controlmap = ControlMapController(self._controlmaps)
         self._pipeline = None
 
-    def load(self, paths: ModelPaths) -> None:
+    def load(self, paths: ModelPaths, recipe=None) -> None:
+        """Make one model resident. ``recipe`` is the one ``paths`` came from, if any."""
         from .models import resolve
         from .models.config import ModelConfig
         from .mediums import controller_for
@@ -133,7 +135,7 @@ class Runtime:
             self._stack(model, dit_roles)
         self._model = model
         self._model_name = name
-        self._paths = paths
+        self._paths, self._recipe = paths, recipe
         # Every medium gets a controller, so `run` — the lock, the rebuild-and-retry of a
         # model that reports itself unfit — is one path whatever was loaded.
         self._pipeline = controller_for(model, self._pixel_upscalers)
@@ -156,7 +158,7 @@ class Runtime:
         """Rebuild the loaded model from its checkpoints, which clears an unfit state."""
         if self._paths is None:
             raise NotLoadedError("no model loaded")
-        self.load(self._paths)
+        self.load(self._paths, self._recipe)
 
     def run(self, action):
         """``action(pipeline)``; again against a rebuilt model if it reports itself unfit.
@@ -249,6 +251,16 @@ class Runtime:
 
     def available(self) -> list[str]:
         return [self._model_name] if self._model else []
+
+    @property
+    def recipe(self):
+        """The recipe the resident model came from; ``None`` when flags named the files."""
+        return self._recipe
+
+    def identity(self) -> tuple[Any, Optional[str]]:
+        """What a request may name to mean this server: the active recipe, and the engine
+        name it was loaded under whatever named the files."""
+        return self._recipe, self._model_name
 
     def model_capabilities(self) -> dict:
         """What the loaded model can serve, as ``/health`` reports it (empty if none).

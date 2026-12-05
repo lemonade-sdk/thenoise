@@ -37,18 +37,24 @@ class _Runtime:
     """What a video job asks of the runtime: defaults at resolve, a controller per run."""
 
     model_name = MODEL
+    medium = "video"
+    recipe = None
 
     def __init__(self, pipeline):
         self.pipeline = pipeline
+
+    def identity(self):
+        return self.recipe, self.model_name
 
     def run(self, action):
         return action(self.pipeline)
 
 
 def _client(pipeline, queue):
+    runtime = _Runtime(pipeline)
     app = FastAPI()
     install_job_routes(app, queue)
-    install_video_routes(app, queue, video_planner(_Runtime(pipeline)), MODEL)
+    install_video_routes(app, queue, video_planner(runtime), runtime.identity)
     return TestClient(app)
 
 

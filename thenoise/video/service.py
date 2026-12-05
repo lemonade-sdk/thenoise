@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Callable
 
 from ..jobs import JobPlan
+from ..mediums import require
 from .spec import VideoSpec
 
 
@@ -21,6 +22,7 @@ def video_planner(runtime) -> Callable[[VideoSpec], JobPlan]:
         controller = runtime.pipeline
         if controller is None:
             raise RuntimeError("no video model is loaded")
+        require("video", runtime)
         resolved = controller.resolve(spec)
         return JobPlan(kind="video", model=runtime.model_name, payload=resolved,
                        public=resolved.public(), suffix=f".{resolved.output_format}",

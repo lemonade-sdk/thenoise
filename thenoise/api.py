@@ -11,8 +11,8 @@ import os
 import base64
 from typing import List, Literal, Optional, Union
 
-from thenoise.api_errors import error, guarded
-from thenoise.mediums import install_routes
+from thenoise.api_errors import WRONG_MEDIUM, error, guarded
+from thenoise.mediums import install_routes, require
 from thenoise.utils.lora_roles import LoraSpecs
 
 from fastapi import FastAPI, Request
@@ -243,6 +243,7 @@ def install_image_job_routes(app: FastAPI, jobs: JobQueue, runtime) -> None:
         controller = runtime.pipeline
         if controller is None:
             raise RuntimeError("no model is loaded")
+        require("image", runtime)
         if req.out != "png":
             raise ValueError("out=json is synchronous only: a job's content is PNG bytes")
         is_edit = isinstance(req, EditRequest)
@@ -282,7 +283,7 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
     def image_job(failure: str, action, out: str):
         """Run one image-producing request, answering with the image or the failure."""
         return guarded(failure, action, lambda image: image_response(image, out),
-                   envelope=error)
+                       envelope=error, statuses=WRONG_MEDIUM)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):
@@ -370,23 +371,25 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
     def text2image(req: Text2ImageRequest):
         if runtime.pipeline is None:
             return Response(status_code=503, content="no model is loaded")
-        return image_job(
-            "generation",
-            lambda: runtime.run(lambda pipeline: pipeline.generate(req.to_request())),
-            req.out,
-        )
+
+        def produce():
+            require("image", runtime)
+            return runtime.run(lambda pipeline: pipeline.generate(req.to_request()))
+
+        return image_job("generation", produce, req.out)
 
     @app.post("/edit")
     def edit(req: EditRequest):
         """Reference-latent instruction editing (image + prompt -> edited image)."""
         if runtime.pipeline is None:
             return Response(status_code=503, content="no model is loaded")
-        # A ValueError here is "this model does not edit" or "an edit needs an image".
-        return image_job(
-            "edit",
-            lambda: runtime.run(lambda pipeline: pipeline.edit(req.to_edit_request())),
-            req.out,
-        )
+
+        def produce():
+            require("image", runtime)
+            # A ValueError here is "this model does not edit" or "an edit needs an image".
+            return runtime.run(lambda pipeline: pipeline.edit(req.to_edit_request()))
+
+        return image_job("edit", produce, req.out)
 
     @app.post("/upscale")
     def upscale(req: UpscaleRequest):

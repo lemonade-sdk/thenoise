@@ -139,8 +139,9 @@ class _FakeRuntime:
         self.controlmap = _FakeControlMap()
         self.model_name = "stub"
 
-    def load(self, paths):
+    def load(self, paths, recipe=None):
         self.loaded = paths
+        self.recipe = recipe
         if self.medium_on_load:
             self.medium = self.medium_on_load
             self.pipeline = (_FakeVideo() if self.medium_on_load == "video"
@@ -751,6 +752,7 @@ def test_serve_loads_the_model_a_recipe_names(no_server, fake_runtime, tmp_path)
     loaded = fake_runtime[0].loaded
     assert loaded == ModelPaths(dit_path=str(files["main"]), vae_path=str(files["vae"]),
                                 text_encoder_path=str(files["text_encoder"]))
+    assert fake_runtime[0].recipe.short == "Test"      # the load keeps the name it came from
 
 
 def test_serve_refuses_a_recipe_it_cannot_find_before_building_a_runtime(

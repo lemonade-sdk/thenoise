@@ -269,6 +269,17 @@ def built_in_dir() -> Path | None:
     return next((one for one in candidates if one.is_dir()), None)
 
 
+def spellings(recipe: Recipe) -> tuple[str, ...]:
+    """Every name a recipe answers to: as it is written, as a listing shows it, and the
+    file's own name."""
+    return (recipe.name, recipe.short, recipe.alias)
+
+
+def name_matches(recipe: Recipe, name: str) -> bool:
+    """Whether ``name`` calls this recipe, by the same spellings the index files it under."""
+    return name.strip().lower() in {one.lower() for one in spellings(recipe)}
+
+
 @dataclass(frozen=True)
 class RecipeIndex:
     """The recipes a set of directories holds, by every name they answer to."""
@@ -354,7 +365,7 @@ def load_recipes(dirs: Sequence[str] = ()) -> RecipeIndex:
             by_name[key] = recipe
 
     for recipe in chosen.values():
-        for key in (recipe.name, recipe.short, recipe.alias):
+        for key in spellings(recipe):
             claim(key.lower(), recipe)
 
     return RecipeIndex(recipes=tuple(chosen.values()), searched=tuple(searched),

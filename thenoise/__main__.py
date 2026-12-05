@@ -15,12 +15,12 @@ class _QuietReads(logging.Filter):
 
 def _serve(args) -> None:
     from .runtime import Settings, Runtime
-    from .store.manager import paths_of
+    from .store.manager import model_of
 
     # Named before anything is built, so a recipe that does not exist or whose files are
     # absent is refused without a runtime behind it.
     try:
-        paths = paths_of(args)
+        paths, recipe = model_of(args)
     except ValueError as problem:
         raise SystemExit(f"serve: {problem}") from None
 
@@ -35,7 +35,7 @@ def _serve(args) -> None:
     # A DiT identifies a model, named by a path or reached through a recipe; auxiliary
     # checkpoints need one of the two behind them.
     if paths.dit_path:
-        runtime.load(paths)
+        runtime.load(paths, recipe)
     elif (paths.vae_path or paths.text_encoder_path or paths.dit_low_path
           or paths.extra_paths):
         raise SystemExit("serve: auxiliary model checkpoints require --dit or --recipe")

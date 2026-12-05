@@ -55,7 +55,13 @@ def missing_text(recipe: Recipe, missing: Sequence[Component], root: Path) -> st
 
 
 def paths_of(args) -> ModelPaths:
-    """The checkpoints a command named, as :class:`~thenoise.runtime.ModelPaths`.
+    """The checkpoints a command named, without the recipe they came from."""
+    return model_of(args)[0]
+
+
+def model_of(args) -> tuple[ModelPaths, Recipe | None]:
+    """The checkpoints a command named, as :class:`~thenoise.runtime.ModelPaths`, and the
+    recipe they came from — ``None`` when the path flags named them alone.
 
     Either the path flags say them, or ``--recipe`` does and any flag the command was
     also given overrides the role it names — which is how one checkpoint of a recipe is
@@ -68,6 +74,7 @@ def paths_of(args) -> ModelPaths:
     from thenoise.runtime import ModelPaths
 
     files = {role: value for role in ROLES if (value := getattr(args, flag_of(role), ""))}
+    recipe = None
     name = getattr(args, "recipe", "")
     if name:
         recipe = load_recipes(getattr(args, "recipe_dir", ())).get(name)
@@ -80,7 +87,7 @@ def paths_of(args) -> ModelPaths:
             raise ValueError(missing_text(recipe, wanted, root))
         files = {**result.files, **files}
 
-    return ModelPaths(
+    paths = ModelPaths(
         dit_path=files.get("main", ""),
         vae_path=files.get("vae", ""),
         text_encoder_path=files.get("text_encoder", ""),
@@ -89,3 +96,4 @@ def paths_of(args) -> ModelPaths:
         extra_paths={component_role(role): value for role, value in files.items()
                      if role in EXTRA_ROLES},
     )
+    return paths, recipe

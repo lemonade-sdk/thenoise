@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 
 from thenoise.store.manager import missing_text, paths_of, presence
-from thenoise.store.recipes import (ROLES, built_in_dir, component_of,
-                                    component_role, flag_of, load_recipes, parse_recipe,
-                                    role_label)
+from thenoise.store.recipes import (ROLES, built_in_dir, component_of, component_role,
+                                    flag_of, load_recipes, name_matches, parse_recipe,
+                                    role_label, spellings)
 from thenoise.upscale import UPSCALER_ROLE
 
 from conftest import recipe_file
@@ -320,3 +320,25 @@ def test_a_bare_name_two_recipes_share_names_both_and_picks_neither(tmp_path,
     with pytest.raises(ValueError, match="more than one recipe") as refused:
         index.get("Hmm")
     assert "user.Hmm" in str(refused.value) and "builtin.Hmm" in str(refused.value)
+
+
+# ---------------------------------------------------------------- the names one answers to
+
+
+@pytest.mark.parametrize("spelling", ["user.Anima-Base", "Anima-Base", "AnimaBase"])
+def test_a_recipe_is_called_by_every_name_the_index_knows_it_under(
+        tmp_path, no_shipped_recipes, spelling):
+    """A request names the resident model, so the listing's name, the file's own and the
+    qualified one are all the same model to a caller."""
+    recipe_file(tmp_path, "user.Anima-Base", stem="AnimaBase")
+    recipe = load_recipes([str(tmp_path)]).get("Anima-Base")
+    assert spellings(recipe) == ("user.Anima-Base", "Anima-Base", "AnimaBase")
+    assert name_matches(recipe, spelling)
+    assert name_matches(recipe, f"  {spelling.lower()} ")
+
+
+def test_a_name_is_not_a_different_recipes_name(tmp_path, no_shipped_recipes):
+    recipe_file(tmp_path, "user.Anima-Base", stem="AnimaBase")
+    recipe = load_recipes([str(tmp_path)]).get("Anima-Base")
+    assert not name_matches(recipe, "Anima-Turbo")
+    assert not name_matches(recipe, "")

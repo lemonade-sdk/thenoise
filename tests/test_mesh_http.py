@@ -71,20 +71,25 @@ class _Runtime:
 
     model_name = MODEL
     medium = "mesh"
+    recipe = None
 
     def __init__(self, pipeline):
         self.pipeline = pipeline
+
+    def identity(self):
+        return self.recipe, self.model_name
 
     def run(self, action):
         return action(self.pipeline)
 
 
 def _client(pipeline, queue):
+    runtime = _Runtime(pipeline)
     app = FastAPI()
     from thenoise.jobs_http import install_job_routes
 
     install_job_routes(app, queue)
-    install_mesh_routes(app, queue, mesh_planner(_Runtime(pipeline)), MODEL)
+    install_mesh_routes(app, queue, mesh_planner(runtime), runtime.identity)
     return TestClient(app)
 
 

@@ -41,7 +41,7 @@ def _build_runtime(args, command: str):
     """Load the model and split a one-shot --pixel-upscaler into dir+name."""
     from .cli import require_model
     from .runtime import Settings, Runtime
-    from .store.manager import paths_of
+    from .store.manager import model_of
 
     require_model(args, command)
     settings = Settings(device=args.device, devices=args.devices,
@@ -60,10 +60,10 @@ def _build_runtime(args, command: str):
 
     runtime = Runtime(settings)
     try:
-        paths = paths_of(args)
+        paths, recipe = model_of(args)
     except ValueError as problem:
         raise SystemExit(f"error: {problem}") from None
-    runtime.load(paths)
+    runtime.load(paths, recipe)
     return runtime, pixel_upscaler
 
 

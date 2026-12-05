@@ -13,12 +13,8 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
-from .api_errors import guarded, json_error
+from .api_errors import REFUSALS, guarded, json_error
 from .jobs import JobPlan, JobQueue, mime_type
-
-#: A full queue and a model that cannot take the job are neither the caller's fault nor
-#: a fault worth a traceback.
-_REFUSALS = {OverflowError: 429, RuntimeError: 503}
 
 
 def content_response(path: Path) -> FileResponse:
@@ -37,7 +33,7 @@ def accepted(snapshot: dict) -> dict:
 def submit_job(queue: JobQueue, failure: str, plan: Callable[[], JobPlan]):
     """Resolve and queue one request, answering 202 with the accepted job."""
     return guarded(failure, lambda: queue.submit(plan()), accepted,
-                   envelope=json_error, statuses=_REFUSALS)
+                   envelope=json_error, statuses=REFUSALS)
 
 
 def install_job_routes(app: FastAPI, queue: JobQueue) -> None:

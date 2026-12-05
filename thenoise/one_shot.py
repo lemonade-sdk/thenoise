@@ -34,17 +34,17 @@ def load(args, medium: str, command: str):
     another medium's."""
     from .cli import require_model
     from .runtime import Runtime, Settings
-    from .store.manager import paths_of
+    from .store.manager import model_of
 
     require_model(args, command)
     runtime = Runtime(Settings(device=args.device, devices=args.devices,
                                placement=args.place))
     try:
-        paths = paths_of(args)
+        paths, recipe = model_of(args)
     except ValueError as problem:
         raise SystemExit(f"{command}: {problem}") from None
     # A command declares only the checkpoint flags its medium can read.
-    runtime.load(paths)
+    runtime.load(paths, recipe)
     if runtime.medium != medium:
         other = "generate" if runtime.medium in ("image", None) else runtime.medium
         raise SystemExit(f"{command}: {runtime.model_name} does not serve {medium}; "
