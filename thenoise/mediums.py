@@ -44,7 +44,7 @@ def _video_routes(app, jobs, runtime):
     from .video.http import install_video_routes
     from .video.service import video_planner
 
-    install_video_routes(app, jobs, video_planner(runtime), runtime.identity)
+    install_video_routes(app, jobs, video_planner(runtime))
 
 
 def _mesh_knobs(model):
@@ -61,7 +61,7 @@ def _mesh_routes(app, jobs, runtime):
     from .mesh.http import install_mesh_routes
     from .mesh.service import mesh_planner
 
-    install_mesh_routes(app, jobs, mesh_planner(runtime), runtime.identity)
+    install_mesh_routes(app, jobs, mesh_planner(runtime))
 
 
 #: Imports are inside the factories: building one medium's controller does not read another

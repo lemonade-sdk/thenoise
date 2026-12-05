@@ -143,7 +143,7 @@ def test_the_wire_request_carries_the_bounds_and_the_words_of_every_knob():
 
 def test_the_wire_request_reaches_the_chain_unchanged():
     wire = Text2ImageRequest(prompt="a fox", film_grain=0.5, sharpening=0.2)
-    assert wire.to_request().postprocess_options() == PostprocessOptions(
+    assert wire.to_spec().postprocess_options() == PostprocessOptions(
         film_grain=0.5, sharpening=0.2
     )
 

@@ -275,11 +275,6 @@ def spellings(recipe: Recipe) -> tuple[str, ...]:
     return (recipe.name, recipe.short, recipe.alias)
 
 
-def name_matches(recipe: Recipe, name: str) -> bool:
-    """Whether ``name`` calls this recipe, by the same spellings the index files it under."""
-    return name.strip().lower() in {one.lower() for one in spellings(recipe)}
-
-
 @dataclass(frozen=True)
 class RecipeIndex:
     """The recipes a set of directories holds, by every name they answer to."""

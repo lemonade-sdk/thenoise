@@ -9,7 +9,7 @@ import logging
 import mimetypes
 import os
 import base64
-from typing import List, Literal, Optional, Union
+from typing import ClassVar, List, Literal, Optional, Union
 
 from thenoise.api_errors import WRONG_MEDIUM, error, guarded
 from thenoise.mediums import install_routes, require
@@ -32,10 +32,11 @@ from thenoise.controlmap.options import (
 )
 from thenoise.jobs import JobPlan, JobQueue
 from thenoise.jobs_http import install_job_routes, submit_job
+from thenoise.media_request import MediaRequest
+from thenoise.models.config import GenerateRequest
 from thenoise.postprocess.options import (
     POSTPROCESS_NAMES,
     PostprocessOptions,
-    flat_options,
 )
 from thenoise.samplers import SAMPLERS
 from thenoise.utils.image_tensor import load_image
@@ -55,11 +56,11 @@ def decode_image(encoded: str) -> "PIL.Image.Image":
     return load_image(io.BytesIO(base64.b64decode(encoded)))
 
 
-class _Text2ImageBody(BaseModel):
+class _ImageBody(BaseModel):
     """Everything a generation asks for, except the post-decode chain.
 
-    :data:`Text2ImageRequest` is this body plus the knobs of ``PostprocessOptions``,
-    which are appended to it as flat wire fields.
+    :data:`ImageSpec` is this body plus the knobs of ``PostprocessOptions``, which are
+    appended to it as flat wire fields.
     """
 
     prompt: str
@@ -90,36 +91,19 @@ class _Text2ImageBody(BaseModel):
     attention: Optional[str] = None  # auto / full / optimized; null = auto
     out: Literal["png", "json"] = "png"
 
-    def to_request(self):
-        """Convert this wire request into a ``GenerateRequest`` for the controller."""
-        from .models.config import GenerateRequest
+ImageSpec = create_model("ImageSpec", __base__=_ImageBody,
+                         **wire_fields(PostprocessOptions))
 
-        return GenerateRequest(
-            prompt=self.prompt,
-            negative_prompt=self.negative_prompt,
-            width=self.width,
-            height=self.height,
-            steps=self.steps,
-            sigmas=self.sigmas,
-            flow_shift=self.flow_shift,
-            guidance_scale=self.guidance_scale,
-            seed=self.seed,
-            upscale=self.upscale,
-            refine_steps=self.refine_steps,
-            refine_denoise=self.refine_denoise,
-            refine_sigmas=self.refine_sigmas,
-            sampler=self.sampler,
-            **flat_options(self),
-            lora_specs=self.lora_specs,
-            pixel_upscaler=self.pixel_upscaler,
-            kv_cache=self.kv_cache,
-            ref_method=self.ref_method,
-            attention=self.attention,
-        )
 
-Text2ImageRequest = create_model(
-    "Text2ImageRequest", __base__=_Text2ImageBody, **wire_fields(PostprocessOptions)
-)
+class Text2ImageRequest(MediaRequest, ImageSpec):
+    """The HTTP body of a generation: the image spec, plus what only the wire carries.
+
+    ``out`` asks for the bytes as base64 inside JSON instead of a PNG body, which is a
+    choice about the response and not about the generation, so the spec is built without it.
+    """
+
+    SPEC: ClassVar[type] = GenerateRequest
+    WIRE_ONLY: ClassVar[tuple[str, ...]] = ("out",)
 
 
 class UpscaleRequest(BaseModel):
@@ -166,21 +150,20 @@ class ControlMapRequest(BaseModel):
 class EditRequest(Text2ImageRequest):
     """Instruction-based editing: image(s) + prompt -> edited image.
 
-    ``image`` accepts one or more base64-encoded images.
+    ``image`` takes one base64 image or several, which are views of one canvas. They
+    decode to PIL images rather than the bytes the base hands a spec, because an edit
+    conditions on pixels and not on a container, and an alpha is kept: only the model
+    knows whether it wants one.
     """
+
+    MEDIA_FIELDS: ClassVar[tuple[str, ...]] = ("image",)
 
     image: Union[str, List[str]]
 
-    def to_edit_request(self):
-        """Convert into a ``GenerateRequest`` carrying decoded PIL images."""
-        from .models.config import GenerateRequest
-
-        b64_list = self.image if isinstance(self.image, list) else [self.image]
-        # Keep an alpha if the input has one; only the model knows whether it wants it.
-        images = [decode_image(b) for b in b64_list]
-        req: GenerateRequest = self.to_request()
-        req.image = images[0] if len(images) == 1 else images
-        return req
+    def decode_media(self) -> dict:
+        pictures = [decode_image(one) for one in
+                    (self.image if isinstance(self.image, list) else [self.image])]
+        return {"image": pictures[0] if len(pictures) == 1 else pictures}
 
 
 def _option_problem(error: dict) -> str:
@@ -247,7 +230,7 @@ def install_image_job_routes(app: FastAPI, jobs: JobQueue, runtime) -> None:
         if req.out != "png":
             raise ValueError("out=json is synchronous only: a job's content is PNG bytes")
         is_edit = isinstance(req, EditRequest)
-        request = req.to_edit_request() if is_edit else req.to_request()
+        request = req.to_spec()
         request, resolved = controller.resolve(request, is_edit=is_edit)
         return JobPlan(kind="image", model=runtime.model_name,
                        payload=(request, resolved), public=resolved.public(),
@@ -374,7 +357,7 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
 
         def produce():
             require("image", runtime)
-            return runtime.run(lambda pipeline: pipeline.generate(req.to_request()))
+            return runtime.run(lambda pipeline: pipeline.generate(req.to_spec()))
 
         return image_job("generation", produce, req.out)
 
@@ -387,7 +370,7 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
         def produce():
             require("image", runtime)
             # A ValueError here is "this model does not edit" or "an edit needs an image".
-            return runtime.run(lambda pipeline: pipeline.edit(req.to_edit_request()))
+            return runtime.run(lambda pipeline: pipeline.edit(req.to_spec()))
 
         return image_job("edit", produce, req.out)
 

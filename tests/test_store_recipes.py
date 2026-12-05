@@ -10,7 +10,7 @@ import pytest
 
 from thenoise.store.manager import missing_text, paths_of, presence
 from thenoise.store.recipes import (ROLES, built_in_dir, component_of, component_role,
-                                    flag_of, load_recipes, name_matches, parse_recipe,
+                                    flag_of, load_recipes, parse_recipe,
                                     role_label, spellings)
 from thenoise.upscale import UPSCALER_ROLE
 
@@ -325,20 +325,13 @@ def test_a_bare_name_two_recipes_share_names_both_and_picks_neither(tmp_path,
 # ---------------------------------------------------------------- the names one answers to
 
 
-@pytest.mark.parametrize("spelling", ["user.Anima-Base", "Anima-Base", "AnimaBase"])
-def test_a_recipe_is_called_by_every_name_the_index_knows_it_under(
-        tmp_path, no_shipped_recipes, spelling):
-    """A request names the resident model, so the listing's name, the file's own and the
-    qualified one are all the same model to a caller."""
+def test_a_recipe_is_answered_to_by_every_name_it_is_filed_under(tmp_path,
+                                                                 no_shipped_recipes):
+    """The listing's name, the file's own name and the qualified one are one recipe: an
+    index that knew only one of them would refuse the other two callers."""
     recipe_file(tmp_path, "user.Anima-Base", stem="AnimaBase")
-    recipe = load_recipes([str(tmp_path)]).get("Anima-Base")
+    index = load_recipes([str(tmp_path)])
+    recipe = index.get("Anima-Base")
     assert spellings(recipe) == ("user.Anima-Base", "Anima-Base", "AnimaBase")
-    assert name_matches(recipe, spelling)
-    assert name_matches(recipe, f"  {spelling.lower()} ")
-
-
-def test_a_name_is_not_a_different_recipes_name(tmp_path, no_shipped_recipes):
-    recipe_file(tmp_path, "user.Anima-Base", stem="AnimaBase")
-    recipe = load_recipes([str(tmp_path)]).get("Anima-Base")
-    assert not name_matches(recipe, "Anima-Turbo")
-    assert not name_matches(recipe, "")
+    for name in spellings(recipe):
+        assert index.get(name) is recipe

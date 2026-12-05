@@ -53,9 +53,8 @@ class VideoRequest(MediaRequest, VideoSpec):
 
 
 def install_video_routes(app: FastAPI, queue: JobQueue,
-                         planner: Callable[[VideoSpec], JobPlan],
-                         identity: Callable[[], tuple]) -> None:
-    install_media_routes(app, queue, planner, identity, "video", VideoRequest)
+                         planner: Callable[[VideoSpec], JobPlan]) -> None:
+    install_media_routes(app, queue, planner, "video", VideoRequest)
 
 
 __all__ = ["VideoRequest", "install_video_routes"]

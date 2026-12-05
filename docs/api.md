@@ -164,7 +164,6 @@ defaults when optional fields are omitted.
 | Field | Type | Description |
 |---|---|---|
 | `prompt` | string | Required text prompt |
-| `model` | string | Optional name of the resident model, checked if provided: the recipe it was loaded from, or its engine name |
 | `image` | string | Optional base64-encoded first frame (I2V; omit for T2V) |
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
@@ -250,7 +249,6 @@ one refuses the second picture.
 | Field | Type | Description |
 |---|---|---|
 | `image` | string \| string[] | Required base64-encoded picture, or an array of views of one object |
-| `model` | string | Optional name of the resident model, checked if provided: the recipe it was loaded from, or its engine name |
 | `latents` | integer | Latent tokens to denoise |
 | `steps`, `guidance_scale`, `seed` | number | Sampling parameters |
 | `sigmas` | float[] | A ladder to walk instead of the model's schedule; it settles the step count too, and `flow_shift` is refused beside it (see [Custom sigmas](#custom-sigmas)) |

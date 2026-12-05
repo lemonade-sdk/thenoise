@@ -257,11 +257,6 @@ class Runtime:
         """The recipe the resident model came from; ``None`` when flags named the files."""
         return self._recipe
 
-    def identity(self) -> tuple[Any, Optional[str]]:
-        """What a request may name to mean this server: the active recipe, and the engine
-        name it was loaded under whatever named the files."""
-        return self._recipe, self._model_name
-
     def model_capabilities(self) -> dict:
         """What the loaded model can serve, as ``/health`` reports it (empty if none).
 

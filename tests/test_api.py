@@ -546,7 +546,7 @@ def test_edit_decodes_a_single_image():
     from PIL import Image
 
     req = EditRequest(prompt="make it sunny", image=_png_b64())
-    request = req.to_edit_request()
+    request = req.to_spec()
 
     assert isinstance(request.image, Image.Image)
     assert request.image.size == (2, 2)
@@ -555,7 +555,7 @@ def test_edit_decodes_a_single_image():
 
 def test_edit_decodes_a_list_of_images():
     req = EditRequest(prompt="blend", image=[_png_b64((2, 2)), _png_b64((4, 4))])
-    images = req.to_edit_request().image
+    images = req.to_spec().image
     assert [img.size for img in images] == [(2, 2), (4, 4)]
 
 
@@ -564,7 +564,7 @@ def test_edit_input_keeps_its_alpha():
     from PIL import Image
 
     req = EditRequest(prompt="cut it out", image=_rgba_png_b64())
-    image = req.to_edit_request().image
+    image = req.to_spec().image
 
     assert image.mode == "RGBA"
     assert image.getpixel((0, 0))[3] == 0
@@ -572,7 +572,7 @@ def test_edit_input_keeps_its_alpha():
 
 def test_edit_input_of_an_opaque_image_stays_rgb():
     """No alpha in the request -> no alpha handed to the pipeline."""
-    assert EditRequest(prompt="x", image=_png_b64()).to_edit_request().image.mode == "RGB"
+    assert EditRequest(prompt="x", image=_png_b64()).to_spec().image.mode == "RGB"
 
 
 def test_edit_returns_png(client):

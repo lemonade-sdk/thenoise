@@ -71,25 +71,20 @@ class _Runtime:
 
     model_name = MODEL
     medium = "mesh"
-    recipe = None
 
     def __init__(self, pipeline):
         self.pipeline = pipeline
-
-    def identity(self):
-        return self.recipe, self.model_name
 
     def run(self, action):
         return action(self.pipeline)
 
 
 def _client(pipeline, queue):
-    runtime = _Runtime(pipeline)
     app = FastAPI()
     from thenoise.jobs_http import install_job_routes
 
     install_job_routes(app, queue)
-    install_mesh_routes(app, queue, mesh_planner(runtime), runtime.identity)
+    install_mesh_routes(app, queue, mesh_planner(_Runtime(pipeline)))
     return TestClient(app)
 
 
@@ -132,7 +127,7 @@ def test_a_queued_shape_comes_back_as_a_file(tmp_path):
     queue = JobQueue(tmp_path)
     try:
         with _client(_controller(), queue) as client:
-            answer = client.post("/jobs/mesh", json={"model": MODEL, "image": _b64()})
+            answer = client.post("/jobs/mesh", json={"image": _b64()})
             assert answer.status_code == 202
             job = answer.json()
             assert job["kind"] == "mesh"
@@ -155,7 +150,7 @@ def test_the_object_container_is_offered_too(tmp_path):
     try:
         with _client(_controller(b"v 0 0 0"), queue) as client:
             answer = client.post("/jobs/mesh",
-                                 json={"model": MODEL, "image": _b64(),
+                                 json={"image": _b64(),
                                        "output_format": "obj", "latents": 128,
                                        "octree_resolution": 32, "seed": 5})
             ident = answer.json()["id"]
@@ -179,18 +174,6 @@ def test_the_shape_is_returned_directly_when_nobody_wants_a_job(tmp_path):
             assert not list(tmp_path.glob("sync_*"))
     finally:
         queue.close()
-
-
-def test_a_model_other_than_the_loaded_one_is_refused(tmp_path):
-    queue = JobQueue(tmp_path)
-    try:
-        with _client(_controller(), queue) as client:
-            answer = client.post("/mesh", json={"model": "other", "image": _b64()})
-            assert answer.status_code == 400
-            assert "not loaded" in answer.text
-    finally:
-        queue.close()
-
 
 def test_a_picture_that_is_not_a_picture_is_refused_before_the_minutes_are_spent(tmp_path):
     queue = JobQueue(tmp_path)
@@ -250,7 +233,7 @@ def test_several_pictures_are_queued_as_the_views_of_one_shape(tmp_path):
     try:
         with _client(_controller(), queue) as client:
             answer = client.post("/jobs/mesh",
-                                 json={"model": MODEL, "image": [_b64("red"), _b64("blue")]})
+                                 json={"image": [_b64("red"), _b64("blue")]})
             assert answer.status_code == 202
             ident = answer.json()["id"]
             until(lambda: client.get(f"/jobs/{ident}").json()["status"] == "completed")
@@ -264,7 +247,7 @@ def test_views_past_the_ones_the_model_numbers_are_refused_before_the_job(tmp_pa
     try:
         with _client(_controller(), queue) as client:
             answer = client.post("/jobs/mesh",
-                                 json={"model": MODEL, "image": [_b64()] * 5})
+                                 json={"image": [_b64()] * 5})
             assert answer.status_code == 400
             assert "at most 4 views" in answer.text
     finally:

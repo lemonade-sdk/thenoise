@@ -38,23 +38,18 @@ class _Runtime:
 
     model_name = MODEL
     medium = "video"
-    recipe = None
 
     def __init__(self, pipeline):
         self.pipeline = pipeline
-
-    def identity(self):
-        return self.recipe, self.model_name
 
     def run(self, action):
         return action(self.pipeline)
 
 
 def _client(pipeline, queue):
-    runtime = _Runtime(pipeline)
     app = FastAPI()
     install_job_routes(app, queue)
-    install_video_routes(app, queue, video_planner(runtime), runtime.identity)
+    install_video_routes(app, queue, video_planner(_Runtime(pipeline)))
     return TestClient(app)
 
 
@@ -91,7 +86,7 @@ def test_video_t2v_and_i2v_and_content(tmp_path):
     queue = JobQueue(tmp_path)
     try:
         with _client(_controller(fake_render), queue) as c:
-            req = {"model": MODEL, "prompt": "fox", "frames": 9,
+            req = {"prompt": "fox", "frames": 9,
                    "width": 480, "height": 320, "fps": 8, "duration": 10}
             r = c.post("/jobs/video", json=req)
             assert r.status_code == 202
@@ -126,7 +121,6 @@ def test_video_t2v_and_i2v_and_content(tmp_path):
             assert sync.content.startswith(bytes([0x1a, 69, 0xdf, 0xa3]))
             assert seen[-1].lora_specs == {"dit": ["style:0.7"]}
             assert not list(tmp_path.glob("sync_*"))
-            assert c.post("/video", json={"model": "wrong", "prompt": "fox"}).status_code == 400
     finally:
         queue.close()
 
@@ -239,7 +233,6 @@ def test_video_cancel_running_and_rejection(tmp_path):
     queue = JobQueue(tmp_path)
     try:
         with _client(_controller(fake_render), queue) as c:
-            assert c.post("/jobs/video", json={"model": "wrong", "prompt": "fox"}).status_code == 400
             assert c.post("/jobs/video", json={"prompt": "fox", "sampler": "dpmpp"}).status_code == 400
             assert c.post("/jobs/video", json={"prompt": "fox", "width": 7680, "height": 4320,
                                                "fps": 120, "steps": 250}).status_code == 202
