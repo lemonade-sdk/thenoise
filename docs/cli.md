@@ -17,7 +17,7 @@ DiT checkpoint.
 | `upscale` | Pixel-upscale an existing image | no (upscaler only) |
 | `controlmap` | Extract a control map (canny / depth / pose) from an image | no |
 | `serve` | Serve a model over HTTP: JSON API + web UI at <http://localhost:8000/> | yes (lazily) |
-| `models` | List the recipes, and say which of their checkpoints are on disk | no |
+| `models` | List the recipes, say which of their checkpoints are on disk, fetch what is missing | no |
 
 ## Shared flags (`serve`, `generate`, `edit`, `video`, `mesh`)
 
@@ -74,6 +74,20 @@ To see what is available and what is missing:
 ./thenoise.sh models show Anima-Turbo
 ./thenoise.sh models show Anima-Turbo --json
 ```
+
+And to fetch what one needs:
+
+```bash
+./thenoise.sh models download Anima-Turbo              # the plan, then the transfer
+./thenoise.sh models download Anima-Turbo --dry-run    # sizes and free space, nothing written
+```
+
+A download goes to the store as a Hugging Face cache — the directory `hf download` and
+Lemonade write — so a file either tool fetched is found by the other, and what is already
+there is never fetched again. A licence not accepted, a repository gone, a store offline
+and short, a disk with no room: refused **before** anything is written, naming the file and
+the store. `Ctrl-C` mid-transfer leaves the store usable and the rest as a `.incomplete`
+scratch file, which is not a checkpoint.
 
 A recipe's `recipe_options` (`steps`, `cfg_scale`, `flow_shift`, …) are reported by
 `GET /health` for a client to prefill a form with, and are **never** applied to a

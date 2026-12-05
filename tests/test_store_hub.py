@@ -6,7 +6,6 @@ library's symlink-into-``blobs/`` and a plain file in the snapshot appear.
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from huggingface_hub import constants
@@ -14,27 +13,7 @@ from huggingface_hub import constants
 from thenoise.store.hub import cache_root, resolve
 from thenoise.store.recipes import component_of
 
-REVISION = "0123456789abcdef0123456789abcdef01234567"
-
-
-def hub_file(root: Path, repo: str, path: str, *, linked: bool = True,
-             revision: str = REVISION) -> Path:
-    """One file in the store, as a downloader leaves it. Returns the snapshot path."""
-    folder = root / f"models--{repo.replace('/', '--')}"
-    target = folder / "snapshots" / revision / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if linked:
-        blob = folder / "blobs" / ("etag-of-" + path.replace("/", "-"))
-        blob.parent.mkdir(parents=True, exist_ok=True)
-        blob.write_bytes(b"weights")
-        if not target.exists():
-            os.symlink(os.path.relpath(blob, target.parent), target)
-    else:
-        target.write_bytes(b"weights")
-    refs = folder / "refs" / "main"
-    refs.parent.mkdir(parents=True, exist_ok=True)
-    refs.write_text(revision)
-    return target
+from conftest import hub_file
 
 
 # ---------------------------------------------------------------- the root
@@ -76,9 +55,17 @@ def test_a_relatively_named_store_resolves_to_a_file_that_opens(tmp_path, monkey
     assert found.name == "main.safetensors"
 
 
-def test_a_file_left_directly_in_a_snapshot_resolves(tmp_path):
-    """Lemonade's own downloader writes snapshots without the blobs indirection."""
+def test_a_cache_written_by_lemonade_resolves(tmp_path):
+    """The other layout the store is found in, from ``/data/lemonade/.cache/huggingface``.
+
+    Lemonade's downloader keeps no ``blobs/`` at all: the snapshot directory holds the
+    file itself, and the repository directory carries a ``.lemonade_registry.json`` of its
+    own. It resolves because ``try_to_load_from_cache`` asks only for
+    ``snapshots/<refs/main>/<path>``, and does not care what else is in the way.
+    """
     found = hub_file(tmp_path, "org/repo", "transformer.safetensors", linked=False)
+    (tmp_path / "models--org--repo" / ".lemonade_registry.json").write_text("{}")
+    assert not (tmp_path / "models--org--repo" / "blobs").exists()
     assert resolve(component_of("main", "org/repo:transformer.safetensors"),
                    tmp_path) == str(found)
 

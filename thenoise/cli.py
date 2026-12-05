@@ -383,14 +383,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     # models: the recipes, and which of the files they name are here
     models = sub.add_parser("models",
-                            help="list the recipes and say which of their checkpoints "
-                                 "are in the store (needs no model)")
-    models.add_argument("action", choices=["list", "show"],
-                        help="list every recipe, or show one of them")
+                            help="list the recipes, say which of their checkpoints are "
+                                 "in the store, or fetch one (needs no model)")
+    models.add_argument("action", choices=["list", "show", "download"],
+                        help="list every recipe, show one of them, or fetch the files "
+                             "one of them names")
     models.add_argument("name", nargs="?", default="",
-                       help="for show: the recipe, by the name the listing shows it "
-                            "under or by its file's own name")
+                       help="for show and download: the recipe, by the name the listing "
+                            "shows it under or by its file's own name")
     _add_store_args(models)
+    models.add_argument("--dry-run", action="store_true",
+                        help="with download: print what would be fetched, its size and "
+                            "the room available, and fetch nothing")
     models.add_argument("--json", action="store_true",
                         help="answer as JSON: the same listing, for a script to read")
 

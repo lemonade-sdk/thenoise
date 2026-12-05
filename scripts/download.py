@@ -7,6 +7,10 @@ extra: ``uv pip install -e ".[scripts]"``) and kept in the same directory layout
 as before, so existing ``--dit`` / ``--vae`` / ``--text-encoder`` paths keep
 working.
 
+Superseded by ``recipes/``: ``thenoise models download NAME`` fetches what a recipe names
+into a shared store, and the recipe wins where the two disagree about a coordinate. This
+file stays for ``--include-raw``, ``--image-only`` / ``--edit-only``, and a flat ``--out``.
+
 Models:
   anima           Anima (Cosmos-Predict2 2B) text-to-image
                   https://huggingface.co/circlestone-labs/Anima
@@ -91,6 +95,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -427,8 +432,9 @@ def _h3_image_jobs(args: argparse.Namespace) -> list[Artifact]:
 def _h3_video_jobs(args: argparse.Namespace) -> list[Artifact]:
     """MiniMax-H3 video: the pruned fl2va DiT, the Qwen3-VL-32B encoder, and both codecs.
 
-    ``fl2va`` only — ``ref2va`` conditions on reference images through a path this engine
-    does not have yet, so its files would load and not work. The clip codec stays at the
+    ``fl2va`` only: reference-conditioned clips have recipes of their own
+    (``H3-Video-Ref2V*``), and the engine loads them through the same ``video`` command.
+    The clip codec stays at the
     published FP16: a quantized codec file needs a load path no codec here has, unlike a
     quantized DiT. The text encoder is the same file the image release ships, so an
     existing ``models/h3-image`` copy can be passed to ``--text-encoder`` instead.
@@ -872,6 +878,13 @@ def main() -> None:
         help="print the download plan without downloading",
     )
     args = ap.parse_args()
+
+    # Every run is told which command replaced this one.
+    print(
+        "note: `thenoise models download NAME` is the supported way to fetch these; "
+        "this script is the compatibility path",
+        file=sys.stderr,
+    )
 
     spec = MODELS[args.model]
 
