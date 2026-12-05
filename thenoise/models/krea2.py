@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 
 import torch
 from einops import rearrange
@@ -18,11 +19,30 @@ from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
+from thenoise.utils.lora_names import Alias
 from thenoise.utils.math import round_up
 from thenoise.utils.safetensors import Signature
 from thenoise.vae import load_qwen_vae
 
 logger = logging.getLogger(__name__)
+
+#: Diffusers' names for each block and the layers in it, as diffusers' own Krea 2 LoRA
+#: conversion maps them. Every layer keeps its rows, so each name is the whole layer.
+_DIFFUSERS_BLOCKS = (
+    (r"blocks\.(\d+)", r"transformer_blocks.\1"),
+    (r"txtfusion\.(layerwise_blocks|refiner_blocks)\.(\d+)", r"text_fusion.\1.\2"),
+)
+_DIFFUSERS_BLOCK_LAYERS = (
+    ("attn.wq", "attn.to_q"), ("attn.wk", "attn.to_k"), ("attn.wv", "attn.to_v"),
+    ("attn.wo", "attn.to_out.0"), ("attn.gate", "attn.to_gate"),
+    ("mlp.gate", "ff.gate"), ("mlp.up", "ff.up"), ("mlp.down", "ff.down"),
+)
+_DIFFUSERS_LAYERS = (
+    ("first", "img_in"), ("last.linear", "final_layer.linear"),
+    ("tmlp.0", "time_embed.linear_1"), ("tmlp.2", "time_embed.linear_2"),
+    ("tproj.1", "time_mod_proj"), ("txtmlp.1", "txt_in.linear_1"),
+    ("txtmlp.3", "txt_in.linear_2"), ("txtfusion.projector", "text_fusion.projector"),
+)
 
 
 class Krea2Model(PixelModel):
@@ -61,6 +81,12 @@ class Krea2Model(PixelModel):
 
     #: The prompt's own two streams, which nothing else here has.
     SIGNATURE = Signature("Krea2 DiT", prefixes=("txtfusion.", "txtmlp."))
+
+    lora_aliases = (
+        *(Alias(rf"{block}\.{re.escape(ours)}", (f"{theirs_block}.{theirs}",))
+          for block, theirs_block in _DIFFUSERS_BLOCKS for ours, theirs in _DIFFUSERS_BLOCK_LAYERS),
+        *(Alias(re.escape(ours), (theirs,)) for ours, theirs in _DIFFUSERS_LAYERS),
+    )
 
     def __init__(
         self,
