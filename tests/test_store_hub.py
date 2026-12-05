@@ -50,6 +50,14 @@ def test_a_store_named_on_the_command_line_wins():
     assert cache_root("~/models") == Path.home() / "models"
 
 
+def test_a_relatively_named_store_is_still_an_absolute_place(tmp_path, monkeypatch):
+    """A load path is handed on to other code and other processes; cwd is not one of
+    the things it should depend on."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "hub").mkdir()
+    assert cache_root("hub") == tmp_path / "hub"
+
+
 # ---------------------------------------------------------------- resolution
 
 
@@ -57,6 +65,15 @@ def test_a_file_in_the_store_resolves(tmp_path):
     found = hub_file(tmp_path, "org/repo", "split_files/vae/codec.safetensors")
     component = component_of("vae", "org/repo:split_files/vae/codec.safetensors")
     assert resolve(component, tmp_path) == str(found)
+
+
+def test_a_relatively_named_store_resolves_to_a_file_that_opens(tmp_path, monkeypatch):
+    hub_file(tmp_path, "org/repo", "main.safetensors")
+    monkeypatch.chdir(tmp_path)
+    found = Path(resolve(component_of("main", "org/repo:main.safetensors"),
+                         cache_root(".")))
+    assert found.is_file() and found.is_absolute()
+    assert found.name == "main.safetensors"
 
 
 def test_a_file_left_directly_in_a_snapshot_resolves(tmp_path):

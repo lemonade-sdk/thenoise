@@ -25,7 +25,8 @@ def cache_root(store_dir: str = "") -> Path:
     ``HF_HUB_CACHE`` and ``HF_HOME`` are read by ``huggingface_hub`` and not repeated
     here, which is what keeps the two tools looking in one place.
     """
-    return Path(store_dir).expanduser() if store_dir else Path(constants.HF_HUB_CACHE)
+    root = Path(store_dir).expanduser() if store_dir else Path(constants.HF_HUB_CACHE)
+    return root.resolve()
 
 
 def resolve(component: Component, root: Path) -> str | None:
