@@ -33,7 +33,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
-from thenoise.utils.lora import FUSE_QKV
+from thenoise.utils.lora_names import QKV, Alias
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
 
@@ -62,16 +62,31 @@ class FluxKleinModel(PixelModel):
 
     LATENT_UPSCALE = UpscalerSpec("sesqui:flux2")
 
-    lora_fusions = FUSE_QKV
-
-    def _lora_key_map(self, key: str) -> str:
-        """Map ComfyUI Flux.2 LoRA names to this repo's Flux.2 schema."""
-        key = key.replace(".attn.to_qkv_mlp_proj", ".linear1")
-        key = key.replace("single_transformer_blocks", "single_blocks")
-        key = key.replace(".attn.", ".img_attn.")
-        key = key.replace("transformer_blocks", "double_blocks")
-        key = key.replace(".to_out.0", ".proj")
-        return key
+    #: Diffusers names, as diffusers' own Flux 2 LoRA conversion maps them. Its
+    #: ``norm_out.linear`` is left out: it orders the final modulation (scale, shift)
+    #: where ours is (shift, scale), and an alias can't swap rows.
+    lora_aliases = (
+        QKV,
+        Alias(r"double_blocks\.(\d+)\.img_attn\.qkv", tuple(
+            rf"transformer_blocks.\1.attn.{p}" for p in ("to_q", "to_k", "to_v"))),
+        Alias(r"double_blocks\.(\d+)\.txt_attn\.qkv", tuple(
+            rf"transformer_blocks.\1.attn.{p}" for p in ("add_q_proj", "add_k_proj", "add_v_proj"))),
+        Alias(r"double_blocks\.(\d+)\.img_attn\.proj", (r"transformer_blocks.\1.attn.to_out.0",)),
+        Alias(r"double_blocks\.(\d+)\.txt_attn\.proj", (r"transformer_blocks.\1.attn.to_add_out",)),
+        Alias(r"double_blocks\.(\d+)\.img_mlp\.0", (r"transformer_blocks.\1.ff.linear_in",)),
+        Alias(r"double_blocks\.(\d+)\.img_mlp\.2", (r"transformer_blocks.\1.ff.linear_out",)),
+        Alias(r"double_blocks\.(\d+)\.txt_mlp\.0", (r"transformer_blocks.\1.ff_context.linear_in",)),
+        Alias(r"double_blocks\.(\d+)\.txt_mlp\.2", (r"transformer_blocks.\1.ff_context.linear_out",)),
+        Alias(r"single_blocks\.(\d+)\.linear1", (r"single_transformer_blocks.\1.attn.to_qkv_mlp_proj",)),
+        Alias(r"single_blocks\.(\d+)\.linear2", (r"single_transformer_blocks.\1.attn.to_out",)),
+        Alias(r"img_in", ("x_embedder",)),
+        Alias(r"txt_in", ("context_embedder",)),
+        Alias(r"time_in\.in_layer", ("time_guidance_embed.timestep_embedder.linear_1",)),
+        Alias(r"time_in\.out_layer", ("time_guidance_embed.timestep_embedder.linear_2",)),
+        Alias(r"(double_stream_modulation_img|double_stream_modulation_txt|single_stream_modulation)\.lin",
+              (r"\1.linear",)),
+        Alias(r"final_layer\.linear", ("proj_out",)),
+    )
 
     SIGNATURE = FLUX2_SIGNATURE
 

@@ -67,6 +67,41 @@ from thenoise.vae import AutoencoderKLFlux2  # noqa: E402
 # --------------------------------------------------------------- safetensors helpers
 
 
+def place_lora(lora_sd, paths, aliases=(), native=None):
+    """A LoRA's adapters by the layer they land on, among ``paths``: ``{path: adapters}``."""
+    from thenoise.utils.lora import _parse, _place
+    from thenoise.utils.lora_names import lora_names
+
+    placed, _ = _place(_parse(lora_sd)[0], lora_names(paths, aliases, native))
+    return {path: group for path, (_, group) in placed.items()}
+
+
+def assert_lands_like_our_names(model, to_theirs, aliases, untouched=()):
+    """A random LoRA on every layer of ``model``, saved in our names and again through
+    ``to_theirs`` (another tool's names for the same factors), changes every layer the
+    same way. The layers in ``untouched`` must keep their weights under ``to_theirs``."""
+    import copy
+
+    from thenoise.utils.lora import apply_lora_to_model
+
+    torch.manual_seed(1)
+    layers = [(p, m) for p, m in model.named_modules() if hasattr(m, "apply_lora")]
+    lora = {}
+    for path, layer in layers:
+        lora[f"{path}.lora_A.weight"] = torch.randn(2, layer.in_features)
+        lora[f"{path}.lora_B.weight"] = torch.randn(layer.out_features, 2)
+    ours, theirs = copy.deepcopy(model), copy.deepcopy(model)
+    apply_lora_to_model(ours, [lora], aliases=aliases)
+    apply_lora_to_model(theirs, [to_theirs(lora)], aliases=aliases)
+    for path, layer in layers:
+        landed = theirs.get_submodule(path).weight
+        if path in untouched:
+            assert torch.equal(landed, layer.weight), path
+        else:
+            assert not torch.equal(ours.get_submodule(path).weight, layer.weight), path
+            torch.testing.assert_close(landed, ours.get_submodule(path).weight, msg=path)
+
+
 def header_of(names, path: str = "synthetic.safetensors",
               model_cls: type | None = None) -> Header:
     """A header over bare tensor names, for detection tests that have no file.
