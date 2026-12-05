@@ -17,7 +17,7 @@ from conftest import EditingStubModel, StubModel
 from thenoise.api import create_app
 from thenoise.jobs import JobQueue
 from thenoise.pipeline import PipelineController
-from thenoise.runtime import Runtime, Settings
+from thenoise.runtime import Loaded, ModelPaths, Runtime, Settings
 from thenoise.upscale.pixel import PixelUpscalerManager
 
 
@@ -50,7 +50,7 @@ def _runtime(model=None):
     upscalers = PixelUpscalerManager(upscaler_dir="", device="cpu")
     runtime._pipeline = PipelineController(model, upscalers)
     runtime._model = model
-    runtime._model_name = model.name
+    runtime._loaded = Loaded(engine=model.name, paths=ModelPaths("dit.safetensors"))
     return runtime
 
 

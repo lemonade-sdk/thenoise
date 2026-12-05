@@ -12,6 +12,14 @@ class ModelReloadNeeded(RuntimeError):
     """
 
 
+class NotInStore(Exception):
+    """A load was asked for without a download, and the store does not hold every file.
+
+    Not a ``ValueError``: the request was well-formed, this machine is only not ready for
+    it, and the answer is the list of what is absent with the size each would cost.
+    """
+
+
 class MediumMismatch(Exception):
     """A request asked the resident model for another medium's work.
 

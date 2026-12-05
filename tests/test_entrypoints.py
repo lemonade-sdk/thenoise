@@ -17,6 +17,7 @@ from thenoise.controlmap.manager import ControlMapManager
 from thenoise.controlmap_cli import run_controlmap
 from thenoise.jobs import Uncancellable
 from thenoise.runtime import ModelPaths, Settings
+from thenoise.store.manager import Store
 from thenoise.upscale_cli import run_upscale
 from thenoise.utils.paths import ensure_png_extension
 from thenoise.mesh_cli import run_mesh
@@ -132,6 +133,9 @@ class _FakeRuntime:
         self.device = settings.device
         self.loaded = None
         self.medium = None
+        # The real store, built the way the server builds it: which recipe a name answers
+        # to, and which of its files are here, stay the code under test.
+        self.store = Store(settings.recipe_dir, settings.store_dir)
         self.pipeline = _FakePipeline()
         self.upscaler = _FakeUpscaler()
         # Weight-free and I/O-free, so options/availability stay the real ones.
@@ -755,12 +759,11 @@ def test_serve_loads_the_model_a_recipe_names(no_server, fake_runtime, tmp_path)
     assert fake_runtime[0].recipe.short == "Test"      # the load keeps the name it came from
 
 
-def test_serve_refuses_a_recipe_it_cannot_find_before_building_a_runtime(
-        fake_runtime):
+def test_serve_refuses_a_recipe_it_cannot_find_before_loading(fake_runtime):
     with pytest.raises(SystemExit) as refused:
         _serve(_parse(["serve", "--recipe", "user.Nope"]))
     assert "user.Nope" in str(refused.value)
-    assert fake_runtime == []
+    assert [one.loaded for one in fake_runtime] == [None]
 
 
 def test_serve_refuses_a_recipe_whose_files_are_absent_and_says_where(
@@ -773,7 +776,7 @@ def test_serve_refuses_a_recipe_whose_files_are_absent_and_says_where(
                        "--store-dir", str(tmp_path / "empty")]))
     message = str(refused.value)
     assert "org/repo:dit/main.safetensors" in message and "--dit" in message
-    assert fake_runtime == []
+    assert [one.loaded for one in fake_runtime] == [None]
 
 
 def test_a_one_shot_command_refuses_having_neither_checkpoint_nor_recipe(fake_runtime,

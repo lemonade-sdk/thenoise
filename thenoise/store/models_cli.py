@@ -14,7 +14,7 @@ import sys
 
 from .hub import GB, FetchError, cache_root, fetch, plan
 from .manager import presence
-from .recipes import Recipe, RecipeIndex, role_label
+from .recipes import Recipe, RecipeIndex, role_label, wire_options
 
 
 def _entry(recipe: Recipe, complete: bool) -> str:
@@ -32,7 +32,7 @@ def _record(recipe: Recipe, root) -> dict:
                                   "repo": one.repo_id, "local": one.local,
                                   "file": result.files.get(role)}
                            for role, one in recipe.components.items()},
-            "defaults": dict(recipe.options)}
+            "defaults": wire_options(recipe.options)}
 
 
 def _shown(recipe: Recipe, root) -> str:
@@ -109,7 +109,9 @@ def _download(recipe: Recipe, root, *, dry_run: bool, as_json: bool, store_flag:
     except KeyboardInterrupt:
         raise _cancelled(root) from None
     except FetchError as problem:
-        raise SystemExit(f"models download: {problem}") from None
+        # What went wrong names the repository and the file, never this machine's
+        # directory: that is the CLI's to say, and this is where it belongs.
+        raise SystemExit(f"models download: {problem}\nstore: {root}") from None
 
     if dry_run:
         print(json.dumps(_plan_record(todo, recipe, root), indent=2) if as_json
@@ -127,7 +129,7 @@ def _download(recipe: Recipe, root, *, dry_run: bool, as_json: bool, store_flag:
     except KeyboardInterrupt:
         raise _cancelled(root) from None
     except FetchError as problem:
-        raise SystemExit(f"models download: {problem}") from None
+        raise SystemExit(f"models download: {problem}\nstore: {root}") from None
 
     if as_json:
         print(json.dumps({"name": recipe.short, "full_name": recipe.name,
@@ -161,7 +163,7 @@ def run_models(args) -> None:
     try:
         recipe = index.get(args.name)
     except ValueError as problem:
-        raise SystemExit(f"models: {problem}") from None
+        raise SystemExit(f"models: {problem}{index.searched_text()}") from None
 
     if args.action == "show":
         print(json.dumps(_record(recipe, root), indent=2) if args.json

@@ -33,6 +33,7 @@ from thenoise.controlmap.options import (
 from thenoise.jobs import JobPlan, JobQueue
 from thenoise.jobs_http import install_job_routes, submit_job
 from thenoise.media_request import MediaRequest
+from thenoise.store.http import install_model_routes
 from thenoise.models.config import GenerateRequest
 from thenoise.postprocess.options import (
     POSTPROCESS_NAMES,
@@ -262,6 +263,7 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
     if jobs is not None:
         install_job_routes(app, jobs)
         install_routes(app, jobs, runtime)
+        install_model_routes(app, jobs, runtime)
 
     def image_job(failure: str, action, out: str):
         """Run one image-producing request, answering with the image or the failure."""
@@ -298,10 +300,18 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
 
     @app.get("/health")
     def health():
+        recipe = runtime.recipe
         return {
             "status": "ok",
             "models": runtime.available(),
             "medium": runtime.medium,
+            "engine": runtime.engine,
+            # What the resident model was loaded *as*: the recipe's own name, and the
+            # option values it carries for a form to prefill. Both null/empty for a load
+            # whose files were named by path.
+            "recipe": recipe.name if recipe else None,
+            "defaults": runtime.model_defaults(),
+            "model_state": runtime.state,
             "capabilities": runtime.model_capabilities(),
             "samplers": sorted(SAMPLERS),
             "knobs": runtime.model_knobs(),

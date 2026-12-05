@@ -156,6 +156,7 @@ def test_a_full_store_is_refused_before_anything_is_written(components, store, m
         fetch(components, root, show=False)
     assert refused.value.kind == "no-space"
     assert "3.50 GB" in str(refused.value) and "3.00 GB free" in str(refused.value)
+    assert str(root) not in str(refused.value)
     assert fake.asked(DIT) == ["dry"]               # sized, never fetched
 
 
@@ -166,6 +167,7 @@ def test_a_recipe_path_that_is_not_here_refuses_the_download(tmp_path, store):
         fetch(components, store[0], show=False)
     assert refused.value.kind == "local-missing"
     assert "--dit" in str(refused.value) and "gone.safetensors" in str(refused.value)
+    assert str(store[0]) not in str(refused.value)
     assert fake.calls == []
 
 
@@ -177,6 +179,7 @@ def test_a_download_that_did_not_land_is_refused_not_claimed(components, store, 
         fetch(components, root, show=False)
     assert refused.value.kind == "not-found"
     assert "--dit" in str(refused.value) and "--vae" in str(refused.value)
+    assert str(root) not in str(refused.value)
 
 
 def test_a_fetched_recipe_loads_with_nothing_but_its_name(tmp_path, monkeypatch):
@@ -208,7 +211,7 @@ def test_a_fetched_recipe_loads_with_nothing_but_its_name(tmp_path, monkeypatch)
     (hub_errors.EntryNotFoundError, "not-found", "no file"),
     (hub_errors.RemoteEntryNotFoundError, "not-found", "no file"),
     (hub_errors.LocalEntryNotFoundError, "offline", "HF_HUB_OFFLINE"),
-    (OSError("No space left on device"), "disk", "cannot write"),
+    (OSError("No space left on device"), "disk", "cannot be written"),
     (hub_errors.HfHubHTTPError, "registry", "refused"),
 ])
 def test_every_registry_failure_names_its_repository_and_file(components, tmp_path,
@@ -223,6 +226,9 @@ def test_every_registry_failure_names_its_repository_and_file(components, tmp_pa
     assert refused.value.kind == expected
     assert f"org/repo:{DIT}" in message and "--dit" in message
     assert in_text in message
+    # These words reach a client too: which repository is the answer, where the store
+    # lives on this machine is not.
+    assert str(root) not in message
 
 
 def test_an_unexpected_failure_is_not_made_to_look_like_a_missing_file(components, tmp_path,

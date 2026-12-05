@@ -75,8 +75,8 @@ def _refusal(problem: Exception, component: Component, root: Path) -> FetchError
         return FetchError(f"{where} is behind a licence: accept its terms on Hugging "
                           f"Face, then set HF_TOKEN", "gated")
     if isinstance(problem, hub_errors.LocalEntryNotFoundError):
-        return FetchError(f"{where} is not in {root} and cannot be fetched now: offline "
-                          f"mode ($HF_HUB_OFFLINE) or no route to the registry",
+        return FetchError(f"{where} is not in the store and cannot be fetched now: "
+                          f"offline mode ($HF_HUB_OFFLINE) or no route to the registry",
                           "offline")
     if isinstance(problem, (hub_errors.RepositoryNotFoundError,
                             hub_errors.HFValidationError)):
@@ -92,7 +92,7 @@ def _refusal(problem: Exception, component: Component, root: Path) -> FetchError
     if isinstance(problem, hub_errors.HfHubHTTPError):
         return FetchError(f"{where}: {problem}", "registry")
     if isinstance(problem, OSError):
-        return FetchError(f"{where}: cannot write {root} — {problem}", "disk")
+        return FetchError(f"{where}: the store cannot be written — {problem}", "disk")
     raise problem
 
 
@@ -214,14 +214,14 @@ def fetch(components: Mapping[str, Component], root: Path, *,
     todo = planned if planned is not None else plan(components, root)
     if todo.stranded:
         raise FetchError(
-            "\n".join([f"no registry holds a recipe's own file paths, so {root} cannot "
-                       f"fetch these"]
+            "\n".join(["no registry holds a recipe's own file paths, so these cannot "
+                        "be fetched from a registry"]
                       + [f"  {role_label(one.component.role):16s} {one.component}"
                          for one in todo.stranded]), "local-missing")
     if not todo.fits:
         raise FetchError(
-            f"needs {todo.bytes_needed / GB:.2f} GB plus {HEADROOM / GB:.0f} GB of room "
-            f"in {root}, which has {todo.free / GB:.2f} GB free", "no-space")
+            f"needs {todo.bytes_needed / GB:.2f} GB plus {HEADROOM / GB:.0f} GB of room, "
+            f"and the store has {todo.free / GB:.2f} GB free", "no-space")
 
     for one in todo.needed:
         try:
@@ -235,5 +235,5 @@ def fetch(components: Mapping[str, Component], root: Path, *,
     unseen = [role for role, one in resolved.items() if one is None]
     if unseen:
         raise FetchError(f"{', '.join(role_label(role) for role in unseen)}: fetched, and "
-                         f"still not in {root}", "not-found")
+                         f"still not in the store", "not-found")
     return {role: str(one) for role, one in resolved.items()}

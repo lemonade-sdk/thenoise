@@ -269,6 +269,17 @@ def built_in_dir() -> Path | None:
     return next((one for one in candidates if one.is_dir()), None)
 
 
+#: A recipe names two options differently from the wire, because Lemonade's schema uses one
+#: name across its engines and a recipe has to stay portable. Everything else passes through.
+OPTION_NAMES = {"cfg_scale": "guidance_scale", "video_frames": "frames"}
+
+
+def wire_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """A recipe's ``recipe_options`` in the names a request sends: a renaming, not a
+    whitelist — an engine key nobody has heard of is still somebody's default."""
+    return {OPTION_NAMES.get(one, one): value for one, value in options.items()}
+
+
 def spellings(recipe: Recipe) -> tuple[str, ...]:
     """Every name a recipe answers to: as it is written, as a listing shows it, and the
     file's own name."""
@@ -297,6 +308,10 @@ class RecipeIndex:
 
         Case-insensitive, and a name that answers to nothing says what was close, because
         the useful answer to ``Anima-Turbo`` next to ``Anima-Turbo-1.1`` is that name.
+
+        Where the directories are is left out: this refusal goes to clients too, and a
+        client can do nothing with a path on the server. ``searched_text`` is the part a
+        reader at a command line wants, added by whoever is standing there.
         """
         key = name.strip().lower()
         found = self.by_name.get(key)
@@ -307,11 +322,14 @@ class RecipeIndex:
             raise ValueError(f"{name!r} is more than one recipe "
                              f"({', '.join(one.name for one in clash)}): name one in full")
         close = get_close_matches(name.strip(), self.known_names, n=3)
-        raise ValueError(
-            f"no recipe {name!r}"
-            + (f"; did you mean {', '.join(repr(one) for one in close)}?" if close
-               else f" ({len(self.recipes)} recipes in "
-                    f"{', '.join(str(one) for one in self.searched)})"))
+        raise ValueError(f"no recipe {name!r}"
+                         + (f"; did you mean "
+                            f"{', '.join(repr(one) for one in close)}?" if close else ""))
+
+    def searched_text(self) -> str:
+        """Where this index looked, and how much it found: for a reader holding the machine."""
+        return (f" ({len(self.recipes)} recipes in "
+                f"{', '.join(str(one) for one in self.searched)})")
 
 
 def load_recipes(dirs: Sequence[str] = ()) -> RecipeIndex:

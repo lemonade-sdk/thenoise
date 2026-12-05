@@ -23,7 +23,7 @@ from thenoise.api import (
 )
 from thenoise.controlmap.options import OPTIONS_BY_KIND
 from thenoise.postprocess import POSTPROCESS_NAMES, PostprocessOptions
-from thenoise.runtime import Runtime, Settings
+from thenoise.runtime import Loaded, ModelPaths, Runtime, Settings
 from thenoise.samplers import SAMPLERS
 from thenoise.utils.attention import ATTENTION_METHODS
 from ui_form import fields, menu_names, page_ids, pane_html, panes, read, scripts
@@ -67,7 +67,7 @@ def _runtime(tmp_path=None, pipeline=None):
     runtime = Runtime(Settings())
     runtime._pipeline = pipeline if pipeline is not None else FakePipeline()
     runtime._model = type("Model", (), {"MEDIUM": "image"})()
-    runtime._model_name = "fake"
+    runtime._loaded = Loaded(engine="fake", paths=ModelPaths("dit"))
     if tmp_path is not None:
         (tmp_path / "RealESRGAN_x4.safetensors").write_text("x")
         (tmp_path / "sub").mkdir()

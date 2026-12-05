@@ -15,22 +15,23 @@ class _QuietReads(logging.Filter):
 
 def _serve(args) -> None:
     from .runtime import Settings, Runtime
-    from .store.manager import model_of
-
-    # Named before anything is built, so a recipe that does not exist or whose files are
-    # absent is refused without a runtime behind it.
-    try:
-        paths, recipe = model_of(args)
-    except ValueError as problem:
-        raise SystemExit(f"serve: {problem}") from None
 
     settings = Settings(
         device=args.device, host=args.host, port=args.port,
         upscaler_dir=args.upscaler_dir, offload_device=args.offload_device,
         controlmap_dir=args.controlmap_dir,
         devices=args.devices, placement=args.place,
+        recipe_dir=tuple(args.recipe_dir), store_dir=args.store_dir,
     )
     runtime = Runtime(settings)
+
+    # Named before any weight is read, so a recipe that does not exist or whose files are
+    # absent is refused with nothing loaded. It is the runtime's own store that answers, so
+    # what `GET /models` reports as resident is the recipe this load used.
+    try:
+        paths, recipe = runtime.store.model_of(args)
+    except ValueError as problem:
+        raise SystemExit(f"serve: {problem}") from None
 
     # A DiT identifies a model, named by a path or reached through a recipe; auxiliary
     # checkpoints need one of the two behind them.

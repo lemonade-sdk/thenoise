@@ -97,8 +97,9 @@ def stepping(token: Cancellation, progress: Progress, stage: str = "sampling",
     return step
 
 
-#: render(payload, cancellation, progress, destination)
-Renderer = Callable[[Any, Cancellation, Progress, Path], None]
+#: render(payload, cancellation, progress, destination) — the destination is ``None`` for
+#: a plan with no artifact, whose renderer has nowhere to write.
+Renderer = Callable[[Any, Cancellation, Progress, Optional[Path]], None]
 
 
 @dataclass(frozen=True)
@@ -114,9 +115,11 @@ class JobPlan:
     model: str
     payload: Any
     public: Mapping[str, Any]
-    #: Including the dot: ".png", ".mp4".
-    suffix: str
     render: Renderer
+    #: Including the dot: ".png", ".mp4". Empty means the job writes no file: a model swap
+    #: has nothing to hand back, and its whole job surface -- status, progress, cancel --
+    #: is still the queue's.
+    suffix: str = ""
 
 
 @dataclass
@@ -127,7 +130,8 @@ class _Job:
     public: Mapping[str, Any]
     payload: Any
     render: Renderer
-    target: Path
+    #: Where the artifact lands, or None for a job that produces none.
+    target: Optional[Path]
     token: Cancellation = field(default_factory=Cancellation)
     status: str = "queued"
     created_at: str = field(default_factory=_now)
@@ -149,7 +153,7 @@ class _Job:
             value = getattr(self, key)
             if value is not None:
                 record[key] = value
-        if self.status == "completed":
+        if self.status == "completed" and self.target is not None:
             record["mime_type"] = mime_type(self.target)
         return record
 
@@ -171,6 +175,8 @@ class JobQueue:
 
     def render_sync(self, plan: JobPlan) -> Path:
         """Render directly, without queueing; the HTTP response removes the output."""
+        if not plan.suffix:
+            raise ValueError(f"a {plan.kind} job has no artifact to render synchronously")
         with self._lock:
             if self._closed:
                 raise RuntimeError("job service is shutting down")
@@ -193,7 +199,7 @@ class JobQueue:
             job_id = "job_" + uuid.uuid4().hex
             job = _Job(job_id, plan.kind, plan.model, dict(plan.public),
                        plan.payload, plan.render,
-                       self._root / (job_id + plan.suffix))
+                       self._root / (job_id + plan.suffix) if plan.suffix else None)
             self._jobs[job.id] = job
             self._queued.append(job.id)
             if self._worker is None:
@@ -211,7 +217,8 @@ class JobQueue:
                 break
             if job.status in ("completed", "failed", "canceled"):
                 self._jobs.pop(key)
-                job.target.unlink(missing_ok=True)
+                if job.target is not None:
+                    job.target.unlink(missing_ok=True)
 
     def listing(self) -> list[dict]:
         """Every job the queue still remembers, oldest first.
@@ -232,6 +239,8 @@ class JobQueue:
             job = self._jobs.get(job_id)
             if job is None:
                 return "not_found", None
+            if job.target is None:
+                return "no_content", None
             if job.status != "completed":
                 return job.status, None
             return job.status, job.target
@@ -256,7 +265,7 @@ class JobQueue:
         # whole history window after the renderer (or a queued cancellation) ends.
         job.payload = None
         logger.info("%s job %s %s%s", job.kind, job.id, status,
-                    f" ({job.target})" if status == "completed" else "")
+                    f" ({job.target})" if status == "completed" and job.target else "")
 
     def _work(self) -> None:
         while True:
@@ -280,7 +289,8 @@ class JobQueue:
 
             try:
                 job.token.check()
-                self._root.mkdir(parents=True, exist_ok=True)
+                if job.target is not None:
+                    self._root.mkdir(parents=True, exist_ok=True)
                 job.render(job.payload, job.token, progress, job.target)
                 job.token.check()
             except JobCancelled:
@@ -298,7 +308,7 @@ class JobQueue:
                 with self._lock:
                     self._finish(job, "completed")
             finally:
-                if job.status != "completed":
+                if job.status != "completed" and job.target is not None:
                     job.target.unlink(missing_ok=True)
 
     def close(self) -> None:
