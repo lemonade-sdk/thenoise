@@ -716,6 +716,17 @@ def test_a_stack_short_of_the_fused_height_is_refused():
         apply_lora_to_model(_FusedQkvNet(), [lora], [1.0], aliases=[QKV])
 
 
+def test_a_refused_lora_leaves_every_layer_untouched():
+    """The height check on a later layer refuses before an earlier one is applied."""
+    model = _TinyNet()
+    lora = {**_int_lora("proj"), **_int_lora("blocks.0.attn", out_f=8)}
+
+    with pytest.raises(ValueError, match="8 rows"):
+        apply_lora_to_model(model, [lora], [1.0])
+
+    assert torch.equal(model.proj.weight, torch.ones(6, 4, dtype=model.proj.weight.dtype))
+
+
 def test_switch_loras_uses_the_model_aliases(tmp_path):
     """The adapter's ``lora_aliases`` is what reaches ``apply_lora_to_model``."""
 

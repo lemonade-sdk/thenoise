@@ -613,11 +613,14 @@ def apply_lora_to_model(
     restore_map = getattr(base_model, "_quantized_restore_map", {})
     targets: Dict[str, _Undo] = {}
 
+    # Every layer is matched before any is touched, so a refused LoRA changes nothing.
+    matched = [
+        (path, module, adapters)
+        for path, module in layers
+        if (adapters := _match_adapters(path, module.out_features, placed, multipliers))
+    ]
     with inference():
-        for path, module in layers:
-            adapters = _match_adapters(path, module.out_features, placed, multipliers)
-            if not adapters:
-                continue
+        for path, module, adapters in matched:
             factors = _combine(adapters, module.out_features)
             mode = module.apply_lora(factors)
             source = restore_map.get(path) if mode is LoraMode.BAKED_QUANTIZED else None
