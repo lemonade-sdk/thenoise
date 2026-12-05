@@ -173,6 +173,23 @@ function fillKnobs(knobs) {
     sel.value = offered.includes(keep) ? keep : '';
   }
 }
+let modelHealth = null;   /* the whole answer, for the model chip's own use */
+
+let defaultsApplied = null;   /* the recipe whose option values are in the panes */
+
+/* A recipe's own option values, written over the panes when it is resident: a model whose
+   recipe asks for 2048 should not be handed the 1024 the previous one left in the box. Keyed
+   to the recipe, so loading the page onto a model that is already loaded fills the empty
+   fields, while a refresh that changes nothing leaves what was typed alone. */
+function applyRecipeDefaults() {
+  const recipe = (modelHealth && modelHealth.recipe) || null;
+  const was = defaultsApplied;
+  defaultsApplied = recipe;
+  if (!recipe || recipe === was) return;
+  const defaults = modelHealth.defaults || {};
+  for (const [prefix, names] of Object.entries(PANES)) fillFields(prefix, names, defaults, true);
+}
+
 async function applyModelState() {
   let models = null;
   let caps = {};
@@ -183,13 +200,18 @@ async function applyModelState() {
     const res = await fetchOrGone('/health', undefined, PATIENCE);
     if (res.ok) {
       const data = await res.json();
+      modelHealth = data;
       models = data.models || [];
       caps = data.capabilities || {};
       samplers = data.samplers || null;
       knobs = data.knobs || null;
       rgba = (data.pixel_channels || 3) > 3;
+    } else {
+      modelHealth = null;
     }
-  } catch (e) { }
+  } catch (e) {
+    modelHealth = null;
+  }
   const hasModel = models !== null && models.length > 0;
   const noModel = models !== null && !hasModel;
   const capable = (name) => models === null || !!caps[name];
@@ -244,6 +266,7 @@ async function applyModelState() {
   fillSamplers(samplers);
   fillAttention(caps.attention_methods);
   fillKnobs(knobs);
+  applyRecipeDefaults();
   refreshForm();
   updateFinalRes('');
   updateEditFinalRes();

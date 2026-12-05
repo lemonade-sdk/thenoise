@@ -299,3 +299,56 @@ def test_render_sync_leaves_nothing_behind_when_the_render_fails(tmp_path):
         output.unlink()
     finally:
         queue.close()
+
+
+def test_a_job_with_no_artifact_is_tracked_like_any_other(tmp_path):
+    """A model swap writes no file; its status, progress and history are still the queue's."""
+    ran = []
+
+    def swap(payload, token, progress, path):
+        assert path is None, "a plan with no suffix has nowhere to write"
+        progress("downloading", 1, 2)
+        ran.append(True)
+
+    queue = JobQueue(tmp_path)
+    try:
+        job = queue.submit(plan(render=swap, suffix="", public={"name": "Anima"}))["id"]
+        wait_until(lambda: queue.status(job)["status"] == "completed")
+        assert ran == [True]
+        record = queue.status(job)
+        assert record["resolved"] == {"name": "Anima"}
+        assert "mime_type" not in record, "there is no file to describe"
+        assert queue.content(job) == ("no_content", None)
+        assert not list(tmp_path.glob("job_*"))
+    finally:
+        queue.close()
+
+
+def test_a_queued_job_with_no_artifact_is_cancellable(tmp_path):
+    entered = threading.Event()
+    release = threading.Event()
+
+    def waiting(payload, token, progress, path):
+        entered.set()
+        release.wait(5)
+
+    queue = JobQueue(tmp_path)
+    try:
+        queue.submit(plan(render=waiting, suffix=""))
+        assert entered.wait(2)
+        second = queue.submit(plan(render=waiting, suffix=""))["id"]
+        assert queue.cancel(second) is True
+        assert queue.status(second)["status"] == "canceled"
+        release.set()
+    finally:
+        queue.close()
+
+
+def test_a_job_with_no_artifact_cannot_render_synchronously(tmp_path):
+    """A synchronous caller has no id to poll, which is the whole point of a swap."""
+    queue = JobQueue(tmp_path)
+    try:
+        with pytest.raises(ValueError, match="no artifact"):
+            queue.render_sync(plan(suffix=""))
+    finally:
+        queue.close()

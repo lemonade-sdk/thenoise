@@ -37,10 +37,13 @@ def _check_sampler(name) -> None:
         sys.exit(1)
 
 
-def _build_runtime(args):
+def _build_runtime(args, command: str):
     """Load the model and split a one-shot --pixel-upscaler into dir+name."""
-    from .runtime import Settings, ModelPaths, Runtime
+    from .cli import require_model
+    from .runtime import Settings, Runtime
+    from .store.manager import model_of
 
+    require_model(args, command)
     settings = Settings(device=args.device, devices=args.devices,
                         placement=args.place)
 
@@ -56,14 +59,11 @@ def _build_runtime(args):
         settings.upscaler_dir = upscaler_dir
 
     runtime = Runtime(settings)
-    runtime.load(
-        ModelPaths(
-            dit_path=args.dit,
-            vae_path=args.vae,
-            text_encoder_path=args.text_encoder,
-            lora_dir=args.lora_dir,
-        ),
-    )
+    try:
+        paths, recipe = model_of(args)
+    except ValueError as problem:
+        raise SystemExit(f"error: {problem}") from None
+    runtime.load(paths, recipe)
     return runtime, pixel_upscaler
 
 
@@ -73,7 +73,7 @@ def run_generate(args) -> None:
     _check_sampler(args.sampler)
 
     from .models.config import GenerateRequest
-    runtime, pixel_upscaler = _build_runtime(args)
+    runtime, pixel_upscaler = _build_runtime(args, "generate")
 
     seed = args.seed if args.seed is not None else random.randint(0, 2**32 - 1)
     request = GenerateRequest(
@@ -111,7 +111,7 @@ def run_edit(args) -> None:
     _check_sampler(args.sampler)
 
     from .models.config import GenerateRequest
-    runtime, pixel_upscaler = _build_runtime(args)
+    runtime, pixel_upscaler = _build_runtime(args, "edit")
 
     seed = args.seed if args.seed is not None else random.randint(0, 2**32 - 1)
     request = GenerateRequest(

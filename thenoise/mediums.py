@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from .errors import MediumMismatch
+
 
 @dataclass(frozen=True)
 class Medium:
@@ -42,7 +44,7 @@ def _video_routes(app, jobs, runtime):
     from .video.http import install_video_routes
     from .video.service import video_planner
 
-    install_video_routes(app, jobs, video_planner(runtime), runtime.model_name)
+    install_video_routes(app, jobs, video_planner(runtime))
 
 
 def _mesh_knobs(model):
@@ -59,10 +61,11 @@ def _mesh_routes(app, jobs, runtime):
     from .mesh.http import install_mesh_routes
     from .mesh.service import mesh_planner
 
-    install_mesh_routes(app, jobs, mesh_planner(runtime), runtime.model_name)
+    install_mesh_routes(app, jobs, mesh_planner(runtime))
 
 
-#: Imports are inside the factories, so an image model never imports ``thenoise.video``.
+#: Imports are inside the factories: building one medium's controller does not read another
+#: medium's module, and only the route mount walks every entry.
 MEDIUMS: dict[str, Medium] = {
     "image": Medium(controller=_image_controller, routes=_image_routes),
     "video": Medium(controller=_video_controller, routes=_video_routes),
@@ -70,7 +73,12 @@ MEDIUMS: dict[str, Medium] = {
                    tail=_mesh_tail),
 }
 
-#: What an unloaded runtime answers as, so the queue refuses a submit, not the router.
+#: The route each medium's synchronous work arrives on, for a refusal that names the one
+#: to post to instead.
+ROUTES: dict[str, str] = {"image": "/text2image", "video": "/video", "mesh": "/mesh"}
+
+#: What a refusal blames when nothing is loaded yet, so the queue refuses a submit rather
+#: than the router.
 DEFAULT_MEDIUM = "image"
 
 
@@ -80,8 +88,21 @@ def controller_for(model, pixel_upscalers):
 
 
 def install_routes(app, jobs, runtime) -> None:
-    """The job routes of the loaded model's medium."""
-    _entry(runtime.medium or DEFAULT_MEDIUM).routes(app, jobs, runtime)
+    """Every medium's routes, whatever is loaded.
+
+    The resident model answers a request or refuses it by name (:func:`require`), so a
+    model swap needs no remount — and a client posting ``/video`` to an image server gets
+    a refusal naming the model rather than a 404 that tells it nothing.
+    """
+    for entry in MEDIUMS.values():
+        entry.routes(app, jobs, runtime)
+
+
+def require(medium: str, runtime) -> None:
+    """Refuse the work the resident model does not make, naming the route that does."""
+    loaded = runtime.medium
+    if loaded != medium:
+        raise MediumMismatch(runtime.model_name, medium, ROUTES[loaded or DEFAULT_MEDIUM])
 
 
 def knobs_for(medium: str, model) -> dict:
@@ -106,5 +127,5 @@ def _entry(medium: str) -> Medium:
                          f"(known: {', '.join(sorted(MEDIUMS))})") from None
 
 
-__all__ = ["DEFAULT_MEDIUM", "MEDIUMS", "Medium", "controller_for", "install_routes",
-           "knobs_for", "tail_options"]
+__all__ = ["DEFAULT_MEDIUM", "MEDIUMS", "Medium", "ROUTES", "controller_for",
+           "install_routes", "knobs_for", "require", "tail_options"]

@@ -1,43 +1,47 @@
-"""Entrypoint: parse CLI, load a single model, then serve via uvicorn."""
+"""Entrypoint: parse CLI, load one model — by path or by recipe — then serve or run."""
 from __future__ import annotations
 
 import logging
 import os
 from pathlib import Path
-from .cli import build_parser, component_paths
+from .cli import build_parser
+
+POLLED = ('"GET /jobs', '"GET /health')
 
 
 class _QuietReads(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         line = record.getMessage()
-        return not ('"GET /jobs' in line and '" 200' in line)
+        return not (any(asked in line for asked in POLLED) and '" 200' in line)
 
 
 def _serve(args) -> None:
-    from .runtime import Settings, ModelPaths, Runtime
+    from .runtime import Settings, Runtime
+
     settings = Settings(
         device=args.device, host=args.host, port=args.port,
         upscaler_dir=args.upscaler_dir, offload_device=args.offload_device,
         controlmap_dir=args.controlmap_dir,
         devices=args.devices, placement=args.place,
+        recipe_dir=tuple(args.recipe_dir), store_dir=args.store_dir,
     )
-
     runtime = Runtime(settings)
 
-    # --dit alone identifies a model. Auxiliary checkpoints require --dit.
-    if args.dit:
-        runtime.load(
-            ModelPaths(
-                dit_path=args.dit,
-                vae_path=args.vae,
-                text_encoder_path=args.text_encoder,
-                lora_dir=args.lora_dir,
-                dit_low_path=args.dit_low,
-                extra_paths=component_paths(args),
-            ),
-        )
-    elif args.vae or args.text_encoder or args.dit_low or component_paths(args):
-        raise SystemExit("serve: auxiliary model checkpoints require --dit")
+    # Named before any weight is read, so a recipe that does not exist or whose files are
+    # absent is refused with nothing loaded. It is the runtime's own store that answers, so
+    # what `GET /models` reports as resident is the recipe this load used.
+    try:
+        paths, recipe = runtime.store.model_of(args)
+    except ValueError as problem:
+        raise SystemExit(f"serve: {problem}") from None
+
+    # A DiT identifies a model, named by a path or reached through a recipe; auxiliary
+    # checkpoints need one of the two behind them.
+    if paths.dit_path:
+        runtime.load(paths, recipe)
+    elif (paths.vae_path or paths.text_encoder_path or paths.dit_low_path
+          or paths.extra_paths):
+        raise SystemExit("serve: auxiliary model checkpoints require --dit or --recipe")
 
     # The queue exists whether or not there is a model to serve: a submit that finds
     # nothing loaded is refused, and an unused queue never creates its directory.
@@ -92,6 +96,9 @@ def main(argv=None) -> None:
     elif args.command == "mesh":
         from .mesh_cli import run_mesh
         run_mesh(args)
+    elif args.command == "models":
+        from .store.models_cli import run_models
+        run_models(args)
     elif args.command == "upscale":
         from .upscale_cli import run_upscale
         run_upscale(args)
@@ -100,8 +107,8 @@ def main(argv=None) -> None:
         run_controlmap(args)
     else:  # pragma: no cover - argparse requires a subcommand
         raise SystemExit(
-            "choose a subcommand: serve | generate | edit | video | mesh | upscale"
-            " | controlmap"
+            "choose a subcommand: serve | generate | edit | video | mesh | models"
+            " | upscale | controlmap"
         )
 
 

@@ -17,14 +17,15 @@ DiT checkpoint.
 | `upscale` | Pixel-upscale an existing image | no (upscaler only) |
 | `controlmap` | Extract a control map (canny / depth / pose) from an image | no |
 | `serve` | Serve a model over HTTP: JSON API + web UI at <http://localhost:8000/> | yes (lazily) |
+| `models` | List the recipes, say which of their checkpoints are on disk, fetch what is missing | no |
 
 ## Shared flags (`serve`, `generate`, `edit`, `video`, `mesh`)
 
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
-| `--dit` | `generate` / `edit` / `video` | — | Path to the DiT checkpoint (`.safetensors`) |
-| `--vae` | `generate` / `edit` / `video` | — | Path to the VAE checkpoint (`.safetensors`) |
-| `--text-encoder` | `generate` / `edit` / `video` | — | Path to the text encoder checkpoint (`.safetensors`) |
+| `--dit` | — | — | Path to the DiT checkpoint (`.safetensors`) |
+| `--vae` |— | — | Path to the VAE checkpoint (`.safetensors`) |
+| `--text-encoder` | — | — | Path to the text encoder checkpoint (`.safetensors`) |
 | `--lora-dir` | no | — | Directory containing LoRA `.safetensors` files |
 | `--device` | no | `cuda` | Inference device (ROCm aliases `cuda` → `hip`) |
 | `--attention` | `generate` / `edit` / `video` / `mesh` | `auto` | How attention is computed: `auto` picks block-sparse or exact at every step, `full` is always exact, `optimized` is block-sparse even where it does not pay off yet. Only a model with block-sparse attention takes `optimized` — `/health` lists what the loaded model answers |
@@ -33,6 +34,69 @@ DiT checkpoint.
 
 `serve` requires only `--dit`. Any further checkpoint is determined by the loaded
 model, and named by flag if it is missing.
+
+## Recipes: named checkpoints
+
+A recipe (`.json`, in [`recipes/`](../recipes/)) says which files make one model, so a
+model can be loaded by name instead of by three paths:
+
+```bash
+./thenoise.sh serve --recipe Anima-Turbo
+./thenoise.sh generate --recipe Anima-Turbo --prompt "a lighthouse at dawn"
+```
+
+| Flag | Description |
+|---|---|
+| `--recipe NAME` | the model a recipe names: as `models list` shows it (`Anima-Turbo`), as the file writes it (`user.Anima-Turbo`), or the recipe file's own name |
+| `--recipe-dir DIR` | where to look for recipes, repeatable; searched in order, **before** the recipes shipped with TheNoise, so one of yours replaces a shipped recipe of the same name |
+| `--store-dir DIR` | the checkpoint store, where the files a recipe names are looked for (default: `$HF_HUB_CACHE`, else `$HF_HOME/hub`) |
+
+A `model_name` may carry a namespace — `user.`, `builtin.`, `extra.` — which says who
+provided a model and nothing about loading it. Those three are left off a listing and may
+be left off the command line; any other word before a dot is part of the name. Two
+recipes answering to one bare name name neither, and the refusal lists both in full.
+
+Each checkpoint a recipe names is either `org/repo:path/inside/it` — looked for in the store — or a file path,
+used as it is. Nothing is downloaded: a file that is not there is reported, with the
+repository and path it would have to come from.
+
+A path flag overrides the recipe's choice for that one role, so a recipe can be loaded
+with a different checkpoint on top:
+
+```bash
+./thenoise.sh serve --recipe Krea-2 --dit /models/experiments/krea2_int8.safetensors
+```
+
+To see what is available and what is missing:
+
+```bash
+./thenoise.sh models list            # every recipe, and whether all its files are here
+./thenoise.sh models show Anima-Turbo
+./thenoise.sh models show Anima-Turbo --json
+```
+
+And to fetch what one needs:
+
+```bash
+./thenoise.sh models download Anima-Turbo              # the plan, then the transfer
+./thenoise.sh models download Anima-Turbo --dry-run    # sizes and free space, nothing written
+```
+
+A download goes to the store as a Hugging Face cache — the directory `hf download` and
+Lemonade write — so a file either tool fetched is found by the other, and what is already
+there is never fetched again. A licence not accepted, a repository gone, a store offline
+and short, a disk with no room: refused **before** anything is written, naming the file and
+the store. `Ctrl-C` mid-transfer leaves the store usable and the rest as a `.incomplete`
+scratch file, which is not a checkpoint.
+
+A recipe's `recipe_options` (`steps`, `cfg_scale`, `flow_shift`, …) are reported by
+`GET /health` for a client to prefill a form with, and are **never** applied to a
+request: an unset field is answered by the loaded model, which knows its checkpoint
+better than a file does. So a recipe changes which files load, and nothing else.
+
+The store is the Hugging Face hub cache that `hf download` and `scripts/download.py`
+write, which is also what [Lemonade Server](lemonade.md) uses: a model either tool
+fetched is the other's, with nothing copied. See [lemonade.md](lemonade.md).
 
 ## Serve a model over HTTP
 

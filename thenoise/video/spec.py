@@ -136,7 +136,7 @@ class VideoSpec(BaseModel):
     A field left as ``None`` was left unset and takes the selected model's preference.
     """
 
-    prompt: str
+    prompt: str = ""
     negative_prompt: str | None = None
     width: Positive | None = None
     height: Positive | None = None

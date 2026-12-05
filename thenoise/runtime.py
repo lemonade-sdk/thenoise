@@ -4,15 +4,23 @@ DiT checkpoint, swapping (unload + GC) on reload. The VAE and encoder match the 
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from thenoise.errors import ModelReloadNeeded
 from thenoise import multigpu
 from thenoise.inference import inference, inference_lock
+from thenoise.store.recipes import Recipe, wire_options
 from thenoise.utils.device import release_device_memory
 
 logger = logging.getLogger(__name__)
+
+#: ``/health.model_state``: what a caller sees while a swap works, and either side of it.
+STATE_EMPTY = "empty"
+STATE_DOWNLOADING = "downloading"
+STATE_LOADING = "loading"
+STATE_READY = "ready"
 
 
 @dataclass
@@ -28,6 +36,8 @@ class Settings:
     controlmap_dir: str = ""  # directory of control-map checkpoints
     devices: str = ""         # "cuda:0,cuda:1": stack GPUs for one model (multigpu.py)
     placement: str = ""       # "dit=split,text_encoder=cuda:1" (default: multigpu.default_placement)
+    recipe_dir: tuple[str, ...] = ()  # --recipe-dir, in the order given
+    store_dir: str = ""       # --store-dir, the hub cache a recipe's files come from
 
 
 @dataclass
@@ -58,6 +68,20 @@ class NotLoadedError(RuntimeError):
     """Raised when no model is loaded."""
 
 
+@dataclass(frozen=True)
+class Loaded:
+    """What is resident, and what it was loaded from.
+
+    One record so a swap cannot leave the replaced model's identity behind, the same
+    reasoning as ``medium`` reading the model. ``recipe`` is ``None`` for a load whose
+    files were named by path, which is a fact a client needs rather than an absence.
+    """
+
+    engine: str
+    paths: ModelPaths
+    recipe: Optional[Recipe] = None
+
+
 class Runtime:
     def __init__(self, settings):
         from .controlmap.manager import ControlMapManager
@@ -70,9 +94,10 @@ class Runtime:
         self._stack_spec = multigpu.parse_stack(settings.devices, settings.placement)
         self._device = str(self._stack_spec.primary or settings.device)
         self._spreads: dict[str, multigpu.Spread] = {}
-        self._paths: Optional[ModelPaths] = None
+        self._loaded: Optional[Loaded] = None
         self._model: Any = None
-        self._model_name: Optional[str] = None
+        self._phase: Optional[str] = None
+        self._store: Any = None
         # Shared pixel-domain upscaler pool (model-free, server-level).
         self._pixel_upscalers = PixelUpscalerManager(
             upscaler_dir=settings.upscaler_dir, device=self._device
@@ -85,7 +110,8 @@ class Runtime:
         self._controlmap = ControlMapController(self._controlmaps)
         self._pipeline = None
 
-    def load(self, paths: ModelPaths) -> None:
+    def load(self, paths: ModelPaths, recipe=None) -> None:
+        """Make one model resident. ``recipe`` is the one ``paths`` came from, if any."""
         from .models import resolve
         from .models.config import ModelConfig
         from .mediums import controller_for
@@ -126,17 +152,19 @@ class Runtime:
             if unknown:
                 raise ValueError("--place: model has no component " + ", ".join(unknown))
 
-        self._unload()  # swap: only one model resident at a time
-        logger.info("Loading model '%s'", name)
-        with inference():
-            model = cls(config=config)
-            self._stack(model, dit_roles)
-        self._model = model
-        self._model_name = name
-        self._paths = paths
-        # Every medium gets a controller, so `run` — the lock, the rebuild-and-retry of a
-        # model that reports itself unfit — is one path whatever was loaded.
-        self._pipeline = controller_for(model, self._pixel_upscalers)
+        # Everything above is a refusal waiting to happen, and it runs before anything is
+        # torn down: a recipe this engine cannot serve leaves the resident model alone.
+        with inference_lock:
+            self._unload()  # swap: only one model resident at a time
+            logger.info("Loading model '%s'", name)
+            with inference():
+                model = cls(config=config)
+                self._stack(model, dit_roles)
+            self._model = model
+            self._loaded = Loaded(engine=name, paths=paths, recipe=recipe)
+            # Every medium gets a controller, so `run` — the lock, the rebuild-and-retry of
+            # a model that reports itself unfit — is one path whatever was loaded.
+            self._pipeline = controller_for(model, self._pixel_upscalers)
 
     def _stack(self, model, dit_roles) -> None:
         """Spread ``model`` over ``--devices`` and move what ``--place`` names."""
@@ -154,9 +182,31 @@ class Runtime:
 
     def reload(self) -> None:
         """Rebuild the loaded model from its checkpoints, which clears an unfit state."""
-        if self._paths is None:
+        if self._loaded is None:
             raise NotLoadedError("no model loaded")
-        self.load(self._paths)
+        self.load(self._loaded.paths, self._loaded.recipe)
+
+    def unload(self) -> None:
+        """Put down whatever is resident, so another model can take its place.
+
+        Idempotent, and under the inference lock: queued behind a generation rather than
+        pulling the memory out from under it.
+        """
+        with inference_lock:
+            self._unload()
+
+    @contextmanager
+    def phase(self, name: str):
+        """What a swap is doing while it does it, for ``/health.model_state``.
+
+        A phase wins over ``ready``, so a caller watching a swap sees the download rather
+        than the model that is about to be replaced.
+        """
+        self._phase, was = name, self._phase
+        try:
+            yield
+        finally:
+            self._phase = was
 
     def run(self, action):
         """``action(pipeline)``; again against a rebuilt model if it reports itself unfit.
@@ -181,18 +231,18 @@ class Runtime:
             attempted = None
             if stale:
                 logger.warning("%s: rebuilding a model that reported itself unfit: %s",
-                               self._model_name, reason)
+                               self._loaded.engine, reason)
                 self.reload()
             return action(self.pipeline)
 
     def _unload(self) -> None:
-        if self._model is None:
+        if self._loaded is None:
             return
-        logger.info("Unloading model '%s'", self._model_name)
+        logger.info("Unloading model '%s'", self._loaded.engine)
         self._pipeline = None
         self._model.unload()  # drops the references the instance itself holds
         self._model = None
-        self._model_name = None
+        self._loaded = None
         for spread in self._spreads.values():
             spread.remove()
         self._spreads = {}
@@ -242,13 +292,38 @@ class Runtime:
         return self._controlmap
 
     @property
+    def engine(self) -> Optional[str]:
+        """The adapter the resident model is, or ``None``: what ``model_name`` asks without
+        refusing when nothing is loaded."""
+        return None if self._loaded is None else self._loaded.engine
+
+    @property
     def model_name(self) -> str:
-        if self._model is None:
+        if self._loaded is None:
             raise NotLoadedError("no model loaded")
-        return self._model_name
+        return self._loaded.engine
 
     def available(self) -> list[str]:
-        return [self._model_name] if self._model else []
+        return [self._loaded.engine] if self._loaded else []
+
+    @property
+    def state(self) -> str:
+        """``ready``, ``empty``, or the phase of a swap in flight."""
+        return self._phase or (STATE_READY if self._loaded else STATE_EMPTY)
+
+    @property
+    def recipe(self) -> Optional[Recipe]:
+        """The recipe the resident model came from; ``None`` when flags named the files."""
+        return None if self._loaded is None else self._loaded.recipe
+
+    @property
+    def store(self):
+        """The recipes this server may load, and the store their checkpoints come from."""
+        from .store.manager import Store
+
+        if self._store is None:
+            self._store = Store(self._settings.recipe_dir, self._settings.store_dir)
+        return self._store
 
     def model_capabilities(self) -> dict:
         """What the loaded model can serve, as ``/health`` reports it (empty if none).
@@ -270,6 +345,17 @@ class Runtime:
         if self._model is None:
             return 3
         return getattr(self._model, "pixel_channels", 3)
+
+    def model_defaults(self) -> dict:
+        """The recipe's own option values, in the names a request sends them.
+
+        Reported for a form to prefill and never read by the engine: an unset request
+        field still resolves through ``pref()`` — request, checkpoint marker, model
+        default. Empty for a load whose files were named by path, which has no recipe to
+        have opinions about.
+        """
+        recipe = self.recipe
+        return wire_options(recipe.options) if recipe else {}
 
     def model_knobs(self) -> dict:
         """The loaded model's knob menus; empty with no model, or a medium of free numbers."""

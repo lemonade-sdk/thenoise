@@ -23,7 +23,7 @@ from thenoise.api import (
 )
 from thenoise.controlmap.options import OPTIONS_BY_KIND
 from thenoise.postprocess import POSTPROCESS_NAMES, PostprocessOptions
-from thenoise.runtime import Runtime, Settings
+from thenoise.runtime import Loaded, ModelPaths, Runtime, Settings
 from thenoise.samplers import SAMPLERS
 from thenoise.utils.attention import ATTENTION_METHODS
 from ui_form import fields, menu_names, page_ids, pane_html, panes, read, scripts
@@ -67,7 +67,7 @@ def _runtime(tmp_path=None, pipeline=None):
     runtime = Runtime(Settings())
     runtime._pipeline = pipeline if pipeline is not None else FakePipeline()
     runtime._model = type("Model", (), {"MEDIUM": "image"})()
-    runtime._model_name = "fake"
+    runtime._loaded = Loaded(engine="fake", paths=ModelPaths("dit"))
     if tmp_path is not None:
         (tmp_path / "RealESRGAN_x4.safetensors").write_text("x")
         (tmp_path / "sub").mkdir()
@@ -546,7 +546,7 @@ def test_edit_decodes_a_single_image():
     from PIL import Image
 
     req = EditRequest(prompt="make it sunny", image=_png_b64())
-    request = req.to_edit_request()
+    request = req.to_spec()
 
     assert isinstance(request.image, Image.Image)
     assert request.image.size == (2, 2)
@@ -555,7 +555,7 @@ def test_edit_decodes_a_single_image():
 
 def test_edit_decodes_a_list_of_images():
     req = EditRequest(prompt="blend", image=[_png_b64((2, 2)), _png_b64((4, 4))])
-    images = req.to_edit_request().image
+    images = req.to_spec().image
     assert [img.size for img in images] == [(2, 2), (4, 4)]
 
 
@@ -564,7 +564,7 @@ def test_edit_input_keeps_its_alpha():
     from PIL import Image
 
     req = EditRequest(prompt="cut it out", image=_rgba_png_b64())
-    image = req.to_edit_request().image
+    image = req.to_spec().image
 
     assert image.mode == "RGBA"
     assert image.getpixel((0, 0))[3] == 0
@@ -572,7 +572,7 @@ def test_edit_input_keeps_its_alpha():
 
 def test_edit_input_of_an_opaque_image_stays_rgb():
     """No alpha in the request -> no alpha handed to the pipeline."""
-    assert EditRequest(prompt="x", image=_png_b64()).to_edit_request().image.mode == "RGB"
+    assert EditRequest(prompt="x", image=_png_b64()).to_spec().image.mode == "RGB"
 
 
 def test_edit_returns_png(client):
@@ -925,8 +925,6 @@ def test_controlmap_backend_failure_is_500(client, monkeypatch):
     [
         # ``out`` is a Literal["png", "json"].
         ("/text2image", {"prompt": "x", "out": "webp"}),
-        # ``prompt`` is required.
-        ("/text2image", {"width": 64}),
         # ``pixel_upscaler`` is required on /upscale.
         ("/upscale", {"image_b64": "abc"}),
         # ``image`` is required on /edit.
@@ -939,11 +937,29 @@ def test_controlmap_backend_failure_is_500(client, monkeypatch):
         # ``type`` only accepts the implemented control-map kinds.
         ("/controlmap", {"image_b64": "abc", "type": "normals"}),
     ],
-    ids=["bad-out", "missing-prompt", "missing-upscaler", "missing-image",
+    ids=["bad-out", "missing-upscaler", "missing-image",
          "sigmas-string", "sigmas-not-numbers", "missing-map-image", "unknown-map-type"],
 )
 def test_invalid_payload_is_rejected_by_pydantic(client, path, payload):
     assert client(_runtime()).post(path, json=payload).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "path,payload,field",
+    [
+        ("/text2image", {}, "requests"),
+        ("/text2image", {"prompt": ""}, "requests"),
+        ("/text2image", {"prompt": "", "negative_prompt": ""}, "requests"),
+        # An instruction is the thing an edit is usually asked for; without one it is a
+        # rebuild of the picture, which the model can be told to do in words.
+        ("/edit", {"image": _png_b64()}, "edit_requests"),
+    ],
+    ids=["omitted", "empty", "both-empty", "edit-without-instruction"],
+)
+def test_a_run_conditioned_on_nothing_reaches_the_model_that_way(client, path, payload, field):
+    pipeline = FakePipeline()
+    assert client(_runtime(pipeline=pipeline)).post(path, json=payload).status_code == 200
+    assert [one.prompt for one in getattr(pipeline, field)] == [""]
 
 
 # ----------------------------------------------------------------------- static
