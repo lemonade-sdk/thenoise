@@ -168,7 +168,7 @@ defaults when optional fields are omitted.
 
 | Field | Type | Description |
 |---|---|---|
-| `prompt` | string | Required text prompt |
+| `prompt` | string | Text prompt |
 | `image` | string | Optional base64-encoded first frame (I2V; omit for T2V) |
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
@@ -458,17 +458,13 @@ model cannot do is refused with HTTP 400, not quietly downgraded. `i2v` and
 `flf2v` come from the variant you loaded, not from the model name.
 ## `POST /text2image`
 
-All fields except `prompt` are optional. An omitted field resolves as
-**request → checkpoint marker → model default**: whatever you send always wins,
-otherwise a marker in the loaded checkpoint may imply a value, and failing that
-the model's own default applies (see
-[`DiffusionModel.pref`](../thenoise/models/base.py)). Today the only marker
-read is `__index_timestep_zero__`, which implies `ref_method:
-index_timestep_zero` (see [`/edit`](#post-edit)).
+An omitted field resolves as **request → checkpoint marker → model default**: 
+whatever you send always wins, otherwise a marker in the loaded checkpoint 
+may imply a value, and failing that the model's own default applies.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `prompt` | `string` | *(required)* | Text prompt |
+| `prompt` | `string` | `""` | Text prompt |
 | `negative_prompt` | `string` | `""` | Negative prompt |
 | `width` | `int` | model default | Output width in pixels |
 | `height` | `int` | model default | Output height in pixels |

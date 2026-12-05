@@ -64,7 +64,7 @@ class _ImageBody(BaseModel):
     appended to it as flat wire fields.
     """
 
-    prompt: str
+    prompt: str = ""
     negative_prompt: str = ""
     width: Optional[int] = None
     height: Optional[int] = None

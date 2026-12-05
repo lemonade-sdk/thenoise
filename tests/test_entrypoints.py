@@ -181,7 +181,7 @@ def _parse(argv):
 # ---------------------------------------------------------------- serve
 
 
-def test_successful_job_reads_are_the_only_lines_dropped():
+def test_polling_the_queue_and_the_model_is_what_gets_dropped():
     def access_line(method, path, status):
         record = logging.LogRecord(
             "uvicorn.access", logging.INFO, __file__, 1,
@@ -194,7 +194,9 @@ def test_successful_job_reads_are_the_only_lines_dropped():
     assert access_line("GET", "/jobs/3f9a/content", 200)
     assert not access_line("GET", "/jobs/3f9a", 404)
     assert not access_line("POST", "/jobs/video", 202)
-    assert not access_line("GET", "/health", 200)
+    assert access_line("GET", "/health", 200)
+    assert not access_line("GET", "/health", 500)
+    assert not access_line("POST", "/models/load", 202)
 
 
 def test_serve_builds_settings_and_loads_model(monkeypatch, fake_runtime):

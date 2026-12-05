@@ -238,6 +238,16 @@ async function loadLoras() {
   loraRoles = data ? (data.roles || []) : [];
 }
 
+/* Whether a LoRA line may also name the component it belongs to is a fact about the loaded
+   model, so it is said again after a swap. */
+function applyLoraPlaceholders() {
+  for (const prefix of Object.keys(PANES)) {
+    const el = $(prefix + 'lora_specs');
+    if (el) el.placeholder = loraRoles.length > 1 ? LORA_PLACEHOLDER
+      : FIELDS.lora_specs.placeholder;
+  }
+}
+
 const lorasLoaded = loadLoras();
 
 function parseLora(value) {
@@ -268,9 +278,7 @@ function initLora(prefix) {
   const specs = () => $(prefix + 'lora_specs');
   const ac = () => $(prefix + 'lora_ac');
 
-  lorasLoaded.then(() => {
-    if (loraRoles.length > 1) specs().placeholder = LORA_PLACEHOLDER;
-  });
+  lorasLoaded.then(applyLoraPlaceholders);
 
   function openAc() { ac().classList.add('open'); }
   function closeAc() { ac().classList.remove('open'); ac().innerHTML = ''; }
@@ -660,12 +668,25 @@ async function fetchJSON(url) {
 async function errorMessage(res) {
   const text = await res.text().catch(() => '');
   if (!text) return res.statusText || `HTTP ${res.status}`;
+  let refused;
   try {
-    const refused = JSON.parse(text);
-    return refused.error || refused.detail || text;
+    refused = JSON.parse(text);
   } catch (e) {
     return text;
   }
+  const detail = refused.error || refused.detail;
+  if (typeof detail === 'string' && detail) return detail;
+  /* A schema refusal reports a list of places and complaints, and a list of objects is what
+     the timer line would otherwise say. `loc` names which half of the exchange the field
+     came from first, which is nothing the user sent; the rest is the path they got wrong. */
+  if (Array.isArray(detail)) {
+    return detail.map((one) => {
+      const where = (one.loc || []).filter(part => part !== 'body').join('.');
+      const said = one.msg || one.type || JSON.stringify(one);
+      return where ? `${where}: ${said}` : said;
+    }).join('; ');
+  }
+  return detail ? JSON.stringify(detail) : text;
 }
 
 async function fetchOrGone(url, init, patience = 0) {
@@ -755,12 +776,14 @@ async function pollJob(id, onProgress) {
   }
 }
 
+/* `fmt` says what the counts are: a model swap counts bytes, a sampler counts steps. */
 function setProgress(els, p) {
   $(els.root).classList.remove('hidden');
   const stage = (els.labels || {})[p.stage] || STAGE_WORDS[p.stage] || p.stage || 'waiting';
   const bar = $(els.bar);
   if (p.of > 0) {
-    $(els.label).textContent = `${stage} ${p.step}/${p.of}`;
+    const [step, of] = els.fmt ? [els.fmt(p.step), els.fmt(p.of)] : [p.step, p.of];
+    $(els.label).textContent = `${stage} ${step}/${of}`;
     bar.classList.remove('indeterminate');
     bar.style.width = (100 * p.step / p.of).toFixed(1) + '%';
   } else {

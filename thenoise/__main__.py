@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 from .cli import build_parser
 
+POLLED = ('"GET /jobs', '"GET /health')
+
 
 class _QuietReads(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         line = record.getMessage()
-        return not ('"GET /jobs' in line and '" 200' in line)
+        return not (any(asked in line for asked in POLLED) and '" 200' in line)
 
 
 def _serve(args) -> None:

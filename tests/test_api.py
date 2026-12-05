@@ -925,8 +925,6 @@ def test_controlmap_backend_failure_is_500(client, monkeypatch):
     [
         # ``out`` is a Literal["png", "json"].
         ("/text2image", {"prompt": "x", "out": "webp"}),
-        # ``prompt`` is required.
-        ("/text2image", {"width": 64}),
         # ``pixel_upscaler`` is required on /upscale.
         ("/upscale", {"image_b64": "abc"}),
         # ``image`` is required on /edit.
@@ -939,11 +937,29 @@ def test_controlmap_backend_failure_is_500(client, monkeypatch):
         # ``type`` only accepts the implemented control-map kinds.
         ("/controlmap", {"image_b64": "abc", "type": "normals"}),
     ],
-    ids=["bad-out", "missing-prompt", "missing-upscaler", "missing-image",
+    ids=["bad-out", "missing-upscaler", "missing-image",
          "sigmas-string", "sigmas-not-numbers", "missing-map-image", "unknown-map-type"],
 )
 def test_invalid_payload_is_rejected_by_pydantic(client, path, payload):
     assert client(_runtime()).post(path, json=payload).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "path,payload,field",
+    [
+        ("/text2image", {}, "requests"),
+        ("/text2image", {"prompt": ""}, "requests"),
+        ("/text2image", {"prompt": "", "negative_prompt": ""}, "requests"),
+        # An instruction is the thing an edit is usually asked for; without one it is a
+        # rebuild of the picture, which the model can be told to do in words.
+        ("/edit", {"image": _png_b64()}, "edit_requests"),
+    ],
+    ids=["omitted", "empty", "both-empty", "edit-without-instruction"],
+)
+def test_a_run_conditioned_on_nothing_reaches_the_model_that_way(client, path, payload, field):
+    pipeline = FakePipeline()
+    assert client(_runtime(pipeline=pipeline)).post(path, json=payload).status_code == 200
+    assert [one.prompt for one in getattr(pipeline, field)] == [""]
 
 
 # ----------------------------------------------------------------------- static
