@@ -65,6 +65,11 @@ def spellings(name: str) -> Tuple[str, ...]:
         f"model.diffusion_model.{name}",
         f"transformer.{name}",
         name,
+        f"base_model.model.{name}",
+        f"diffusion_model.transformer.{name}",
+        f"lycoris_{flat}",
+        f"lora_transformer_{flat}",
+        f"lora_unet__{flat}",
     )
 
 

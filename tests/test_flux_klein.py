@@ -6,8 +6,12 @@ catalog-wide (``test_schedules.py`` / ``test_detect.py`` / ``test_catalog.py``).
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 import torch
+
+from conftest import assert_lands_like_our_names
 
 from thenoise.dit.flux2.models import Flux2, Flux2Params
 from thenoise.dit.flux2.sampling import prc_img, prc_txt, scatter_ids
@@ -296,3 +300,52 @@ def test_adapter_denoise_step_kv_fill_then_read():
         assert model.kv_cache("cond").filled  # step 0 filled the cache
         v1 = model.denoise_step(latents, 0.4, cond, 1.0, 1)
     assert not torch.allclose(v0, v1)  # different t -> different velocity
+
+
+
+#: Diffusers' names for Flux 2's layers, from its ``_convert_non_diffusers_flux2_lora_to_diffusers``.
+_DIFFUSERS_NAMES = (
+    (r"single_blocks\.(\d+)\.linear1", r"single_transformer_blocks.\1.attn.to_qkv_mlp_proj"),
+    (r"single_blocks\.(\d+)\.linear2", r"single_transformer_blocks.\1.attn.to_out"),
+    (r"double_blocks\.(\d+)\.img_attn\.proj", r"transformer_blocks.\1.attn.to_out.0"),
+    (r"double_blocks\.(\d+)\.txt_attn\.proj", r"transformer_blocks.\1.attn.to_add_out"),
+    (r"double_blocks\.(\d+)\.img_mlp\.0", r"transformer_blocks.\1.ff.linear_in"),
+    (r"double_blocks\.(\d+)\.img_mlp\.2", r"transformer_blocks.\1.ff.linear_out"),
+    (r"double_blocks\.(\d+)\.txt_mlp\.0", r"transformer_blocks.\1.ff_context.linear_in"),
+    (r"double_blocks\.(\d+)\.txt_mlp\.2", r"transformer_blocks.\1.ff_context.linear_out"),
+    (r"img_in", "x_embedder"),
+    (r"txt_in", "context_embedder"),
+    (r"time_in\.in_layer", "time_guidance_embed.timestep_embedder.linear_1"),
+    (r"time_in\.out_layer", "time_guidance_embed.timestep_embedder.linear_2"),
+    (r"final_layer\.linear", "proj_out"),
+    (r"final_layer\.adaLN_modulation\.1", "norm_out.linear"),
+    (r"(\w+_modulation\w*)\.lin", r"\1.linear"),
+)
+_DIFFUSERS_QKV = {"img_attn": ("to_q", "to_k", "to_v"),
+                  "txt_attn": ("add_q_proj", "add_k_proj", "add_v_proj")}
+
+
+def _as_diffusers_saves_it(lora):
+    """``lora`` as diffusers' conversion writes it: each fused qkv split by rows into its
+    three projections, and the final modulation's (shift, scale) rows swapped."""
+    out = {}
+    for key, weight in lora.items():
+        module, factor = key.split(".lora_")
+        if m := re.fullmatch(r"double_blocks\.(\d+)\.(img_attn|txt_attn)\.qkv", module):
+            parts = weight.chunk(3) if factor == "B.weight" else (weight,) * 3
+            for name, rows in zip(_DIFFUSERS_QKV[m[2]], parts):
+                out[f"transformer.transformer_blocks.{m[1]}.attn.{name}.lora_{factor}"] = rows
+            continue
+        if module == "final_layer.adaLN_modulation.1" and factor == "B.weight":
+            shift, scale = weight.chunk(2)
+            weight = torch.cat([scale, shift])
+        ours, theirs = next((o, t) for o, t in _DIFFUSERS_NAMES if re.fullmatch(o, module))
+        out[f"transformer.{re.sub(ours, theirs, module)}.lora_{factor}"] = weight
+    return out
+
+
+def test_a_diffusers_lora_lands_like_the_same_lora_in_our_names(tiny_flux2):
+    """Except the final modulation: diffusers orders it (scale, shift), ours is (shift,
+    scale), and an alias can't swap rows, so it is left out rather than landed wrong."""
+    assert_lands_like_our_names(tiny_flux2, _as_diffusers_saves_it, FluxKleinModel.lora_aliases,
+                                untouched={"final_layer.adaLN_modulation.1"})

@@ -7,10 +7,15 @@ model needs beside them.
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 import torch
 
-from conftest import tiny_qwen_config
+from conftest import assert_lands_like_our_names, tiny_qwen_config
+
+from thenoise.dit.krea2.mmdit import SingleMMDiTConfig, SingleStreamDiT
+from thenoise.models import Krea2Model
 
 SELECT = (1, 2)
 MAX_LENGTH = 48
@@ -77,3 +82,39 @@ def test_a_picture_is_shown_to_one_prompt_at_a_time(tiny_conditioner):
 
     with pytest.raises(ValueError, match="one prompt at a time"):
         conditioner(["first", "second"], [picture])
+
+
+
+#: Diffusers' names for Krea 2's layers, from its ``_convert_non_diffusers_krea2_lora_to_diffusers``.
+_DIFFUSERS_ATTN = {"wq": "to_q", "wk": "to_k", "wv": "to_v", "wo": "to_out.0", "gate": "to_gate"}
+_DIFFUSERS_STANDALONE = {
+    "first": "img_in", "last.linear": "final_layer.linear",
+    "tmlp.0": "time_embed.linear_1", "tmlp.2": "time_embed.linear_2",
+    "tproj.1": "time_mod_proj", "txtmlp.1": "txt_in.linear_1", "txtmlp.3": "txt_in.linear_2",
+    "txtfusion.projector": "text_fusion.projector",
+}
+
+
+def _diffusers_name(module):
+    if m := re.fullmatch(r"(blocks|txtfusion\.\w+_blocks)\.(\d+)\.(attn|mlp)\.(\w+)", module):
+        block = "transformer_blocks" if m[1] == "blocks" else m[1].replace("txtfusion", "text_fusion")
+        layer = f"attn.{_DIFFUSERS_ATTN[m[4]]}" if m[3] == "attn" else f"ff.{m[4]}"
+        return f"{block}.{m[2]}.{layer}"
+    return _DIFFUSERS_STANDALONE[module]
+
+
+def _as_diffusers_saves_it(lora):
+    out = {}
+    for key, weight in lora.items():
+        module, factor = key.split(".lora_")
+        out[f"transformer.{_diffusers_name(module)}.lora_{factor}"] = weight
+    return out
+
+
+def test_a_diffusers_lora_lands_like_the_same_lora_in_our_names():
+    torch.manual_seed(0)
+    dit = SingleStreamDiT(SingleMMDiTConfig(
+        features=32, tdim=16, txtdim=32, heads=2, multiplier=2, layers=1, patch=1,
+        channels=4, txtlayers=1, txtheads=2, txtkvheads=2,
+    ))
+    assert_lands_like_our_names(dit, _as_diffusers_saves_it, Krea2Model.lora_aliases)
