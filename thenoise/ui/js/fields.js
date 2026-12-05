@@ -186,6 +186,39 @@ ${pad(blocks.join('\n'), '  ')}
 </div>` : blocks[0];
 }
 
+const ASPECTS = ['1:1', '4:3', '3:2', '16:10', '16:9', '21:9'];
+
+const SIZES = {
+  default: {kind: 'area', label: 'Megapixels', unit: '', aspect: '1:1', start: 1,
+            stops: [0.75, 1, 2, 4, 8, 16, 20]},
+  video_: {kind: 'side', label: 'Short side', unit: 'p', aspect: '16:9', start: 480,
+           stops: [240, 360, 480, 720, 768, 1080, 1440]},
+};
+
+/* The calculator of a size pair: it writes the two fields it names, and nothing else. */
+const chip = (attribute, label) =>
+  `      <button class="res-chip ctrl" ${attribute}>${label}</button>`;
+
+function calcHtml(prefix, first, second) {
+  const sizes = forPane(SIZES, prefix);
+  return `<div class="res-calc" data-sizes="${prefix}${first},${prefix}${second}"
+  data-kind="${sizes.kind}" data-aspect="${sizes.aspect}" data-start="${sizes.start}">
+  <div class="res-set">
+    <span class="label">Aspect</span>
+    <div class="res-chips">
+${ASPECTS.map(one => chip(`data-ratio="${one}"`, one)).join('\n')}
+    </div>
+  </div>
+  <div class="res-set">
+    <span class="label">${sizes.label}</span>
+    <div class="res-chips">
+${sizes.stops.map(one => chip(`data-stop="${one}"`, one + sizes.unit)).join('\n')}
+    </div>
+  </div>
+  <div class="res-out"></div>
+</div>`;
+}
+
 function swapHtml(prefix, first, second) {
   return `<div class="swap-row">
   ${pad(fieldHtml(prefix, first), '  ')}
@@ -195,6 +228,7 @@ function swapHtml(prefix, first, second) {
       aria-label="Swap width and height">&#8646;</button>
   </div>
   ${pad(fieldHtml(prefix, second), '  ')}
+  ${pad(calcHtml(prefix, first, second), '  ')}
 </div>`;
 }
 

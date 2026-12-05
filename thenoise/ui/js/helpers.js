@@ -848,13 +848,116 @@ function parseTriState(value) {
   return value === 'true';
 }
 
-function bindSwap(swapId, wId, hId, after) {
+function announceSize(el) {
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function bindSwap(swapId, wId, hId) {
   $(swapId).addEventListener('click', () => {
     const w = $(wId), h = $(hId);
     const tmp = w.value; w.value = h.value; h.value = tmp;
-    if (after) after();
+    announceSize(w);
   });
 }
+
+/* ---------- the size pair's calculator ---------- */
+
+const MEGAPIXEL = 1024 * 1024;
+const RES_GRID = 16;
+const CHIP_NEAR = 0.02;
+
+function ratioOf(shown) {
+  const [wide, tall] = shown.split(':').map(Number);
+  return wide / tall;
+}
+
+function wideRatio(ratio) {
+  return ratio < 1 ? 1 / ratio : ratio;
+}
+
+function asAsked(ratio, was) {
+  return was < 1 ? 1 / ratio : ratio;
+}
+
+function onGrid(pixels) {
+  return Math.max(RES_GRID, Math.round(pixels / RES_GRID) * RES_GRID);
+}
+
+function pixelsFor(ratio, stop, kind) {
+  if (kind === 'side') {
+    const long = onGrid(stop * wideRatio(ratio));
+    return ratio < 1 ? { w: stop, h: long } : { w: long, h: stop };
+  }
+  const tall = onGrid(Math.sqrt(stop * MEGAPIXEL / ratio));
+  return { w: onGrid(tall * ratio), h: tall };
+}
+
+function initResCalc(row) {
+  const calc = row.querySelector('.res-calc');
+  const [wide, tall] = calc.dataset.sizes.split(',').map(one => $(one));
+  const kind = calc.dataset.kind;
+  const readout = calc.querySelector('.res-out');
+  const chips = Array.from(calc.querySelectorAll('.res-chip'));
+  let asked = { ratio: ratioOf(calc.dataset.aspect), stop: Number(calc.dataset.start) };
+
+  function near(one) {
+    const shape = wideRatio(asked.ratio);
+    return one.dataset.ratio
+      ? Math.abs(ratioOf(one.dataset.ratio) - shape) < shape * CHIP_NEAR
+      : Math.abs(Number(one.dataset.stop) - asked.stop) < asked.stop * CHIP_NEAR;
+  }
+
+  function currentPair() {
+    const w = parseInt(wide.value, 10);
+    const h = parseInt(tall.value, 10);
+    return w > 0 && h > 0 ? { w, h } : pixelsFor(asked.ratio, asked.stop, kind);
+  }
+
+  function show() {
+    const pair = currentPair();
+    readout.textContent = `${pair.w} × ${pair.h} · `
+      + (pair.w * pair.h / MEGAPIXEL).toFixed(2) + ' MP';
+    for (const one of chips) one.classList.toggle('on', near(one));
+  }
+
+  function write() {
+    const pair = pixelsFor(asked.ratio, asked.stop, kind);
+    wide.value = pair.w;
+    tall.value = pair.h;
+    announceSize(wide);
+    show();
+  }
+
+  function open() {
+    const w = parseInt(wide.value, 10);
+    const h = parseInt(tall.value, 10);
+    if (w > 0 && h > 0) {
+      asked = { ratio: w / h,
+                stop: kind === 'side' ? Math.min(w, h) : w * h / MEGAPIXEL };
+    }
+    show();
+    calc.classList.add('open');
+  }
+
+  row.addEventListener('focusout', e => {
+    if (!row.contains(e.relatedTarget)) calc.classList.remove('open');
+  });
+  row.addEventListener('keydown', e => {
+    if (e.key === 'Escape') e.target.blur();
+  });
+  for (const one of [wide, tall]) one.addEventListener('focusin', open);
+  for (const one of chips) {
+    one.addEventListener('mousedown', e => e.preventDefault());
+    one.addEventListener('click', () => {
+      asked = one.dataset.ratio
+        ? { ratio: asAsked(ratioOf(one.dataset.ratio), asked.ratio), stop: asked.stop }
+        : { ratio: asked.ratio, stop: Number(one.dataset.stop) };
+      write();
+    });
+  }
+}
+
+document.querySelectorAll('.swap-row').forEach(initResCalc);
 
 function bindDropzone(dzId, inputId, onFile) {
   const dz = $(dzId);

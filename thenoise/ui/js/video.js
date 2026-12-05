@@ -92,7 +92,7 @@ bindDropzone('video_dropzone', 'video_file', files => loadVideoFrame('image', fi
 bindDropzone('video_end_dropzone', 'video_end_file',
              files => loadVideoFrame('end_image', files[0]));
 bindDropzone('video_ref_dropzone', 'video_ref_file', addVideoRefs);
-bindSwap('video_swap', 'video_width', 'video_height', updateVideoFinalRes);
+bindSwap('video_swap', 'video_width', 'video_height');
 initLora('video_');
 
 /* What this form names is the canvas the DiT samples; a latent pass runs after it and the

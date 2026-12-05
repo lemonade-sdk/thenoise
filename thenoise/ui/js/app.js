@@ -75,7 +75,7 @@ function applySettings(prefix, meta) {
 }
 
 bindSwap('swap', 'width', 'height');
-bindSwap('edit_swap', 'edit_width', 'edit_height', updateEditFinalRes);
+bindSwap('edit_swap', 'edit_width', 'edit_height');
 
 $('download').addEventListener('click', () =>
   download(currentUrl, `thenoise_${seedName(currentMeta, 'x')}.png`));
