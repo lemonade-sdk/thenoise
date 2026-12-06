@@ -4,7 +4,7 @@
 
 Krea 2 is a large Turbo MMDiT — the reference for image quality in TheNoise's
 model lineup. It trades speed for detail: ~19–26 seconds per image on Strix
-Halo depending on quantization, and a ~35 GB download, but the results are the
+Halo depending on quantization, and a ~29 GB download, but the results are the
 reason people run TheNoise at all.
 
 - Text-to-image (Turbo and RAW checkpoints)
@@ -22,7 +22,7 @@ reason people run TheNoise at all.
 | Spec | Data |
 |---|---|
 | Architecture | Turbo MMDiT (flow matching) |
-| Download size | ~35 GB (Turbo + VAE + text encoder, bf16) |
+| Download size | ~29 GB (bf16 DiT + VAE + int8-convrot text encoder) · ~17 GB with the int8 DiT |
 | VAE | Qwen-Image VAE |
 | Text encoder | Qwen3-VL-4B |
 | Reference | `vision` only — it reaches the DiT as conditioner tokens, never as a latent |

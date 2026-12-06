@@ -307,7 +307,7 @@ class RecipeIndex:
         """The recipe a caller named: bare, fully qualified, or the file's own name.
 
         Case-insensitive, and a name that answers to nothing says what was close, because
-        the useful answer to ``Anima-Turbo`` next to ``Anima-Turbo-1.1`` is that name.
+        the useful answer to ``Anima-Turbo`` next to ``Anima-Turbo-1.2`` is that name.
 
         Where the directories are is left out: this refusal goes to clients too, and a
         client can do nothing with a path on the server. ``searched_text`` is the part a

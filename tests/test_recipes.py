@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from thenoise.store.recipes import ROLES, built_in_dir, load_recipes
+from thenoise.store.recipes import ROLES, built_in_dir, load_recipes, without_prefix
 
 SHIPPED = Path(__file__).resolve().parents[1] / "recipes"
 
@@ -79,11 +79,17 @@ def test_the_medium_of_a_recipe_is_one_the_engine_serves(index):
 
 
 def test_a_medium_hint_comes_from_a_label_anyone_can_write(index):
-    """The mesh models are labelled ``3d``, the video ones ``video``; the rest default."""
-    by_name = {one.name: one.medium_hint for one in index.recipes}
-    assert by_name["user.Hunyuan3D-2.1-Shape"] == "mesh"
-    assert by_name["user.H3-Video"] == "video"
-    assert by_name["user.Anima-Base"] == "image"
+    """The mesh models are labelled ``3d``, the video ones ``video``; the rest default.
+
+    Asked per family directory, which is where a recipe is filed and does not move when
+    upstream ships a new version of one of them.
+    """
+    hints = {}
+    for one in index.recipes:
+        hints.setdefault(Path(one.source).parent.name, set()).add(one.medium_hint)
+    assert hints["hunyuan3d2.1"] == {"mesh"}
+    assert hints["h3video"] == {"video"}
+    assert hints["anima"] == {"image"}
 
 
 def test_every_recipe_is_reachable_by_the_name_its_file_is_called(index):
@@ -92,9 +98,10 @@ def test_every_recipe_is_reachable_by_the_name_its_file_is_called(index):
         assert index.get(recipe.alias).name == recipe.name
 
 
-@pytest.mark.parametrize("name", [
-    "user.Anima-Base", "anima-base", "Hunyuan3D-2.1-Shape", "user.H3-Video-Turbo-INT8",
-    "Z-Image-Turbo",
-])
-def test_names_a_reader_types_answer(index, name):
-    assert index.get(name).name.startswith("user.")
+def test_every_way_a_reader_could_type_a_name_answers(index):
+    """Bare, lower-cased, or the file's own stem — the spellings that must keep answering
+    however a recipe is versioned, so none of them is written out here."""
+    for recipe in index.recipes:
+        bare = without_prefix(recipe.name)
+        for typed in (recipe.name, bare, bare.lower(), recipe.alias, recipe.alias.lower()):
+            assert index.get(typed).name == recipe.name, typed

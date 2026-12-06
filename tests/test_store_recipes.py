@@ -154,7 +154,7 @@ def test_our_own_broken_recipe_is_reported_and_the_rest_survive(tmp_path, caplog
 
 
 def test_the_recipe_file_stem_is_a_name_too(tmp_path, no_shipped_recipes):
-    """`Anima-Turbo.json` holds `user.Anima-Turbo-1.1`; a reader types the word they
+    """A file called `Test.json` may hold `user.Test-1.1`; a reader types the word they
     typed at the file."""
     recipe_file(tmp_path, "user.Test-1.1", stem="Test")
     index = load_recipes([str(tmp_path)])
@@ -164,9 +164,9 @@ def test_the_recipe_file_stem_is_a_name_too(tmp_path, no_shipped_recipes):
 
 def test_a_name_that_answers_to_nothing_says_what_was_close(tmp_path, no_shipped_recipes):
     """The suggestion is the name a listing shows, not the one inside the file."""
-    recipe_file(tmp_path, "user.Anima-Turbo-1.1")
-    with pytest.raises(ValueError, match="Anima-Turbo-1.1") as refused:
-        load_recipes([str(tmp_path)]).get("Anima-Turbo")
+    recipe_file(tmp_path, "user.Test-1.2")
+    with pytest.raises(ValueError, match="Test-1.2") as refused:
+        load_recipes([str(tmp_path)]).get("Test")
     assert "user." not in str(refused.value)
 
 

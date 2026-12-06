@@ -11,7 +11,7 @@ default.
 
 - Text-to-image **and editing** (one DiT, both jobs)
 - Reference-latent **KV cache** — exact, enabled by default
-- int8-convrot variant available (~16 GB instead of ~30 GB total)
+- int8-convrot variant available (~16 GB instead of ~23 GB)
 - Built-in defaults: the **Turbo sigma grid** (8 steps), guidance 1.0, euler
 
 > Commands below assume a dev checkout (`./thenoise.sh`, `.venv/bin/python`).
@@ -23,7 +23,7 @@ default.
 | Spec | Data |
 |---|---|
 | Architecture | Single-stream DiT (flow matching, causal text/reference prefix) |
-| Download size | ~30 GB (bf16) · ~16 GB (int8-convrot) |
+| Download size | ~23 GB (bf16 DiT) · ~16 GB (int8-convrot DiT) |
 | VAE | Wan 2.2-layout 64-ch/16× RGBA VAE (never quantized) |
 | Text encoder | Qwen3-VL-8B (LM *and* vision tower) |
 | Editing | ✓ |

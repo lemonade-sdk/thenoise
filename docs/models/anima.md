@@ -40,8 +40,8 @@ prompts quickly — dozens of takes, minimal wait — this is the model to start
 Ready-made [Lemonade](https://lemonade-server.ai/docs/dev/backends-reference/#backends)
 recipes for this model - each pins the checkpoints and the generation defaults:
 
-- [Anima-Turbo.json](../../recipes/anima/Anima-Turbo.json) - Turbo BF16, 8 steps
-- [Anima-Turbo-INT8.json](../../recipes/anima/Anima-Turbo-INT8.json) - Turbo INT8-ConvRot, 8 steps
+- [Anima-Turbo.json](../../recipes/anima/Anima-Turbo.json) - Turbo 1.2 BF16, 8 steps
+- [Anima-Turbo-INT8.json](../../recipes/anima/Anima-Turbo-INT8.json) - Turbo 1.2 INT8-ConvRot, 8 steps
 - [Anima-Aesthetic.json](../../recipes/anima/Anima-Aesthetic.json) - Aesthetic BF16, 20 steps, CFG 4
 - [Anima-Aesthetic-INT8.json](../../recipes/anima/Anima-Aesthetic-INT8.json) - Aesthetic INT8-ConvRot, 20 steps, CFG 4
 - [Anima-Base.json](../../recipes/anima/Anima-Base.json) - Base BF16, 20 steps, CFG 4

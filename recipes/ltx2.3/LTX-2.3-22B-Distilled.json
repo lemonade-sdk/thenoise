@@ -2,7 +2,7 @@
   "checkpoints": {
     "main": "Lightricks/LTX-2.3:ltx-2.3-22b-distilled-1.1.safetensors",
     "spatial_upscaler": "Lightricks/LTX-2.3:ltx-2.3-spatial-upscaler-x2-1.1.safetensors",
-    "text_encoder": "Comfy-Org/ltx-2:split_files/text_encoders/gemma_3_12B_it.safetensors"
+    "text_encoder": "Stick9190/gemma-3-12b-it-int8-convrot:gemma_3_12B_it_int8_convrot.safetensors"
   },
   "labels": [
     "custom",
@@ -21,7 +21,7 @@
     "width": 768
   },
   "registry_source": "huggingface",
-  "size": 66.61,
+  "size": 57.02,
   "source": "huggingface",
   "model_name": "user.LTX-2.3-22B-Distilled"
 }

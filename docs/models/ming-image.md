@@ -1,4 +1,4 @@
-# Ming-Image 0.1
+# Ming-Image 0.2
 
 **The Lumina/S3-DiT family, perfect for Web UI mockups.**
 
@@ -21,7 +21,7 @@ prompt produces a real alpha channel rather than a checkerboard.
 | Spec | Data |
 |---|---|
 | Architecture | S3-DiT (flow matching), 30 blocks + 2 refiners, dim 3840 |
-| Download size | ~49 GB bf16 (12 GB DiT + 35 GB text encoder + 0.25 GB VAE); ~15 GB int8-convrot |
+| Download size | ~30 GB (12 GB bf16 DiT + 19 GB int8-convrot text encoder + 0.25 GB VAE) · ~24 GB with the int8 DiT too |
 | VAE | Wan2.1-family (Qwen-Image layout), **RGBA**, 16ch latent at 8× |
 | Text encoder | BailingMM2 "Ling-mini-2.0" (16 B MoE thinker + 28-layer connector) |
 | Editing | — |
@@ -32,15 +32,15 @@ prompt produces a real alpha channel rather than a checkerboard.
 
 | Checkpoint | File |
 |---|---|
-| `--variant design` *(default)* | `ming_image_0.1_design_{bf16,int8_convrot}.safetensors` |
+| `--variant design` *(default)* | `ming_image_0.2_design_{bf16,int8_convrot}.safetensors` |
 
 ## Lemonade recipes
 
 Ready-made [Lemonade](https://lemonade-server.ai/docs/dev/backends-reference/#backends)
 recipes for this model - each pins the checkpoints and the generation defaults:
 
-- [Ming-Image-0.1-Design.json](../../recipes/ming-image/Ming-Image-0.1-Design.json) - Design BF16, 12 steps
-- [Ming-Image-0.1-Design-INT8.json](../../recipes/ming-image/Ming-Image-0.1-Design-INT8.json) - Design INT8-ConvRot (DiT *and* text encoder), 12 steps
+- [Ming-Image-0.2-Design.json](../../recipes/ming-image/Ming-Image-0.2-Design.json) - Design BF16 DiT, 12 steps
+- [Ming-Image-0.2-Design-INT8.json](../../recipes/ming-image/Ming-Image-0.2-Design-INT8.json) - Design INT8-ConvRot DiT, 12 steps
 
 ## Performance (Strix Halo)
 
