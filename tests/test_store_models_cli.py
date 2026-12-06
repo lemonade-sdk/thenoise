@@ -1,12 +1,16 @@
-"""``models list`` and ``models show``: what a reader is told about the recipes.
+"""``models list``, ``show``, ``download`` and ``rm``: what a reader is told, and what the
+store is left holding.
 
-The listing is how anyone decides whether a model is worth a download, so what it says
-about a recipe's name and its absence both matter.
+The listing is how anyone decides whether a model is worth a download; ``rm`` is how the
+disk comes back, so what it says about a file it deleted — and about the bytes it could
+not free — matters as much, and is checked against the disk rather than against the
+output.
 """
 from __future__ import annotations
 
 import json
 from argparse import Namespace
+from pathlib import Path
 
 import pytest
 from huggingface_hub import errors as hub_errors
@@ -15,15 +19,15 @@ from thenoise.store import hub as hub_module
 from thenoise.store.hub import GB
 from thenoise.store.models_cli import run_models
 
-from conftest import FakeHub, hub_error, hub_file, recipe_file
+from conftest import REVISION, FakeHub, hub_error, hub_file, recipe_file
 
 DIT = "dit/main.safetensors"
 VAE = "vae/vae.safetensors"
 
 
-def _args(tmp_path, action="list", name="", as_json=False, dry_run=False,
+def _args(tmp_path, action="list", name="", as_json=False, dry_run=False, keep=(),
           **over) -> Namespace:
-    base = dict(action=action, name=name, json=as_json, dry_run=dry_run,
+    base = dict(action=action, name=name, json=as_json, dry_run=dry_run, keep=list(keep),
                 recipe_dir=[str(tmp_path)], store_dir=str(tmp_path / "store"))
     base.update(over)
     return Namespace(**base)
@@ -202,3 +206,132 @@ def test_download_wants_a_recipe_of_its_own(tmp_path, no_shipped_recipes, regist
         run_models(_args(tmp_path, action="download"))
     with pytest.raises(SystemExit, match="no recipe"):
         run_models(_args(tmp_path, action="download", name="Else"))
+
+
+# ------------------------------------------------------------------------ rm
+
+
+@pytest.fixture
+def store(tmp_path):
+    """Both checkpoints the recipe names, in the store as ``hf download`` leaves them."""
+    return {role: hub_file(tmp_path / "store", "org/repo", path)
+            for role, path in (("main", DIT), ("vae", VAE))}
+
+
+def _blobs(tmp_path) -> list[Path]:
+    folder = tmp_path / "store" / "models--org--repo" / "blobs"
+    return sorted(one.name for one in folder.iterdir()) if folder.is_dir() else []
+
+
+def test_a_removal_deletes_the_bytes_behind_the_files_and_keeps_the_recipe(
+        tmp_path, store, capsys, no_shipped_recipes):
+    recipe = recipe_file(tmp_path, "user.Test")
+    run_models(_args(tmp_path, action="rm", name="Test"))
+
+    assert not any(one.exists() for one in store.values())
+    assert _blobs(tmp_path) == [], "the blob is the disk space; a symlink alone frees nothing"
+    assert recipe.exists(), "a recipe is configuration, not a download"
+    out = capsys.readouterr().out
+    assert "deleted 2 of 2 checkpoints" in out
+    assert "models download Test" in out
+
+
+def test_the_listing_after_a_removal_says_the_recipe_is_not_there(tmp_path, store, capsys,
+                                                                  no_shipped_recipes):
+    """No index to update: presence is a stat, so the row simply changes its word."""
+    recipe_file(tmp_path, "user.Test")
+    run_models(_args(tmp_path, action="rm", name="Test"))
+    capsys.readouterr()
+    run_models(_args(tmp_path))
+    listing = capsys.readouterr().out.splitlines()
+    assert listing[0].startswith("1 recipes")
+    assert listing[1].startswith("Test") and listing[1].endswith("incomplete")
+
+
+def test_keep_leaves_that_checkpoint_and_its_bytes(tmp_path, store, capsys,
+                                                   no_shipped_recipes):
+    recipe_file(tmp_path, "user.Test")
+    run_models(_args(tmp_path, action="rm", name="Test", keep=["vae"]))
+
+    assert store["vae"].exists() and not store["main"].exists()
+    assert "kept" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("word", ["main", "dit", "--dit", "DIT"])
+def test_a_keep_may_be_spelled_as_the_recipe_or_as_the_flag(tmp_path, store, word,
+                                                            capsys, no_shipped_recipes):
+    recipe_file(tmp_path, "user.Test")
+    run_models(_args(tmp_path, action="rm", name="Test", keep=[word]))
+    assert store["main"].exists(), word
+    assert not store["vae"].exists()
+
+
+def test_a_keep_for_a_role_this_recipe_has_not_got_refuses_the_whole_removal(
+        tmp_path, store, no_shipped_recipes):
+    """Half a removal of the wrong files is worse than none, and a typo in a role is easy."""
+    recipe_file(tmp_path, "user.Test")
+    with pytest.raises(SystemExit, match="no text_encoder checkpoint"):
+        run_models(_args(tmp_path, action="rm", name="Test", keep=["text_encoder"]))
+    assert all(one.exists() for one in store.values())
+
+
+def test_a_dry_run_names_the_files_and_writes_nothing(tmp_path, store, capsys,
+                                                      no_shipped_recipes):
+    recipe_file(tmp_path, "user.Test")
+    run_models(_args(tmp_path, action="rm", name="Test", dry_run=True))
+    out = capsys.readouterr().out
+    assert "would delete 2 of 2" in out and DIT in out
+    assert all(one.exists() for one in store.values())
+
+
+def test_a_part_another_recipe_names_is_said_out_loud(tmp_path, store, capsys,
+                                                      no_shipped_recipes):
+    """Not a guard — the caller decided — but the other recipe is now exposed by name."""
+    recipe_file(tmp_path, "user.Test")
+    recipe_file(tmp_path / "other", "user.Other",
+                checkpoints={"main": "someone/else:dit.safetensors",
+                             "vae": f"org/repo:{VAE}"})
+    run_models(_args(tmp_path, action="rm", name="Test"))
+    out = capsys.readouterr().out
+    assert "Other" in out and "incomplete" in out
+
+
+def test_bytes_another_revision_shares_are_left_behind(tmp_path, store, capsys,
+                                                       no_shipped_recipes):
+    """Two revisions, one blob: the entry goes, the bytes stay, and the output says so."""
+    other = hub_file(tmp_path / "store", "org/repo", DIT, revision="0" * 40).parent
+    hub_file(tmp_path / "store", "org/repo", DIT)        # the ref ends up where the recipe reads
+    recipe_file(tmp_path, "user.Test")
+    run_models(_args(tmp_path, action="rm", name="Test", keep=["vae"], as_json=True))
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["bytes_freed"] == 0 and answer["bytes_shared"] > 0
+    assert not store["main"].exists()
+    assert (other / "main.safetensors").exists(), "the other revision was not to be touched"
+    assert _blobs(tmp_path), "a revision still leads to those bytes"
+
+
+def test_a_path_outside_the_store_is_left_to_its_owner(tmp_path, store, capsys,
+                                                       no_shipped_recipes):
+    dit = tmp_path / "mine.safetensors"
+    dit.write_bytes(b"x")
+    recipe_file(tmp_path, "user.Test", checkpoints={"main": str(dit), "vae": f"org/repo:{VAE}"})
+    run_models(_args(tmp_path, action="rm", name="Test", as_json=True))
+    answer = json.loads(capsys.readouterr().out)
+    assert dit.exists() and any("not the store" in one for one in answer["absent"])
+    assert not store["vae"].exists()
+
+
+def test_a_recipe_with_nothing_in_the_store_is_not_a_failure(tmp_path, capsys,
+                                                             no_shipped_recipes):
+    recipe_file(tmp_path, "user.Test")
+    run_models(_args(tmp_path, action="rm", name="Test", as_json=True))
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["removed"] == [] and len(answer["absent"]) == 2
+    assert answer["bytes_freed"] == 0
+
+
+def test_a_keep_that_came_with_another_action_is_refused(tmp_path, store,
+                                                         no_shipped_recipes):
+    recipe_file(tmp_path, "user.Test")
+    with pytest.raises(SystemExit, match="removal"):
+        run_models(_args(tmp_path, action="show", name="Test", keep=["vae"]))

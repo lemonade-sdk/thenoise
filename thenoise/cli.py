@@ -384,17 +384,23 @@ def build_parser() -> argparse.ArgumentParser:
     # models: the recipes, and which of the files they name are here
     models = sub.add_parser("models",
                             help="list the recipes, say which of their checkpoints are "
-                                 "in the store, or fetch one (needs no model)")
-    models.add_argument("action", choices=["list", "show", "download"],
-                        help="list every recipe, show one of them, or fetch the files "
-                             "one of them names")
+                                 "in the store, fetch one, or put its files back "
+                                 "(needs no model)")
+    models.add_argument("action", choices=["list", "show", "download", "rm"],
+                        help="list every recipe, show one of them, fetch the files one "
+                             "of them names, or delete those files and keep the recipe")
     models.add_argument("name", nargs="?", default="",
-                       help="for show and download: the recipe, by the name the listing "
-                            "shows it under or by its file's own name")
+                       help="for show, download and rm: the recipe, by the name the "
+                            "listing shows it under or by its file's own name")
     _add_store_args(models)
     models.add_argument("--dry-run", action="store_true",
-                        help="with download: print what would be fetched, its size and "
-                            "the room available, and fetch nothing")
+                        help="with download: what would be fetched, its size and the room "
+                            "available; with rm: which files would go. Writes nothing")
+    models.add_argument("--keep", action="append", default=[], metavar="ROLE",
+                        help="with rm, repeatable: leave this checkpoint alone, named as "
+                             "the recipe writes it (vae, text_encoder, dit_low) or as the "
+                             "flag that reaches it (dit). A role the recipe has not got "
+                             "is refused")
     models.add_argument("--json", action="store_true",
                         help="answer as JSON: the same listing, for a script to read")
 

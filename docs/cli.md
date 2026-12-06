@@ -82,6 +82,19 @@ And to fetch what one needs:
 ./thenoise.sh models download Anima-Turbo --dry-run    # sizes and free space, nothing written
 ```
 
+And to give the disk back. The files a recipe names are unlinked; the recipe stays, since
+it is configuration and not a download, and the listing goes back to reading the disk:
+
+```bash
+./thenoise.sh models rm Anima-Turbo-1.2-INT8 --dry-run          # what would go, and the bytes
+./thenoise.sh models rm Anima-Turbo-1.2-INT8 --keep vae         # the VAE stays for the others
+```
+
+Nothing else is consulted: if another recipe names the same file it goes too, and the line
+after says which recipe that leaves reading as `incomplete` — `models download` fetches it
+again. Bytes a second revision of a repository also points at are left, and counted as
+left. A checkpoint the recipe names as a path is somebody's file and is left to them.
+
 A download goes to the store as a Hugging Face cache — the directory `hf download` and
 Lemonade write — so a file either tool fetched is found by the other, and what is already
 there is never fetched again. A licence not accepted, a repository gone, a store offline
