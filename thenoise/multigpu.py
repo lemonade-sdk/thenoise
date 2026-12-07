@@ -499,7 +499,8 @@ def place(module: Any, device: torch.device, primary: torch.device) -> Spread:
 
 
 def apply(model: Any, spec: DeviceSpec, plan: Dict[str, str]) -> Dict[str, Spread]:
-    """Apply ``plan`` to a loaded model's registered components; pin what moved."""
+    """Apply ``plan`` to a loaded model's registered components; pin what moved. On one
+    device the plan holds only whole ``--place`` moves: nothing is split or measured."""
     memory = model.memory
     primary = spec.primary
     done: Dict[str, Spread] = {}
