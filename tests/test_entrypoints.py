@@ -691,7 +691,7 @@ def test_controlmap_list_says_what_is_missing(fake_runtime, caplog):
     with caplog.at_level(logging.INFO):
         run_controlmap(_parse(["controlmap", "--list"]))
     assert "pose: unavailable, has no checkpoint" in caplog.text
-    assert "scripts/download.py --model controlmaps --variant pose" in caplog.text
+    assert "thenoise models download controlmaps --variant pose" in caplog.text
 
 
 def test_controlmap_without_input_or_type_explains_itself(fake_runtime):
@@ -801,3 +801,43 @@ def test_a_recipe_reaches_a_one_shot_command_the_same_way(fake_runtime, tmp_path
     run_generate(_parse(["generate", "--prompt", "x", "--out", str(tmp_path / "o"),
                          "--recipe", "user.Test", "--recipe-dir", str(tmp_path)]))
     assert fake_runtime[0].loaded.dit_path == str(files["main"])
+
+
+# ------------------------------------------------- the pools follow the store
+
+def test_serve_without_a_single_directory_flag_still_knows_where_the_pools_are(
+        monkeypatch, fake_runtime, tmp_path):
+    """No directory flag is passed: the store answers for all three pools."""
+    monkeypatch.setattr("thenoise.api.create_app", lambda runtime, *, jobs=None: object())
+    monkeypatch.setattr("uvicorn.run", lambda app, host, port: None)
+    _serve(_parse(["serve", "--dit", "d", "--store-dir", str(tmp_path)]))
+    settings = fake_runtime[0].settings
+    assert settings.controlmap_dir == str(tmp_path / "thenoise" / "controlmaps")
+    assert settings.upscaler_dir == str(tmp_path / "thenoise" / "upscalers")
+    assert settings.lora_dir == str(tmp_path / "thenoise" / "loras")
+
+
+def test_a_directory_somebody_named_is_not_replaced_by_the_stores(monkeypatch,
+                                                                  fake_runtime, tmp_path):
+    monkeypatch.setattr("thenoise.api.create_app", lambda runtime, *, jobs=None: object())
+    monkeypatch.setattr("uvicorn.run", lambda app, host, port: None)
+    _serve(_parse(["serve", "--dit", "d", "--store-dir", str(tmp_path),
+                   "--lora-dir", "/data/loras"]))
+    settings = fake_runtime[0].settings
+    assert settings.lora_dir == "/data/loras"
+    assert settings.controlmap_dir == str(tmp_path / "thenoise" / "controlmaps")
+
+
+@pytest.mark.parametrize("run,argv,medium,field,pool", [
+    (run_generate, ["generate", "--prompt", "x"], None, "controlmap_dir", "controlmaps"),
+    (run_video, ["video", "--prompt", "x"], "video", "lora_dir", "loras"),
+])
+def test_a_one_shot_command_reads_its_pools_from_the_store_too(
+        fake_runtime, tmp_path, monkeypatch, run, argv, medium, field, pool):
+    """Each one-shot command builds its own ``Settings``, so each must be told the store.
+    Otherwise ``--store-dir`` moves the recipe's checkpoints and leaves the pools
+    somewhere else."""
+    monkeypatch.setattr(_FakeRuntime, "medium_on_load", medium)
+    run(_parse([*argv, "--dit", "d", "--store-dir", str(tmp_path),
+                "--out", str(tmp_path / "out")]))
+    assert getattr(fake_runtime[0].settings, field) == str(tmp_path / "thenoise" / pool)

@@ -296,6 +296,28 @@ def test_loading_swaps_the_single_resident_model(catalog):
     assert constructed[1]["config"].dit_path == "dit2"
 
 
+def test_a_store_names_the_pools_nobody_pointed_at(tmp_path):
+    """An empty pool directory is answered by the store, and the answer must reach the
+    managers that read the pool. Those are built once, before any model exists."""
+    store = tmp_path / "models"
+    settings = Settings(store_dir=str(store))
+    assert settings.controlmap_dir == str(store / "thenoise" / "controlmaps")
+    assert settings.upscaler_dir == str(store / "thenoise" / "upscalers")
+    assert settings.lora_dir == str(store / "thenoise" / "loras")
+
+    runtime = Runtime(Settings(device="cpu", offload_device="cpu", store_dir=str(store)))
+    assert runtime.controlmaps.controlmap_dir == settings.controlmap_dir
+    assert runtime.pixel_upscalers.upscaler_dir == settings.upscaler_dir
+
+
+def test_a_pool_somebody_named_is_left_alone(tmp_path):
+    """A directory given explicitly is left alone, even one inside the store."""
+    settings = Settings(store_dir=str(tmp_path), controlmap_dir=str(tmp_path / "maps"),
+                        upscaler_dir="")
+    assert settings.controlmap_dir == str(tmp_path / "maps")
+    assert settings.upscaler_dir == str(tmp_path / "thenoise" / "upscalers")
+
+
 def test_upscaler_dir_is_server_config(catalog, tmp_path):
     """``upscaler_dir`` comes from ``Settings`` (server config), not ``ModelPaths``."""
     catalog()

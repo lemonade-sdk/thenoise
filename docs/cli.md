@@ -17,7 +17,7 @@ DiT checkpoint.
 | `upscale` | Pixel-upscale an existing image | no (upscaler only) |
 | `controlmap` | Extract a control map (canny / depth / pose) from an image | no |
 | `serve` | Serve a model over HTTP: JSON API + web UI at <http://localhost:8000/> | yes (lazily) |
-| `models` | List the recipes, say which of their checkpoints are on disk, fetch what is missing | no |
+| `models` | List the recipes and the pools, say which of their files are on disk, fetch what is missing, put it back | no |
 
 ## Shared flags (`serve`, `generate`, `edit`, `video`, `mesh`)
 
@@ -26,7 +26,7 @@ DiT checkpoint.
 | `--dit` | — | — | Path to the DiT checkpoint (`.safetensors`) |
 | `--vae` |— | — | Path to the VAE checkpoint (`.safetensors`) |
 | `--text-encoder` | — | — | Path to the text encoder checkpoint (`.safetensors`) |
-| `--lora-dir` | no | — | Directory containing LoRA `.safetensors` files |
+| `--lora-dir` | no | `<store>/thenoise/loras` | Directory containing LoRA `.safetensors` files |
 | `--device` | no | `cuda` | Inference device (ROCm aliases `cuda` → `hip`) |
 | `--attention` | `generate` / `edit` / `video` / `mesh` | `auto` | How attention is computed: `auto` picks block-sparse or exact at every step, `full` is always exact, `optimized` is block-sparse even where it does not pay off yet. Only a model with block-sparse attention takes `optimized` — `/health` lists what the loaded model answers |
 | `--devices` | no | — | `serve` / `generate` / `edit` / `video` / `mesh`: stack several GPUs for one model, e.g. `cuda:0,cuda:1`; see [Several GPUs](#several-gpus-for-one-model) |
@@ -34,6 +34,9 @@ DiT checkpoint.
 
 `serve` requires only `--dit`. Any further checkpoint is determined by the loaded
 model, and named by flag if it is missing.
+
+`<store>` in these pages is the directory `--store-dir` names, or `$HF_HUB_CACHE` when no
+`--store-dir` is given.
 
 ## Recipes: named checkpoints
 
@@ -115,6 +118,59 @@ nothing copied. Mount it read-only — `--store-dir`, or a container volume — 
 model still loads and lists, because both only read; the two commands that write,
 `download` and `rm`, refuse with the store named.
 
+## Pools: control maps, upscalers, LoRAs
+
+Control maps and pixel upscalers are used by whichever model is loaded, and what one *is*
+is read off the file — a control map from its `config.json`, an upscaler from its header.
+They live under the store in a **pool**, and are fetched by entry rather than by model:
+
+```bash
+./thenoise.sh models pools                                      # every pool, and which entries are here
+./thenoise.sh models download controlmaps                       # its default entries
+./thenoise.sh models download controlmaps --variant pose-r50vd
+./thenoise.sh models download upscalers --dry-run
+./thenoise.sh models rm controlmaps --variant small             # the bytes back
+```
+
+| Pool | Entries (`--variant`) | Lands in |
+|---|---|---|
+| `controlmaps` | `small` (default), `base`, `large`, `pose`, `pose-r50vd` | `<store>/thenoise/controlmaps/<checkpoint>/` |
+| `upscalers` | `2x-real-esrgan-plus`, `4x-real-esrgan-plus` (both default), `4x-lsdir-v1`, `4x-nmkd-siax-cx-200k`, `4x-remacri` | `<store>/thenoise/upscalers/esrgan/` |
+| `loras` | none shipped — one file at a time, [below](#a-lora) | `<store>/thenoise/loras/` |
+
+With no `--variant` a download takes every default entry — for control maps, the small
+depth model and both of pose's checkpoints, since pose is two checkpoints and half of it
+offers no pose map. `--variant all` takes the pool entire.
+
+[`pools/`](../pools/) says where each entry's files come from, and `models show controlmaps`
+prints it. Files you add by hand are read the same way, and are never fetched or deleted by a pool
+command: `rm` takes back only what a manifest names, and `models pools` lists the rest
+separately. `--controlmap-dir` and `--upscaler-dir` point a pool elsewhere, which leaves it
+to fill by hand.
+
+### A LoRA
+
+A LoRA is one file that one person wants, so there is no entry to pick: say which
+repository, and which file of it.
+
+```bash
+./thenoise.sh models download lora lightx2v/Minimax-h3-Turbo:minimax_h3_fl2v_turbo_4step_v1.3_768p_comfyui_bf16.safetensors
+./thenoise.sh models download lora https://huggingface.co/org/repo/resolve/main/loras/style.safetensors --as sketch
+./thenoise.sh models rm lora sketch
+```
+
+What it ends with is the name `--lora` takes afterwards: the file's own name inside the pool,
+without the suffix. `--as` chooses that name, `--into` gives a model's LoRAs a folder of
+their own (`--into h3`, then `--lora h3/sketch`). A repository holding one `.safetensors`
+needs no path; one holding several is refused with the files to choose between, because a
+LoRA picked by guess is a style nobody asked for. What arrives is an ordinary file in the
+pool — the same as one copied off Civitai, which is why `models rm lora` takes back either
+and says which file it removed.
+
+A URL naming a revision — `/resolve/refs%2Fpr%2F7/…`, a tag, a commit — fetches that
+revision and says so in its plan. The pool knows a file by its name, so two revisions of one
+filename need two names: `--as`, or a folder each.
+
 ## Serve a model over HTTP
 
 ```bash
@@ -134,8 +190,8 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 | `--text-projection` | — | Text projection checkpoint, for a release that packs it apart from the transformer |
 | `--host` | `127.0.0.1` | Bind host |
 | `--port` | `8000` | Bind port |
-| `--upscaler-dir` | — | Directory containing pixel upscaler `.safetensors` files (e.g. Real-ESRGAN); selected per-request via `pixel_upscaler` |
-| `--controlmap-dir` | — | Directory of control-map checkpoints; each subdirectory's `config.json` declares the kind it implements |
+| `--upscaler-dir` | `<store>/thenoise/upscalers` | Directory containing pixel upscaler `.safetensors` files (e.g. Real-ESRGAN); selected per-request via `pixel_upscaler` |
+| `--controlmap-dir` | `<store>/thenoise/controlmaps` | Directory of control-map checkpoints; each subdirectory's `config.json` declares the kind it implements |
 | `--cache-dir` | `~/.cache/thenoise` | Where generated files are kept; queued jobs' images and clips land in `<cache-dir>/jobs` |
 
 ## Generate a single image
@@ -294,7 +350,7 @@ Pixel-upscales an existing image. Model-free - no `--dit`/`--vae`/
 
 ```bash
 ./thenoise.sh upscale \
-  --pixel-upscaler ./models/esrgan/RealESRGAN_x4plus.safetensors \
+  --pixel-upscaler esrgan/4x-remacri \
   --input /tmp/fox.png --upscale-factor 4 \
   --out /tmp/fox_4x.png
 ```
@@ -315,11 +371,9 @@ openpose-style pose skeleton - from an existing image. Model-free.
 ./thenoise.sh controlmap \
   --input /tmp/photo.jpg --type canny --out /tmp/photo_canny.png
 ./thenoise.sh controlmap \
-  --input /tmp/photo.jpg --type depth --out /tmp/photo_depth.png \
-  --controlmap-dir ./models/controlmaps
+  --input /tmp/photo.jpg --type depth --out /tmp/photo_depth.png
 ./thenoise.sh controlmap \
-  --input /tmp/photo.jpg --type pose --out /tmp/photo_pose.png \
-  --controlmap-dir ./models/controlmaps
+  --input /tmp/photo.jpg --type pose --out /tmp/photo_pose.png
 ```
 
 Depth needs its checkpoint and pose needs two (a keypoint model and a person detector):
@@ -330,7 +384,8 @@ see [Control-map extraction](controlmap.md#installing-and-downloading-what-each-
 | `--input` | yes* | — | Input image to extract from (*unless `--list`) |
 | `--type` | yes* | — | Control map to extract; repeatable, each extra type writes its own `<out>_<type>.png` |
 | `--model` | no | type default | Implementation to use for that type |
-| `--controlmap-dir` | no | — | Directory of control-map checkpoints (e.g. `./models/controlmaps`); each subdirectory's `config.json` declares the kind it implements |
+| `--controlmap-dir` | no | `<store>/thenoise/controlmaps` | Directory of control-map checkpoints (e.g. `./models/controlmaps`); each subdirectory's `config.json` declares the kind it implements |
+| `--store-dir` | no | `$HF_HUB_CACHE` | The store the default pool is under |
 | `--list` | no | — | List the available control-map types, and what a half-installed kind still needs, then exit |
 | `--canny-low` | no | `100` | Canny low threshold, in Sobel magnitude units |
 | `--canny-high` | no | `200` | Canny high threshold; weak edges connected to a strong one are kept |
@@ -427,13 +482,13 @@ total to ask for no longer exists. The old `no-refiner` is `--no-upscale` with a
 
 Pixel upscaling operates purely in pixel space, after the decode, and uses a dedicated
 upscaler model, Real-ESRGAN. It is **not** a model concern: the upscaler directory is
-server configuration (`--upscaler-dir`), and the named model is selected per-request via
-`--pixel-upscaler`. Only the last-used upscaler is kept loaded (switched on change).
+server configuration (`--upscaler-dir`, by default `<store>/thenoise/upscalers`), and the
+named model is selected per-request via `--pixel-upscaler`. A net in that directory is
+named by its place in it — `esrgan/4x-remacri`. Only the last-used upscaler is kept
+loaded (switched on change).
 
 ```bash
-# download the optional Real-ESRGAN x4 pixel upscaler (portable bundle:
-# ./bin/python3 scripts/download.py --model esrgan)
-.venv/bin/python scripts/download.py --model esrgan
+./thenoise.sh models download upscalers      # the x2 net; `models pools` lists the rest
 ```
 
 ```bash
@@ -442,7 +497,7 @@ server configuration (`--upscaler-dir`), and the named model is selected per-req
   --dit ... --vae ... --text-encoder ... \
   --prompt "a fox walking in the snow" \
   --upscale \
-  --pixel-upscaler ./models/esrgan/RealESRGAN_x4plus.safetensors \
+  --pixel-upscaler esrgan/4x-remacri \
   --out fox_8x.png
 ```
 
@@ -453,8 +508,8 @@ to read, so no pixel pass is planned and the echoed list says so by omission.
 
 ## LoRAs
 
-Place `.safetensors` LoRA files in a directory and point `--lora-dir` at it
-(both `serve` and `generate`). Then apply LoRAs per-request:
+Place `.safetensors` LoRA files in `<store>/thenoise/loras` — `models download lora …`
+fetches one — or point `--lora-dir` at another directory, and apply them per-request:
 
 ```bash
 ./thenoise.sh generate \

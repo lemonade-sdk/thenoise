@@ -63,11 +63,13 @@ logs a warning. There is no latent upscaler for these latents; the pixel-domain 
 ```
 
 The 768p turbo LoRAs are not a recipe — a LoRA is one more file laid on top of a
-checkpoint, not one it resolves. The helper fetches them, and
+checkpoint, not one it resolves. They are fetched by name, and
 [Turbo LoRAs](#turbo-loras) says what to put them on:
 
 ```bash
-.venv/bin/python scripts/download.py --model h3-video --int8-convrot --include-turbo
+TURBO=lightx2v/Minimax-h3-Turbo
+./thenoise.sh models download lora $TURBO:minimax_h3_fl2v_turbo_4step_v1.3_768p_comfyui_bf16.safetensors --as h3-turbo-4step
+./thenoise.sh models download lora $TURBO:minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors  --as h3-turbo-8step
 ```
 
 ## Usage
@@ -123,13 +125,13 @@ reference's aspect sizes the run. Every other video model refuses references out
 
 ### Turbo LoRAs
 
-Both 768p turbos `--include-turbo` fetches — 4-step v1.3 and 8-step v1.1 — are distilled at
+Both 768p turbos fetched above — 4-step v1.3 and 8-step v1.1 — are distilled at
 **flow shift 6**, not the release's 12, and say so nowhere in the file:
 
 ```bash
 ./thenoise.sh video \
   --recipe H3-Video-INT8 \
-  --lora ./models/h3/loras/minimax_h3_fl2v_turbo_4step_v1.3_768p_comfyui_bf16.safetensors \
+  --lora h3-turbo-4step \
   --prompt "a courier bike cutting through wet neon streets, tyres hissing" \
   --width 1344 --height 768 --frames 124 --steps 4 --flow-shift 6
 ```

@@ -19,30 +19,37 @@ the same options.
 Canny, lineart and softedge work out of the box. Depth and pose need checkpoints:
 
 ```bash
-python scripts/download.py --model controlmaps                # depth + pose + person detector
-python scripts/download.py --model controlmaps --variant base  # depth, crisper
-python scripts/download.py --model controlmaps --variant large # depth, crispest
-python scripts/download.py --model controlmaps --variant pose       # pose + person detector
-python scripts/download.py --model controlmaps --variant pose-r50vd # the better detector
+./thenoise.sh models download controlmaps                    # the defaults below
+./thenoise.sh models download controlmaps --variant base     # depth, crisper
+./thenoise.sh models download controlmaps --variant large    # depth, crispest
+./thenoise.sh models download controlmaps --variant pose     # pose + the small detector
+./thenoise.sh models download controlmaps --variant pose-r50vd  # the better detector
+./thenoise.sh models pools                                    # which entries are here
 ```
 
-Everything lands in `./models/controlmaps`, one directory per checkpoint. Point
-`--controlmap-dir` at that directory and the engine works out which checkpoint is
-which:
+A server already running fetches them itself — the **Fetch checkpoints** button in the
+control-map pane, or [`POST /controlmaps/download`](api.md#filling-a-pool) — and
+`GET /controlmaps` says which kinds it is missing.
+
+Each checkpoint gets a directory of its own under `<store>/thenoise/controlmaps` (`<store>`
+is `--store-dir`, or `$HF_HUB_CACHE`), whose `config.json` says what it is, so a download
+needs no flag afterwards:
 
 ```bash
-./thenoise.sh controlmap --input photo.jpg --type depth \
-  --controlmap-dir ./models/controlmaps --out depth.png
-./thenoise.sh controlmap --input photo.jpg --type pose \
-  --controlmap-dir ./models/controlmaps --out pose.png
+./thenoise.sh controlmap --input photo.jpg --type depth --out depth.png
+./thenoise.sh controlmap --input photo.jpg --type pose --out pose.png
 ```
+
+`models show controlmaps` lists the entries; `models rm controlmaps --variant small` gives
+the bytes back. `--controlmap-dir` points the pool elsewhere, which leaves it to fill by
+hand.
 
 Pose needs **both** of its checkpoints: one finds the people, the other measures their
 joints. With only one in the directory `pose` is not offered, and `--list` says what is
 missing rather than staying quiet about it:
 
 ```bash
-./thenoise.sh controlmap --list --controlmap-dir ./models/controlmaps
+./thenoise.sh controlmap --list
 ```
 
 Ask for more than one `--type` and each map gets its own file (`map_canny.png`,

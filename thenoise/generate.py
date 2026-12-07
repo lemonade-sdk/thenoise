@@ -44,8 +44,10 @@ def _build_runtime(args, command: str):
     from .store.manager import model_of
 
     require_model(args, command)
+    # store_dir too: the pools default to it, LoRAs among them.
     settings = Settings(device=args.device, devices=args.devices,
-                        placement=args.place, lora_dir=args.lora_dir)
+                        placement=args.place, lora_dir=args.lora_dir,
+                        recipe_dir=tuple(args.recipe_dir), store_dir=args.store_dir)
 
     upscaler_dir = ""
     pixel_upscaler = None

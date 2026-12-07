@@ -34,6 +34,8 @@ from thenoise.jobs import JobPlan, JobQueue
 from thenoise.jobs_http import install_job_routes, submit_job
 from thenoise.media_request import MediaRequest
 from thenoise.store.http import install_model_routes
+from thenoise.store.pools import load_pools
+from thenoise.store.pools_http import install_pool_routes, pool_view
 from thenoise.models.config import GenerateRequest
 from thenoise.postprocess.options import (
     POSTPROCESS_NAMES,
@@ -260,10 +262,13 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
     app = FastAPI(title="thenoise", version=__version__,
                   lifespan=job_lifespan if jobs is not None else None)
 
+    pools = load_pools()
+
     if jobs is not None:
         install_job_routes(app, jobs)
         install_routes(app, jobs, runtime)
         install_model_routes(app, jobs, runtime)
+        install_pool_routes(app, jobs, runtime, pools)
 
     def image_job(failure: str, action, out: str):
         """Run one image-producing request, answering with the image or the failure."""
@@ -342,7 +347,8 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
             except Exception:
                 logger.exception("failed to detect scale for upscaler %r", name)
                 scales[name] = 0
-        return {"upscalers": names, "scales": scales}
+        return {"upscalers": names, "scales": scales,
+                **pool_view(pools, "upscalers", runtime.pixel_upscalers.upscaler_dir)}
 
     @app.get("/postprocess")
     def postprocess():
@@ -358,6 +364,8 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
             # The person detectors a pose request crops its people with, by name.
             "detectors": runtime.controlmaps.detectors(),
             "options": runtime.controlmaps.option_schemas(),
+            "missing": runtime.controlmaps.missing(),
+            **pool_view(pools, "controlmaps", runtime.controlmaps.controlmap_dir),
         }
 
     @app.post("/text2image")

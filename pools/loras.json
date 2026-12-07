@@ -1,0 +1,5 @@
+{
+  "pool": "loras",
+  "note": "Put a .safetensors here from any source, or fetch one with `models download lora <org>/<repo>[:<path>]`. Subdirectories allowed.",
+  "entries": []
+}

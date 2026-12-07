@@ -255,12 +255,15 @@ def parse_recipe(path: Path) -> Recipe:
                   size=float(document.get("size") or 0.0), options=options)
 
 
-def built_in_dir(package: Path | None = None,
-                 executable: Path | None = None) -> Path | None:
-    """The set shipped with this install, or ``None`` when it has none.
+def built_in_dir(package: Path | None = None, executable: Path | None = None,
+                 name: str = "recipes") -> Path | None:
+    """The set of ``name`` shipped with this install, or ``None`` when it has none.
 
-    A checkout keeps ``recipes/`` at the repository root, two levels above the package. A
-    portable bundle keeps it beside the bundle's root — which is the interpreter's own
+    ``pools/`` is found the same way as ``recipes/``, which is why the directory name is
+    an argument rather than a second copy of the answer.
+
+    A checkout keeps the directory at the repository root, two levels above the package.
+    A portable bundle keeps it beside the bundle's root — which is the interpreter's own
     directory on Windows, where ``python.exe`` sits at the root, and one level up on
     POSIX, where the interpreter sits in ``bin/``. A checkout's own set is asked first,
     so a venv that happens to hold a ``recipes/`` cannot win over it.
@@ -273,8 +276,8 @@ def built_in_dir(package: Path | None = None,
     """
     here = (package or Path(__file__)).resolve()
     interpreter = (executable or Path(sys.executable)).resolve()
-    candidates = (here.parents[2] / "recipes", interpreter.parent / "recipes",
-                  interpreter.parent.parent / "recipes")
+    candidates = (here.parents[2] / name, interpreter.parent / name,
+                  interpreter.parent.parent / name)
     return next((one for one in candidates if one.is_dir()), None)
 
 

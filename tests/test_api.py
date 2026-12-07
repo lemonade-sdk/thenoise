@@ -686,25 +686,26 @@ def test_upscale_works_without_a_model(client, monkeypatch):
 # ---------------------------------------------------------------- /controlmaps
 
 
-def test_controlmaps_lists_kinds_and_defaults():
+def test_controlmaps_lists_kinds_and_defaults(no_shipped_pools):
     """Extraction needs no diffusion model, so the UI can always fill its dropdowns."""
     res = _endpoint(create_app(_empty_runtime()), "/controlmaps")()
     # The option schemas are the fields each kind takes; asserted on their own below.
     assert set(res["options"]) == set(OPTIONS_BY_KIND)
-    del res["options"]
-    assert res == {
-        "controlmaps": {
-            "canny": ["canny"],
-            "lineart": ["lineart"],
-            "softedge": ["softedge"],
-        },
-        "defaults": {
-            "canny": "canny",
-            "lineart": "lineart",
-            "softedge": "softedge",
-        },
-        "detectors": [],
+    assert res["controlmaps"] == {
+        "canny": ["canny"],
+        "lineart": ["lineart"],
+        "softedge": ["softedge"],
     }
+    assert res["defaults"] == {
+        "canny": "canny",
+        "lineart": "lineart",
+        "softedge": "softedge",
+    }
+    assert res["detectors"] == []
+    # The kinds whose checkpoints are absent are said with the command that brings them.
+    assert set(res["missing"]) == {"depth", "pose"}
+    assert all("models download controlmaps" in one for one in res["missing"].values())
+    assert res["fetchable"] == []
 
 
 def test_controlmaps_describe_the_options_of_every_kind():
@@ -719,29 +720,28 @@ def test_controlmaps_describe_the_options_of_every_kind():
     assert res["options"]["pose"][0]["pool"] == "detectors"
 
 
-def test_controlmaps_list_discovered_depth_checkpoints(tmp_path):
-    """A controlmap dir on disk widens what the dropdowns offer."""
+def test_controlmaps_list_discovered_depth_checkpoints(tmp_path, no_shipped_pools):
+    """A controlmap dir on disk widens what the dropdowns offer, and stops depth being
+    reported as a gap."""
     directory = tmp_path / "depth_anything_v2_small"
     directory.mkdir()
     (directory / "config.json").write_text('{"model_type": "depth_anything"}')
     runtime = Runtime(Settings(controlmap_dir=str(tmp_path)))
     res = _endpoint(create_app(runtime), "/controlmaps")()
-    del res["options"]
-    assert res == {
-        "controlmaps": {
-            "canny": ["canny"],
-            "lineart": ["lineart"],
-            "softedge": ["softedge"],
-            "depth": ["depth_anything_v2_small"],
-        },
-        "defaults": {
-            "canny": "canny",
-            "lineart": "lineart",
-            "softedge": "softedge",
-            "depth": "depth_anything_v2_small",
-        },
-        "detectors": [],
+    assert res["controlmaps"] == {
+        "canny": ["canny"],
+        "lineart": ["lineart"],
+        "softedge": ["softedge"],
+        "depth": ["depth_anything_v2_small"],
     }
+    assert res["defaults"] == {
+        "canny": "canny",
+        "lineart": "lineart",
+        "softedge": "softedge",
+        "depth": "depth_anything_v2_small",
+    }
+    assert res["detectors"] == []
+    assert set(res["missing"]) == {"pose"}
 
 
 def test_controlmaps_list_the_pose_checkpoints(tmp_path):
@@ -860,18 +860,18 @@ def test_controlmap_missing_depth_weights_names_the_download(client, tmp_path):
         "/controlmap", json={"image_b64": _edged_png_b64(), "type": "depth"}
     )
     assert res.status_code == 400
-    assert "scripts/download.py --model controlmaps" in res.text
+    assert "thenoise models download controlmaps" in res.text
 
 
 def test_controlmap_a_pose_request_without_checkpoints_names_the_pose_download(client, tmp_path):
     """The remedy has to be the one that fetches *this* kind, pose being two checkpoints
     of its own rather than the depth model the default variant downloads."""
-    runtime = Runtime(Settings(controlmap_dir=str(tmp_path)))
+    runtime = Runtime(Settings(store_dir=str(tmp_path)))
     res = client(runtime).post(
         "/controlmap", json={"image_b64": _edged_png_b64(), "type": "pose"}
     )
     assert res.status_code == 400
-    assert "--model controlmaps --variant pose" in res.text
+    assert "thenoise models download controlmaps --variant pose" in res.text
 
 
 def test_a_pose_request_becomes_the_pose_options():

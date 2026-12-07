@@ -88,6 +88,7 @@ async function loadUpscalers() {
   if (data) {
     names = (data.upscalers || []).sort();
     upscalerScales = data.scales || {};
+    paintFill('upscalers', data);
   }
   for (const p of ['', 'edit_']) {
     fillSelect($(p + 'pixel_upscaler'), names);

@@ -20,18 +20,15 @@ from thenoise.store import hub as hub_module
 from thenoise.store.hub import GB
 from thenoise.store.models_cli import run_models
 
-from conftest import REVISION, FakeHub, hub_error, hub_file, recipe_file
+from conftest import FakeHub, hub_error, hub_file, models_args, recipe_file
 
 DIT = "dit/main.safetensors"
 VAE = "vae/vae.safetensors"
 
 
-def _args(tmp_path, action="list", name="", as_json=False, dry_run=False, keep=(),
-          **over) -> Namespace:
-    base = dict(action=action, name=name, json=as_json, dry_run=dry_run, keep=list(keep),
-                recipe_dir=[str(tmp_path)], store_dir=str(tmp_path / "store"))
-    base.update(over)
-    return Namespace(**base)
+def _args(tmp_path, action="list", **over) -> Namespace:
+    over.setdefault("recipe_dir", [str(tmp_path)])
+    return models_args(tmp_path, action, **over)
 
 
 @pytest.fixture
@@ -110,7 +107,7 @@ def test_json_answers_with_both_names_and_the_store(tmp_path, capsys,
 
 def test_show_wants_a_name(tmp_path, no_shipped_recipes):
     recipe_file(tmp_path, "user.Anima-Base")
-    with pytest.raises(SystemExit, match="names one recipe"):
+    with pytest.raises(SystemExit, match="names a recipe or a pool"):
         run_models(_args(tmp_path, action="show"))
 
 
@@ -203,7 +200,7 @@ def test_a_cancelled_download_says_what_it_left_behind(tmp_path, capsys,
 
 def test_download_wants_a_recipe_of_its_own(tmp_path, no_shipped_recipes, registry):
     recipe_file(tmp_path, "user.Test")
-    with pytest.raises(SystemExit, match="names one recipe"):
+    with pytest.raises(SystemExit, match="names a recipe or a pool"):
         run_models(_args(tmp_path, action="download"))
     with pytest.raises(SystemExit, match="no recipe"):
         run_models(_args(tmp_path, action="download", name="Else"))

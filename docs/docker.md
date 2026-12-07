@@ -80,6 +80,9 @@ docker compose -f docker/docker-compose.yml --profile tools run --rm download \
 # what there is to fetch, and which of them this store already holds
 docker compose -f docker/docker-compose.yml --profile tools run --rm models list
 
+# control maps and pixel upscalers: the same store, under `thenoise/`
+docker compose -f docker/docker-compose.yml --profile tools run --rm download controlmaps
+
 # serve it: web UI at http://localhost:8000/
 docker compose -f docker/docker-compose.yml up -d anima
 
@@ -98,8 +101,8 @@ the compose file passes it through.
 
 Mount the store `:ro` once the downloads are done and everything still works
 except the fetching: a load, a listing and `GET /models` only read. A
-`models download`, a `models rm` or a `POST /models/load` with `"download": true`
-against a read-only store is refused with the store named.
+`models download`, a `models rm`, a `POST /models/load` with `"download": true` or a
+`POST /controlmaps/download` against a read-only store is refused with the store named.
 
 ## docker run
 
@@ -152,7 +155,7 @@ override any of them:
 | `TORCHINDUCTOR_CACHE_DIR` | `/cache/inductor` | `torch.compile` graphs |
 | `TORCH_EXTENSIONS_DIR` | `/cache/torch-extensions` | JIT-compiled C++ extensions |
 | `HF_HOME` | `/cache/huggingface` | the Hub token and anything fetched from the Hub at runtime |
-| `HF_HUB_CACHE` | **`/models`** | the checkpoints — deliberately not under `/cache`, which is documented as deletable |
+| `HF_HUB_CACHE` | **`/models`** | the checkpoints, plus the control maps, pixel upscalers and LoRAs under `thenoise/` — deliberately not under `/cache`, which is documented as deletable |
 
 ## Startup, shutdown, switching models
 

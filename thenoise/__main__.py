@@ -52,15 +52,14 @@ def _serve(args) -> None:
     import uvicorn
 
     app = create_app(runtime, jobs=jobs)
-    medium = runtime.medium
-    if medium == "image":
-        print(f"thenoise serving model '{runtime.model_name}' on {runtime.device}")
-    elif medium:
-        print(f"thenoise serving {medium} model '{runtime.model_name}' "
-              f"on {runtime.device}")
-    else:
-        print(f"thenoise serving WITHOUT a model on {runtime.device} "
-              f"(only upscaling and control-map extraction are available)")
+    # One line about the server, and where the unnamed pools were read from: which model
+    # is resident is the runtime's log to give, because it changes while this runs.
+    # Flushed, because redirected stdout is block-buffered and a banner that arrives
+    # after the boot it explains explains nothing.
+    print(f"thenoise serving on {settings.host}:{settings.port} ({runtime.device})\n"
+          f"  control maps {settings.controlmap_dir}\n"
+          f"  pixel upscalers {settings.upscaler_dir}\n"
+          f"  LoRAs {settings.lora_dir}", flush=True)
     logging.getLogger("uvicorn.access").addFilter(_QuietReads())
     uvicorn.run(app, host=settings.host, port=settings.port)
 

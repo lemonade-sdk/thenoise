@@ -38,6 +38,15 @@ class Settings:
     recipe_dir: tuple[str, ...] = ()  # --recipe-dir, in the order given
     store_dir: str = ""       # --store-dir, the hub cache a recipe's files come from
 
+    def __post_init__(self) -> None:
+        from .store.hub import pool_dir   # pulls in huggingface_hub: not at module scope
+
+        for name, pool in (("controlmap_dir", "controlmaps"),
+                           ("upscaler_dir", "upscalers"),
+                           ("lora_dir", "loras")):
+            if not getattr(self, name):
+                setattr(self, name, str(pool_dir(pool, self.store_dir)))
+
 
 @dataclass
 class ModelPaths:
@@ -100,7 +109,8 @@ class Runtime:
         self._upscaler = PixelUpscaleController(self._pixel_upscalers)
         # Control-map checkpoints: model-free too, and independent of the upscalers.
         self._controlmaps = ControlMapManager(
-            device=self._device, controlmap_dir=settings.controlmap_dir
+            device=self._device, controlmap_dir=settings.controlmap_dir,
+            store_dir=settings.store_dir,
         )
         self._controlmap = ControlMapController(self._controlmaps)
         self._pipeline = None

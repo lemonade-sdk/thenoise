@@ -1411,6 +1411,44 @@ body.swapping #mesh_generate {
   min-height: 1.4em;
 }
 
+.pool-fill {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  margin-top: .45rem;
+}
+
+.pool-fill .btn {
+  align-self: flex-start;
+}
+
+.pool-fill .job-progress {
+  margin-top: 0;
+}
+
+.pool-fill .hint.fill-error {
+  color: var(--err);
+}
+
+.model-search {
+  margin-top: .7rem;
+}
+
+.model-search input {
+  width: 100%;
+  background: var(--input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: .5rem .65rem;
+  font-size: .82rem;
+}
+
+.model-search input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 .model-list {
   display: flex;
   flex-direction: column;

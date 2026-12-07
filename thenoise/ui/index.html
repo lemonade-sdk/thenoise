@@ -335,9 +335,10 @@
 <div class="view hidden" id="view-upscale">
 <div class="no-model hidden" id="no_upscaler">
   <div class="no-model-title">Upscaling is not available</div>
-  <div class="no-model-sub">No upscaler models found. Start the server with
-    <span class="kbd">--upscaler-dir</span> pointing to a directory containing
-    pixel upscaler <span class="kbd">.safetensors</span> files to enable it.</div>
+  <div class="no-model-sub">No nets in the upscaler pool. Fetch them with
+    <span class="kbd">thenoise models download upscalers</span>, or put
+    <span class="kbd">.safetensors</span> files in that directory — the server reads it
+    again, so nothing needs restarting.</div>
 </div>
 <aside class="sidebar">
   <div class="field">
@@ -354,6 +355,15 @@
     <label class="label" for="upscaler_model">Upscaler model</label>
     <select id="upscaler_model"></select>
   </div>
+  <div class="pool-fill" id="upscaler_fill_row">
+    <button class="btn small" id="upscaler_fill" type="button">Fetch nets</button>
+    <div class="job-progress hidden" id="upscaler_fill_progress">
+      <span class="job-progress-label" id="upscaler_fill_label"></span>
+      <div class="job-track"><div class="job-bar" id="upscaler_fill_bar"></div></div>
+    </div>
+    <div class="hint" id="upscaler_fill_note"></div>
+  </div>
+
 
   <div class="range">
     <div class="range-head">
@@ -401,7 +411,17 @@
   <div class="field">
     <label class="label" for="cm_type">Detect</label>
     <select id="cm_type"></select>
+    <div class="hint hidden" id="cm_missing"></div>
   </div>
+  <div class="pool-fill" id="cm_fill_row">
+    <button class="btn small" id="cm_fill" type="button">Fetch checkpoints</button>
+    <div class="job-progress hidden" id="cm_fill_progress">
+      <span class="job-progress-label" id="cm_fill_label"></span>
+      <div class="job-track"><div class="job-bar" id="cm_fill_bar"></div></div>
+    </div>
+    <div class="hint" id="cm_fill_note"></div>
+  </div>
+
 
   <div class="field" id="cm_model_field">
     <label class="label" for="cm_model">Method</label>
@@ -464,6 +484,11 @@
       <span class="timer" id="model_timer"><span class="dot"></span><span id="model_timer_text"></span></span>
     </div>
 
+    <div class="model-search">
+      <input type="search" id="model_search" autocomplete="off" spellcheck="false"
+             placeholder="name, family or kind" aria-label="Filter the recipes">
+    </div>
+
     <div class="model-list" id="model_list"></div>
     <div class="model-note" id="model_note"></div>
   </div>
@@ -484,6 +509,7 @@
 <script src="static/js/helpers.js"></script>
 <script src="static/js/app.js"></script>
 <script src="static/js/model.js"></script>
+<script src="static/js/pools.js"></script>
 <script src="static/js/controlmap.js"></script>
 <script src="static/js/video.js"></script>
 <script src="static/js/viewer.js"></script>
