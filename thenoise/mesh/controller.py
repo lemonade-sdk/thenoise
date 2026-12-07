@@ -15,7 +15,7 @@ from thenoise.utils.image_tensor import load_image
 from thenoise.utils.lora_roles import check_lora_roles
 from thenoise.utils.pipeline_cache import PipelineCache, content_digest
 
-from .finish import finish_mesh
+from .finish import finish
 from .spec import MeshSpec, ResolvedMesh
 from .write import write_mesh
 
@@ -98,7 +98,7 @@ class MeshPipelineController:
                 key=(*key, spec.octree_resolution, spec.bounds, spec.mc_level),
             )
             cut = mesh.faces.shape[0]
-            mesh = finish_mesh(mesh.scaled(spec.scale), spec.finish, token.check,
+            mesh = finish(mesh.scaled(spec.scale), spec.finish, token.check,
                                progress,
                                budget=model.triangle_budget(cut, spec.finish.triangles))
             drawn = write_mesh(mesh, output, spec.output_format)

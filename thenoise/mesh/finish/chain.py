@@ -22,6 +22,11 @@ def _floaters(mesh, ask: Ask, *, floaters: float):
     return drop_islands(mesh, floaters)
 
 
+def _holes(mesh, ask: Ask, *, holes: float):
+    from .fill import fill_holes
+    return fill_holes(mesh, holes)
+
+
 def _simplify(mesh, ask: Ask, *, triangles: float):
     from .simplify import reduce_to
     return reduce_to(mesh, ask.budget or round(mesh.faces.shape[0] * triangles))
@@ -31,8 +36,8 @@ def _smooth(mesh, ask: Ask, *, smooth: float):
     from .smooth import relax_surface
     return relax_surface(mesh, smooth, ask.check)
 
-FILTERS: Dict[str, Callable] = {"floaters": _floaters, "simplify": _simplify,
-                                "smooth": _smooth}
+FILTERS: Dict[str, Callable] = {"floaters": _floaters, "holes": _holes,
+                                "simplify": _simplify, "smooth": _smooth}
 
 def _asked(spec, ask: Ask):
     """A filter with the run's stop signal already in hand."""
@@ -44,11 +49,8 @@ def _asked(spec, ask: Ask):
 
 def finish_mesh(mesh, options, check: Callable[[], None],
                 progress: Callable[..., None], budget: int = 0):
-    """What the request asked of the cut, in declared order; the mesh itself if nothing.
-
-    Every filter works where the mesh already is. The reducer is the one that needs the
-    host, and it takes it for itself, so nothing here is handed over wholesale - which is
-    what left the piece rule and the relaxation running on the CPU beside a free GPU.
+    """What the request asked of the cut, in declared order, in this process; the mesh
+    itself if nothing.
     """
     stages = filter_specs(FINISH)
     ask = Ask(check=check, budget=budget)
