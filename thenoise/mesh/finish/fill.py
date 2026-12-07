@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import torch
 from torch import Tensor
 
-from ..extract import Mesh
+from ..extract import Mesh, counts, edge_keys, edge_pairs, how_many
 
 logger = logging.getLogger(__name__)
 
@@ -16,22 +17,31 @@ MINIMUM_RIM = 3
 ARTEFACT_EDGES = 8.0
 
 
+@dataclass(frozen=True)
+class Openings:
+    """The rims a surface leaves open, and the two things about that surface every later
+    question is measured against: the census of its wound edges, and the length they average."""
+
+    rims: List[List[int]]
+    census: Tuple[Tensor, Tensor]
+    mean_edge: float
+
+
 def close_artefacts(mesh: Mesh) -> Mesh:
     """``mesh`` with the openings the cut left bridged, and nothing else decided about it."""
-    rims = open_rims(mesh)
-    if not rims:
+    opened = open_rims(mesh)
+    if not opened.rims:
         return mesh
-    drawn = mesh.faces[mesh.drawable_faces()]
     count = mesh.vertices.shape[0]
-    run = torch.unique(_run(drawn, count), return_counts=True)
-    limit = ARTEFACT_EDGES * _mean_edge(drawn, mesh.vertices)
+    limit = ARTEFACT_EDGES * opened.mean_edge
     added: List[Sequence[int]] = []
     closed = 0
-    for rim in rims:
+    for rim in opened.rims:
         if _span(mesh.vertices[list(rim)]) > limit:
             continue
         bridge = _bridge(mesh, rim)
-        if not bridge or bool(_running_with(run, mesh.faces.new_tensor(bridge), count).any()):
+        if not bridge or bool(_running_with(opened.census,
+                                            mesh.faces.new_tensor(bridge), count).any()):
             continue
         added.extend(bridge)
         closed += 1
@@ -42,17 +52,17 @@ def close_artefacts(mesh: Mesh) -> Mesh:
                 torch.cat([mesh.faces, mesh.faces.new_tensor(added)]), mesh.colors)
 
 
-def open_rims(mesh: Mesh) -> List[List[int]]:
-    """Each opening as its rim, walked over the faces the writer keeps. Directions are counted
+def open_rims(mesh: Mesh) -> Openings:
+    """Each opening as its rim, walked over the faces a reader is given — directions counted
     apart, because an edge run three times reads as interior and would tear a rim in two."""
     count = mesh.vertices.shape[0]
-    values, times = torch.unique(_run(mesh.faces[mesh.drawable_faces()], count),
-                                 return_counts=True)
-    reverse = values % count * count + values // count
-    back = torch.searchsorted(values, reverse).clamp(max=values.shape[0] - 1)
-    left = times - torch.where(values[back] == reverse, times[back], torch.zeros_like(times))
+    drawn = mesh.faces[mesh.drawable_faces()]
+    census = counts(edge_keys(edge_pairs(drawn), count, wound=True))
+    values, times = census
+    left = times - how_many(census, values % count * count + values // count)
+    mean = _mean_edge(drawn, mesh.vertices)
     if not bool((left > 0).any()):
-        return []
+        return Openings([], census, mean)
     ends = torch.stack([values // count, values % count], dim=1)[left > 0]
     ends = ends.repeat_interleave(left[left > 0], dim=0)
 
@@ -64,7 +74,7 @@ def open_rims(mesh: Mesh) -> List[List[int]]:
     for start in list(following):
         while following.get(start):
             rims.extend(_walk(start, following))
-    return [one for one in rims if len(one) >= MINIMUM_RIM]
+    return Openings([one for one in rims if len(one) >= MINIMUM_RIM], census, mean)
 
 
 def _walk(start: int, following: Dict[int, List[int]]) -> List[List[int]]:
@@ -91,20 +101,9 @@ def _walk(start: int, following: Dict[int, List[int]]) -> List[List[int]]:
         where = nxt
 
 
-def _pairs(faces: Tensor) -> Tensor:
-    """Each face's three edges, in the order the face runs them."""
-    return torch.cat([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-
-
-def _run(faces: Tensor, count: int) -> Tensor:
-    """Each edge as one number, one per direction the faces run it in."""
-    pairs = _pairs(faces)
-    return pairs[:, 0] * count + pairs[:, 1]
-
-
 def _mean_edge(faces: Tensor, points: Tensor) -> float:
     """How far apart the cut's own positions are, which is the only scale an artefact has."""
-    pairs = _pairs(faces)
+    pairs = edge_pairs(faces)
     return float((points[pairs[:, 0]] - points[pairs[:, 1]]).norm(dim=1).mean())
 
 
@@ -115,14 +114,12 @@ def _span(points: Tensor) -> float:
     return float((points.amax(dim=0) - points.amin(dim=0)).norm())
 
 
-def _running_with(run: Tuple[Tensor, Tensor], caps: Tensor, count: int) -> Tensor:
+def _running_with(census: Tuple[Tensor, Tensor], caps: Tensor, count: int) -> Tensor:
     """Which of ``caps`` run an edge more than once between them and the surface: such a cap is
     wound inside out, so its whole opening is left rather than half filled."""
-    edges, times = run
-    key = _run(caps, count)
-    one, own = torch.unique(key, return_counts=True)
-    at = torch.searchsorted(edges, one).clamp(max=edges.shape[0] - 1)
-    twice = own + torch.where(edges[at] == one, times[at], torch.zeros_like(own))
+    key = edge_keys(edge_pairs(caps), count, wound=True)
+    one, own = counts(key)
+    twice = own + how_many(census, one)
     return torch.isin(key.reshape(caps.shape[0], 3), one[twice > 1]).any(dim=1)
 
 
@@ -204,4 +201,4 @@ def _cross(one_x: float, one_y: float, other_x: float, other_y: float) -> float:
     return one_x * other_y - one_y * other_x
 
 
-__all__ = ["ARTEFACT_EDGES", "close_artefacts", "open_rims"]
+__all__ = ["ARTEFACT_EDGES", "Openings", "close_artefacts", "open_rims"]

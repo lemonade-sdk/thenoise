@@ -1,13 +1,15 @@
 import math
+from dataclasses import dataclass
+from typing import Optional
 
 import pytest
 
 from thenoise.mesh.finish.options import DEFAULTS as FINISH_DEFAULTS, MeshFinishOptions
-from thenoise.mesh.options import ShapeOptions, VolumeOptions, figures
+from thenoise.mesh.options import (ShapeOptions, VolumeOptions, figures, options_for)
 from thenoise.mesh.spec import OUTPUT_FORMATS, MeshSpec, mode_of
 from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
 from thenoise.utils.attention import DEFAULT_ATTENTION
-from thenoise.utils.options import defaults_of, option_meta, option_names
+from thenoise.utils.options import defaults_of, option, option_meta, option_names
 
 DEFAULTS = {
     "attention": DEFAULT_ATTENTION,
@@ -124,14 +126,21 @@ def test_the_container_is_one_of_the_two_writers():
 
 def test_the_volume_must_be_fine_enough_to_have_a_surface_in():
     with pytest.raises(ValueError, match="octree_resolution"):
-        MeshSpec().resolve({**DEFAULTS, "octree_resolution": 4})
+        MeshSpec().resolve({**DEFAULTS, "octree_resolution": 4}, VolumeOptions)
 
 
 def test_the_numbers_have_to_be_numbers_the_solvers_can_use():
     for field, value in [("guidance_scale", -1.0), ("guidance_scale", math.nan),
                          ("bounds", 0.0), ("mc_level", math.inf)]:
         with pytest.raises(ValueError, match=field):
-            MeshSpec(**{field: value}).resolve(DEFAULTS)
+            MeshSpec(**{field: value}).resolve(DEFAULTS, VolumeOptions)
+
+
+def test_a_value_that_is_not_a_number_is_refused_as_one():
+    """A preference that arrived as text is a bug in the model, and the answer should name
+    it rather than raise whatever the comparison happens to raise."""
+    with pytest.raises(ValueError, match="bounds is not a number"):
+        MeshSpec().resolve({**DEFAULTS, "bounds": "1.0"}, VolumeOptions)
 
 
 def test_the_seed_is_inside_torchs_range():
@@ -200,6 +209,16 @@ def test_a_step_a_request_would_be_refused_for_goes_with_its_word():
 def test_an_option_nothing_answers_for_is_not_offered():
     assert list(figures(VolumeOptions, {})) == ["scale"]
     assert list(figures(VolumeOptions, {"num_latents": 4096})) == ["scale", "latents"]
+
+
+def test_an_option_with_no_words_to_offer_is_no_menu_but_still_a_field():
+    @dataclass(frozen=True)
+    class Flat(ShapeOptions):
+        rings: Optional[int] = option(None, label="Rings", ge=1, le=8)
+
+    prefs = {"rings": 4, "scale": 1.0}
+    assert list(figures(Flat, prefs)) == ["scale"]
+    assert options_for(MeshSpec(rings=6), Flat, prefs).rings == 6
 
 
 def test_an_option_is_declared_once_on_the_request():

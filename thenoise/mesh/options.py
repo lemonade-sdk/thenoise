@@ -6,7 +6,7 @@ from typing import Any, Mapping, Optional
 from thenoise.utils.options import option, validate
 
 
-@dataclass
+@dataclass(frozen=True)
 class ShapeOptions:
     scale: Optional[float] = option(
         1.0, label="Export scale", ge=0.001, le=1000.0,
@@ -22,7 +22,7 @@ class ShapeOptions:
         validate(self)
 
 
-@dataclass
+@dataclass(frozen=True)
 class VolumeOptions(ShapeOptions):
     latents: Optional[int] = option(
         None, label="Detail level", ge=1, le=16384, whole=True, pref="num_latents",
@@ -49,37 +49,42 @@ class VolumeOptions(ShapeOptions):
         rungs=(("sharp", 0.5), ("standard", 1), ("fatten", 2), ("extra fatten", 4)))
 
 
+def _figure(entry, prefs: Mapping[str, Any]):
+    """What this model answers for a declared option, under the name the model writes it."""
+    return prefs.get(entry.metadata.get("pref") or entry.name, entry.default)
+
+
 def options_for(request, options: type, prefs: Mapping[str, Any]) -> ShapeOptions:
     """A name this model's declaration does not carry is left out rather than refused: a
     request aimed at another model keeps working against this one."""
     asked = dict(getattr(request, "model_extra", None) or {})
     solved = {}
     for entry in fields(options):
-        name = entry.name
-        value = getattr(request, name, asked.get(name))
+        value = getattr(request, entry.name, asked.get(entry.name))
         if value is None:
-            value = prefs.get(entry.metadata.get("pref") or name, entry.default)
+            value = _figure(entry, prefs)
         if value is None:
-            raise ValueError(f"{options.__name__} declares {name}, which nothing answers")
-        solved[name] = value
+            raise ValueError(f"{options.__name__} declares {entry.name}, which nothing answers")
+        solved[entry.name] = value
     return options(**solved)
 
 
 def figures(options: type, prefs: Mapping[str, Any]) -> dict:
     offered = {}
     for entry in fields(options):
-        own = prefs.get(entry.metadata.get("pref") or entry.name, entry.default)
-        if own is None:
+        own = _figure(entry, prefs)
+        if own is None or not entry.metadata.get("rungs"):
             continue
-        offered[entry.name] = {"figure": own, "steps": _steps(own, entry.metadata)}
+        offered[entry.name] = {"figure": own, "steps": _steps(entry, own)}
     return offered
 
 
-def _steps(own, meta: Mapping[str, Any]) -> list:
+def _steps(entry, own) -> list:
     """A step past an edge goes with its word; two words over one whole number are one."""
+    meta = entry.metadata
     low, high = meta.get("ge"), meta.get("le")
     steps, seen = [], set()
-    for word, ratio in meta.get("rungs", ()):
+    for word, ratio in meta.get("rungs"):
         value = own * ratio
         value = round(value) if meta.get("whole") else round(value, 10)
         if value in seen or (low is not None and value < low) \

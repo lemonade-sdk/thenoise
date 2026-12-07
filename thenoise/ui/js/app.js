@@ -142,10 +142,12 @@ function fillSamplers(names) {
 }
 
 function fillFigures(figures) {
-  for (const [name, own] of Object.entries(figures || {})) {
+  if (!figures) return;
+  for (const name of FIGURED) {
     const sel = $('mesh_' + name);
     if (!sel) continue;
-    const words = new Map(own.steps.map(one => [String(one.value), one.name]));
+    const steps = (figures[name] || {}).steps || [];
+    const words = new Map(steps.map(one => [String(one.value), one.name]));
     const offered = [...words.keys()];
     const keep = sel.value;
     fillSelect(sel, offered, value => words.get(value));

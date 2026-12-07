@@ -37,7 +37,10 @@ def _padding(offset: int) -> int:
     return -offset % _ALIGNMENT
 
 
-def _host(mesh: Mesh) -> Mesh:
+CARRIES_COLOUR = {"glb"}
+
+
+def _host(mesh: Mesh, container: str) -> Mesh:
     """Every writer starts here: on the host, finite, and without the faces no reader can draw."""
     if mesh.is_empty:
         raise ValueError("there is no mesh to write")
@@ -51,19 +54,15 @@ def _host(mesh: Mesh) -> Mesh:
         logger.info("write: %d of %d triangles have no shape to draw and were left out; %d "
                     "thin ones stayed to hold an edge nothing else spans",
                     left_out, mesh.faces.shape[0], held)
-    return local
-
-
-def _colour_left_out(mesh: Mesh, container: str) -> None:
-    if mesh.colors is not None:
+    if mesh.colors is not None and container not in CARRIES_COLOUR:
         logger.info("write: %s carries no vertex colour, so the paint on %d positions is "
                     "left out", container, mesh.colors.shape[0])
+    return local
 
 
 def write_obj(mesh: Mesh, path: str | Path) -> Mesh:
     """``v`` and ``vn`` lines then ``f v//vn`` lines, 1-based as OBJ counts."""
-    local = _host(mesh)
-    _colour_left_out(mesh, "obj")
+    local = _host(mesh, "obj")
     normals = local.smooth_normals()
     corners = (local.faces + 1).tolist()
     with open(path, "w", encoding="utf-8") as text:
@@ -81,7 +80,7 @@ def write_obj(mesh: Mesh, path: str | Path) -> Mesh:
 
 def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
     """One primitive under a diffuse material: a metal default renders vertex colour black."""
-    local = _host(mesh)
+    local = _host(mesh, "glb")
     # A colour keeps a byte per channel: a reader mixes between vertices, not within one.
     attributes = {"POSITION": local.vertices.to(torch.float32).contiguous(),
                   "NORMAL": local.smooth_normals().to(torch.float32).contiguous()}
@@ -152,8 +151,7 @@ _STL_DTYPE = np.dtype([("normal", "<f4", 3), ("vertices", "<f4", 9), ("attribute
 def write_stl(mesh: Mesh, path: str | Path) -> Mesh:
     """Binary STL: independent triangles with their own normals, which is what a cut is.
     Units are whatever the model's space means to whoever opens it."""
-    local = _host(mesh)
-    _colour_left_out(mesh, "stl")
+    local = _host(mesh, "stl")
     faces = local.faces.shape[0]
     positions = local.vertices.to(torch.float32)
     with open(path, "wb") as out:

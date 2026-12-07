@@ -11,7 +11,10 @@ import torch
 
 from conftest import CATALOG_IDS, IMAGE_CATALOG, IMAGE_CATALOG_IDS, MODEL_CATALOG
 from thenoise.mediums import MEDIUMS, controller_for
+from thenoise.mesh.options import options_for
+from thenoise.mesh.spec import MeshSpec
 from thenoise.models.base import DiffusionModel
+from thenoise.models.mesh_base import MeshModel
 from thenoise.samplers import create_sampler
 from thenoise.upscale import (
     SesquiLSRUpscaler,
@@ -23,6 +26,16 @@ from thenoise.upscale import (
 def test_model_defaults_are_a_usable_superset_of_the_base(model):
     """A merge that drops a base preference KeyErrors at request time."""
     assert set(DiffusionModel.DEFAULT_PREFS) <= set(model.DEFAULT_PREFS)
+
+
+SHAPES = [cls for cls in MODEL_CATALOG if issubclass(cls, MeshModel)]
+
+
+@pytest.mark.parametrize("model", SHAPES, ids=[cls.name for cls in SHAPES])
+def test_a_shape_model_answers_every_option_it_declares(model):
+    """An option the preferences do not carry is a refusal on somebody's request, halfway
+    into a job, rather than a bug caught when the model was added."""
+    assert options_for(MeshSpec(image=b"x"), model.MESH_OPTIONS, model.DEFAULT_PREFS)
 
 
 def test_every_catalog_medium_is_served():

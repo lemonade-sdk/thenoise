@@ -20,6 +20,7 @@ from thenoise.runtime import ModelPaths, Settings
 from thenoise.store.manager import Store
 from thenoise.upscale_cli import run_upscale
 from thenoise.utils.paths import ensure_png_extension
+from thenoise.mesh.options import VolumeOptions
 from thenoise.mesh_cli import run_mesh
 from thenoise.video_cli import run_video
 
@@ -116,7 +117,7 @@ class _FakeShape:
 
     def resolve(self, spec):
         self.spec = spec
-        return spec.resolve(self.DEFAULTS)
+        return spec.resolve(self.DEFAULTS, VolumeOptions)
 
     def render(self, spec, token, progress, output):
         progress("sampling", spec.steps, spec.steps)

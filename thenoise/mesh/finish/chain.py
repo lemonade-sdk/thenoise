@@ -10,10 +10,10 @@ from .options import DEFAULTS, FINISH, filter_specs
 
 @dataclass(frozen=True)
 class Ask:
-    """What a filter is asked with beyond its knobs: how to stop, and the budget its run
-    resolved to, since only the shape knows what its own fraction of triangles is worth."""
+    """What a filter is asked with beyond its knobs: how to stop, and the triangle count its
+    run resolved to, since only the model knows what its own fraction is worth."""
     check: Callable[[], None]
-    budget: int = 0
+    budget: int
 
 
 def _floaters(mesh, ask: Ask, *, floaters: float):
@@ -23,7 +23,7 @@ def _floaters(mesh, ask: Ask, *, floaters: float):
 
 def _simplify(mesh, ask: Ask, *, triangles: float):
     from .simplify import reduce_to
-    return reduce_to(mesh, ask.budget or round(mesh.faces.shape[0] * triangles))
+    return reduce_to(mesh, ask.budget)
 
 
 def _smooth(mesh, ask: Ask, *, smooth: float):
@@ -42,7 +42,7 @@ def _asked(spec, ask: Ask):
 
 
 def finish_mesh(mesh, options, check: Callable[[], None],
-                progress: Callable[..., None], budget: int = 0):
+                progress: Callable[..., None], budget: int):
     """What the request asked of the cut, in declared order, and then the openings the cut
     left bridged, which no request is asked about."""
     stages = filter_specs(FINISH)

@@ -69,6 +69,12 @@ def panes():
     }
 
 
+def figured():
+    """The pane fields whose menus the loaded model's `figures` fill."""
+    listed = re.search(r"const FIGURED = \[(.*?)\];", table_source(), re.S).group(1)
+    return set(re.findall(r"'([a-z_]+)'", listed))
+
+
 def categories(names, table=None):
     """The categories of one pane, in the order that pane names them."""
     table = table or fields()

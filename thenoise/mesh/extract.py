@@ -66,6 +66,34 @@ _TET_TABLES = torch.stack((_TET_TRIANGLES, _TET_TRIANGLES.flip(-2)))
 _FLIP = (ORIENTATION < 0).to(torch.long)
 
 
+def edge_pairs(faces: Tensor) -> Tensor:
+    """Every edge of ``faces`` as a pair of indices, in the order the faces run them."""
+    return torch.stack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]).flatten(0, 1)
+
+
+def edge_keys(pairs: Tensor, count: int, wound: bool = False) -> Tensor:
+    """Each edge as one number over ``count`` positions. Wound, an edge run both ways is two
+    numbers; unwound, a face cannot say which way it was run."""
+    if not wound:
+        pairs = torch.stack((pairs.min(dim=-1).values, pairs.max(dim=-1).values), dim=-1)
+    return pairs[..., 0] * count + pairs[..., 1]
+
+
+def counts(keys: Tensor) -> tuple[Tensor, Tensor]:
+    """A census of ``keys``: each distinct one and how many times it appears."""
+    return torch.unique(keys.reshape(-1), return_counts=True)
+
+
+def how_many(census: tuple[Tensor, Tensor], keys: Tensor) -> Tensor:
+    """How many times a census counts each of ``keys``, which may repeat; one the census
+    never saw counts nothing."""
+    values, times = census
+    if values.numel() == 0:
+        return torch.zeros_like(keys)
+    at = torch.searchsorted(values, keys).clamp(max=values.shape[0] - 1)
+    return torch.where(values[at] == keys, times[at], torch.zeros_like(keys))
+
+
 @dataclass(frozen=True)
 class Mesh:
     """A triangle soup: ``[V, 3]`` positions, ``[F, 3]`` indices into them, and one colour per
@@ -175,19 +203,13 @@ class Mesh:
         """Faces that close one of their own edges: exactly one other face over every edge of
         theirs, and one of those edges not covered twice by the faces that already draw."""
         every = self._edge_keys(self.faces)
-        over = self._edge_keys(self.faces[drawn])
-        values, times = torch.unique(every.reshape(-1), return_counts=True)
-        kept, kept_times = torch.unique(over.reshape(-1), return_counts=True)
-        cover = torch.zeros_like(times)
-        cover[torch.searchsorted(values, kept)] = kept_times
-        about = torch.searchsorted(values, every)
-        return (times[about] == 2).all(dim=1) & (cover[about] < 2).any(dim=1)
+        total = how_many(counts(every), every)
+        kept = how_many(counts(self._edge_keys(self.faces[drawn])), every)
+        return (total == 2).all(dim=1) & (kept < 2).any(dim=1)
 
     def _edge_keys(self, faces: Tensor) -> Tensor:
         """Each edge of ``faces`` as one number, the same however the face winds it."""
-        pairs = torch.stack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], dim=1)
-        count = self.vertices.shape[0]
-        return pairs.min(dim=-1).values * count + pairs.max(dim=-1).values
+        return edge_keys(edge_pairs(faces), self.vertices.shape[0]).reshape(faces.shape[0], 3)
 
     def smooth_normals(self) -> Tensor:
         """The way every point faces: neighbours within NORMAL_CREASE_DEGREES of the widest."""
@@ -268,8 +290,7 @@ def extract_surface(volume: SdfVolume) -> Mesh:
         cut.append(pairs.view(-1, 3, 2)[triangles.reshape(-1)])
 
     pairs = torch.cat(cut).reshape(-1, 2)
-    unique, inverse = torch.unique(pairs.min(-1).values * plane + pairs.max(-1).values,
-                                   return_inverse=True)
+    unique, inverse = torch.unique(edge_keys(pairs, plane), return_inverse=True)
     faces = inverse.view(-1, 3)
     distinct = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) \
         & (faces[:, 0] != faces[:, 2])
@@ -282,4 +303,5 @@ def extract_surface(volume: SdfVolume) -> Mesh:
     return Mesh(vertices=points[used], faces=lookup[faces])
 
 
-__all__ = ["ORIENTATION", "TETRAHEDRA", "Mesh", "empty_mesh", "extract_surface"]
+__all__ = ["ORIENTATION", "TETRAHEDRA", "Mesh", "counts", "edge_keys", "edge_pairs",
+           "empty_mesh", "extract_surface", "how_many"]

@@ -111,13 +111,13 @@ class MeshPipelineController:
                 content_digest(load_image(io.BytesIO(one)) for one in spec.images))
 
     @classmethod
-    def _sampling_key(cls, spec: ResolvedMesh, options: list) -> tuple:
+    def _sampling_key(cls, spec: ResolvedMesh, reads: list) -> tuple:
         """Another seed, sampler, attention method, LoRA, token count, ladder or shift is
         another shape."""
         worn = tuple(sorted((role, tuple(files))
                             for role, files in spec.lora_specs.items()))
         return (*cls._cache_key(spec), spec.seed, spec.steps, spec.sigmas,
-                spec.flow_shift, spec.sampler, spec.attention, *options, worn)
+                spec.flow_shift, spec.sampler, spec.attention, *reads, worn)
 
     def _denoise(self, latents, cond, params, spec: ResolvedMesh, token: Cancellation,
                  progress):

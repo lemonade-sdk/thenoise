@@ -108,6 +108,8 @@ const PANES = {
             'output_format', 'scale'],
 };
 
+const FIGURED = ['latents', 'octree_resolution', 'bounds', 'mc_level', 'scale'];
+
 /* What a field of each kind is asked with. A field's `kind` is how its value is read, which
    is not always the control: a shape's menus hold numbers the loaded model filled. */
 const CONTROL = {text: 'textarea', int: 'number', real: 'number', grid: 'text',

@@ -27,6 +27,7 @@ forget to say what it accepts.
 from __future__ import annotations
 
 import argparse
+import numbers
 from dataclasses import dataclass, field, fields
 from typing import Any, Dict, Optional, Sequence, Tuple, get_type_hints
 
@@ -203,6 +204,14 @@ def flat_values(source: type, holder: Any, noun: str = "knob") -> Dict[str, Any]
     return {entry.name: getattr(holder, entry.name) for entry in fields(source)}
 
 
+def _edge(meta: Dict[str, Any]) -> str:
+    """How a declared knob says what it accepts, in the words a refusal shows."""
+    low, high = meta.get("ge"), meta.get("le")
+    return (f">= {low}" if high is None
+            else f"<= {high}" if low is None
+            else f"in [{low}, {high}]")
+
+
 def validate(options) -> None:
     """Reject a value outside ``ge``/``le``, a choice that is not offered, a count that is
     not whole."""
@@ -211,16 +220,14 @@ def validate(options) -> None:
         meta, value = entry.metadata, getattr(options, entry.name)
         if value is None:
             continue
+        if (meta.get("whole") or meta.get("ge") is not None
+                or meta.get("le") is not None) and not isinstance(value, numbers.Real):
+            raise ValueError(f"{entry.name} is not a number: {value!r}")
         if meta.get("whole") and int(value) != value:
             raise ValueError(f"{entry.name} is a whole count, got {value}")
         low, high = meta.get("ge"), meta.get("le")
         if (low is not None and value < low) or (high is not None and value > high):
-            bound = (
-                f">= {low}" if high is None
-                else f"<= {high}" if low is None
-                else f"in [{low}, {high}]"
-            )
-            raise ValueError(f"{entry.name} must be {bound}, got {value}")
+            raise ValueError(f"{entry.name} must be {_edge(meta)}, got {value}")
         choices = meta.get("choices")
         if choices is not None and value not in choices:
             named = f"{kind} " if kind else ""
@@ -250,19 +257,14 @@ def options_schema(cls: type) -> list:
 
 def _bounded(kind: type, name: str, meta: Dict[str, Any]):
     """A number parser that refuses a value outside the declared bounds."""
-    low, high = meta.get("ge"), meta.get("le")
-    if low is None and high is None:
+    if meta.get("ge") is None and meta.get("le") is None:
         return kind
 
     def parse(text: str):
         value = kind(text)
+        low, high = meta.get("ge"), meta.get("le")
         if (low is not None and value < low) or (high is not None and value > high):
-            bound = (
-                f">= {low}" if high is None
-                else f"<= {high}" if low is None
-                else f"in [{low}, {high}]"
-            )
-            raise argparse.ArgumentTypeError(f"{name} must be {bound}, got {value}")
+            raise argparse.ArgumentTypeError(f"{name} must be {_edge(meta)}, got {value}")
         return value
 
     return parse
@@ -278,18 +280,14 @@ def _simple(hint):
     return hint
 
 
-def wire_fields(source: type, *, unset: Any = ...):
-    """A declaration as ``pydantic.create_model`` field specs.
-
-    ``unset`` replaces every declared default on the wire, for a field whose answer is the
-    loaded model's: asking for nothing must stay possible.
-    """
+def wire_fields(source: type, *, ask_the_model: bool = False):
+    """A declaration as ``pydantic.create_model`` field specs."""
     from pydantic import Field  # imported here: the CLI reads declarations, not models
 
     hints = get_type_hints(source)
     return {entry.name: (
         hints[entry.name],
-        Field(default=entry.default if unset is ... else unset,
+        Field(default=None if ask_the_model else entry.default,
               **{key: entry.metadata[key] for key in ("ge", "le")
                  if key in entry.metadata},
               description=entry.metadata.get("help", "")),

@@ -5,8 +5,10 @@ stops being sent, and a control the markup writes by hand is a second descriptio
 
 import re
 
-from ui_form import categories, field_detail, fields, holds, mounts, page, page_ids
-from ui_form import panes, scripts, table_source
+from ui_form import categories, field_detail, fields, figured, holds, mounts, page
+from ui_form import page_ids, panes, scripts, table_source
+from thenoise.mesh.options import VolumeOptions
+from thenoise.utils.options import option_meta, option_names
 
 # Enough of a form for the pane's arithmetic to run against: selects that remember, and a
 # fillSelect that keeps the blank, as the browser's does.
@@ -120,3 +122,17 @@ def test_the_page_hands_the_model_s_numbers_to_the_control_that_shows_them():
     """Plain scripts have no import to lean on."""
     assert "data.figures" in scripts()["app.js"], "the figures are not read"
     assert "fillFigures(figures)" in scripts()["app.js"], "the steps are not offered"
+
+
+def test_a_menu_the_answer_omits_is_not_left_holding_the_previous_models_steps():
+    """A model swap takes the numbers with it: the loop walks the pane's menus, so one the
+    answer omits comes back empty rather than stale."""
+    app = scripts()["app.js"]
+    assert "for (const name of FIGURED)" in app, "the menu loop follows the payload"
+    assert "Object.entries(figures" not in app
+
+
+def test_every_option_with_words_to_offer_has_a_menu_on_the_page():
+    offered = {name for name in option_names(VolumeOptions)
+               if option_meta(VolumeOptions, name).get("rungs")}
+    assert figured() == offered, "a rung with no menu is a number nobody can choose"

@@ -113,7 +113,8 @@ def test_the_pane_is_told_how_to_build_each_control():
 
 def test_a_chain_nobody_asked_anything_of_hands_back_the_very_mesh():
     cut, observer = sphere_cut(32), _NothingAsked()
-    assert finish_mesh(cut, MeshFinishOptions(), observer.check, observer.progress) is cut
+    assert finish_mesh(cut, MeshFinishOptions(), observer.check, observer.progress,
+                       cut.faces.shape[0]) is cut
     assert observer.stages == []
 
 
@@ -131,7 +132,8 @@ def test_every_filter_runs_and_the_declared_order_is_kept(monkeypatch):
         monkeypatch.setitem(FILTERS, name, record(name))
     cut = sphere_cut(32)
     finish_mesh(cut, MeshFinishOptions(floaters=0.01, triangles=0.5, smooth=0.4),
-                (observer := _NothingAsked()).check, observer.progress)
+                (observer := _NothingAsked()).check, observer.progress,
+                round(cut.faces.shape[0] * 0.5))
     assert seen == ["floaters", "simplify", "smooth"]
     assert observer.stages == ["finish"] * 3
 
@@ -523,17 +525,18 @@ def test_the_chooser_keeps_a_small_cut_in_this_process(monkeypatch):
 
     monkeypatch.setattr(separate, "finish_apart", no_child)
     cut = sphere_cut(32)
-    assert finish(cut, MeshFinishOptions(triangles=0.5),
-                  lambda: None, lambda *a: None).faces.shape[0] < cut.faces.shape[0]
+    assert finish(cut, MeshFinishOptions(triangles=0.5), lambda: None, lambda *a: None,
+                  round(cut.faces.shape[0] * 0.5)).faces.shape[0] < cut.faces.shape[0]
 
 
 def test_a_big_chain_gives_the_same_answer_from_the_other_process():
     cut = beside_the_shape(sphere_cut(48), tetra())
     options = MeshFinishOptions(floaters=0.01, triangles=0.5, smooth=0.4)
-    here = finish_mesh(cut, options, lambda: None, lambda *a: None)
+    kept = round(cut.faces.shape[0] * 0.5)
+    here = finish_mesh(cut, options, lambda: None, lambda *a: None, kept)
 
     observer = _NothingAsked()
-    apart = finish_apart(cut, options, observer.check, observer.progress)
+    apart = finish_apart(cut, options, observer.check, observer.progress, kept)
 
     assert apart.faces.shape == here.faces.shape
     assert observer.stages == ["finish"] * 3
@@ -545,7 +548,8 @@ def test_what_a_filter_said_in_the_child_is_said_here_too(caplog):
     cut = punched(sphere_cut(), ((0.0, 0.0, 0.4), 0.05))
 
     with caplog.at_level(logging.INFO):
-        apart = finish_apart(cut, MeshFinishOptions(), lambda: None, lambda *a: None)
+        apart = finish_apart(cut, MeshFinishOptions(), lambda: None, lambda *a: None,
+                             cut.faces.shape[0])
 
     assert "holes: bridged 1 openings" in caplog.text
     assert (edge_multiplicity(apart.faces) == 2).all()
@@ -558,7 +562,7 @@ def test_a_canceled_run_does_not_wait_for_the_child():
     token.cancel()
     with pytest.raises(JobCancelled):
         finish_apart(sphere_cut(32), MeshFinishOptions(triangles=0.5), token.check,
-                     lambda *a: None)
+                     lambda *a: None, 0)
 
 
 # --------------------------------------------------------- openings a cut leaves
@@ -604,7 +608,7 @@ def test_an_opening_is_walked_as_one_rim():
     hole = punched(sphere_cut(), ((0.0, 0.0, 0.4), 0.25))
 
     assert not (edge_multiplicity(hole.faces) == 2).all()
-    rims = open_rims(hole)
+    rims = open_rims(hole).rims
 
     assert len(rims) == 1 and len(rims[0]) > 3
     assert set(rims[0]) <= set(hole.faces.flatten().tolist())
@@ -662,7 +666,7 @@ def test_a_bridge_that_would_run_with_the_surface_leaves_the_opening_alone(monke
     """Half a bridge is worse than none: the triangles dropped from it open the bridge itself,
     and the step would report an opening it had not closed."""
     hole = punched(sphere_cut(), ((0.0, 0.0, 0.4), 0.05))
-    rim = open_rims(hole)[0]
+    rim = open_rims(hole).rims[0]
     monkeypatch.setattr(fill, "_bridge", lambda mesh, one: [tuple(one[:3])])
 
     untouched = close_artefacts(hole)
@@ -685,10 +689,10 @@ def test_an_opening_wider_than_the_cut_is_left_as_it_was_cut():
     """What separates an artefact from open geometry is the cut's own triangles: legs sawn off
     at the floor, or the mouth of a hollow, are closed by nothing but a decision."""
     both = punched(sphere_cut(), ((0.0, 0.0, 0.4), 0.05), ((0.3, 0.0, 0.28), 0.3))
-    assert len(open_rims(both)) == 2
+    assert len(open_rims(both).rims) == 2
 
     closed = close_artefacts(both)
 
     assert closed.faces.shape[0] > both.faces.shape[0]
-    assert len(open_rims(closed)) == 1, "only the narrow one was bridged"
+    assert len(open_rims(closed).rims) == 1, "only the narrow one was bridged"
     assert (edge_multiplicity(closed.faces) != 2).any(), "the wide opening stays open"

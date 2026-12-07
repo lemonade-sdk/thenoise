@@ -60,7 +60,7 @@ def _child(pipe, mesh: Mesh, options: MeshFinishOptions, budget: int) -> None:
 
 
 def finish_apart(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], None],
-                 progress: Callable[..., None], budget: int = 0) -> Mesh:
+                 progress: Callable[..., None], budget: int) -> Mesh:
     """``finish_mesh`` one process over, with its stage reports piped back."""
     parent, child = START.Pipe()
     run = START.Process(target=_child, args=(child, mesh.cpu(), options, budget),
@@ -90,7 +90,7 @@ def finish_apart(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], Non
 
 
 def finish(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], None],
-           progress: Callable[..., None], budget: int = 0) -> Mesh:
+           progress: Callable[..., None], budget: int) -> Mesh:
     """What the request asked of the cut, in the other process once the cut is big."""
     if mesh.faces.shape[0] < MIN_FACES:
         return finish_mesh(mesh, options, check, progress, budget)

@@ -100,7 +100,7 @@ class _MeshBody(BaseModel):
 
 
     def resolve(self, defaults: Mapping[str, Any],
-                options: type = VolumeOptions) -> ResolvedMesh:
+                options: type = ShapeOptions) -> ResolvedMesh:
         """Fill what the request left unset from the model's defaults, then check it
         against the declaration ``options``."""
         pref = prefer(self, defaults)
@@ -132,7 +132,8 @@ class _MeshBody(BaseModel):
 
 
 MeshSpec = create_model("MeshSpec", __base__=_MeshBody,
-                        **wire_fields(VolumeOptions, unset=None), **wire_fields(MeshFinishOptions))
+                        **wire_fields(VolumeOptions, ask_the_model=True),
+                        **wire_fields(MeshFinishOptions))
 MeshSpec.__doc__ = "What a mesh request asks for, from cutting the surface to writing it."
 
 
