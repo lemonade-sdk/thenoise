@@ -65,9 +65,8 @@ class H3ImageDiT(H3DiT):
         than one row requires.
 
         ``trunk_sigma`` is the timestep the blocks are told when it is not the one the run
-        stands at — a step can be read as noisier than it is. The output heads keep
-        ``sigma``, because a head answers the interval it was distilled for and not the
-        timestep it happens to be addressed by.
+        stands at. The output heads keep ``sigma``: a head answers the interval it was
+        distilled for, not the timestep it is addressed by.
 
         A cached run walks the whole sequence once, then runs only its leading rows: the
         conditioned ones are the only K/V that is step-invariant.

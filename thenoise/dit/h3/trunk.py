@@ -302,10 +302,9 @@ class FinalLayer(nn.Module):
         """One head for a step: the intervals between its endpoints on the distilled
         grid, averaged with weights proportional to the sigma distance each covers.
 
-        A run with one step per interval takes its head by position instead. A ladder the
-        heads were not distilled on — a shifted one, a hand-written one — still has one
-        head for every step of it, while reading its sigmas back off the distilled grid
-        hands each step the interval behind it.
+        A run with one step per interval takes its head by position instead: a ladder the
+        heads were not distilled on still has one head per step, and matching its sigmas
+        back to the distilled grid hands every step the interval behind it.
         """
         if sample_sigmas is None:
             raise ValueError(

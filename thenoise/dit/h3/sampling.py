@@ -33,11 +33,9 @@ def get_sigmas(steps: int, *, shift: float) -> list[float]:
 
 
 def shifted_grid(grid: Sequence[float], shift: float) -> Tuple[float, ...]:
-    """A released sigma grid with a flow shift applied to its points.
-
-    Both ends of the shift are fixed points, so a run on the result still opens on pure
-    noise and closes on zero while every point between them sits higher — and a head bank
-    read off the shifted grid keeps one head per step of it.
+    """A released sigma grid with a flow shift applied to its points. Both ends are fixed
+    points of the shift, so a run on the result still opens on pure noise and closes on
+    zero.
     """
     return tuple(time_shift(float(sigma), shift) for sigma in grid)
 
@@ -45,10 +43,9 @@ def shifted_grid(grid: Sequence[float], shift: float) -> Tuple[float, ...]:
 def lie_sigma(index: int, ratios: Sequence[float], ladder: Sequence[float]) -> float:
     """The timestep step ``index`` of ``ladder`` is told instead of the one it stands at.
 
-    A ratio is a fraction of the gap to a neighbour: positive walks toward the noisier
-    step ahead of it, negative toward the cleaner one behind, and ``0.0`` — or a step past
-    the end of ``ratios`` — leaves it where it is. The result stays inside the ladder's own
-    span, so no step is told a timestep the run never passes through.
+    A ratio is a fraction of the gap to a neighbour: ``+`` walks toward the noisier step
+    ahead, ``-`` toward the cleaner one behind, and ``0.0`` — or a step past the end of
+    ``ratios`` — leaves it alone. The answer stays inside the ladder's own span.
     """
     own = float(ladder[index])
     if index >= len(ratios) or ratios[index] == 0.0:

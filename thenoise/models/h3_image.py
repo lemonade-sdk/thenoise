@@ -2,8 +2,7 @@
 
 A distilled model with a fixed recipe: steps along the sigma grid baked into the
 checkpoint, guidance folded into the weights, and a canvas of 2048x2048 pixels of area
-at any aspect, rounded to 32. Text-to-image walks that grid bent by :data:`PDD_SHIFT`,
-which is this model's own correction and is explained next to the constant.
+at any aspect, rounded to 32.
 
 An editing reference is fed in twice on purpose: the language model sees it as vision
 tokens inside the prompt, the DiT as latent rows that are never denoised. Both paths must
@@ -45,16 +44,12 @@ logger = logging.getLogger(__name__)
 #: The model's own canvas multiple.
 CANVAS_MULTIPLE = 32
 
-#: The grid a text-only run walks, as a flow shift of the distilled one, and the timestep
-#: each of its steps is told — a fraction of the gap to a neighbouring step, positive
-#: toward the noisier one. Without vision rows in its conditioning this model commits to
-#: high-frequency detail on its mid and late steps and never clears it: grain in
-#: text-to-image, absent from the same model with a reference. Bent sigmas hold those
-#: steps noisy enough that the detail does not set, and they are what the community fix for
-#: the artifact is — a schedule-only port of H3-ImageSigmaFix, with the reasoning and the
-#: alternative (vision tokens for an empty picture) in docs/research/h3.md. Both numbers
-#: are tuned there, not derived here, and both were tuned on a 16 MP canvas.
-PDD_SHIFT = 1.75
+#: Text-to-image walks the distilled sigma grid bent by this flow shift, its steps told the
+#: timestep of :data:`LIE_RATIOS` (a fraction of the gap to a neighbour, + toward noise).
+#: Text-only conditioning makes this model commit to high-frequency detail on the mid and
+#: late steps and never clear it; a noisier ladder stops it. Tuned on device, after
+#: github.com/Alex240z/H3-ImageSigmaFix.
+PDD_SHIFT = 1.85
 LIE_RATIOS = (0.0, 0.0, 0.0, 0.25, 0.49, 0.05)
 
 
@@ -96,13 +91,10 @@ class H3ImageModel(PixelModel):
 
     SIGNATURE = H3_IMAGE_SIGNATURE
 
-    #: The reference rows of the run being stepped, empty until :meth:`prepare_latent`
-    #: fills them: the ladder depends on them.
+    #: Run state: the reference rows it steps through, whether its ladder is the bent one,
+    #: and how far each step's timestep is moved off the sigma it stands at.
     _refs: Sequence = ()
-    #: Whether this run walks the shifted grid, which is what makes the lie ratios and a
-    #: head per interval the reading of that ladder rather than of the distilled one.
     _shift_ladder = False
-    #: How much each step's timestep is moved off the sigma it stands at.
     _trunk_offsets: Tuple[float, ...] = ()
 
     def __init__(self, *, config: ModelConfig):
@@ -223,8 +215,7 @@ class H3ImageModel(PixelModel):
         """
         super().begin_sampling(schedule)
         self._sample_sigmas = torch.tensor(self._run_sigmas, dtype=torch.float32)
-        # The ratios count intervals of the distilled grid, so along a ladder of any other
-        # length they would be pointing at steps they were never tuned for.
+        # The ratios count intervals of the distilled grid: another ladder has other steps.
         lies = self._shift_ladder and len(schedule) == self.params.pdd_steps
         self._trunk_offsets = tuple(
             (h3_sampling.lie_sigma(i, LIE_RATIOS, self._run_sigmas) - float(step.t))
@@ -233,13 +224,11 @@ class H3ImageModel(PixelModel):
         )
 
     def schedule(self, params: SamplingParams) -> list[Step]:
-        """Uniform in the distilled grid's index — the grid itself at ``pdd_steps`` steps.
+        """Uniform in the distilled grid's index — the grid itself at ``pdd_steps`` steps,
+        bent by :data:`PDD_SHIFT` for a run with nothing but text in its conditioning.
 
-        A run with nothing but text in its conditioning walks that grid under
-        :data:`PDD_SHIFT`; a run with references is already in the regime the bend imitates,
-        so it walks the grid as distilled. The grid has no shift in it to bend, so a
-        requested one walks the audiovisual model's instead, which is this repo's only other
-        H3 recipe.
+        The grid has no shift in it to bend, so a requested one walks the audiovisual
+        model's instead, which is this repo's only other H3 recipe.
         """
         shift = params.flow_shift
         if shift is None:
@@ -265,8 +254,7 @@ class H3ImageModel(PixelModel):
     ) -> torch.Tensor:
         """One packed forward; ``t`` is the sigma itself."""
         sigma = float(t)
-        # An offset rather than a timestep of its own: a higher-order solver reads a step
-        # between its endpoints, and that sigma wants the same lie the step carries.
+        # An offset, not a timestep: a solver may read a step between its endpoints.
         offset = self._trunk_offsets[i] if i < len(self._trunk_offsets) else 0.0
         trunk = min(max(sigma + offset, 0.0), 1.0)
         v = self.dit(
