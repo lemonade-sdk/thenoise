@@ -136,6 +136,12 @@ $Constraints = Join-Path $env:TEMP "thenoise-constraints.txt"
 Set-Content -Path $Constraints -Value "torch==${TorchVer}`ntorchvision==${TorchVisionVer}"
 pip-deep install --constraint $Constraints $RepoRoot
 
+# The recipe set, so `--recipe NAME` and `thenoise models list` work with no checkout
+# next to the bundle (built_in_dir() looks for recipes/ beside the bundle root, which is
+# where python.exe lives in this layout).
+say "Bundling recipes"
+Copy-Item -Recurse (Join-Path $RepoRoot "recipes") (Join-Path $Root "recipes")
+
 
 # -------------------------------------------------------------- 3. launcher --
 say "Creating launcher"
@@ -190,6 +196,14 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $Py -c "import av; print('av', av.__version__)"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $Py -m thenoise --help 2>$null
+# The recipe set has to be found by the bundled interpreter, not by this checkout.
+$Found = & $Py -c "import thenoise.store.recipes as r; print(r.built_in_dir())"
+$Want = (Resolve-Path (Join-Path $Root "recipes")).Path
+if ($Found.ToLower() -ne $Want.ToLower()) {
+  say "bundled recipes\ not found by built_in_dir() (found: $Found)"
+  exit 1
+}
+& $Py -m thenoise models list | Select-Object -First 1
 say "=== Bundle size ==="
 $Size = (Get-ChildItem $Root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
 say ("{0:N0} MB total" -f ($Size / 1MB))

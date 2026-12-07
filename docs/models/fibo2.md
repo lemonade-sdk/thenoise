@@ -46,7 +46,7 @@ Same architecture and same 8.2 B weights: `dev` is the 50-step model at guidance
 the engine ships the distilled recipe and the flags are the escape hatch:
 
 ```bash
---dit ./models/fibo2/diffusion_models/fibo2_dev_int8_convrot.safetensors --steps 50 --guidance-scale 5
+--recipe Fibo-2.0-Dev-INT8 --steps 50 --guidance-scale 5
 ```
 
 ## Lemonade recipes
@@ -86,21 +86,8 @@ INT8-ConvRot, Edit Turbo, 768x1024:
 ## Download
 
 ```bash
-# bf16 DiT (default), Qwen3-VL 4B text encoder and the Flux.2 AE
-.venv/bin/python scripts/download.py --model fibo2
-
-# int8-convrot DiT (8.4 GB instead of 16.5)
-.venv/bin/python scripts/download.py --model fibo2 --int8-convrot
-
-# the 50-step parent instead of Edit Turbo
-.venv/bin/python scripts/download.py --model fibo2 --variant dev --int8-convrot
+./thenoise.sh models download Fibo-2.0-Edit-Turbo
 ```
-
-All three files land under `./models/fibo2/`, each in the subdirectory the
-Hugging Face repo keeps it in: `diffusion_models/`, `text_encoders/` and `vae/`.
-The AE is the Flux.2 one, so if you already
-have it from another model, point `--vae` at that file instead of downloading a second
-copy.
 
 ## Usage
 
@@ -108,9 +95,7 @@ Generate:
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/fibo2/diffusion_models/fibo2_edit_turbo_int8_convrot.safetensors \
-  --vae ./models/fibo2/vae/flux2-vae.safetensors \
-  --text-encoder ./models/fibo2/text_encoders/qwen3vl_4b_int8_convrot.safetensors \
+  --recipe Fibo-2.0-Edit-Turbo-INT8 \
   --prompt "a half-eaten croissant on a ceramic plate, window light" \
   --out croissant.png
 ```
@@ -120,9 +105,7 @@ plane, modulated at `t = 0` while the target is denoised:
 
 ```bash
 ./thenoise.sh edit \
-  --dit ./models/fibo2/diffusion_models/fibo2_edit_turbo_int8_convrot.safetensors \
-  --vae ./models/fibo2/vae/flux2-vae.safetensors \
-  --text-encoder ./models/fibo2/text_encoders/qwen3vl_4b_int8_convrot.safetensors \
+  --recipe Fibo-2.0-Edit-Turbo-INT8 \
   --image croissant.png \
   --prompt "make it night, keep everything else exactly as it is" \
   --out croissant_night.png
@@ -134,9 +117,7 @@ result:
 
 ```bash
 ./thenoise.sh edit \
-  --dit ./models/fibo2/diffusion_models/fibo2_edit_turbo_int8_convrot.safetensors \
-  --vae ./models/fibo2/vae/flux2-vae.safetensors \
-  --text-encoder ./models/fibo2/text_encoders/qwen3vl_4b_int8_convrot.safetensors \
+  --recipe Fibo-2.0-Edit-Turbo-INT8 \
   --image poster.png \
   --prompt '{"edit_instruction": "add a headline across the top", "text_render": [{"text": "ROME, 2026"}]}' \
   --out poster2.png
@@ -147,8 +128,6 @@ because this model supports editing:
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/fibo2/diffusion_models/fibo2_edit_turbo_int8_convrot.safetensors \
-  --vae ./models/fibo2/vae/flux2-vae.safetensors \
-  --text-encoder ./models/fibo2/text_encoders/qwen3vl_4b_int8_convrot.safetensors \
+  --recipe Fibo-2.0-Edit-Turbo-INT8 \
   --host 127.0.0.1 --port 8000
 ```

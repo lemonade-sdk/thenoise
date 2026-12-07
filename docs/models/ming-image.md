@@ -55,11 +55,7 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 ## Download
 
 ```bash
-# bf16 (default)
-.venv/bin/python scripts/download.py --model ming-image
-
-# int8-convrot DiT + text encoder
-.venv/bin/python scripts/download.py --model ming-image --int8-convrot
+./thenoise.sh models download Ming-Image-0.2-Design
 ```
 
 ## Usage
@@ -68,9 +64,7 @@ Generate:
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/ming_image/diffusion_models/ming_image_0.1_design_bf16.safetensors \
-  --vae ./models/ming_image/vae/ming_image_vae_bf16.safetensors \
-  --text-encoder ./models/ming_image/text_encoders/ming_image_0.1_ling_mini_2.0_bf16.safetensors \
+  --recipe Ming-Image-0.2-Design \
   --prompt "带透明通道，4通道RGBA图像. A glass flask of fireflies" \
   --out flask.png
 ```
@@ -79,9 +73,7 @@ Serve over HTTP with the web UI (open <http://localhost:8000/>):
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/ming_image/diffusion_models/ming_image_0.1_design_bf16.safetensors \
-  --vae ./models/ming_image/vae/ming_image_vae_bf16.safetensors \
-  --text-encoder ./models/ming_image/text_encoders/ming_image_0.1_ling_mini_2.0_bf16.safetensors \
+  --recipe Ming-Image-0.2-Design \
   --host 127.0.0.1 --port 8000
 ```
 

@@ -68,24 +68,10 @@ INT8-ConvRot, Turbo, 768x1024:
 ## Download
 
 ```bash
-.venv/bin/python scripts/download.py --model qwen-image-2.1
+./thenoise.sh models download Qwen-Image-2.1-Turbo
 ```
 
-Fetches the Turbo DiT (~14 GB), the Qwen3-VL-8B text encoder (~17.5 GB) and the
-VAE (~0.7 GB). Options:
-
-```bash
-# Turbo int8-convrot DiT + int8 text encoder (~16 GB total)
-.venv/bin/python scripts/download.py --model qwen-image-2.1 --int8-convrot
-
-# Base (non-Turbo) DiT instead of Turbo
-.venv/bin/python scripts/download.py --model qwen-image-2.1 --variant base
-
-# Base int8-convrot DiT AND text encoder instead
-.venv/bin/python scripts/download.py --model qwen-image-2.1 --variant base --int8-convrot
-```
-
-Everything lands in `./models/qwen_image21/...`.
+`-INT8` takes the int8-convrot DiT and its int8 encoder together.
 
 ## Usage
 
@@ -93,9 +79,7 @@ Generate:
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/qwen_image21/diffusion_models/qwen_image_2.1_turbo_bf16.safetensors \
-  --vae ./models/qwen_image21/vae/qwen_image_2.1_vae_bf16.safetensors \
-  --text-encoder ./models/qwen_image21/text_encoders/qwen3vl_8b_int8_convrot.safetensors \
+  --recipe Qwen-Image-2.1-Turbo \
   --prompt "a bioluminescent forest at night" \
   --out forest.png
 ```
@@ -104,9 +88,7 @@ Edit (`--image` is repeatable; the KV cache is on by default for this model):
 
 ```bash
 ./thenoise.sh edit \
-  --dit ./models/qwen_image21/diffusion_models/qwen_image_2.1_turbo_bf16.safetensors \
-  --vae ./models/qwen_image21/vae/qwen_image_2.1_vae_bf16.safetensors \
-  --text-encoder ./models/qwen_image21/text_encoders/qwen3vl_8b_int8_convrot.safetensors \
+  --recipe Qwen-Image-2.1-Turbo \
   --image fox.png \
   --prompt "a fox wearing a red scarf" \
   --out fox_edited.png
@@ -116,9 +98,7 @@ Serve over HTTP with the web UI (open <http://localhost:8000/>):
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/qwen_image21/diffusion_models/qwen_image_2.1_turbo_bf16.safetensors \
-  --vae ./models/qwen_image21/vae/qwen_image_2.1_vae_bf16.safetensors \
-  --text-encoder ./models/qwen_image21/text_encoders/qwen3vl_8b_int8_convrot.safetensors \
+  --recipe Qwen-Image-2.1-Turbo \
   --host 127.0.0.1 --port 8000
 ```
 

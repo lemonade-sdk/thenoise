@@ -5,6 +5,7 @@ stand-in writes the real cache layout — so ``resolve`` stays the code under te
 """
 from __future__ import annotations
 
+import os
 from argparse import Namespace
 from pathlib import Path
 
@@ -158,6 +159,42 @@ def test_a_full_store_is_refused_before_anything_is_written(components, store, m
     assert "3.50 GB" in str(refused.value) and "3.00 GB free" in str(refused.value)
     assert str(root) not in str(refused.value)
     assert fake.asked(DIT) == ["dry"]               # sized, never fetched
+
+
+@pytest.fixture
+def unwritable(tmp_path):
+    """A store the test may make read-only, left deletable for the run's teardown."""
+    root = tmp_path / "hub"
+    root.mkdir()
+    yield root
+    for folder, _, _ in os.walk(root):
+        os.chmod(folder, 0o700)
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_a_store_that_cannot_be_written_is_refused_only_when_it_would_have_to_be(
+        components, unwritable, monkeypatch, present):
+    """A read-only mount is how a shared store is served: a recipe that is already whole
+    is served from it, and only a fetch into it is refused — before any bytes move."""
+    if os.geteuid() == 0:
+        pytest.skip("root is not refused by a file's permissions")
+    fake = FakeHub(SIZES, missing=[] if present else [DIT, VAE])
+    monkeypatch.setattr(hub_module, "hf_hub_download", fake)
+    if present:
+        for one in (DIT, VAE):
+            hub_file(unwritable, "org/repo", one)
+    unwritable.chmod(0o500)
+
+    if present:
+        files = fetch(components, unwritable, show=False)
+        assert Path(files["vae"]).is_file()
+        assert fake.calls == []
+        return
+    with pytest.raises(FetchError) as refused:
+        fetch(components, unwritable, show=False)
+    assert refused.value.kind == "read-only"
+    assert "served from" in str(refused.value)
+    assert fake.asked(DIT) == ["dry"]          # sized, never fetched
 
 
 def test_a_recipe_path_that_is_not_here_refuses_the_download(tmp_path, store):

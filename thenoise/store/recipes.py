@@ -255,17 +255,26 @@ def parse_recipe(path: Path) -> Recipe:
                   size=float(document.get("size") or 0.0), options=options)
 
 
-def built_in_dir() -> Path | None:
+def built_in_dir(package: Path | None = None,
+                 executable: Path | None = None) -> Path | None:
     """The set shipped with this install, or ``None`` when it has none.
 
-    A checkout's ``recipes/`` beside the package, or a portable bundle's ``recipes/``
-    beside its root. Answering ``None`` is the point: a wheel installed without them says
-    so when asked rather than failing at import. Any other directory is ``--recipe-dir``,
-    which is the only way to point somewhere else — one mechanism, named on the command
-    line where it takes effect.
+    A checkout keeps ``recipes/`` at the repository root, two levels above the package. A
+    portable bundle keeps it beside the bundle's root — which is the interpreter's own
+    directory on Windows, where ``python.exe`` sits at the root, and one level up on
+    POSIX, where the interpreter sits in ``bin/``. A checkout's own set is asked first,
+    so a venv that happens to hold a ``recipes/`` cannot win over it.
+
+    Answering ``None`` is the point: a wheel installed without them says so when asked
+    rather than failing at import. Any other directory is ``--recipe-dir``, which is the
+    only way to point somewhere else — one mechanism, named on the command line where it
+    takes effect. The two arguments are the locations the answer is read from, which is
+    how a test stands in a bundle's layout; production passes neither.
     """
-    candidates = (Path(__file__).resolve().parents[2] / "recipes",
-                  Path(sys.executable).resolve().parent.parent / "recipes")
+    here = (package or Path(__file__)).resolve()
+    interpreter = (executable or Path(sys.executable)).resolve()
+    candidates = (here.parents[2] / "recipes", interpreter.parent / "recipes",
+                  interpreter.parent.parent / "recipes")
     return next((one for one in candidates if one.is_dir()), None)
 
 

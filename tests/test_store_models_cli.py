@@ -9,6 +9,7 @@ output.
 from __future__ import annotations
 
 import json
+import os
 from argparse import Namespace
 from pathlib import Path
 
@@ -328,6 +329,50 @@ def test_a_recipe_with_nothing_in_the_store_is_not_a_failure(tmp_path, capsys,
     answer = json.loads(capsys.readouterr().out)
     assert answer["removed"] == [] and len(answer["absent"]) == 2
     assert answer["bytes_freed"] == 0
+
+
+def test_a_removal_from_a_store_that_cannot_be_written_refuses(tmp_path, store,
+                                                              no_shipped_recipes):
+    """The scanner logs a file that refuses and moves on, so this command would report
+    bytes it never freed unless the store's answer is asked first."""
+    if os.geteuid() == 0:
+        pytest.skip("root is not refused by a file's permissions")
+    recipe_file(tmp_path, "user.Test")
+    root = tmp_path / "store"
+    root.chmod(0o500)
+    try:
+        with pytest.raises(SystemExit, match=str(root)) as refused:
+            run_models(_args(tmp_path, action="rm", name="Test"))
+    finally:
+        root.chmod(0o755)
+    assert "nothing was removed" in str(refused.value)
+    assert all(one.exists() for one in store.values())
+
+
+def test_a_read_only_store_is_served_and_listed_but_fetched_nothing(
+        tmp_path, capsys, monkeypatch, no_shipped_recipes):
+    """What a read-only mount is for: the listing reads it, a load resolves from it, and
+    only an actual fetch is refused — a dry run says so too, so the plan is not a lie."""
+    if os.geteuid() == 0:
+        pytest.skip("root is not refused by a file's permissions")
+    recipe_file(tmp_path, "user.Test")
+    root = tmp_path / "store"
+    root.mkdir()
+    root.chmod(0o500)
+    registry = FakeHub({DIT: 3 * GB, VAE: GB // 2}, missing=[DIT, VAE])
+    monkeypatch.setattr(hub_module, "hf_hub_download", registry)
+    try:
+        run_models(_args(tmp_path))                            # list
+        assert "Test" in capsys.readouterr().out
+        with pytest.raises(SystemExit, match="cannot be written"):
+            run_models(_args(tmp_path, action="download", name="Test"))
+        with pytest.raises(SystemExit) as refused:
+            run_models(_args(tmp_path, action="download", name="Test", dry_run=True))
+        assert refused.value.code == 1, "a plan that cannot be carried out is not a 0"
+        assert "cannot be written" in capsys.readouterr().out
+    finally:
+        root.chmod(0o755)
+    assert registry.calls and all(kwargs["dry_run"] for _, _, kwargs in registry.calls)
 
 
 def test_a_keep_that_came_with_another_action_is_refused(tmp_path, store,

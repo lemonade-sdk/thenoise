@@ -186,6 +186,30 @@ def test_the_shipped_recipes_are_found_beside_the_package():
     assert list(found.rglob("*.json"))
 
 
+@pytest.mark.parametrize("layout", ["posix", "windows"])
+def test_a_bundle_finds_the_recipes_beside_its_own_root(tmp_path, layout):
+    """The build scripts copy ``recipes/`` to the bundle root; the interpreter is where
+    each platform puts it, and both depths are what the bundle root is."""
+    bundle = tmp_path / "thenoise"
+    if layout == "posix":
+        package = bundle / "lib" / "python3.12" / "site-packages" / "thenoise" / "store"
+        interpreter = bundle / "bin" / "python3"
+    else:
+        package = bundle / "Lib" / "site-packages" / "thenoise" / "store"
+        interpreter = bundle / "python.exe"
+    (package / "__init__.py").parent.mkdir(parents=True)
+    (bundle / "recipes").mkdir(parents=True)
+
+    assert built_in_dir(package / "recipes.py", interpreter) == bundle / "recipes"
+
+
+def test_a_bundle_with_no_recipes_answers_none(tmp_path):
+    """A wheel installed without them is not an error until somebody asks for a recipe."""
+    package = tmp_path / "site-packages" / "thenoise" / "store" / "recipes.py"
+    package.parent.mkdir(parents=True)
+    assert built_in_dir(package, tmp_path / "python") is None
+
+
 # ---------------------------------------------------------------- resolving
 
 

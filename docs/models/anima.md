@@ -69,17 +69,7 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 ## Download
 
 ```bash
-.venv/bin/python scripts/download.py --model anima
-```
-
-Other variants / quantization:
-
-```bash
-# a specific DiT variant (the value becomes part of the --dit filename)
-.venv/bin/python scripts/download.py --model anima --variant aesthetic-v1.1
-
-# int8-convrot DiT instead of bf16
-.venv/bin/python scripts/download.py --model anima --int8-convrot
+./thenoise.sh models download Anima-Turbo-1.2
 ```
 
 ## Usage
@@ -87,10 +77,7 @@ Other variants / quantization:
 Generate:
 
 ```bash
-./thenoise.sh generate \
-  --dit ./models/anima/split_files/diffusion_models/anima-turbo-v1.0.safetensors \
-  --vae ./models/anima/split_files/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/anima/split_files/text_encoders/qwen_3_06b_base.safetensors \
+./thenoise.sh generate --recipe Anima-Turbo-1.2 \
   --prompt "a fox walking in the snow" \
   --out fox.png
 ```
@@ -98,11 +85,7 @@ Generate:
 Serve over HTTP with the web UI (open <http://localhost:8000/>):
 
 ```bash
-./thenoise.sh serve \
-  --dit ./models/anima/split_files/diffusion_models/anima-turbo-v1.0.safetensors \
-  --vae ./models/anima/split_files/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/anima/split_files/text_encoders/qwen_3_06b_base.safetensors \
-  --host 127.0.0.1 --port 8000
+./thenoise.sh serve --recipe Anima-Turbo-1.2 --host 127.0.0.1 --port 8000
 ```
 
 For every flag (size, steps, seed, LoRAs, upscaling, post-processing), see the

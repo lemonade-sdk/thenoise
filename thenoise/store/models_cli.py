@@ -19,7 +19,7 @@ from huggingface_hub import scan_cache_dir
 from huggingface_hub.errors import CacheNotFound, CorruptedCacheException
 from huggingface_hub.utils import CachedFileInfo, HFCacheInfo
 
-from .hub import GB, FetchError, cache_root, fetch, plan
+from .hub import GB, FetchError, cache_root, fetch, plan, write_refusal
 from .manager import presence, resolve
 from .recipes import Recipe, RecipeIndex, flag_of, role_label, wire_options
 
@@ -123,7 +123,9 @@ def _download(recipe: Recipe, root, *, dry_run: bool, as_json: bool, store_flag:
     if dry_run:
         print(json.dumps(_plan_record(todo, recipe, root), indent=2) if as_json
               else _planned(recipe, todo, root))
-        if not todo.fits:
+        if todo.needed and (refusal := write_refusal(root)):
+            print(f"  and {refusal}, so this cannot be fetched here")
+        if not todo.fits or (todo.needed and write_refusal(root)):
             raise SystemExit(1)
         return
 
@@ -249,6 +251,8 @@ def _remove(recipe: Recipe, index: RecipeIndex, root: Path, keep: list[str], *,
     configuration rather than a download and the listing reads the disk either way."""
     entries, cache = _scan(root)
     going, left, absent = _choosen(recipe, root, keep, entries)
+    if going and not dry_run and (refusal := write_refusal(root)):
+        raise SystemExit(f"models rm: {refusal}, so nothing was removed")
     strategy = cache.delete_files(*[one[2] for one in going]) if going else None
     freed = strategy.expected_freed_size if strategy else 0
     shared = sum(one[2].size_on_disk for one in going) - freed

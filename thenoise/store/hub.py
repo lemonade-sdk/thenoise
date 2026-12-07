@@ -9,6 +9,7 @@ snapshot into ``blobs/``, Lemonade's downloader writes plain files and keeps no
 """
 from __future__ import annotations
 
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -137,10 +138,29 @@ class Plan:
 
 def free_space(root: Path) -> int:
     """Bytes free where ``root`` is, or will be, written."""
-    somewhere = root
-    while not somewhere.is_dir() and somewhere != somewhere.parent:
-        somewhere = somewhere.parent
-    return shutil.disk_usage(somewhere).free
+    return shutil.disk_usage(_existing(root)).free
+
+
+def _existing(root: Path) -> Path:
+    """``root``, or the directory it would have to be created in."""
+    while not root.is_dir() and root != root.parent:
+        root = root.parent
+    return root
+
+
+def write_refusal(root: Path) -> str | None:
+    """Why nothing can be written to this store, or ``None`` when it can.
+
+    A store mounted read-only is a thing people do on purpose — the container's
+    ``/models`` once the downloads are done — and both a load and a listing work fine
+    from it, so only the two actions that write ask. The nearest existing directory is
+    the one asked, since the store itself need not exist yet.
+
+    A courtesy, not a promise: an ACL or an idmapped mount answers wrong either way, and
+    a write that goes ahead anyway fails into ``_refusal``.
+    """
+    somewhere = _existing(root)
+    return None if os.access(somewhere, os.W_OK) else f"{somewhere} cannot be written"
 
 
 def plan(components: Mapping[str, Component], root: Path) -> Plan:
@@ -218,10 +238,14 @@ def fetch(components: Mapping[str, Component], root: Path, *,
                         "be fetched from a registry"]
                       + [f"  {role_label(one.component.role):16s} {one.component}"
                          for one in todo.stranded]), "local-missing")
-    if not todo.fits:
-        raise FetchError(
-            f"needs {todo.bytes_needed / GB:.2f} GB plus {HEADROOM / GB:.0f} GB of room, "
-            f"and the store has {todo.free / GB:.2f} GB free", "no-space")
+    if todo.needed:
+        if refusal := write_refusal(root):
+            raise FetchError(f"{refusal}: a store that is read-only can be served from "
+                             f"and listed, but nothing can be fetched into it", "read-only")
+        if not todo.fits:
+            raise FetchError(
+                f"needs {todo.bytes_needed / GB:.2f} GB plus {HEADROOM / GB:.0f} GB of "
+                f"room, and the store has {todo.free / GB:.2f} GB free", "no-space")
 
     for one in todo.needed:
         try:

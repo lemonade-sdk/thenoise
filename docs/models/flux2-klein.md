@@ -22,7 +22,7 @@ Strix Halo, and both have int8-convrot checkpoints.
 |---|---|
 | Architecture | Distilled flow-matching MMDiT (Flux.2 packed 128-ch latent) |
 | Download size | 4B: ~12 GB · 9B: ~25 GB (bf16) |
-| VAE | Flux.2 VAE (shared by both sizes) · [small decoder](https://huggingface.co/black-forest-labs/FLUX.2-small-decoder) also accepted |
+| VAE | Flux.2 VAE, in each size's own repository · [small decoder](https://huggingface.co/black-forest-labs/FLUX.2-small-decoder) also accepted |
 | Text encoder | Qwen3-4B (4B models) · Qwen3-8B (9B models) |
 | Editing | ✓ |
 | KV cache | ✓ (see note) |
@@ -77,18 +77,8 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 ## Download
 
 ```bash
-# 4B distilled (default)
-.venv/bin/python scripts/download.py --model klein
-
-# 9B distilled
-.venv/bin/python scripts/download.py --model klein --variant 9b
-
-# int8-convrot DiT instead of bf16 (distilled variants only)
-.venv/bin/python scripts/download.py --model klein --variant 9b --int8-convrot
+./thenoise.sh models download Flux-2-Klein-4B
 ```
-
-Each fetch lands in `./models/klein/` with the matching text encoder and the
-shared Flux.2 VAE.
 
 ### Small decoder (optional)
 
@@ -103,13 +93,14 @@ tells the two apart from the weights rather than the file name:
 ```bash
 .venv/bin/python scripts/download.py --model klein --small-decoder
 
-./thenoise.sh generate \
-  --dit ./models/klein/split_files/diffusion_models/flux-2-klein-9b.safetensors \
+./thenoise.sh generate --recipe Flux-2-Klein-9B \
   --vae ./models/klein/full_encoder_small_decoder.safetensors \
-  --text-encoder ./models/klein/split_files/text_encoders/qwen_3_8b.safetensors \
   --prompt "a red panda drinking tea" \
   --out panda.png
 ```
+
+It replaces the VAE a recipe names, so it arrives as an extra and `--vae` picks
+it. `MOSS-Image` names that file in its recipes, so there it is the default.
 
 That file carries the unchanged encoder too, so editing and image-to-image keep
 working with it. (`small_decoder.safetensors` from the same repo is the decoder
@@ -121,9 +112,7 @@ Generate (9B):
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/klein/flux-2-klein-9b.safetensors \
-  --vae ./models/klein/split_files/vae/flux2-vae.safetensors \
-  --text-encoder ./models/klein/split_files/text_encoders/qwen_3_8b.safetensors \
+  --recipe Flux-2-Klein-9B \
   --prompt "a red panda drinking tea" \
   --out panda.png
 ```
@@ -135,9 +124,7 @@ Edit (4B - `--image` is repeatable; the first image sets the output size):
 
 ```bash
 ./thenoise.sh edit \
-  --dit ./models/klein/split_files/diffusion_models/flux-2-klein-4b.safetensors \
-  --vae ./models/klein/split_files/vae/flux2-vae.safetensors \
-  --text-encoder ./models/klein/split_files/text_encoders/qwen_3_4b.safetensors \
+  --recipe Flux-2-Klein-4B \
   --image fox.png \
   --prompt "a fox wearing a red scarf" \
   --out fox_edited.png
@@ -148,9 +135,7 @@ appears because this model supports editing:
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/klein/flux-2-klein-9b.safetensors \
-  --vae ./models/klein/split_files/vae/flux2-vae.safetensors \
-  --text-encoder ./models/klein/split_files/text_encoders/qwen_3_8b.safetensors \
+  --recipe Flux-2-Klein-9B \
   --host 127.0.0.1 --port 8000
 ```
 
