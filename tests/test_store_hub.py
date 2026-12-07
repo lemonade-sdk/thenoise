@@ -9,9 +9,11 @@ from __future__ import annotations
 import pytest
 from pathlib import Path
 
-from huggingface_hub import constants, scan_cache_dir
+from huggingface_hub import constants, errors as hub_errors, scan_cache_dir
 
-from thenoise.store.hub import EXTRAS, cache_root, extras_dir, resolve
+from thenoise.store import hub as hub_module
+from thenoise.store.hub import (EXTRAS, GB, FetchError, Placement, cache_root,
+                                extras_dir, fetch_tree, plan_tree, resolve)
 from thenoise.store.recipes import component_of
 
 from conftest import hub_file
@@ -124,3 +126,115 @@ def test_nothing_here_downloads(tmp_path, monkeypatch):
 
     monkeypatch.setattr(file_download, "hf_hub_download", refuse)
     assert resolve(component_of("vae", "org/repo:whatever.safetensors"), tmp_path) is None
+
+
+# ------------------------------------------------- filling a pool of shared checkpoints
+
+POOL = "org/depth-small"
+MAPS = Path("depth_anything_v2_small")
+
+
+def placed(path: str, into: Path, label: str = "small checkpoint") -> Placement:
+    """One file of a pool: its place in the repository, and its place in the pool."""
+    return Placement(component_of("depth", f"{POOL}:{path}"), into / MAPS / path, label)
+
+
+@pytest.fixture
+def registry(monkeypatch):
+    from conftest import FakeHub
+
+    fake = FakeHub({"config.json": 800, "model.safetensors": 3 * GB})
+    monkeypatch.setattr(hub_module, "hf_hub_download", fake)
+    return fake
+
+
+def test_a_pool_is_planned_file_by_file(tmp_path, registry):
+    """A pool is not one download, and the plan says so per file — including that the one
+    file already there costs nothing and asks the registry nothing."""
+    into = tmp_path / "extras" / "controlmaps"
+    (into / MAPS).mkdir(parents=True)
+    (into / MAPS / "config.json").write_bytes(b"x" * 800)
+
+    todo = plan_tree([placed("config.json", into),
+                      placed("model.safetensors", into)], into)
+
+    assert [(one.placement.component.path, one.present, one.size) for one in
+            todo.wanted] == [("config.json", True, 800),
+                             ("model.safetensors", False, 3 * GB)]
+    assert todo.bytes_needed == 3 * GB
+    assert todo.fits
+    assert registry.asked("config.json") == []
+
+
+def test_the_hub_cache_answers_for_nothing_in_a_pool(tmp_path, registry):
+    """The file a load will read is the one in the pool. A copy in ``models--*`` — which
+    is where a recipe, or Lemonade, would have put it — is not it, and a plan that believed
+    the cache would report a pool as full and leave the engine with nothing."""
+    hub_file(tmp_path, POOL, "model.safetensors")
+    into = tmp_path / "extras" / "controlmaps"
+    todo = plan_tree([placed("model.safetensors", into)], into)
+    assert todo.wanted[0].present is False
+
+
+def test_a_fetch_lands_where_the_entry_says(tmp_path, registry):
+    """``local_dir``, deliberately: a pool is read by directory by code that knows nothing
+    about the store, so ``models--org--depth-small`` would hide it."""
+    into = tmp_path / "extras" / "controlmaps"
+    items = [placed("config.json", into), placed("model.safetensors", into)]
+    written = fetch_tree(items, into, show=False)
+
+    assert written == 800 + 3 * GB
+    assert sorted(one.name for one in (into / MAPS).iterdir()) == [
+        "config.json", "model.safetensors"]
+    assert [kwargs.get("local_dir") for _, _, kwargs in registry.calls
+            if not kwargs.get("dry_run")] == [str(into / MAPS)] * 2
+
+
+def test_a_file_inside_the_repository_lands_where_the_entry_says(tmp_path, monkeypatch):
+    """``local_dir`` is where the repository's root lands, not the file's own directory:
+    the library re-creates the file's path underneath it, so ``esrgan/x`` asked for with
+    ``local_dir`` of ``<pool>/esrgan`` would land one level too deep to be read."""
+    from conftest import FakeHub
+
+    net = "esrgan/4x-remacri.safetensors"
+    monkeypatch.setattr(hub_module, "hf_hub_download", FakeHub({net: GB}))
+    into = tmp_path / "extras" / "upscalers"
+    target = into / "esrgan" / "4x-remacri.safetensors"
+
+    fetch_tree([Placement(component_of("esrgan", f"mikkoph/upscalers:{net}"), target)],
+               into, show=False)
+
+    assert target.is_file()
+    assert not (into / "esrgan" / "esrgan").exists()
+
+
+def test_a_pool_that_cannot_be_written_is_refused_before_anything_is_fetched(
+        tmp_path, registry):
+    """A read-only ``/models`` in a container is a way of running we support, so this is
+    not an error to discover halfway through a download: the refusal comes before a single
+    file is asked for."""
+    into = tmp_path / "extras" / "controlmaps"
+    into.mkdir(parents=True)
+    into.chmod(0o500)
+    try:
+        with pytest.raises(FetchError, match="cannot be written") as refused:
+            fetch_tree([placed("model.safetensors", into)], into, show=False)
+    finally:
+        into.chmod(0o700)
+    assert refused.value.kind == "read-only"
+    assert registry.asked("model.safetensors") == ["dry"]
+
+
+def test_a_refusal_calls_the_file_by_the_entry_it_belong_to(tmp_path, monkeypatch):
+    """A pool's files are not roles: nothing typed ``--pose`` exists, so what a caller
+    recognises is the entry the manifest named."""
+    from conftest import FakeHub, hub_error
+
+    monkeypatch.setattr(hub_module, "hf_hub_download", FakeHub(
+        {"model.safetensors": GB}, raises={
+            "model.safetensors": hub_error(hub_errors.RepositoryNotFoundError)}))
+    into = tmp_path / "extras" / "controlmaps"
+    with pytest.raises(FetchError, match=r"no repository 'org/depth-small', for "
+                                         r"org/depth-small:model\.safetensors "
+                                         r"\(the pose checkpoint\)"):
+        plan_tree([placed("model.safetensors", into, label="pose checkpoint")], into)

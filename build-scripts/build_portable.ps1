@@ -142,6 +142,11 @@ pip-deep install --constraint $Constraints $RepoRoot
 say "Bundling recipes"
 Copy-Item -Recurse (Join-Path $RepoRoot "recipes") (Join-Path $Root "recipes")
 
+# The pool manifests, for the same reason: `thenoise models download controlmaps` and
+# `models extras` read pools/, which pools_dir() finds beside the bundle root.
+say "Bundling pool manifests"
+Copy-Item -Recurse (Join-Path $RepoRoot "pools") (Join-Path $Root "pools")
+
 
 # -------------------------------------------------------------- 3. launcher --
 say "Creating launcher"
@@ -204,6 +209,13 @@ if ($Found.ToLower() -ne $Want.ToLower()) {
   exit 1
 }
 & $Py -m thenoise models list | Select-Object -First 1
+$Found = & $Py -c "import thenoise.store.pools as p; print(p.pools_dir())"
+$Want = (Resolve-Path (Join-Path $Root "pools")).Path
+if ($Found.ToLower() -ne $Want.ToLower()) {
+  say "bundled pools\ not found by pools_dir() (found: $Found)"
+  exit 1
+}
+& $Py -m thenoise models extras | Select-Object -First 1
 say "=== Bundle size ==="
 $Size = (Get-ChildItem $Root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
 say ("{0:N0} MB total" -f ($Size / 1MB))

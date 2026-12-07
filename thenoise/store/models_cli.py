@@ -12,6 +12,7 @@ listing goes back to reading the disk.
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -19,9 +20,11 @@ from huggingface_hub import scan_cache_dir
 from huggingface_hub.errors import CacheNotFound, CorruptedCacheException
 from huggingface_hub.utils import CachedFileInfo, HFCacheInfo
 
-from .hub import GB, FetchError, cache_root, fetch, plan, write_refusal
+from .hub import (GB, FetchError, Placement, cache_root, fetch, fetch_tree, plan,
+                  plan_tree, write_refusal)
 from .manager import presence, resolve
-from .recipes import Recipe, RecipeIndex, flag_of, role_label, wire_options
+from .pools import Pool, load_pools
+from .recipes import Component, Recipe, RecipeIndex, flag_of, role_label, wire_options
 
 
 def _entry(recipe: Recipe, complete: bool) -> str:
@@ -282,15 +285,308 @@ def _remove(recipe: Recipe, index: RecipeIndex, root: Path, keep: list[str], *,
         print(f"bring it back with: thenoise models download {recipe.short}")
 
 
-def run_models(args) -> None:
-    """List the recipes, show one of them, or fetch one of them."""
-    from .recipes import load_recipes
+# ------------------------------------------------------------------- pools of checkpoints
 
-    index = load_recipes(args.recipe_dir)
+def _units(entry, into: Path) -> list[Path]:
+    """What to speak of, and to delete: a checkpoint's directory, or each loose file.
+
+    A control map is a directory the engine loads whole, so ``rtdetr_r18vd`` is the unit
+    a caller cares about; a pixel upscaler is the file itself.
+    """
+    units = []
+    for part in entry.checkpoints:
+        if part.directory:
+            units.append(into / part.directory)
+        else:
+            units.extend(part.paths(into))
+    return units
+
+
+def _prune(unit: Path, into: Path) -> None:
+    """Take away the directories the file's own path had made, now that it is gone. A net
+    that landed in ``esrgan/`` should not leave the pool holding an empty folder that
+    reads as something of its own."""
+    here = unit.parent
+    while here != into and here.is_dir() and not any(here.iterdir()):
+        here.rmdir()
+        here = here.parent
+
+
+def _bytes_of(unit: Path) -> int:
+    if unit.is_file():
+        return unit.stat().st_size
+    return sum(one.stat().st_size for one in unit.rglob("*") if one.is_file())
+
+
+def _placements(pool: Pool, entries, into: Path) -> list[Placement]:
+    """Every file of ``entries``, from its repository to where the pool keeps it.
+
+    The component's path is the file inside the repository, which is not the same as its
+    place in the pool: this is the one place the two are lined up.
+
+    Two entries can share a checkpoint — ``pose`` and ``pose-r50vd`` read through the same
+    ViTPose — and asked for together that is one file, so a target is placed once: not
+    fetched twice, not paid for twice, not listed twice.
+    """
+    seen, items = set(), []
+    for one in entries:
+        for part in one.checkpoints:
+            for name, target in zip(part.files, part.paths(into)):
+                if target not in seen:
+                    seen.add(target)
+                    items.append(Placement(Component(one.id, name, part.repo), target,
+                                           f"{one.id} checkpoint"))
+    return items
+
+
+def _pool_entry_line(entry, into: Path, width: int) -> str:
+    size = f"{entry.size:6.2f} GB" if entry.size else " " * 9
+    state = "here" if entry.here(into) else "not here"
+    return f"  {entry.id:{width}s}  {size}  {state:8s}  {entry.note}"
+
+
+def _unmanaged(pool: Pool, into: Path) -> list[str]:
+    """What is in the pool but came from no manifest: a net or a checkpoint the user put
+    there. The engine offers those too, so a listing that showed only the manifest's own
+    entries would read as "nothing here" over a full directory."""
+    named = {one.relative_to(into).parts[0] for entry in pool.entries
+             for part in entry.checkpoints for one in part.paths(into)}
+    if not into.is_dir():
+        return []
+    return sorted(one.name for one in into.iterdir()
+                  if one.name not in named and not one.name.startswith("."))
+
+
+def _extras_record(pool: Pool, into: Path) -> dict:
+    return {"pool": pool.name, "directory": str(into), "note": pool.note,
+            "manifest": str(pool.source), "unmanaged": _unmanaged(pool, into),
+            "entries": [{"id": one.id, "default": one.default, "size_gb": one.size,
+                         "present": one.here(into), "note": one.note,
+                         "checkpoints": [{"repo": part.repo, "directory": part.directory,
+                                          "files": list(part.files), "size_gb": part.size,
+                                          "missing": [str(one) for one in part.paths(into)
+                                                      if not one.is_file()]}
+                                         for part in one.checkpoints]}
+                        for one in pool.entries]}
+
+
+def _extras(pools, root, as_json: bool) -> None:
+    """Every pool, and which of its entries are on disk."""
+    if as_json:
+        print(json.dumps({"store": str(root),
+                          "pools": [_extras_record(one, one.directory(str(root)))
+                                    for one in pools]}, indent=2))
+        return
+    if not pools:
+        print("no pools are shipped here")
+        return
+    for pool in pools:
+        into = pool.directory(str(root))
+        print(f"{pool.name}: {into}")
+        width = max(len(one.id) for one in pool.entries)
+        for entry in pool.entries:
+            print(_pool_entry_line(entry, into, width))
+        if other := _unmanaged(pool, into):
+            print(f"  also here, from no manifest: {', '.join(other)}")
+
+
+def _pool_planned(pool: Pool, entries, todo, into: Path) -> str:
+    lines = [f"{pool.name}: {len(todo.needed)} of {len(todo.wanted)} files to fetch "
+             f"into {into}"]
+    for one in todo.wanted:
+        state = "here" if one.present else f"fetch {_size(one.size)}"
+        lines.append(f"  {state:15s} {one.placement.component}")
+    lines.append(f"{_size(todo.bytes_needed)} to write, {_size(todo.free)} free in {into}"
+                 + ("" if todo.fits else "  — not enough room"))
+    return "\n".join(lines)
+
+
+def _download_pool(pool: Pool, entries, into: Path, *, dry_run: bool, as_json: bool,
+                   store_flag: str, show: bool = True) -> None:
+    """Fetch a pool's checkpoints. The files land where the engine looks by default, so
+    nothing has to be pointed at them afterwards."""
+    items = _placements(pool, entries, into)
+    try:
+        todo = plan_tree(items, into)
+    except KeyboardInterrupt:
+        raise _cancelled(into) from None
+    except FetchError as problem:
+        raise SystemExit(f"models download: {problem}\npool: {into}") from None
+
+    named = ", ".join(one.id for one in entries)
+    if dry_run:
+        print(json.dumps({"pool": pool.name, "directory": str(into), "asked": named,
+                          "files": [{"source": str(one.placement.component),
+                                     "file": str(one.placement.target), "bytes": one.size,
+                                     "present": one.present} for one in todo.wanted],
+                          "bytes_to_write": todo.bytes_needed, "free_bytes": todo.free,
+                          "fits": todo.fits}, indent=2) if as_json
+              else _pool_planned(pool, entries, todo, into))
+        if todo.needed and (refusal := write_refusal(into)):
+            print(f"  and {refusal}, so this cannot be fetched here")
+        if not todo.fits or (todo.needed and write_refusal(into)):
+            raise SystemExit(1)
+        return
+
+    if as_json:
+        show = False
+    else:
+        print(_pool_planned(pool, entries, todo, into))
+    try:
+        fetch_tree(items, into, planned=todo, show=show)
+    except KeyboardInterrupt:
+        raise _cancelled(into) from None
+    except FetchError as problem:
+        raise SystemExit(f"models download: {problem}\npool: {into}") from None
+
+    if as_json:
+        print(json.dumps({"pool": pool.name, "directory": str(into), "asked": named,
+                          "bytes_written": todo.bytes_needed,
+                          "files": [str(one.placement.target) for one in todo.wanted]},
+                         indent=2))
+        return
+    files = "file" if len(todo.wanted) == 1 else "files"  # "1 files" is not English
+    print(f"here now: {len(todo.wanted)} {files} in {into}")
+    print(f"serve {'--store-dir ' + store_flag + ' ' if store_flag else ''}"
+          f"reads them from there")
+
+
+def _removed_pool(pool: Pool, entries, into: Path, going, absent, freed, needed_by,
+                  *, planned: bool) -> str:
+    verb = "would delete" if planned else "deleted"
+    words = "checkpoint" if len(going) == 1 else "checkpoints"
+    lines = [f"{pool.name}: {verb} {len(going)} {words} from {into}"]
+    for unit, size, is_dir in going:
+        where = str(unit.relative_to(into)) + ("/" if is_dir else "")
+        lines.append(f"  {verb:12s} {where}  {_size(size)}")
+    tail = f"{freed / GB:.2f} GB {'would free' if planned else 'freed'}"
+    if absent:
+        tail += f", {len(absent)} not here"
+    lines.append(tail)
+    if needed_by:
+        reads = "it reads" if len(needed_by) == 1 else "they read"
+        lines.append(f"also asked for by: {', '.join(needed_by)} — {reads} as "
+                     f"incomplete now")
+    return "\n".join(lines)
+
+
+def _remove_pool(pool: Pool, entries, into: Path, *, dry_run: bool, as_json: bool) -> None:
+    """Put a pool's checkpoints back.
+
+    Only what the manifest names is ever touched: a pool is a directory a user fills by
+    hand as well, and a checkpoint nobody recognises is left where it is. That taking out
+    the ViTPose leaves ``pose`` and ``pose-r50vd`` both short is reported, not prevented —
+    they share a file, and the caller is the one who knows which detector they want back.
+    """
+    if not dry_run and (refusal := write_refusal(into)):
+        raise SystemExit(f"models rm: {refusal}, so nothing was removed")
+
+    going, absent, removed = [], [], set()
+    for entry in entries:
+        for unit in _units(entry, into):
+            if not unit.exists():
+                absent.append(str(unit.relative_to(into)))
+                continue
+            going.append((unit, _bytes_of(unit), unit.is_dir()))
+            removed.add(unit)
+    freed = sum(one for _, one, _ in going)
+    kept = [one.id for one in pool.entries
+            if not any(one.id == entry.id for entry in entries)
+            and any(unit in removed for unit in _units(one, into))]
+
+    if not dry_run:
+        for unit, _, is_dir in going:
+            shutil.rmtree(unit) if is_dir else unit.unlink()
+            if not is_dir:
+                _prune(unit, into)
+
+    if as_json:
+        print(json.dumps({"pool": pool.name, "directory": str(into), "dry_run": dry_run,
+                          "asked": [one.id for one in entries],
+                          "bytes_freed": freed,
+                          "removed": [str(one.relative_to(into)) for one, _, _ in going],
+                          "absent": absent, "needed_by": kept}, indent=2))
+        return
+    print(_removed_pool(pool, entries, into, going, absent, freed, kept,
+                        planned=dry_run))
+    if going and not dry_run:
+        print(f"bring them back with: thenoise models download {pool.name} "
+              f"--variant {entries[0].id}")
+
+
+def _pool_named(name: str, pools) -> Pool | None:
+    """The pool a caller named, or ``None``: names are shared with the recipes."""
+    want = name.strip().lower()
+    return next((one for one in pools if one.name.lower() == want), None) if want else None
+
+
+def _pool_shown(pool: Pool, into: Path) -> str:
+    """One pool: where it is read from, and every entry that can fill it."""
+    lines = [f"{pool.name} — {pool.source}", pool.note, f"directory: {into}"]
+    for entry in pool.entries:
+        head = f"  {entry.id}{' (default)' if entry.default else ''}"
+        lines.append(f"{head:32s} {'here' if entry.here(into) else 'not here'}  "
+                     f"{entry.size:.2f} GB")
+        if entry.note:
+            lines.append(f"      {entry.note}")
+        for part in entry.checkpoints:
+            landed = (f"{part.directory}/" if part.directory
+                      else ", ".join(str(one.relative_to(into))
+                                     for one in part.paths(into)))
+            lines.append(f"      {part.repo}  ->  {landed}")
+    return "\n".join(lines)
+
+
+def run_models(args) -> None:
+    """List what can be loaded, show one thing, fetch it, or put its files back.
+
+    A name is answered by a recipe or by a pool, and by both at once never: a word that
+    matches each of them is refused rather than guessed at.
+    """
+    from .recipes import load_recipes, spellings
+
+    root = cache_root(args.store_dir)
+    pools = load_pools()
+    pool = _pool_named(args.name, pools)
+    if args.variant and (pool is None or args.action not in ("download", "rm")):
+        raise SystemExit("models: --variant names an entry of a pool, which only "
+                         "download and rm of a pool have")
+
+    if args.action == "extras":
+        _extras(pools, root, args.json)
+        return
+
+    index: RecipeIndex = load_recipes(args.recipe_dir)
+    if pool is not None:
+        both = [one for one in index.recipes
+                if args.name.strip().lower() in [one.lower() for one in spellings(one)]]
+        if both:
+            raise SystemExit(f"models: {args.name!r} is both a recipe "
+                             f"({', '.join(one.short for one in both)}) and a pool of "
+                             f"shared checkpoints. Rename one of them: neither is the "
+                             f"better guess")
+        if args.keep:
+            raise SystemExit("models rm: a pool entry goes whole or not at all; --keep "
+                             "names a checkpoint of a recipe")
+        into = pool.directory(args.store_dir)
+        try:
+            entries = pool.get(args.variant)
+        except ValueError as problem:
+            raise SystemExit(f"models: {problem}") from None
+        if args.action == "show":
+            print(json.dumps(_extras_record(pool, into), indent=2) if args.json
+                  else _pool_shown(pool, into))
+            return
+        if args.action == "rm":
+            _remove_pool(pool, entries, into, dry_run=args.dry_run, as_json=args.json)
+            return
+        _download_pool(pool, entries, into, dry_run=args.dry_run, as_json=args.json,
+                       store_flag=args.store_dir)
+        return
+
     if not index.recipes:
         print("no recipes found: pass --recipe-dir", file=sys.stderr)
         raise SystemExit(1)
-    root = cache_root(args.store_dir)
 
     if args.action == "list":
         _listing(index, root, args.json)
@@ -299,7 +595,7 @@ def run_models(args) -> None:
     if args.keep and args.action != "rm":
         raise SystemExit("models rm: --keep goes with a removal")
     if not args.name:
-        raise SystemExit(f"models {args.action}: names one recipe")
+        raise SystemExit(f"models {args.action}: names a recipe or a pool")
     try:
         recipe = index.get(args.name)
     except ValueError as problem:

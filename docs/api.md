@@ -526,7 +526,7 @@ cannot deliver, and what a caller gets back is what ran:
 ```json
 {"upscale": {"passes": [{"domain": "latent", "name": "sesqui:wan21", "scale": 2,
                          "refine": {"steps": 1, "denoise": 0.25}},
-                        {"domain": "pixel", "name": "RealESRGAN_x4plus", "scale": 4}],
+                        {"domain": "pixel", "name": "esrgan/4x-remacri", "scale": 4}],
              "sampled": [1024, 1024], "delivered": [8192, 8192]}}
 ```
 
@@ -612,7 +612,8 @@ Returns a PNG image directly (`Content-Type: image/png`).
 ```bash
 curl -s localhost:8000/upscale \
   -H 'content-type: application/json' \
-  -d '{"image_b64":"<base64 png>","pixel_upscaler":"RealESRGAN_x4plus","upscale_factor":4}' \
+  -d '{"image_b64":"<base64 png>","pixel_upscaler":"esrgan/2x-real-esrgan-plus",
+      "upscale_factor":2}' \
   --output /tmp/fox_4x.png
 ```
 
@@ -703,9 +704,9 @@ needs no diffusion model loaded.
 The map comes back the size of the image it was extracted from, so it can be paired
 with that same image later - whoever conditions on it does its own resizing.
 
-A `depth` request needs its checkpoint on disk (``scripts/download.py --model
-controlmap``) and a `pose` request needs both of its own (``scripts/download.py --model
-controlmap --variant pose``); when either is missing the endpoint answers **HTTP 400**
+A `depth` request needs its checkpoint on disk (``thenoise models download
+controlmaps``) and a `pose` request needs both of its own (``thenoise models download
+controlmaps --variant pose``); when either is missing the endpoint answers **HTTP 400**
 naming the command that fetches it. A type the engine does not implement, an unknown `model` or an
 invalid option value is also **HTTP 400**; a `type` outside the implemented set is a
 schema error (**HTTP 422**).

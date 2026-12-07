@@ -395,12 +395,15 @@ def build_parser() -> argparse.ArgumentParser:
                             help="list the recipes, say which of their checkpoints are "
                                  "in the store, fetch one, or put its files back "
                                  "(needs no model)")
-    models.add_argument("action", choices=["list", "show", "download", "rm"],
-                        help="list every recipe, show one of them, fetch the files one "
-                             "of them names, or delete those files and keep the recipe")
+    models.add_argument("action",
+                        choices=["list", "show", "download", "rm", "extras"],
+                        help="list every recipe, show one of them or one pool, fetch the "
+                             "files one of them names, delete those files and keep the "
+                             "recipe, or list the pools of shared checkpoints")
     models.add_argument("name", nargs="?", default="",
-                       help="for show, download and rm: the recipe, by the name the "
-                            "listing shows it under or by its file's own name")
+                       help="for show, download and rm: a recipe by the name the listing "
+                            "shows it under (or its file's own name), or a pool: "
+                            "controlmaps, upscalers")
     _add_store_args(models)
     models.add_argument("--dry-run", action="store_true",
                         help="with download: what would be fetched, its size and the room "
@@ -410,6 +413,11 @@ def build_parser() -> argparse.ArgumentParser:
                              "the recipe writes it (vae, text_encoder, dit_low) or as the "
                              "flag that reaches it (dit). A role the recipe has not got "
                              "is refused")
+    models.add_argument("--variant", default="", metavar="ID",
+                        help="with a pool, for download and rm: which entry of it, as "
+                             "`models extras` shows the ids, or `all` for the whole pool. "
+                             "Every default entry otherwise — the small depth model and "
+                             "both of pose's checkpoints, and the x2 upscaler")
     models.add_argument("--json", action="store_true",
                         help="answer as JSON: the same listing, for a script to read")
 

@@ -1,0 +1,80 @@
+{
+  "pool": "controlmaps",
+  "note": "Control-map checkpoints, one directory each, in <store>/extras/controlmaps. The engine reads each directory's config.json to find out what it is.",
+  "entries": [
+    {
+      "id": "small",
+      "default": true,
+      "note": "Depth-Anything V2 Small. Enough for a control map at 1024; the default.",
+      "checkpoints": [
+        {
+          "repo": "depth-anything/Depth-Anything-V2-Small-hf",
+          "directory": "depth_anything_v2_small",
+          "files": ["config.json", "model.safetensors", "preprocessor_config.json"],
+          "size": 0.092
+        }
+      ]
+    },
+    {
+      "id": "base",
+      "note": "Depth-Anything V2 Base. Crisper than small, and slower.",
+      "checkpoints": [
+        {
+          "repo": "depth-anything/Depth-Anything-V2-Base-hf",
+          "directory": "depth_anything_v2_base",
+          "files": ["config.json", "model.safetensors", "preprocessor_config.json"],
+          "size": 0.363
+        }
+      ]
+    },
+    {
+      "id": "large",
+      "note": "Depth-Anything V2 Large. The most detail, the longest wait.",
+      "checkpoints": [
+        {
+          "repo": "depth-anything/Depth-Anything-V2-Large-hf",
+          "directory": "depth_anything_v2_large",
+          "files": ["config.json", "model.safetensors", "preprocessor_config.json"],
+          "size": 1.249
+        }
+      ]
+    },
+    {
+      "id": "pose",
+      "default": true,
+      "note": "ViTPose and an RT-DETR person detector. Pose is two checkpoints: one finds the people, the other measures their joints, and a pool with only one of them offers no pose map at all.",
+      "checkpoints": [
+        {
+          "repo": "usyd-community/vitpose-base-simple",
+          "directory": "vitpose_base_simple",
+          "files": ["config.json", "model.safetensors", "preprocessor_config.json"],
+          "size": 0.320
+        },
+        {
+          "repo": "PekingU/rtdetr_r18vd_coco_o365",
+          "directory": "rtdetr_r18vd",
+          "files": ["config.json", "model.safetensors", "preprocessor_config.json"],
+          "size": 0.075
+        }
+      ]
+    },
+    {
+      "id": "pose-r50vd",
+      "note": "The same ViTPose with the larger RT-DETR detector, which is the better one in a crowded or occluded scene.",
+      "checkpoints": [
+        {
+          "repo": "usyd-community/vitpose-base-simple",
+          "directory": "vitpose_base_simple",
+          "files": ["config.json", "model.safetensors", "preprocessor_config.json"],
+          "size": 0.320
+        },
+        {
+          "repo": "PekingU/rtdetr_r50vd_coco_o365",
+          "directory": "rtdetr_r50vd",
+          "files": ["config.json", "model.safetensors", "preprocessor_config.json"],
+          "size": 0.160
+        }
+      ]
+    }
+  ]
+}

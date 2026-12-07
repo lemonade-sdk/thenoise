@@ -24,9 +24,13 @@ thenoise/                  the package
   multigpu.py              `--devices` / `--place`: split or place one model over several GPUs
   mediums.py               per-medium controllers and routes (`image`, `video`, …)
   api.py / cli.py          HTTP API and CLI entry points
-scripts/                   check_recipes.py — is every recipe still fetchable
-                           download.py — the helper for what no recipe names
+  store/                   the checkpoint store: hub cache layout, recipes, pools, and
+                           what `models list/show/download/rm/extras` do with them
+scripts/                   check_recipes.py — is every recipe and pool still fetchable
+                           download.py — the helper for what neither of them names
 recipes/                   one JSON per model: its checkpoints and its defaults
+pools/                     one JSON per pool of shared checkpoints: which files, from
+                           where, under the name `models download` answers to
 build-scripts/             portable bundle build, archive, GPU qualification
 docker/                    container image, entrypoint, Compose example
 tests/                     test suite (runs without real weights)
@@ -140,8 +144,8 @@ bash build-scripts/qualify_thenoise.sh --root <bundle> --model-dir <dir>   # GPU
 
 `build_portable.sh` produces a relocatable directory (standalone CPython, ROCm
 PyTorch, all deps, bundled `clang`, `bin/thenoise` launcher, the `recipes/` set
-`--recipe` reads, and `scripts/download.py` + `huggingface-hub` for the checkpoints
-no recipe names). `create_portable_archive.sh`
+`--recipe` reads, the `pools/` manifests `models download controlmaps` reads, and
+`scripts/download.py` + `huggingface-hub` for the files neither of them names). `create_portable_archive.sh`
 splits it into ≤1.9 GB parts when needed (GitHub's asset limit).
 `qualify_thenoise.sh` runs on a real GPU: import checks, model download, one
 end-to-end generation including the first-run `torch.compile`.
@@ -195,9 +199,10 @@ touches:
 3. **`recipes/<family>/<Name>.json`** — the checkpoints, by `repo:path`, and the
    defaults that fit them. That is what `--recipe`, `models download` and the UI's
    picker read; a model with no recipe is a model nobody can fetch.
-4. **`scripts/download.py`** — only for what a recipe cannot name: a pool of
-   checkpoints (under `<store>/extras/`) or a file offered as a swap for
-   one a recipe already names.
+4. **`pools/<pool>.json`** — a checkpoint more than one model uses: a control map, a
+   pixel upscaler. `models download <pool> --variant <entry>` fetches what it names into
+   `<store>/extras/<pool>`. A swap for a file a recipe already names still goes through
+   `scripts/download.py`.
 5. **`docs/models/<name>.md`** — presentation, specs, examples, and the recipes to
    fetch
 6. **`tests/`** — detection/loading tests that run without real weights

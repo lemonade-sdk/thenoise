@@ -19,24 +19,26 @@ the same options.
 Canny, lineart and softedge work out of the box. Depth and pose need checkpoints:
 
 ```bash
-python scripts/download.py --model controlmaps                # depth + pose + person detector
-python scripts/download.py --model controlmaps --variant base  # depth, crisper
-python scripts/download.py --model controlmaps --variant large # depth, crispest
-python scripts/download.py --model controlmaps --variant pose       # pose + person detector
-python scripts/download.py --model controlmaps --variant pose-r50vd # the better detector
+./thenoise.sh models download controlmaps                    # the defaults below
+./thenoise.sh models download controlmaps --variant base     # depth, crisper
+./thenoise.sh models download controlmaps --variant large    # depth, crispest
+./thenoise.sh models download controlmaps --variant pose     # pose + the small detector
+./thenoise.sh models download controlmaps --variant pose-r50vd  # the better detector
+./thenoise.sh models extras                                  # which entries are here
 ```
 
-Each checkpoint gets its own directory, and the engine reads them from
-`<store>/extras/controlmaps` (`<store>` is `--store-dir`, or `$HF_HUB_CACHE`). It works out
-which checkpoint is which, so a download aimed at that directory needs no flag:
+Each checkpoint gets a directory of its own under `<store>/extras/controlmaps` (`<store>`
+is `--store-dir`, or `$HF_HUB_CACHE`), whose `config.json` says what it is, so a download
+needs no flag afterwards:
 
 ```bash
-python scripts/download.py --model controlmaps --out /models/extras/controlmaps  # store at /models
 ./thenoise.sh controlmap --input photo.jpg --type depth --out depth.png
 ./thenoise.sh controlmap --input photo.jpg --type pose --out pose.png
 ```
 
-A pool kept somewhere else is named with `--controlmap-dir`.
+`models show controlmaps` lists the entries; `models rm controlmaps --variant small` gives
+the bytes back. `--controlmap-dir` points the pool elsewhere, which leaves it to fill by
+hand.
 
 Pose needs **both** of its checkpoints: one finds the people, the other measures their
 joints. With only one in the directory `pose` is not offered, and `--list` says what is

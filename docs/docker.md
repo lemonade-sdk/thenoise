@@ -80,6 +80,9 @@ docker compose -f docker/docker-compose.yml --profile tools run --rm download \
 # what there is to fetch, and which of them this store already holds
 docker compose -f docker/docker-compose.yml --profile tools run --rm models list
 
+# control maps and pixel upscalers: the same store, under `extras/`
+docker compose -f docker/docker-compose.yml --profile tools run --rm download controlmaps
+
 # serve it: web UI at http://localhost:8000/
 docker compose -f docker/docker-compose.yml up -d anima
 

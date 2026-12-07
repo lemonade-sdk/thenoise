@@ -1,0 +1,62 @@
+{
+  "pool": "upscalers",
+  "note": "Pixel-domain upscalers, grouped by family the way the repository groups them, under <store>/extras/upscalers. Each net's scale is read off its own header, so a net put here by hand is offered too. A fetched net is asked for by its place in the pool: esrgan/4x-remacri.",
+  "entries": [
+    {
+      "id": "2x-real-esrgan-plus",
+      "default": true,
+      "note": "The official Real-ESRGAN x2 for general images. Half the work of a 4x pass, and modern models give it more than it needs to start from.",
+      "checkpoints": [
+        {
+          "repo": "mikkoph/upscalers",
+          "files": ["esrgan/2x-real-esrgan-plus.safetensors"],
+          "size": 0.06
+        }
+      ]
+    },
+    {
+      "id": "4x-real-esrgan-plus",
+      "note": "The official Real-ESRGAN x4 for general images.",
+      "checkpoints": [
+        {
+          "repo": "mikkoph/upscalers",
+          "files": ["esrgan/4x-real-esrgan-plus.safetensors"],
+          "size": 0.06
+        }
+      ]
+    },
+    {
+      "id": "4x-lsdir-v1",
+      "note": "phhofm's x4 trained on the LSDIR photo set: photographs, and a sharper read of texture than the official net.",
+      "checkpoints": [
+        {
+          "repo": "mikkoph/upscalers",
+          "files": ["esrgan/4x-lsdir-v1.safetensors"],
+          "size": 0.06
+        }
+      ]
+    },
+    {
+      "id": "4x-nmkd-siax-cx-200k",
+      "note": "NMKD's Siax at 200k steps: a general x4 net that sharpens less than most, for clean or lightly compressed input.",
+      "checkpoints": [
+        {
+          "repo": "mikkoph/upscalers",
+          "files": ["esrgan/4x-nmkd-siax-cx-200k.safetensors"],
+          "size": 0.06
+        }
+      ]
+    },
+    {
+      "id": "4x-remacri",
+      "note": "An interpolation of IRL nets — Siax, Superscale, Pixel Perfect — that leaves more detail in and smooths less, so skin and hair survive the pass.",
+      "checkpoints": [
+        {
+          "repo": "mikkoph/upscalers",
+          "files": ["esrgan/4x-remacri.safetensors"],
+          "size": 0.06
+        }
+      ]
+    }
+  ]
+}

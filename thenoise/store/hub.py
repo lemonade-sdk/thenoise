@@ -1,11 +1,13 @@
 """Where checkpoints live: a Hugging Face hub cache, shared with Lemonade.
 
 ``resolve`` answers from disk alone, so a load costs a ``stat``; ``plan`` and
-``fetch`` are the only paths that ask the registry. Nothing passes ``local_dir=``: a
-flat tree is a private tree. Two writers leave two shapes — ``hf download`` symlinks a
-snapshot into ``blobs/``, Lemonade's downloader writes plain files and keeps no
-``blobs/`` — so nothing here may assume a blob name or a symlink, only a ``stat`` on
-``snapshots/<refs/main>/<path>``.
+``fetch`` are the only paths that ask the registry. Nothing here passes ``local_dir=``
+except :func:`fetch_tree`, which does so on purpose: a pool is read by directory by code
+that knows nothing of this layout, and ``models--org--repo/snapshots`` would put a
+checkpoint where nobody could see or add to it. Two writers leave two shapes — ``hf
+download`` symlinks a snapshot into ``blobs/``, Lemonade's downloader writes plain files
+and keeps no ``blobs/`` — so nothing here may assume a blob name or a symlink, only a
+``stat`` on ``snapshots/<refs/main>/<path>``.
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 
 from huggingface_hub import constants, hf_hub_download, try_to_load_from_cache
 from huggingface_hub import errors as hub_errors
@@ -51,6 +53,127 @@ def extras_dir(pool: str, store_dir: str = "") -> Path:
     return cache_root(store_dir) / EXTRAS / pool
 
 
+@dataclass(frozen=True)
+class Placement:
+    """One file, the repository it comes from, and the path it has to land at.
+
+    ``component.path`` is the file *inside the repository*; ``target`` is where the pool
+    keeps it, which is not the same thing — a control map's ``config.json`` lands in a
+    directory named after the checkpoint, not one named after the repository.
+    """
+
+    component: Component
+    target: Path
+    label: str = ""
+
+    @property
+    def local_dir(self) -> Path:
+        """The directory the repository's root lands in, which is what the library wants
+        as ``local_dir``: it re-creates the file's own path under it, so a file inside the
+        repository — ``esrgan/4x-remacri.safetensors`` — makes ``target.parent`` one level
+        too deep."""
+        here = self.target
+        for _ in Path(self.component.path).parts:
+            here = here.parent
+        return here
+
+
+@dataclass(frozen=True)
+class Placed:
+    """One file of a pool: what it costs, and whether the pool has it."""
+
+    placement: Placement
+    size: int
+    present: bool
+
+    @property
+    def to_fetch(self) -> bool:
+        return not self.present
+
+
+@dataclass(frozen=True)
+class Tree:
+    """What filling a pool would do.
+
+    Presence is answered by the pool, not by the hub cache: a copy of the file in
+    ``models--*`` that is not in the pool is no use to a load, which is the whole reason a
+    pool is not a recipe.
+    """
+
+    wanted: tuple[Placed, ...]
+    free: int
+
+    @property
+    def needed(self) -> tuple[Placed, ...]:
+        return tuple(one for one in self.wanted if one.to_fetch)
+
+    @property
+    def bytes_needed(self) -> int:
+        return sum(one.size for one in self.needed)
+
+    @property
+    def fits(self) -> bool:
+        return self.free >= self.bytes_needed + HEADROOM
+
+
+def plan_tree(items: Sequence[Placement], into: Path) -> Tree:
+    """What every file of a pool costs, and whether it is already there.
+
+    One request per file the pool has not got, so a complete pool plans with
+    ``$HF_HUB_OFFLINE`` set. The free space is the pool's own, which is a different
+    filesystem in the common container where the store is one volume.
+    """
+    wanted = []
+    for one in items:
+        if one.target.is_file():
+            wanted.append(Placed(one, one.target.stat().st_size, True))
+            continue
+        try:
+            answer = hf_hub_download(one.component.repo_id, one.component.path,
+                                     dry_run=True)
+        except Exception as problem:
+            raise _refusal(problem, one.component, into, one.label) from problem
+        wanted.append(Placed(one, int(answer.file_size or 0), False))
+    return Tree(wanted=tuple(wanted), free=free_space(into))
+
+
+def fetch_tree(items: Sequence[Placement], into: Path, *, planned: Tree | None = None,
+               on_progress: Callable[[int, int, Component], None] | None = None,
+               show: bool = True) -> int:
+    """Write what the pool has not got, and answer the bytes asked for.
+
+    ``into`` is refused before anything is fetched, because a pool that cannot be written
+    can still be served from — that is a read-only ``/models`` in a container, which is a
+    way of running we support. Each file lands where the entry says, so a control map's
+    three files sit in the one directory ``transformers`` is then pointed at.
+    """
+    todo = planned if planned is not None else plan_tree(items, into)
+    if todo.needed:
+        if refusal := write_refusal(into):
+            raise FetchError(f"{refusal}: a pool that cannot be written can be served "
+                             f"from and listed, but nothing is fetched into it",
+                             "read-only")
+        if not todo.fits:
+            raise FetchError(
+                f"needs {todo.bytes_needed / GB:.2f} GB plus {HEADROOM / GB:.0f} GB of "
+                f"room, and there is {todo.free / GB:.2f} GB free in {into}", "no-space")
+
+    for one in todo.needed:
+        placed = one.placement
+        try:
+            hf_hub_download(placed.component.repo_id, placed.component.path,
+                            local_dir=str(placed.local_dir),
+                            tqdm_class=_bar(on_progress, placed.component, show=show))
+        except Exception as problem:
+            raise _refusal(problem, placed.component, into, placed.label) from problem
+
+    absent = [str(one.placement.target) for one in todo.needed
+              if not one.placement.target.is_file()]
+    if absent:
+        raise FetchError(f"fetched, and still not there: {', '.join(absent)}", "not-found")
+    return todo.bytes_needed
+
+
 def resolve(component: Component, root: Path) -> str | None:
     """The file a component names, or ``None`` when it is not on this machine. A
     component that named a path is that path, if it exists."""
@@ -74,15 +197,20 @@ class FetchError(Exception):
         self.kind = kind
 
 
-def _refusal(problem: Exception, component: Component, root: Path) -> FetchError:
+def _refusal(problem: Exception, component: Component, root: Path,
+             label: str = "") -> FetchError:
     """What went wrong, naming the repository and the file inside it.
+
+    ``label`` is what to call the thing that failed. A recipe's component is a role, so
+    that is the default; a pool's is an entry nobody reaches by flag.
 
     The order of the tests is the exception hierarchy: a gated repo is a kind of missing
     repo, offline mode and an unreachable registry both arrive as
     ``LocalEntryNotFoundError``, and ``HfHubHTTPError`` subclasses ``OSError``, so the
     disk case is last.
     """
-    where = f"{component.repo_id}:{component.path} (the {role_label(component.role)})"
+    where = (f"{component.repo_id}:{component.path} "
+             f"(the {label or role_label(component.role)})")
     if isinstance(problem, hub_errors.GatedRepoError):
         return FetchError(f"{where} is behind a licence: accept its terms on Hugging "
                           f"Face, then set HF_TOKEN", "gated")

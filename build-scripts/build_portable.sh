@@ -146,6 +146,11 @@ pip_deep install --constraint /tmp/thenoise-constraints.txt huggingface-hub
 say "Bundling recipes"
 cp -a "$REPO_ROOT/recipes" "$ROOT/recipes"
 
+# The pool manifests, for the same reason: `thenoise models download controlmaps` and
+# `models extras` read pools/, which pools_dir() finds beside the bundle root.
+say "Bundling pool manifests"
+cp -a "$REPO_ROOT/pools" "$ROOT/pools"
+
 # ROCm wheels ship only versioned .so files (libfoo.so.N) without the unversioned
 # libfoo.so dev symlinks consumers rely on. Create them now so the bundle is
 # self-consistent (see ensure_soname_symlinks below).
@@ -270,6 +275,9 @@ bash -n "$ROOT/bin/thenoise"
 [ "$("$PY" -c 'import thenoise.store.recipes as r; print(r.built_in_dir())')" = "$ROOT/recipes" ] \
   || { echo "bundled recipes/ not found by built_in_dir()"; exit 1; }
 "$PY" -m thenoise models list | head -n1
+[ "$("$PY" -c 'import thenoise.store.pools as p; print(p.pools_dir())')" = "$ROOT/pools" ] \
+  || { echo "bundled pools/ not found by pools_dir()"; exit 1; }
+"$PY" -m thenoise models extras | head -n1
 echo "=== Bundle size ==="
 du -sh "$ROOT"
 du -sh "$SP_DIR"/torch "$SP_DIR"/_rocm_sdk_core "$SP_DIR"/triton 2>/dev/null || true

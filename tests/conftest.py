@@ -1516,6 +1516,56 @@ def no_shipped_recipes(monkeypatch):
     monkeypatch.setattr("thenoise.store.recipes.built_in_dir", lambda: None)
 
 
+
+def pool_manifest(directory: Path, name: str = "controlmaps", **over) -> Path:
+    """One valid pool manifest, written out. ``over`` replaces a top-level field."""
+    document = {
+        "pool": name,
+        "note": "Control-map checkpoints, one directory each.",
+        "entries": [
+            {"id": "small", "default": True, "note": "Enough at 1024.",
+             "checkpoints": [{"repo": "org/depth-small",
+                              "files": ["config.json", "model.safetensors"],
+                              "directory": "depth_small", "size": 0.09}]},
+            {"id": "pose", "note": "One entry, two checkpoints.",
+             "checkpoints": [{"repo": "org/vitpose", "files": ["model.safetensors"],
+                              "directory": "vitpose", "size": 0.32},
+                             {"repo": "org/rtdetr", "files": ["model.safetensors"],
+                              "directory": "rtdetr", "size": 0.08}]},
+            {"id": "pose-r50", "checkpoints": [
+                {"repo": "org/vitpose", "files": ["model.safetensors"],
+                 "directory": "vitpose", "size": 0.32},
+                {"repo": "org/rtdetr-large", "files": ["model.safetensors"],
+                 "directory": "rtdetr_large", "size": 0.48}]},
+        ],
+    }
+    document.update(over)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{name}.json"
+    path.write_text(json.dumps(document))
+    return path
+
+
+#: Every file the manifest above names, for a fake registry to price.
+POOL_FILES = ["config.json", "model.safetensors"]
+
+
+@pytest.fixture
+def shipped_pools(tmp_path, monkeypatch):
+    """The manifests a checkout ships, in a directory of their own: a test's pool is then
+    its own, and the tree's ``pools/`` cannot decide an assertion."""
+    where = tmp_path / "bundle" / "pools"
+    where.mkdir(parents=True)
+    monkeypatch.setattr("thenoise.store.pools.pools_dir", lambda *a, **kw: where)
+    return where
+
+
+@pytest.fixture
+def no_shipped_pools(monkeypatch):
+    """An install with no manifests at all: nothing to fetch, and no refusal either."""
+    monkeypatch.setattr("thenoise.store.pools.pools_dir", lambda *a, **kw: None)
+
+
 # ---------------------------------------------------------------------- the store
 
 
@@ -1570,6 +1620,9 @@ class FakeHub:
     `missing` is which paths the store lacks, `raises` which path raises what. The
     transfer leaves a `.incomplete` scratch file and moves it only at the end, so an
     aborted fetch leaves what a real one leaves.
+
+    `local_dir=` is honoured as well, and writes the file there with no blob and no
+    snapshot: that is how a pool of shared checkpoints is filled.
     """
 
     def __init__(self, sizes, missing=(), raises=None, chunks=4):
@@ -1592,11 +1645,15 @@ class FakeHub:
                                   local_path="", is_cached=cached,
                                   will_download=not cached)
 
-        root = Path(kwargs["cache_dir"])
-        blob = (root / f"models--{repo_id.replace('/', '--')}" / "blobs"
-                / ("etag-of-" + filename.replace("/", "-")))
-        blob.parent.mkdir(parents=True, exist_ok=True)
-        scratch = blob.with_name(blob.name + ".01234567.incomplete")
+        if local := kwargs.get("local_dir"):
+            where = Path(local) / filename
+            root = None
+        else:
+            root = Path(kwargs["cache_dir"])
+            where = (root / f"models--{repo_id.replace('/', '--')}" / "blobs"
+                     / ("etag-of-" + filename.replace("/", "-")))
+        where.parent.mkdir(parents=True, exist_ok=True)
+        scratch = where.with_name(where.name + ".01234567.incomplete")
         scratch.write_bytes(b"")
         step = max(1, size // self.chunks)
         bar = kwargs["tqdm_class"](desc=filename, total=size)
@@ -1606,6 +1663,9 @@ class FakeHub:
         finally:
             bar.close()
         scratch.unlink()
+        if root is None:
+            where.write_bytes(b"weights")
+            return str(where)
         hub_file(root, repo_id, filename)
         return str(root)
 

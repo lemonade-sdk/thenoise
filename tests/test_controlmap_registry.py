@@ -10,6 +10,7 @@ import torch
 
 from thenoise.controlmap import depth, pose
 from thenoise.controlmap.manager import ControlMapManager
+from thenoise.store.hub import extras_dir
 
 
 def _checkpoint_dir(tmp_path, name, model_type):
@@ -60,17 +61,21 @@ def test_a_non_controlmap_directory_is_ignored(tmp_path):
 def test_pose_is_offered_only_with_both_of_its_checkpoints(tmp_path):
     """An estimator with nothing to crop with measures nothing, so the pool does not
     offer it — and says what is missing rather than staying quiet about the kind."""
-    _checkpoint_dir(tmp_path, "vitpose_base_simple", "vitpose")
-    manager = ControlMapManager(device="cpu", controlmap_dir=str(tmp_path))
+    pool = extras_dir("controlmaps", tmp_path)
+    pool.mkdir(parents=True)
+    _checkpoint_dir(pool, "vitpose_base_simple", "vitpose")
+    manager = ControlMapManager(device="cpu", controlmap_dir=str(pool),
+                                store_dir=str(tmp_path))
     assert "pose" not in manager.available()
     assert manager.missing()["pose"] == (
         "needs a person detector (RT-DETR) beside its keypoint model; run "
-        "'scripts/download.py --model controlmaps --variant pose' to fetch it"
+        "'thenoise models download controlmaps --variant pose' to fetch it"
     )
     with pytest.raises(ValueError, match="needs a person detector"):
         manager.get("pose")
-    _checkpoint_dir(tmp_path, "rtdetr_r18vd", "rt_detr")
-    manager = ControlMapManager(device="cpu", controlmap_dir=str(tmp_path))
+    _checkpoint_dir(pool, "rtdetr_r18vd", "rt_detr")
+    manager = ControlMapManager(device="cpu", controlmap_dir=str(pool),
+                                store_dir=str(tmp_path))
     assert manager.available()["pose"] == ["vitpose_base_simple"]
     assert manager.detectors() == ["rtdetr_r18vd"]
     assert "pose" not in manager.missing()
@@ -99,18 +104,31 @@ def test_a_pool_directory_that_does_not_exist_yet_is_an_empty_pool(tmp_path):
 def test_a_kind_with_no_checkpoint_at_all_is_simply_not_on_offer(tmp_path):
     """Nothing half-installed: a kind with no checkpoint is absent, and ``--list``
     explains what would complete it."""
-    manager = ControlMapManager(device="cpu", controlmap_dir=str(tmp_path))
+    pool = extras_dir("controlmaps", tmp_path)
+    manager = ControlMapManager(device="cpu", controlmap_dir=str(pool),
+                                store_dir=str(tmp_path))
     assert manager.available() == {
         "canny": ["canny"],
         "lineart": ["lineart"],
         "softedge": ["softedge"],
     }
     assert manager.missing() == {
-        "depth": f"has no checkpoint in {tmp_path}; run "
-        "'scripts/download.py --model controlmaps' to fetch it",
-        "pose": f"has no checkpoint in {tmp_path}; run "
-        "'scripts/download.py --model controlmaps --variant pose' to fetch it",
+        "depth": f"has no checkpoint in {pool}; run "
+        "'thenoise models download controlmaps' to fetch it",
+        "pose": f"has no checkpoint in {pool}; run "
+        "'thenoise models download controlmaps --variant pose' to fetch it",
     }
+
+
+def test_a_directory_of_someones_own_is_filled_by_hand(tmp_path):
+    """``--controlmap-dir`` can point anywhere, and our command fills only the store's
+    pool: quoting it there would send the files somewhere they are never read."""
+    manager = ControlMapManager(device="cpu", controlmap_dir="/mnt/models/maps",
+                               store_dir=str(tmp_path))
+    assert manager.missing()["depth"] == (
+        "has no checkpoint in /mnt/models/maps; nothing fetches into that directory: "
+        "put a checkpoint there by hand"
+    )
 
 
 def test_each_kind_loads_only_what_it_runs_with(tmp_path, monkeypatch):

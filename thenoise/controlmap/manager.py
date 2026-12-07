@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Type
 
+from thenoise.store.hub import extras_dir
 from thenoise.utils.device import release_device_memory
 from .base import ControlMapOptions, ControlMap
 from .canny import CannyControlMap
@@ -51,9 +53,10 @@ def _kind_of_config(path: str) -> Optional[str]:
 class ControlMapManager:
     """Availability and residency for the control-map pool."""
 
-    def __init__(self, device: Any, controlmap_dir: str = ""):
+    def __init__(self, device: Any, controlmap_dir: str = "", store_dir: str = ""):
         self.device = device
         self.controlmap_dir = controlmap_dir
+        self._store_dir = store_dir
         self._resident: Optional[ControlMap] = None
         self._resident_holds_weights = False
         self._paths = self._discover()
@@ -69,11 +72,8 @@ class ControlMapManager:
 
     def missing(self) -> Dict[str, str]:
         """Each kind the engine knows that cannot run yet, with what would complete it."""
-        return {
-            kind: f"{reason}; run '{self._controlmap_class(kind).DOWNLOAD}' to fetch it"
-            for kind in self._known_kinds()
-            if (reason := self._missing(kind))
-        }
+        return {kind: f"{reason}; {self._fetch(kind)}"
+                for kind in self._known_kinds() if (reason := self._missing(kind))}
 
     def detectors(self) -> List[str]:
         """The person detectors on disk, which a ``pose`` request picks from."""
@@ -99,12 +99,8 @@ class ControlMapManager:
     def get(self, kind: str, name: str = "") -> ControlMap:
         """The resident control map for ``kind``, loading it when the resident differs.
         An empty ``name`` is the kind's default; the caller holds the inference lock."""
-        reason = self._missing(kind)
-        if reason:
-            raise ValueError(
-                f"the {kind} control map {reason}; run "
-                f"'{self._controlmap_class(kind).DOWNLOAD}' to fetch it"
-            )
+        if reason := self._missing(kind):
+            raise ValueError(f"the {kind} control map {reason}; {self._fetch(kind)}")
         entries = self._implementations(kind)
         if not entries:
             raise ValueError(
@@ -157,6 +153,20 @@ class ControlMapManager:
         if kind == PoseControlMap.kind and not self.detectors():
             return "needs a person detector (RT-DETR) beside its keypoint model"
         return ""
+
+    def _fetch(self, kind: str) -> str:
+        """How to fill the gap, quoted with every reason.
+
+        Our own command fills the store's pool and no other, so it is quoted only when
+        that is the directory being read: a caller who pointed ``--controlmap-dir`` at a
+        mounted volume is told where to put files, not sent to fetch them where they will
+        never be read.
+        """
+        if self.controlmap_dir and Path(self.controlmap_dir) != Path(
+            extras_dir("controlmaps", self._store_dir)
+        ):
+            return "nothing fetches into that directory: put a checkpoint there by hand"
+        return f"run '{self._controlmap_class(kind).DOWNLOAD}' to fetch it"
 
     def _resources(self, kind: str) -> Dict[str, Any]:
         """The companion checkpoints ``kind`` loads beside its own weights."""

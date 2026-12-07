@@ -103,18 +103,14 @@ Three things are not a recipe:
   to get by hand and the paths to pass.
 - **The pixel upscaler and the control-map checkpoints** are pools, not one
   checkpoint a model depends on, so they live under the store rather than beside a
-  model: `extras/upscalers` and `extras/controlmaps`. The download helper that ships
-  beside this bundle fills them, with `--out` aimed at those directories — it writes
-  under `./models` unless it is told otherwise:
+  model: `extras/upscalers` and `extras/controlmaps`. `models download` fills them, and
+  `models extras` says what is there:
 
   ```bash
-  ./bin/python3 scripts/download.py --model esrgan \
-      --out /models/extras/upscalers
-  ./bin/python3 scripts/download.py --model controlmaps \
-      --out /models/extras/controlmaps
+  ./bin/thenoise models download upscalers
+  ./bin/thenoise models download controlmaps
+  ./bin/thenoise models extras
   ```
-
-  That is the store `--store-dir /models` reads; aim `--out` at yours.
 
   Canny, line-art and soft-edge maps need no download at all — they are pure `torch`.
   Depth and pose are the two kinds that pull checkpoints.

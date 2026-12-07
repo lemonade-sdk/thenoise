@@ -46,8 +46,9 @@ class ControlMap(ABC):
     kind: ClassVar[str] = ""
     # The dtype its weights run in; not every auxiliary network is happy in BF16.
     DTYPE: ClassVar[torch.dtype]
-    #: The command that fetches its checkpoints, quoted when they are missing.
-    DOWNLOAD: ClassVar[str] = "scripts/download.py --model controlmaps"
+    #: The command that fetches its checkpoints, quoted when they are missing — from the
+    #: default pool, which is the only one a command can fill.
+    DOWNLOAD: ClassVar[str] = "thenoise models download controlmaps"
 
     def __init__(self) -> None:
         self.device: Any = "cpu"

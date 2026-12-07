@@ -109,7 +109,8 @@ class Runtime:
         self._upscaler = PixelUpscaleController(self._pixel_upscalers)
         # Control-map checkpoints: model-free too, and independent of the upscalers.
         self._controlmaps = ControlMapManager(
-            device=self._device, controlmap_dir=settings.controlmap_dir
+            device=self._device, controlmap_dir=settings.controlmap_dir,
+            store_dir=settings.store_dir,
         )
         self._controlmap = ControlMapController(self._controlmaps)
         self._pipeline = None

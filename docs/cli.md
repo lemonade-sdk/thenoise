@@ -17,7 +17,7 @@ DiT checkpoint.
 | `upscale` | Pixel-upscale an existing image | no (upscaler only) |
 | `controlmap` | Extract a control map (canny / depth / pose) from an image | no |
 | `serve` | Serve a model over HTTP: JSON API + web UI at <http://localhost:8000/> | yes (lazily) |
-| `models` | List the recipes, say which of their checkpoints are on disk, fetch what is missing | no |
+| `models` | List the recipes and the pools, say which of their files are on disk, fetch what is missing, put it back | no |
 
 ## Shared flags (`serve`, `generate`, `edit`, `video`, `mesh`)
 
@@ -117,6 +117,35 @@ The store is the Hugging Face hub cache that `hf download` and
 nothing copied. Mount it read-only — `--store-dir`, or a container volume — and a
 model still loads and lists, because both only read; the two commands that write,
 `download` and `rm`, refuse with the store named.
+
+## Pools: control maps and upscalers
+
+Control maps and pixel upscalers are used by whichever model is loaded, and what one *is*
+is read off the file — a control map from its `config.json`, an upscaler from its header.
+They live under the store in a **pool**, and are fetched by entry rather than by model:
+
+```bash
+./thenoise.sh models extras                             # every pool, and which entries are here
+./thenoise.sh models download controlmaps               # its default entries
+./thenoise.sh models download controlmaps --variant pose-r50vd
+./thenoise.sh models download upscalers --dry-run
+./thenoise.sh models rm controlmaps --variant small
+```
+
+| Pool | Entries (`--variant`) | Lands in |
+|---|---|---|
+| `controlmaps` | `small` (default), `base`, `large`, `pose`, `pose-r50vd` | `<store>/extras/controlmaps/<checkpoint>/` |
+| `upscalers` | `2x-real-esrgan-plus` (default), `4x-real-esrgan-plus`, `4x-lsdir-v1`, `4x-nmkd-siax-cx-200k`, `4x-remacri` | `<store>/extras/upscalers/esrgan/` |
+
+With no `--variant` a download takes every default entry — for control maps, the small
+depth model and both of pose's checkpoints, since pose is two checkpoints and half of it
+offers no pose map. `--variant all` takes the pool entire.
+
+[`pools/`](../pools/) says where each entry's files come from, and `models show controlmaps`
+prints it. Files you add by hand are read the same way, and are never fetched or deleted:
+`rm` takes back only what a manifest names, and `models extras` lists the rest separately.
+`--controlmap-dir` and `--upscaler-dir` point a pool elsewhere, which leaves it to fill by
+hand.
 
 ## Serve a model over HTTP
 
@@ -297,7 +326,7 @@ Pixel-upscales an existing image. Model-free - no `--dit`/`--vae`/
 
 ```bash
 ./thenoise.sh upscale \
-  --pixel-upscaler ./models/esrgan/RealESRGAN_x4plus.safetensors \
+  --pixel-upscaler esrgan/4x-remacri \
   --input /tmp/fox.png --upscale-factor 4 \
   --out /tmp/fox_4x.png
 ```
@@ -431,12 +460,11 @@ Pixel upscaling operates purely in pixel space, after the decode, and uses a ded
 upscaler model, Real-ESRGAN. It is **not** a model concern: the upscaler directory is
 server configuration (`--upscaler-dir`, by default `<store>/extras/upscalers`), and the
 named model is selected per-request via `--pixel-upscaler`. A net in that directory is
-named without a path. Only the last-used upscaler is kept loaded (switched on change).
+named by its place in it — `esrgan/4x-remacri`. Only the last-used upscaler is kept
+loaded (switched on change).
 
 ```bash
-# download the optional Real-ESRGAN x4 pixel upscaler (portable bundle:
-# ./bin/python3 scripts/download.py --model esrgan)
-.venv/bin/python scripts/download.py --model esrgan
+./thenoise.sh models download upscalers      # the x2 net; `models extras` lists the rest
 ```
 
 ```bash
@@ -445,7 +473,7 @@ named without a path. Only the last-used upscaler is kept loaded (switched on ch
   --dit ... --vae ... --text-encoder ... \
   --prompt "a fox walking in the snow" \
   --upscale \
-  --pixel-upscaler ./models/esrgan/RealESRGAN_x4plus.safetensors \
+  --pixel-upscaler esrgan/4x-remacri \
   --out fox_8x.png
 ```
 
