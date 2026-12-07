@@ -1,0 +1,5 @@
+{
+  "pool": "loras",
+  "note": "Put .safetensors file here from any source. Subdirectories allowed.",
+  "entries": []
+}

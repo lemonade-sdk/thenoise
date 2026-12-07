@@ -32,9 +32,9 @@ def test_a_manifest_says_where_each_file_lands(tmp_path):
 
     pose = pool.get("pose")[0]
     into = pool.directory("/store")
-    assert into == Path("/store/extras/controlmaps")
-    assert pose.paths(into) == (Path("/store/extras/controlmaps/vitpose/model.safetensors"),
-                               Path("/store/extras/controlmaps/rtdetr/model.safetensors"))
+    assert into == Path("/store/thenoise/controlmaps")
+    assert pose.paths(into) == (Path("/store/thenoise/controlmaps/vitpose/model.safetensors"),
+                               Path("/store/thenoise/controlmaps/rtdetr/model.safetensors"))
     assert pose.size == pytest.approx(0.4)
 
 
@@ -99,6 +99,32 @@ def test_a_manifest_that_could_not_be_act_on_is_refused(tmp_path, mutate):
         read_pool(broken(tmp_path, mutate))
 
 
+def test_a_pool_may_ship_no_entries(tmp_path):
+    """A pool can exist with nothing to fetch by name — LoRAs arrive one file at a time —
+    while a manifest that lost its ``entries`` field is a manifest with something missing."""
+    assert read_pool(manifest(tmp_path, entries=[])).entries == ()
+    with pytest.raises(ValueError, match="no entries field"):
+        read_pool(broken(tmp_path, lambda one: one.pop("entries")))
+
+
+def test_an_empty_pool_says_so_where_a_variant_would_be_answered(tmp_path):
+    """`all` of nothing is still nothing, and a name gets the note that explains the pool."""
+    pool = read_pool(manifest(tmp_path, entries=[]))
+    assert pool.get("") == () and pool.get(ALL) == ()
+    with pytest.raises(ValueError, match="no entries to name"):
+        pool.get("anima")
+
+
+def test_the_loras_pool_is_reserved_though_nothing_ships_in_it():
+    """Its directory is where LoRAs are read from, so the pool exists to say so — and to
+    keep the three of them one list rather than two and a special case."""
+    from thenoise.runtime import Settings
+
+    loras = {one.name: one for one in load_pools()}["loras"]
+    assert loras.entries == () and loras.note
+    assert str(loras.directory("/store")) == Settings(store_dir="/store").lora_dir
+
+
 def test_a_manifest_is_not_silently_skipped(tmp_path):
     """These files ship with the engine: a broken one is a broken install, and a listing
     that quietly lost a pool would say there was nothing to fetch."""
@@ -133,7 +159,7 @@ def test_a_variant_that_is_nobody_lists_what_could_be_fetched(tmp_path):
 def test_an_entry_is_here_only_with_every_file_of_it(tmp_path):
     """Pose is two checkpoints in two directories: half of it is not pose."""
     pool = read_pool(manifest(tmp_path))
-    into = tmp_path / "extras" / "controlmaps"
+    into = tmp_path / "thenoise" / "controlmaps"
     pose = pool.get("pose")[0]
 
     (into / "vitpose").mkdir(parents=True)

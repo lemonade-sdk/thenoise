@@ -42,15 +42,14 @@ def cache_root(store_dir: str = "") -> Path:
     return root.resolve()
 
 
-#: Control maps, pixel upscalers and LoRAs live under this, next to the ``models--*``
-#: directories. ``huggingface_hub`` walks only those, so ``models rm`` never sees a pool.
-EXTRAS = "extras"
+#: The one directory this engine adds to a store it does not own.
+NAMESPACE = "thenoise"
 
 
-def extras_dir(pool: str, store_dir: str = "") -> Path:
+def pool_dir(pool: str, store_dir: str = "") -> Path:
     """Where a pool lives by default, under the store, so one ``--store-dir`` holds every
     file the engine reads. A read-only store can serve a pool but not fill one."""
-    return cache_root(store_dir) / EXTRAS / pool
+    return cache_root(store_dir) / NAMESPACE / pool
 
 
 @dataclass(frozen=True)

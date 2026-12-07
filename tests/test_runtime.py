@@ -301,9 +301,9 @@ def test_a_store_names_the_pools_nobody_pointed_at(tmp_path):
     managers that read the pool. Those are built once, before any model exists."""
     store = tmp_path / "models"
     settings = Settings(store_dir=str(store))
-    assert settings.controlmap_dir == str(store / "extras" / "controlmaps")
-    assert settings.upscaler_dir == str(store / "extras" / "upscalers")
-    assert settings.lora_dir == str(store / "extras" / "loras")
+    assert settings.controlmap_dir == str(store / "thenoise" / "controlmaps")
+    assert settings.upscaler_dir == str(store / "thenoise" / "upscalers")
+    assert settings.lora_dir == str(store / "thenoise" / "loras")
 
     runtime = Runtime(Settings(device="cpu", offload_device="cpu", store_dir=str(store)))
     assert runtime.controlmaps.controlmap_dir == settings.controlmap_dir
@@ -315,7 +315,7 @@ def test_a_pool_somebody_named_is_left_alone(tmp_path):
     settings = Settings(store_dir=str(tmp_path), controlmap_dir=str(tmp_path / "maps"),
                         upscaler_dir="")
     assert settings.controlmap_dir == str(tmp_path / "maps")
-    assert settings.upscaler_dir == str(tmp_path / "extras" / "upscalers")
+    assert settings.upscaler_dir == str(tmp_path / "thenoise" / "upscalers")
 
 
 def test_upscaler_dir_is_server_config(catalog, tmp_path):

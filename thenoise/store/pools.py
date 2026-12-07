@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
-from .hub import extras_dir
+from .hub import pool_dir
 from .recipes import built_in_dir
 
 #: The variant that takes the pool entire. With nothing after it ``--variant`` asks for the
@@ -92,7 +92,7 @@ class Pool:
     def directory(self, store_dir: str = "") -> Path:
         """The pool on this machine, which is what :class:`Settings` points its managers
         at when no flag names a directory."""
-        return extras_dir(self.name, store_dir)
+        return pool_dir(self.name, store_dir)
 
     @property
     def ids(self) -> tuple[str, ...]:
@@ -113,6 +113,8 @@ class Pool:
         found = tuple(one for one in self.entries if one.id.lower() == want)
         if found:
             return found
+        if not self.ids:
+            raise ValueError(f"{self.name} has no entries to name; {self.note}")
         raise ValueError(f"{self.name} has no {variant!r}; it has {', '.join(self.ids)}, "
                          f"or {ALL}")
 
@@ -189,9 +191,11 @@ def read_pool(path: Path) -> Pool:
     if not isinstance(document, dict):
         raise ValueError(f"{path}: not a pool object")
     _known_keys(str(path), document, _FIELDS)
-    given = document.get("entries")
-    if not isinstance(given, list) or not given:
-        raise ValueError(f"{path}: no entries")
+    if "entries" not in document:
+        raise ValueError(f"{path}: no entries field")
+    given = document["entries"]
+    if not isinstance(given, list):
+        raise ValueError(f"{path}: entries is not a list")
     entries = tuple(_entry(str(path), one) for one in given)
     seen = [one for one in entries if list(e.id for e in entries).count(one.id) > 1]
     if seen:

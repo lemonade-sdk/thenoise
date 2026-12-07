@@ -1,4 +1,4 @@
-"""``models download``, ``rm`` and ``extras`` for a pool: which files a variant picks,
+"""``models download``, ``rm`` and ``pools`` for a pool: which files a variant picks,
 where they land, and what ``rm`` takes back.
 
 The fetches and the removals are checked against the disk, not only against the output.
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from thenoise.store import hub as hub_module
-from thenoise.store.hub import GB, extras_dir
+from thenoise.store.hub import GB, pool_dir
 from thenoise.store.models_cli import run_models
 
 from conftest import FakeHub, pool_manifest, recipe_file
@@ -45,8 +45,9 @@ def registry(manifest, monkeypatch):
     return fake
 
 
-def pool_dir(tmp_path, name: str = "controlmaps") -> Path:
-    return extras_dir(name, str(tmp_path / "store"))
+def pool_at(tmp_path, name: str = "controlmaps") -> Path:
+    """Where the store keeps a pool, for assertions about what landed where."""
+    return pool_dir(name, str(tmp_path / "store"))
 
 
 def asked(registry) -> list[str]:
@@ -54,14 +55,14 @@ def asked(registry) -> list[str]:
     return [path for repo, path, kwargs in registry.calls if not kwargs.get("dry_run")]
 
 
-# ------------------------------------------------------------------------ extras
+# ------------------------------------------------------------------------- pools
 
 
 def test_the_pools_are_listed_with_what_is_in_them(tmp_path, capsys, manifest, registry):
     """Presence per entry, so the answer to "why is there no depth map" is one command."""
-    run_models(_args(tmp_path, action="extras"))
+    run_models(_args(tmp_path, action="pools"))
     listing = capsys.readouterr().out
-    assert str(pool_dir(tmp_path)) in listing
+    assert str(pool_at(tmp_path)) in listing
     rows = {line.split()[0]: line for line in listing.splitlines()
             if line.startswith("  ")}
     assert rows["small"].count("here") == 1 and "not here" in rows["small"]
@@ -70,14 +71,14 @@ def test_the_pools_are_listed_with_what_is_in_them(tmp_path, capsys, manifest, r
 
 def test_an_entry_reads_as_here_only_once_its_files_are(tmp_path, capsys, manifest,
                                                         registry):
-    into = pool_dir(tmp_path)
+    into = pool_at(tmp_path)
     (into / "depth_small").mkdir(parents=True)
     (into / "depth_small" / CONFIG).write_bytes(b"x")
-    run_models(_args(tmp_path, action="extras"))
+    run_models(_args(tmp_path, action="pools"))
     assert "not here" in capsys.readouterr().out
 
     (into / "depth_small" / WEIGHTS).write_bytes(b"x")
-    run_models(_args(tmp_path, action="extras"))
+    run_models(_args(tmp_path, action="pools"))
     listing = capsys.readouterr().out.splitlines()
     assert next(one for one in listing if one.startswith("  small")).count("not here") == 0
 
@@ -86,29 +87,47 @@ def test_what_came_from_no_manifest_is_still_reported(tmp_path, capsys, manifest
                                                       registry):
     """A net copied in by hand is served, so a listing that showed only the manifest's own
     entries would read as an empty pool over a full one."""
-    into = pool_dir(tmp_path)
+    into = pool_at(tmp_path)
     into.mkdir(parents=True)
     (into / "4x-my-own.safetensors").write_bytes(b"x")
-    run_models(_args(tmp_path, action="extras"))
+    run_models(_args(tmp_path, action="pools"))
     assert "4x-my-own.safetensors" in capsys.readouterr().out
 
 
 def test_json_answers_with_the_pool_and_its_missing_files(tmp_path, capsys, manifest,
                                                           registry):
-    run_models(_args(tmp_path, action="extras", as_json=True))
+    run_models(_args(tmp_path, action="pools", as_json=True))
     answer = json.loads(capsys.readouterr().out)
     assert answer["store"] == str(tmp_path / "store")
     pool = next(one for one in answer["pools"] if one["pool"] == "controlmaps")
-    assert pool["directory"] == str(pool_dir(tmp_path))
+    assert pool["directory"] == str(pool_at(tmp_path))
     small = next(one for one in pool["entries"] if one["id"] == "small")
     assert small["default"] is True and small["present"] is False
     assert [Path(one).name for one in small["checkpoints"][0]["missing"]] == [
         CONFIG, WEIGHTS]
 
 
+def test_a_pool_with_no_entries_shows_the_files_it_does_have(tmp_path, capsys, manifest,
+                                                            shipped_pools, registry):
+    """A reserved pool is still a directory the engine reads, so the listing reports what
+    is in it and a download says which command fills it."""
+    pool_manifest(shipped_pools, "loras", entries=[], note="One file at a time.")
+    into = pool_at(tmp_path, "loras")
+    into.mkdir(parents=True)
+    (into / "my-style.safetensors").write_bytes(b"x")
+
+    run_models(_args(tmp_path, action="pools"))
+    out = capsys.readouterr().out
+    assert "One file at a time" in out and "my-style.safetensors" in out
+
+    with pytest.raises(SystemExit, match="no entries to fetch or take back") as refused:
+        run_models(_args(tmp_path, action="download", name="loras"))
+    assert "One file at a time" in str(refused.value)
+
+
 def test_no_manifests_is_an_empty_answer_rather_than_an_error(tmp_path, capsys,
                                                              no_shipped_pools):
-    run_models(_args(tmp_path, action="extras"))
+    run_models(_args(tmp_path, action="pools"))
     assert capsys.readouterr().out.strip() == "no pools are shipped here"
 
 
@@ -122,13 +141,13 @@ def test_a_download_fetches_every_default_entry(tmp_path, capsys, manifest, regi
     assert asked(registry) == [CONFIG, WEIGHTS]
     out = capsys.readouterr().out
     assert "2 of 2 files to fetch" in out
-    assert str(pool_dir(tmp_path)) in out
+    assert str(pool_at(tmp_path)) in out
 
 
 def test_the_files_land_where_the_engine_reads_them(tmp_path, manifest, registry):
     """The whole point of the pool: ``--controlmap-dir`` is never needed afterwards."""
     run_models(_args(tmp_path, action="download", name="controlmaps"))
-    into = pool_dir(tmp_path)
+    into = pool_at(tmp_path)
     assert sorted(one.relative_to(into).as_posix() for one in into.rglob("*")
                   if one.is_file()) == [f"depth_small/{CONFIG}", f"depth_small/{WEIGHTS}"]
 
@@ -136,7 +155,7 @@ def test_the_files_land_where_the_engine_reads_them(tmp_path, manifest, registry
 def test_a_variant_names_one_entry(tmp_path, capsys, manifest, registry):
     run_models(_args(tmp_path, action="download", name="controlmaps", variant="pose"))
     assert asked(registry) == [WEIGHTS, WEIGHTS]
-    into = pool_dir(tmp_path)
+    into = pool_at(tmp_path)
     assert sorted(one.name for one in into.iterdir()) == ["rtdetr", "vitpose"]
     assert "2 of 2 files" in capsys.readouterr().out
 
@@ -147,7 +166,7 @@ def test_entries_asked_for_together_place_a_shared_checkpoint_once(tmp_path, cap
     one file is one fetch, one line of the plan and one charge for it."""
     run_models(_args(tmp_path, action="download", name="controlmaps", variant="all"))
     assert asked(registry).count(WEIGHTS) == 4
-    assert len(list((pool_dir(tmp_path) / "vitpose").iterdir())) == 1
+    assert len(list((pool_at(tmp_path) / "vitpose").iterdir())) == 1
     assert "5 of 5 files" in capsys.readouterr().out
 
 
@@ -164,7 +183,7 @@ def test_a_pool_that_is_already_full_asks_the_registry_nothing(tmp_path, capsys,
                                                                monkeypatch):
     """A second download is a check, not a transfer: nothing is asked of the network, so
     it works with ``$HF_HUB_OFFLINE`` set."""
-    into = pool_dir(tmp_path)
+    into = pool_at(tmp_path)
     for name in ("depth_small",):
         for one in (CONFIG, WEIGHTS):
             (into / name).mkdir(parents=True, exist_ok=True)
@@ -180,7 +199,7 @@ def test_a_dry_run_prices_the_pool_and_writes_nothing(tmp_path, capsys, manifest
     run_models(_args(tmp_path, action="download", name="controlmaps", dry_run=True))
     out = capsys.readouterr().out
     assert "to write" in out and "free in" in out
-    assert not pool_dir(tmp_path).exists()
+    assert not pool_at(tmp_path).exists()
     assert asked(registry) == []
 
 
@@ -188,7 +207,7 @@ def test_a_plan_for_a_script(tmp_path, capsys, manifest, registry):
     run_models(_args(tmp_path, action="download", name="controlmaps", dry_run=True,
                      as_json=True))
     answer = json.loads(capsys.readouterr().out)
-    assert answer["pool"] == "controlmaps" and answer["asked"] == "small"
+    assert answer["pool"] == "controlmaps" and answer["asked"] == ["small"]
     assert [one["bytes"] for one in answer["files"]] == [800, 2 * GB]
     assert all(one["present"] is False for one in answer["files"])
     assert answer["bytes_to_write"] == 800 + 2 * GB
@@ -206,12 +225,12 @@ def test_a_net_keeps_the_folders_the_repository_groups_them_in(tmp_path, capsys,
          "checkpoints": [{"repo": "mikkoph/upscalers", "files": [net], "size": 0.06}]}])
 
     run_models(_args(tmp_path, action="download", name="upscalers"))
-    into = pool_dir(tmp_path, "upscalers")
+    into = pool_at(tmp_path, "upscalers")
     assert (into / net).is_file()
     assert [kwargs.get("local_dir") for _, _, kwargs in fake.calls
             if not kwargs.get("dry_run")] == [str(into)]
 
-    run_models(_args(tmp_path, action="extras"))
+    run_models(_args(tmp_path, action="pools"))
     assert "from no manifest" not in capsys.readouterr().out
 
     run_models(_args(tmp_path, action="rm", name="upscalers"))
@@ -230,12 +249,12 @@ def test_a_removal_takes_the_checkpoint_directory_back(tmp_path, capsys, manifes
     out = capsys.readouterr().out
     assert "deleted 1 checkpoint" in out and "depth_small/" in out
     assert "thenoise models download controlmaps --variant small" in out
-    assert not pool_dir(tmp_path).joinpath("depth_small").exists()
+    assert not pool_at(tmp_path).joinpath("depth_small").exists()
 
 
 def test_the_bytes_of_a_checkpoint_are_the_ones_it_held(tmp_path, manifest, registry,
                                                         capsys):
-    into = pool_dir(tmp_path) / "depth_small"
+    into = pool_at(tmp_path) / "depth_small"
     into.mkdir(parents=True)
     (into / CONFIG).write_bytes(b"x" * 800)
     (into / WEIGHTS).write_bytes(b"y" * (2 * GB))
@@ -246,7 +265,7 @@ def test_the_bytes_of_a_checkpoint_are_the_ones_it_held(tmp_path, manifest, regi
 
 def test_a_removal_planned_says_so_and_leaves_the_files(tmp_path, capsys, manifest,
                                                         registry):
-    into = pool_dir(tmp_path) / "depth_small"
+    into = pool_at(tmp_path) / "depth_small"
     into.mkdir(parents=True)
     (into / WEIGHTS).write_bytes(b"y" * (2 * GB))
     run_models(_args(tmp_path, action="rm", name="controlmaps", variant="small",
@@ -258,7 +277,7 @@ def test_taking_a_shared_checkpoint_says_which_entry_is_short_now(tmp_path, caps
                                                                   manifest, registry):
     """pose and pose-r50 read through the same ViTPose. The caller is the one who knows
     which detector they want back, so this is reported rather than refused."""
-    into = pool_dir(tmp_path)
+    into = pool_at(tmp_path)
     for name in ("vitpose", "rtdetr", "rtdetr_large"):
         (into / name).mkdir(parents=True)
         (into / name / WEIGHTS).write_bytes(b"x")
@@ -280,10 +299,10 @@ def test_removing_what_was_never_fetched_is_not_a_failure(tmp_path, capsys, mani
 
 def test_a_removal_from_a_pool_that_cannot_be_written_refuses(tmp_path, manifest,
                                                               registry):
-    into = pool_dir(tmp_path) / "depth_small"
+    into = pool_at(tmp_path) / "depth_small"
     into.mkdir(parents=True)
     (into / WEIGHTS).write_bytes(b"x")
-    pool = pool_dir(tmp_path)
+    pool = pool_at(tmp_path)
     pool.chmod(0o500)
     try:
         with pytest.raises(SystemExit, match="cannot be written"):
@@ -294,7 +313,7 @@ def test_a_removal_from_a_pool_that_cannot_be_written_refuses(tmp_path, manifest
 
 
 def test_a_removal_for_a_script(tmp_path, capsys, manifest, registry):
-    into = pool_dir(tmp_path) / "depth_small"
+    into = pool_at(tmp_path) / "depth_small"
     into.mkdir(parents=True)
     (into / WEIGHTS).write_bytes(b"x")
     run_models(_args(tmp_path, action="rm", name="controlmaps", variant="small",
@@ -319,7 +338,7 @@ def test_a_name_that_is_a_recipe_and_a_pool_is_neither(tmp_path, manifest, regis
 
 def test_keep_names_a_checkpoint_of_a_recipe_not_an_entry_of_a_pool(tmp_path, manifest,
                                                                     registry):
-    into = pool_dir(tmp_path) / "depth_small"
+    into = pool_at(tmp_path) / "depth_small"
     into.mkdir(parents=True)
     (into / WEIGHTS).write_bytes(b"x")
     with pytest.raises(SystemExit, match="whole or not at all"):
@@ -331,7 +350,7 @@ def test_a_variant_belongs_to_fetching_or_removing(tmp_path, manifest, registry)
     with pytest.raises(SystemExit, match="names an entry of a pool"):
         run_models(_args(tmp_path, action="list", variant="small"))
     with pytest.raises(SystemExit, match="names an entry of a pool"):
-        run_models(_args(tmp_path, action="extras", variant="small"))
+        run_models(_args(tmp_path, action="pools", variant="small"))
 
 
 def test_a_name_neither_recipe_nor_pool_is_the_recipes_answer(tmp_path, capsys, manifest,
@@ -348,7 +367,7 @@ def test_show_names_a_pool_and_where_its_files_come_from(tmp_path, capsys, manif
                                                          registry):
     run_models(_args(tmp_path, action="show", name="controlmaps"))
     out = capsys.readouterr().out
-    assert str(pool_dir(tmp_path)) in out
+    assert str(pool_at(tmp_path)) in out
     assert "small (default)" in out and "org/vitpose" in out and "not here" in out
 
 

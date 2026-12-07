@@ -24,10 +24,10 @@ Canny, lineart and softedge work out of the box. Depth and pose need checkpoints
 ./thenoise.sh models download controlmaps --variant large    # depth, crispest
 ./thenoise.sh models download controlmaps --variant pose     # pose + the small detector
 ./thenoise.sh models download controlmaps --variant pose-r50vd  # the better detector
-./thenoise.sh models extras                                  # which entries are here
+./thenoise.sh models pools                                    # which entries are here
 ```
 
-Each checkpoint gets a directory of its own under `<store>/extras/controlmaps` (`<store>`
+Each checkpoint gets a directory of its own under `<store>/thenoise/controlmaps` (`<store>`
 is `--store-dir`, or `$HF_HUB_CACHE`), whose `config.json` says what it is, so a download
 needs no flag afterwards:
 

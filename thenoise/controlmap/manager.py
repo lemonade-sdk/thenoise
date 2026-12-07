@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Type
 
-from thenoise.store.hub import extras_dir
+from thenoise.store.hub import pool_dir
 from thenoise.utils.device import release_device_memory
 from .base import ControlMapOptions, ControlMap
 from .canny import CannyControlMap
@@ -163,7 +163,7 @@ class ControlMapManager:
         never be read.
         """
         if self.controlmap_dir and Path(self.controlmap_dir) != Path(
-            extras_dir("controlmaps", self._store_dir)
+            pool_dir("controlmaps", self._store_dir)
         ):
             return "nothing fetches into that directory: put a checkpoint there by hand"
         return f"run '{self._controlmap_class(kind).DOWNLOAD}' to fetch it"

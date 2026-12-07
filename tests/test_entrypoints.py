@@ -812,9 +812,9 @@ def test_serve_without_a_single_directory_flag_still_knows_where_the_pools_are(
     monkeypatch.setattr("uvicorn.run", lambda app, host, port: None)
     _serve(_parse(["serve", "--dit", "d", "--store-dir", str(tmp_path)]))
     settings = fake_runtime[0].settings
-    assert settings.controlmap_dir == str(tmp_path / "extras" / "controlmaps")
-    assert settings.upscaler_dir == str(tmp_path / "extras" / "upscalers")
-    assert settings.lora_dir == str(tmp_path / "extras" / "loras")
+    assert settings.controlmap_dir == str(tmp_path / "thenoise" / "controlmaps")
+    assert settings.upscaler_dir == str(tmp_path / "thenoise" / "upscalers")
+    assert settings.lora_dir == str(tmp_path / "thenoise" / "loras")
 
 
 def test_a_directory_somebody_named_is_not_replaced_by_the_stores(monkeypatch,
@@ -825,7 +825,7 @@ def test_a_directory_somebody_named_is_not_replaced_by_the_stores(monkeypatch,
                    "--lora-dir", "/data/loras"]))
     settings = fake_runtime[0].settings
     assert settings.lora_dir == "/data/loras"
-    assert settings.controlmap_dir == str(tmp_path / "extras" / "controlmaps")
+    assert settings.controlmap_dir == str(tmp_path / "thenoise" / "controlmaps")
 
 
 @pytest.mark.parametrize("run,argv,medium,field,pool", [
@@ -840,4 +840,4 @@ def test_a_one_shot_command_reads_its_pools_from_the_store_too(
     monkeypatch.setattr(_FakeRuntime, "medium_on_load", medium)
     run(_parse([*argv, "--dit", "d", "--store-dir", str(tmp_path),
                 "--out", str(tmp_path / "out")]))
-    assert getattr(fake_runtime[0].settings, field) == str(tmp_path / "extras" / pool)
+    assert getattr(fake_runtime[0].settings, field) == str(tmp_path / "thenoise" / pool)

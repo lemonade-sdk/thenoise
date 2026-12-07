@@ -80,7 +80,7 @@ docker compose -f docker/docker-compose.yml --profile tools run --rm download \
 # what there is to fetch, and which of them this store already holds
 docker compose -f docker/docker-compose.yml --profile tools run --rm models list
 
-# control maps and pixel upscalers: the same store, under `extras/`
+# control maps and pixel upscalers: the same store, under `thenoise/`
 docker compose -f docker/docker-compose.yml --profile tools run --rm download controlmaps
 
 # serve it: web UI at http://localhost:8000/
@@ -155,7 +155,7 @@ override any of them:
 | `TORCHINDUCTOR_CACHE_DIR` | `/cache/inductor` | `torch.compile` graphs |
 | `TORCH_EXTENSIONS_DIR` | `/cache/torch-extensions` | JIT-compiled C++ extensions |
 | `HF_HOME` | `/cache/huggingface` | the Hub token and anything fetched from the Hub at runtime |
-| `HF_HUB_CACHE` | **`/models`** | the checkpoints, plus the control maps, pixel upscalers and LoRAs under `extras/` — deliberately not under `/cache`, which is documented as deletable |
+| `HF_HUB_CACHE` | **`/models`** | the checkpoints, plus the control maps, pixel upscalers and LoRAs under `thenoise/` — deliberately not under `/cache`, which is documented as deletable |
 
 ## Startup, shutdown, switching models
 

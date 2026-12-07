@@ -10,7 +10,7 @@ import torch
 
 from thenoise.controlmap import depth, pose
 from thenoise.controlmap.manager import ControlMapManager
-from thenoise.store.hub import extras_dir
+from thenoise.store.hub import pool_dir
 
 
 def _checkpoint_dir(tmp_path, name, model_type):
@@ -61,7 +61,7 @@ def test_a_non_controlmap_directory_is_ignored(tmp_path):
 def test_pose_is_offered_only_with_both_of_its_checkpoints(tmp_path):
     """An estimator with nothing to crop with measures nothing, so the pool does not
     offer it — and says what is missing rather than staying quiet about the kind."""
-    pool = extras_dir("controlmaps", tmp_path)
+    pool = pool_dir("controlmaps", tmp_path)
     pool.mkdir(parents=True)
     _checkpoint_dir(pool, "vitpose_base_simple", "vitpose")
     manager = ControlMapManager(device="cpu", controlmap_dir=str(pool),
@@ -104,7 +104,7 @@ def test_a_pool_directory_that_does_not_exist_yet_is_an_empty_pool(tmp_path):
 def test_a_kind_with_no_checkpoint_at_all_is_simply_not_on_offer(tmp_path):
     """Nothing half-installed: a kind with no checkpoint is absent, and ``--list``
     explains what would complete it."""
-    pool = extras_dir("controlmaps", tmp_path)
+    pool = pool_dir("controlmaps", tmp_path)
     manager = ControlMapManager(device="cpu", controlmap_dir=str(pool),
                                 store_dir=str(tmp_path))
     assert manager.available() == {

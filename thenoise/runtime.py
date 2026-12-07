@@ -39,13 +39,13 @@ class Settings:
     store_dir: str = ""       # --store-dir, the hub cache a recipe's files come from
 
     def __post_init__(self) -> None:
-        from .store.hub import extras_dir   # pulls in huggingface_hub: not at module scope
+        from .store.hub import pool_dir   # pulls in huggingface_hub: not at module scope
 
         for name, pool in (("controlmap_dir", "controlmaps"),
                            ("upscaler_dir", "upscalers"),
                            ("lora_dir", "loras")):
             if not getattr(self, name):
-                setattr(self, name, str(extras_dir(pool, self.store_dir)))
+                setattr(self, name, str(pool_dir(pool, self.store_dir)))
 
 
 @dataclass

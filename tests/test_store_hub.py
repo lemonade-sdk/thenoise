@@ -12,8 +12,8 @@ from pathlib import Path
 from huggingface_hub import constants, errors as hub_errors, scan_cache_dir
 
 from thenoise.store import hub as hub_module
-from thenoise.store.hub import (EXTRAS, GB, FetchError, Placement, cache_root,
-                                extras_dir, fetch_tree, plan_tree, resolve)
+from thenoise.store.hub import (GB, NAMESPACE, FetchError, Placement, cache_root,
+                                fetch_tree, plan_tree, pool_dir, resolve)
 from thenoise.store.recipes import component_of
 
 from conftest import hub_file
@@ -47,18 +47,18 @@ def test_a_relatively_named_store_is_still_an_absolute_place(tmp_path, monkeypat
 def test_a_pool_of_checkpoints_no_recipe_names_lives_under_the_store(pool, tmp_path):
     """These sit under the store, next to the hub cache's own directories, so one
     ``--store-dir`` or one container volume covers them too."""
-    assert extras_dir(pool, str(tmp_path)) == tmp_path / EXTRAS / pool
+    assert pool_dir(pool, str(tmp_path)) == tmp_path / NAMESPACE / pool
 
 
 def test_a_pool_follows_the_hubs_root_when_no_store_is_named():
-    assert extras_dir("loras") == Path(constants.HF_HUB_CACHE) / EXTRAS / "loras"
+    assert pool_dir("loras") == Path(constants.HF_HUB_CACHE) / NAMESPACE / "loras"
 
 
 def test_the_store_cannot_see_the_pools(tmp_path):
     """``models rm`` deletes whatever ``scan_cache_dir`` reports, so a pool must never
     appear in that answer: removing the files of one recipe must not be able to take a
     directory the user filled by hand with them."""
-    (tmp_path / EXTRAS / "controlmaps" / "depth_anything_v2_small").mkdir(parents=True)
+    (tmp_path / NAMESPACE / "controlmaps" / "depth_anything_v2_small").mkdir(parents=True)
     hub_file(tmp_path, "org/repo", "main.safetensors")
     assert {one.repo_id for one in scan_cache_dir(str(tmp_path)).repos} == {"org/repo"}
 
@@ -151,7 +151,7 @@ def registry(monkeypatch):
 def test_a_pool_is_planned_file_by_file(tmp_path, registry):
     """A pool is not one download, and the plan says so per file — including that the one
     file already there costs nothing and asks the registry nothing."""
-    into = tmp_path / "extras" / "controlmaps"
+    into = tmp_path / NAMESPACE / "controlmaps"
     (into / MAPS).mkdir(parents=True)
     (into / MAPS / "config.json").write_bytes(b"x" * 800)
 
@@ -171,7 +171,7 @@ def test_the_hub_cache_answers_for_nothing_in_a_pool(tmp_path, registry):
     is where a recipe, or Lemonade, would have put it — is not it, and a plan that believed
     the cache would report a pool as full and leave the engine with nothing."""
     hub_file(tmp_path, POOL, "model.safetensors")
-    into = tmp_path / "extras" / "controlmaps"
+    into = tmp_path / NAMESPACE / "controlmaps"
     todo = plan_tree([placed("model.safetensors", into)], into)
     assert todo.wanted[0].present is False
 
@@ -179,7 +179,7 @@ def test_the_hub_cache_answers_for_nothing_in_a_pool(tmp_path, registry):
 def test_a_fetch_lands_where_the_entry_says(tmp_path, registry):
     """``local_dir``, deliberately: a pool is read by directory by code that knows nothing
     about the store, so ``models--org--depth-small`` would hide it."""
-    into = tmp_path / "extras" / "controlmaps"
+    into = tmp_path / NAMESPACE / "controlmaps"
     items = [placed("config.json", into), placed("model.safetensors", into)]
     written = fetch_tree(items, into, show=False)
 
@@ -198,7 +198,7 @@ def test_a_file_inside_the_repository_lands_where_the_entry_says(tmp_path, monke
 
     net = "esrgan/4x-remacri.safetensors"
     monkeypatch.setattr(hub_module, "hf_hub_download", FakeHub({net: GB}))
-    into = tmp_path / "extras" / "upscalers"
+    into = tmp_path / NAMESPACE / "upscalers"
     target = into / "esrgan" / "4x-remacri.safetensors"
 
     fetch_tree([Placement(component_of("esrgan", f"mikkoph/upscalers:{net}"), target)],
@@ -213,7 +213,7 @@ def test_a_pool_that_cannot_be_written_is_refused_before_anything_is_fetched(
     """A read-only ``/models`` in a container is a way of running we support, so this is
     not an error to discover halfway through a download: the refusal comes before a single
     file is asked for."""
-    into = tmp_path / "extras" / "controlmaps"
+    into = tmp_path / NAMESPACE / "controlmaps"
     into.mkdir(parents=True)
     into.chmod(0o500)
     try:
@@ -233,7 +233,7 @@ def test_a_refusal_calls_the_file_by_the_entry_it_belong_to(tmp_path, monkeypatc
     monkeypatch.setattr(hub_module, "hf_hub_download", FakeHub(
         {"model.safetensors": GB}, raises={
             "model.safetensors": hub_error(hub_errors.RepositoryNotFoundError)}))
-    into = tmp_path / "extras" / "controlmaps"
+    into = tmp_path / NAMESPACE / "controlmaps"
     with pytest.raises(FetchError, match=r"no repository 'org/depth-small', for "
                                          r"org/depth-small:model\.safetensors "
                                          r"\(the pose checkpoint\)"):

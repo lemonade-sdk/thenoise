@@ -71,8 +71,8 @@ same bytes separately, which upstream does often, get separate copies: the store
 a file by where it came from.
 
 Control maps, pixel upscalers and LoRAs are not part of a recipe. They live under the
-store, in `extras/controlmaps`, `extras/upscalers` and `extras/loras`, and every command
-reads them from there with no flag. To keep a pool elsewhere, pass `--controlmap-dir`,
+store, in `thenoise/controlmaps`, `thenoise/upscalers` and `thenoise/loras`, and every
+command reads them from there with no flag. To keep a pool elsewhere, pass `--controlmap-dir`,
 `--upscaler-dir` or `--lora-dir`. A pool directory that is empty or missing is not an
 error: the features that need it are simply unavailable.
 
@@ -103,13 +103,13 @@ Three things are not a recipe:
   to get by hand and the paths to pass.
 - **The pixel upscaler and the control-map checkpoints** are pools, not one
   checkpoint a model depends on, so they live under the store rather than beside a
-  model: `extras/upscalers` and `extras/controlmaps`. `models download` fills them, and
-  `models extras` says what is there:
+  model: `thenoise/upscalers` and `thenoise/controlmaps`. `models download` fills them,
+  and `models pools` says what is there:
 
   ```bash
   ./bin/thenoise models download upscalers
   ./bin/thenoise models download controlmaps
-  ./bin/thenoise models extras
+  ./bin/thenoise models pools
   ```
 
   Canny, line-art and soft-edge maps need no download at all — they are pure `torch`.

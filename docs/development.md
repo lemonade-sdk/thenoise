@@ -24,8 +24,9 @@ thenoise/                  the package
   multigpu.py              `--devices` / `--place`: split or place one model over several GPUs
   mediums.py               per-medium controllers and routes (`image`, `video`, …)
   api.py / cli.py          HTTP API and CLI entry points
-  store/                   the checkpoint store: hub cache layout, recipes, pools, and
-                           what `models list/show/download/rm/extras` do with them
+  store/                   the checkpoint store: hub cache layout, recipes, pools.
+                           `acquire.py` is what any front end calls — fetch, remove, facts;
+                           `models_cli.py` is the lines `models` prints and nothing more
 scripts/                   check_recipes.py — is every recipe and pool still fetchable
                            download.py — the helper for what neither of them names
 recipes/                   one JSON per model: its checkpoints and its defaults
@@ -201,7 +202,7 @@ touches:
    picker read; a model with no recipe is a model nobody can fetch.
 4. **`pools/<pool>.json`** — a checkpoint more than one model uses: a control map, a
    pixel upscaler. `models download <pool> --variant <entry>` fetches what it names into
-   `<store>/extras/<pool>`. A swap for a file a recipe already names still goes through
+   `<store>/thenoise/<pool>`. A swap for a file a recipe already names still goes through
    `scripts/download.py`.
 5. **`docs/models/<name>.md`** — presentation, specs, examples, and the recipes to
    fetch

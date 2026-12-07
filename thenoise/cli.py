@@ -22,7 +22,7 @@ def _add_model_paths(p: argparse.ArgumentParser, required: bool = True) -> None:
                    help="text encoder checkpoint (.safetensors)")
     p.add_argument("--lora-dir", default="", metavar="PATH",
                    help="directory containing LoRA .safetensors files "
-                        "(subdirectories allowed; default: extras/loras under "
+                        "(subdirectories allowed; default: thenoise/loras under "
                         "--store-dir or $HF_HUB_CACHE)")
 
 
@@ -97,7 +97,7 @@ def _add_upscaler_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--upscaler-dir", default="", metavar="PATH",
                    help="directory containing pixel upscaler .safetensors files "
                         "(e.g. Real-ESRGAN); selected per-request via the "
-                        "'pixel_upscaler' API field (default: extras/upscalers "
+                        "'pixel_upscaler' API field (default: thenoise/upscalers "
                         "under --store-dir or $HF_HUB_CACHE)")
 
 
@@ -108,7 +108,7 @@ def _add_controlmap_args(p: argparse.ArgumentParser) -> None:
                    help="directory containing control-map checkpoints "
                         "(e.g. Depth-Anything-V2); each subdirectory's config.json "
                         "declares the kind it implements (default: "
-                        "extras/controlmaps under --store-dir or $HF_HUB_CACHE)")
+                        "thenoise/controlmaps under --store-dir or $HF_HUB_CACHE)")
 
 
 def _add_controlmap_option_args(p: argparse.ArgumentParser) -> None:
@@ -396,7 +396,7 @@ def build_parser() -> argparse.ArgumentParser:
                                  "in the store, fetch one, or put its files back "
                                  "(needs no model)")
     models.add_argument("action",
-                        choices=["list", "show", "download", "rm", "extras"],
+                        choices=["list", "show", "download", "rm", "pools"],
                         help="list every recipe, show one of them or one pool, fetch the "
                              "files one of them names, delete those files and keep the "
                              "recipe, or list the pools of shared checkpoints")
@@ -415,7 +415,7 @@ def build_parser() -> argparse.ArgumentParser:
                              "is refused")
     models.add_argument("--variant", default="", metavar="ID",
                         help="with a pool, for download and rm: which entry of it, as "
-                             "`models extras` shows the ids, or `all` for the whole pool. "
+                             "`models pools` shows the ids, or `all` for the whole pool. "
                              "Every default entry otherwise — the small depth model and "
                              "both of pose's checkpoints, and the x2 upscaler")
     models.add_argument("--json", action="store_true",
