@@ -135,7 +135,7 @@ They live under the store in a **pool**, and are fetched by entry rather than by
 | Pool | Entries (`--variant`) | Lands in |
 |---|---|---|
 | `controlmaps` | `small` (default), `base`, `large`, `pose`, `pose-r50vd` | `<store>/thenoise/controlmaps/<checkpoint>/` |
-| `upscalers` | `2x-real-esrgan-plus` (default), `4x-real-esrgan-plus`, `4x-lsdir-v1`, `4x-nmkd-siax-cx-200k`, `4x-remacri` | `<store>/thenoise/upscalers/esrgan/` |
+| `upscalers` | `2x-real-esrgan-plus`, `4x-real-esrgan-plus` (both default), `4x-lsdir-v1`, `4x-nmkd-siax-cx-200k`, `4x-remacri` | `<store>/thenoise/upscalers/esrgan/` |
 | `loras` | none shipped — one file at a time, [below](#a-lora) | `<store>/thenoise/loras/` |
 
 With no `--variant` a download takes every default entry — for control maps, the small

@@ -109,6 +109,9 @@ Three things are not a recipe:
   ```bash
   ./bin/thenoise models download upscalers
   ./bin/thenoise models download controlmaps
+
+  A running server fills them itself too: `POST /upscalers/download` and
+  `POST /controlmaps/download`, in [api.md](api.md).
   ./bin/thenoise models pools
   ```
 

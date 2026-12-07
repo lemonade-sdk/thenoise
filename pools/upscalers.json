@@ -1,6 +1,6 @@
 {
   "pool": "upscalers",
-  "note": "Pixel-domain upscalers, grouped by family the way the repository groups them, under <store>/extras/upscalers. Each net's scale is read off its own header, so a net put here by hand is offered too. A fetched net is asked for by its place in the pool: esrgan/4x-remacri.",
+  "note": "Pixel-domain upscalers, grouped by family the way the repository groups them, under <store>/thenoise/upscalers. Each net's scale is read off its own header, so a net put here by hand is offered too.",
   "entries": [
     {
       "id": "2x-real-esrgan-plus",
@@ -16,6 +16,7 @@
     },
     {
       "id": "4x-real-esrgan-plus",
+      "default": true,
       "note": "The official Real-ESRGAN x4 for general images.",
       "checkpoints": [
         {

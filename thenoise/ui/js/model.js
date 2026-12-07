@@ -34,6 +34,7 @@ let watchedJob = null;    /* …and the one a poller is actually following */
 let swappingTo = null;    /* the recipe a swap is heading for, for the chip to say so */
 let cancelSent = false;   /* one ask per swap; the stage does not change the moment it lands */
 let lastState = null;
+let modelQuery = '';   /* what the panel's filter box holds, in words */
 
 function fmtBytes(n) {
   if (!(n > 0)) return '0 B';
@@ -90,10 +91,21 @@ function presence(entry) {
     : { word: `${here} of ${parts.length} in store`, complete: false };
 }
 
+function modelWords(entry) {
+  /* What one row says about itself, in the words a filter has to match: the names it
+     answers to and the kinds it is, which is everything the row prints but the numbers. */
+  return [entry.name, entry.full_name, entry.family, entry.registry, entry.medium,
+          ...(entry.labels || [])].join(' ').toLowerCase();
+}
+
 function modelRows(index) {
-  /* Every recipe the server can load, the ones it already holds first: a click that starts
-     a 40 GB fetch should be the deliberate one, not the first row in the list. */
-  return [...index.models].sort((a, b) => Number(b.downloaded) - Number(a.downloaded)
+  /* Every recipe the server can load that the filter leaves, the ones it already holds
+     first: a click that starts a 40 GB fetch should be the deliberate one, not the first
+     row in the list. Every word counts, so "video turbo" narrows rather than widens. */
+  const words = modelQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const here = index.models.filter(one => !words.length
+    || words.every(word => modelWords(one).includes(word)));
+  return here.sort((a, b) => Number(b.downloaded) - Number(a.downloaded)
     || a.name.localeCompare(b.name));
 }
 
@@ -156,12 +168,22 @@ function renderPanel() {
     $('model_note').textContent = 'reading the recipes…';
     return;
   }
-  for (const entry of modelRows(modelsSeen)) list.appendChild(modelRow(entry));
-  $('model_note').textContent = `${modelsSeen.models.length} recipes found`;
+  const rows = modelRows(modelsSeen);
+  for (const entry of rows) list.appendChild(modelRow(entry));
+  $('model_note').textContent = recipeCount(modelsSeen.models.length, rows.length);
+}
+
+function recipeCount(found, shown) {
+  if (!found) return 'no recipes found';
+  const plural = shown === 1 ? 'recipe' : 'recipes';
+  if (!shown) return `no recipe matches \u201c${modelQuery.trim()}\u201d`;
+  return shown === found ? `${found} ${plural} found`
+                         : `${shown} of ${found} ${plural}`;
 }
 
 function openPanel() {
   $('model_modal').classList.remove('hidden');
+  $('model_search').focus();
   renderPanel();
   if (modelsSeen) return;
   fetchJSON('/models').then((data) => {
@@ -332,6 +354,22 @@ $('model_cancel').addEventListener('click', () => {
 });
 document.querySelectorAll('[data-open-models]').forEach(btn =>
   btn.addEventListener('click', openPanel));
+$('model_search').addEventListener('input', e => {
+  modelQuery = e.target.value;
+  renderPanel();
+});
+
+$('model_search').addEventListener('keydown', e => {
+  /* One Escape empties the box, the next closes the panel: a filter mistyped should not
+     mean opening the panel again to start over. */
+  if (e.key !== 'Escape') return;
+  e.stopPropagation();
+  if (!modelQuery) { closePanel(); return; }
+  modelQuery = '';
+  e.target.value = '';
+  renderPanel();
+});
+
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closePanel(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkHealth(); });
 

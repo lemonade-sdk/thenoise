@@ -230,6 +230,27 @@ def unmanaged(pool: Pool, into: Path) -> list[str]:
                   if one.name not in named and not one.name.startswith("."))
 
 
+def offer(pool: Pool, into: Path) -> list[dict]:
+    """What the manifest offers, and whether this pool has each of it. A pool is not
+    limited to these — see :func:`unmanaged` — this is only what can be fetched.
+
+    ``name`` is what the engine applies once an entry arrives: a net's place in the pool, a
+    control map's directory, which is also its discovered implementation name. An entry of
+    several checkpoints has no one name, so it says ``""``.
+    """
+    shown = []
+    for one in pool.entries:
+        found = units(one, into)
+        name = ""
+        if len(found) == 1:
+            name = str(found[0].relative_to(into))
+            if not found[0].is_dir():
+                name = name.removesuffix(".safetensors")
+        shown.append({"id": one.id, "name": name, "note": one.note, "default": one.default,
+                      "size_gb": one.size, "present": one.here(into)})
+    return shown
+
+
 def record(pool: Pool, into: Path) -> dict:
     """A pool as data: its manifest, its directory, and which of its entries are on disk."""
     return {"pool": pool.name, "directory": str(into), "note": pool.note,

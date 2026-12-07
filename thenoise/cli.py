@@ -59,7 +59,7 @@ def _add_mesh_paths(p: argparse.ArgumentParser) -> None:
                    help="shape model checkpoint (.safetensors)")
     p.add_argument("--lora-dir", default="", metavar="PATH",
                    help="directory containing LoRA .safetensors files "
-                        "(subdirectories allowed; default: extras/loras under "
+                        "(subdirectories allowed; default: thenoise/loras under "
                         "--store-dir or $HF_HUB_CACHE)")
 
 

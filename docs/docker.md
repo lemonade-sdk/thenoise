@@ -101,8 +101,8 @@ the compose file passes it through.
 
 Mount the store `:ro` once the downloads are done and everything still works
 except the fetching: a load, a listing and `GET /models` only read. A
-`models download`, a `models rm` or a `POST /models/load` with `"download": true`
-against a read-only store is refused with the store named.
+`models download`, a `models rm`, a `POST /models/load` with `"download": true` or a
+`POST /controlmaps/download` against a read-only store is refused with the store named.
 
 ## docker run
 

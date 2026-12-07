@@ -4,6 +4,7 @@ device-bound, and last-used stays loaded, like ``PixelUpscalerManager``.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Type
@@ -42,11 +43,22 @@ _KIND_CLASSES = {
 #: The companion checkpoints a kind needs, as ``kind -> (load keyword, discovered kind)``.
 _RESOURCES = {PoseControlMap.kind: ("detectors", "detector")}
 
+logger = logging.getLogger(__name__)
+
 
 def _kind_of_config(path: str) -> Optional[str]:
-    """The kind a checkpoint directory's ``config.json`` implements, or ``None``."""
-    with open(path, encoding="utf-8") as f:
-        model_type = json.load(f).get("model_type", "")
+    """The kind a checkpoint directory's ``config.json`` implements, or ``None``.
+
+    Unreadable answers ``None`` rather than raising: one half-written checkpoint may not
+    take the listing of the others down.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            config = json.load(f)
+        model_type = config.get("model_type", "")
+    except (OSError, ValueError, AttributeError):
+        logger.warning("%s is not a control-map checkpoint", path)
+        return None
     return _MODEL_TYPE_KINDS.get(model_type)
 
 
@@ -59,7 +71,9 @@ class ControlMapManager:
         self._store_dir = store_dir
         self._resident: Optional[ControlMap] = None
         self._resident_holds_weights = False
-        self._paths = self._discover()
+        # None, not an empty stamp: the first look must walk whatever the directory is.
+        self._seen: Optional[tuple] = None
+        self._paths: Dict[str, Dict[str, str]] = self._current()
 
     def available(self) -> Dict[str, List[str]]:
         """The kinds on offer, each with the names of the implementations it has."""
@@ -77,7 +91,7 @@ class ControlMapManager:
 
     def detectors(self) -> List[str]:
         """The person detectors on disk, which a ``pose`` request picks from."""
-        return sorted(self._paths.get("detector", {}))
+        return sorted(self._current().get("detector", {}))
 
     def defaults(self) -> Dict[str, str]:
         """Each kind's default implementation: the first one on offer."""
@@ -127,7 +141,7 @@ class ControlMapManager:
     def _implementations(self, kind: str) -> List[Tuple[str, Type[ControlMap], Optional[str]]]:
         """``(name, class, weights path)`` per implementation of ``kind`` on offer."""
         entries = [(cls.name, cls, None) for cls in REGISTRY.get(kind, ())]
-        for name, path in self._paths.get(kind, {}).items():
+        for name, path in self._current().get(kind, {}).items():
             entries.append((name, _KIND_CLASSES[kind], path))
         return entries
 
@@ -174,11 +188,39 @@ class ControlMapManager:
         if not companion:
             return {}
         keyword, discovered = companion
-        return {keyword: dict(self._paths.get(discovered, {}))}
+        return {keyword: dict(self._current().get(discovered, {}))}
 
     def _known_kinds(self) -> List[str]:
         """Every kind the engine knows, whether or not a checkpoint is on disk."""
         return sorted(set(REGISTRY) | set(_KIND_CLASSES))
+
+    def _current(self) -> Dict[str, Dict[str, str]]:
+        """The pool as it is on disk now, walked again when its contents changed: the
+        checkpoints arrive while a server runs, and a listing that stopped reading at
+        startup would report the fetch did nothing. Checking is a stat per entry.
+        """
+        stamp = self._stamp()
+        if stamp != self._seen:
+            self._seen, self._paths = stamp, self._discover()
+        return self._paths
+
+    def _stamp(self) -> tuple:
+        """What the pool holds and when each part last changed, two levels deep because a
+        checkpoint is one flat directory: a file finished in place then changes the answer
+        too, not only a directory appearing.
+        """
+        found: list[tuple] = []
+        try:
+            with os.scandir(self.controlmap_dir) as entries:
+                for one in entries:
+                    found.append((one.name, "", one.stat().st_mtime_ns))
+                    if one.is_dir():
+                        with os.scandir(one.path) as inside:
+                            found.extend((one.name, sub.name, sub.stat().st_mtime_ns)
+                                         for sub in inside)
+        except OSError:
+            return ()
+        return tuple(sorted(found))
 
     def _discover(self) -> Dict[str, Dict[str, str]]:
         """``kind -> name -> directory``, from each subdirectory's ``config.json``."""

@@ -179,19 +179,21 @@ class Store:
         return model_paths(files), recipe
 
 
-def _clock(progress: Progress, total: int) -> Callable[[int, int, Component], None]:
-    """One clock over a recipe's download, out of the per-file counts ``fetch`` reports.
+def clock(progress: Progress, total: int) -> Callable[[int, int, Component], None]:
+    """One clock over a download, out of the per-file counts ``fetch`` reports.
 
-    A model job's ``step`` and ``of`` are bytes while its stage is ``downloading``, and
-    the denominator is what the plan said: a clock that grew as files started would make
-    a job look like it was running backwards.
+    ``step`` and ``of`` are bytes while the stage is ``downloading``, and the denominator
+    is what the plan said: a clock that grew as files started would make a job look like it
+    was running backwards. Files are counted apart by what they are, not by the role they
+    were asked under — a control map is three files under one entry.
     """
-    seen = {"role": None, "before": 0, "of": 0}
+    seen = {"file": None, "before": 0, "of": 0}
 
     def tick(done: int, of: int, component: Component) -> None:
-        if seen["role"] != component.role:
+        where = str(component)
+        if seen["file"] != where:
             seen["before"] += seen["of"]
-            seen["role"], seen["of"] = component.role, max(of, 0)
+            seen["file"], seen["of"] = where, max(of, 0)
         step = seen["before"] + max(done, 0)
         progress("downloading", step, max(total, step))
 
@@ -219,7 +221,7 @@ def load_plan(store: Store, runtime, name: str, *, download: bool) -> JobPlan:
                 todo = plan(recipe.components, store.root)
                 progress("downloading", 0, todo.bytes_needed)
                 files.update(fetch(recipe.components, store.root, planned=todo,
-                                   show=False, on_progress=_clock(progress,
+                                   show=False, on_progress=clock(progress,
                                                                   todo.bytes_needed)))
         with runtime.phase(STATE_LOADING):
             progress("loading", 0, 0)

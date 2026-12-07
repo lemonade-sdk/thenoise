@@ -20,10 +20,12 @@ Start the server with [`serve`](cli.md#serve-a-model-over-http) and TheNoise exp
 | `GET` | `/` | Web UI |
 | `GET` | `/health` | Server status, what the loaded model produces and its capabilities (see below) |
 | `GET` | `/lora` | List available LoRA names, and the roles they can be given to |
-| `GET` | `/upscalers` | List available pixel upscaler names (works even with no model loaded) |
+| `GET` | `/upscalers` | List available pixel upscaler names, and what could be fetched (works even with no model loaded) |
+| `POST` | `/upscalers/download` | Queue fetching the pixel upscaler nets (202) |
 | `GET` | `/postprocess` | Describe the loaded medium's post-processing knobs, in the order their filters run: colour, sharpening and grain, or a shape's finish (works even with no model loaded) |
 | `POST` | `/upscale` | Pixel-upscale an input image (works even with no model loaded) |
-| `GET` | `/controlmaps` | List the extractable control-map types (works even with no model loaded) |
+| `GET` | `/controlmaps` | List the extractable control-map types, the ones a checkpoint is missing, and what could be fetched (works even with no model loaded) |
+| `POST` | `/controlmaps/download` | Queue fetching the control-map checkpoints (202) |
 | `POST` | `/controlmap` | Extract a control map from an input image (works even with no model loaded) |
 | `GET` | `/models` | The recipes this server can load, which of their checkpoints the store holds, and which is resident (works even with no model loaded) |
 | `GET` | `/models/{name}` | One recipe: its files, its size, its defaults (works even with no model loaded) |
@@ -350,6 +352,69 @@ put down. A fetch that does not finish leaves what `huggingface_hub` leaves, an
 there is nothing to put down. The model-free pools — the pixel upscalers and the
 control-map checkpoints — are server configuration and stay up, so `/upscale` and
 `/controlmap` carry on; the generators answer 503 until something is loaded again.
+
+## Filling a pool
+
+The control-map checkpoints and the pixel upscaler nets belong to no model: they are read by
+the server itself, they live in the store beside the recipes, and a client of a running
+server can fetch them.
+
+| Route | Body | Fetches |
+|-------|------|---------|
+| `POST /controlmaps/download` | `{"variant": ""}` | the control-map checkpoints |
+| `POST /upscalers/download` | `{"variant": ""}` | the pixel upscaler nets |
+
+Both answer **202** with a job (`kind: "pool"`) to poll on `/jobs/{id}`, and neither needs a
+model loaded. The job's progress is the clock a model load reports: `stage: "downloading"`,
+`step` and `of` in bytes.
+
+`variant` chooses from the pool's manifest — `pools/controlmaps.json`, `pools/upscalers.json`.
+Left empty it takes the defaults (the small depth model and the pose pair; both official
+Real-ESRGAN nets), `"all"` takes every entry, and anything else is one `id`. An id the
+manifest does not have is a **400** naming the ones it has. A pool that already has
+everything completes without moving a byte, so asking twice is harmless.
+
+What a client may ask for is bounded by the manifest: known repositories, known files, known
+sizes — which is what makes these two routes safe on a server with no authentication. Fetching
+**one LoRA** out of a repository a client names is not offered, because that leaves a stranger
+choosing what this machine downloads; a LoRA arrives with
+`thenoise models download lora <org>/<repo>` ([cli.md](cli.md)) and `GET /lora` then lists it
+by its file's stem.
+
+The bytes are written where the server reads, so an arrival is usable without a restart: the
+two listings walk their directory again when its contents change. With the store mounted
+`:ro` the request is refused **409** naming the directory, and nothing is queued — a read-only
+store still lists, extracts and upscales.
+
+`writable` says whether a fill into that directory would be accepted, so a client can grey its
+button out instead of letting someone press it to find out. It is a courtesy — an ACL or an
+idmapped mount answers wrong either way — so the fill re-checks and the **409** stands alone.
+The web UI has a **Fetch** button per pool, showing the size the click will bring and the
+job's byte clock, and the refusal in the same line when there is one. It disappears once the
+defaults are here: entries outside them are fetched by name on the server.
+
+### `fetchable` on the two listings
+
+`GET /controlmaps` and `GET /upscalers` each answer `fetchable`, the manifest's entries in the
+manifest's own order:
+
+```json
+{"id": "4x-remacri", "name": "esrgan/4x-remacri", "note": "An interpolation of IRL nets…",
+ "size_gb": 0.06, "present": false}
+```
+
+`id` is what `variant` takes; `name` is what a request takes once it has arrived — a net's
+place in the pool, or a control map's directory, which is the implementation name
+`/controlmaps` lists for it. An entry of two checkpoints, `pose`, has no single name and says
+so with `""`.
+
+`fetchable` is a menu, not a limit: `upscalers` and `controlmaps` say what can be applied,
+including whatever was put in those directories by hand — a net dropped in is listed there and
+nowhere here.
+
+`GET /controlmaps` also answers `missing`: each kind the engine knows that cannot run yet,
+with the reason and what would complete it. It is what an empty control-map pane says instead
+of silence.
 
 ## `GET /health`
 
@@ -683,6 +748,11 @@ with, by name. `pose` appears in `controlmaps` only once both its checkpoints - 
 keypoint model *and* a detector - are in the directory: an estimator with nothing to
 crop with measures nothing.
 
+`missing` names each kind the engine knows that cannot run yet, with what would complete
+it, and `fetchable` the pool entries that could be fetched — see
+[Filling a pool](#filling-a-pool). Both are read from the directory as it is now, so a
+checkpoint that arrived after the server started is listed without a restart.
+
 ## `POST /controlmap`
 
 Extracts a conditioning map - Canny or line-art edges, a soft edge field, a
@@ -705,8 +775,9 @@ The map comes back the size of the image it was extracted from, so it can be pai
 with that same image later - whoever conditions on it does its own resizing.
 
 A `depth` request needs its checkpoint on disk (``thenoise models download
-controlmaps``) and a `pose` request needs both of its own (``thenoise models download
-controlmaps --variant pose``); when either is missing the endpoint answers **HTTP 400**
+controlmaps``, or `POST /controlmaps/download` on a running server) and a `pose` request
+needs both of its own (``thenoise models download controlmaps --variant pose``); when
+either is missing the endpoint answers **HTTP 400**
 naming the command that fetches it. A type the engine does not implement, an unknown `model` or an
 invalid option value is also **HTTP 400**; a `type` outside the implemented set is a
 schema error (**HTTP 422**).
@@ -776,9 +847,9 @@ A route answers a refusal in the format it speaks.
 
 | Status | Meaning |
 |--------|---------|
-| `400` | A value the loaded model refuses: a capability it lacks (e.g. `/edit` without an editing model, `kv_cache` with `ref_method: index`), a `ref_method` it does not offer, a sampler it does not implement, an `image` it cannot decode. A job's `400` arrives at submit, never in its status |
+| `400` | A value the loaded model refuses: a capability it lacks (e.g. `/edit` without an editing model, `kv_cache` with `ref_method: index`), a `ref_method` it does not offer, a sampler it does not implement, an `image` it cannot decode. Or a `variant` no pool entry answers to. A job's `400` arrives at submit, never in its status |
 | `404` | No such job, or its content has already been handed out |
-| `409` | A job is not in the state the request needs: content before completion, cancel after it settled. Or the request asked the resident model for another medium's work |
+| `409` | A job is not in the state the request needs: content before completion, cancel after it settled. Or the request asked the resident model for another medium's work. Or this machine disagrees with the write: a store mounted read-only, no room for what was asked, a pool with no entries to fetch |
 | `429` | The job queue is full |
 | `500` | Unexpected failure, logged with a traceback |
 | `503` | No model loaded for `/text2image` / `/edit`, or a job the queue cannot take because nothing is loaded or the server is shutting down |

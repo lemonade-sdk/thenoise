@@ -1,6 +1,6 @@
 {
   "pool": "controlmaps",
-  "note": "Control-map checkpoints, one directory each, in <store>/extras/controlmaps. The engine reads each directory's config.json to find out what it is.",
+  "note": "Control-map checkpoints, one directory each, in <store>/thenoise/controlmaps. The engine reads each directory's config.json to find out what it is.",
   "entries": [
     {
       "id": "small",

@@ -215,6 +215,10 @@ def resolve(component: Component, root: Path) -> str | None:
     # ``None`` is absent, ``_CACHED_NO_EXIST`` absent at the revision we would use.
     return found if isinstance(found, str) else None
 
+STATUS = {"no-entry": 400, "no-spec": 400, "bad-name": 400, "ambiguous": 400,
+          "not-found": 404, "gated": 403, "empty-pool": 409, "read-only": 409,
+          "no-space": 409, "offline": 503}
+
 
 class FetchError(Exception):
     """A component that cannot be fetched, in the words a caller shows.
@@ -225,6 +229,10 @@ class FetchError(Exception):
     def __init__(self, message: str, kind: str):
         super().__init__(message)
         self.kind = kind
+
+    @property
+    def http_status(self) -> int:
+        return STATUS.get(self.kind, 500)
 
 
 def _refusal(problem: Exception, component: Component, label: str = "") -> FetchError:

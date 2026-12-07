@@ -207,11 +207,12 @@ def test_the_shipped_entries_fetch_files_a_reader_would_find():
             assert all(len(Path(one).parts) == 2 for one in part.files), entry.id
 
 
-def test_the_shipped_upscaler_default_is_the_2x_net():
-    """The x2 net by default: half the work of an x4 pass, and a modern model's own output
-    is more of a start than an x4 pass wants."""
+def test_the_shipped_upscaler_defaults_are_the_two_official_nets():
+    """The official Real-ESRGAN pair: the x2 for a cheap pass, the x4 for a face worth the
+    wait. One download, and both scales are then on offer."""
     pools = {one.name: one for one in load_pools()}
-    assert [one.id for one in pools["upscalers"].get("")] == ["2x-real-esrgan-plus"]
+    assert [one.id for one in pools["upscalers"].get("")] == ["2x-real-esrgan-plus",
+                                                              "4x-real-esrgan-plus"]
 
 
 def test_the_first_directory_to_name_a_pool_wins(tmp_path):

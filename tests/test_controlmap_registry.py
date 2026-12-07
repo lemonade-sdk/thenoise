@@ -4,6 +4,7 @@ Weight-free and CPU-only; the checkpoint kinds stand in via monkeypatched loader
 from __future__ import annotations
 
 import json
+import shutil
 
 import pytest
 import torch
@@ -45,6 +46,34 @@ def test_discovery_maps_model_type_to_kind(tmp_path):
     }
     for kind, chosen in manager.defaults().items():
         assert chosen in manager.available()[kind], kind
+
+
+def test_a_checkpoint_that_arrives_after_the_first_look_is_offered(tmp_path):
+    """Checkpoints arrive and leave while a server runs, and the listing follows."""
+    manager = ControlMapManager(device="cpu", controlmap_dir=str(tmp_path))
+    assert "depth" not in manager.available()
+    assert "depth" in manager.missing()
+
+    _depth_dir(tmp_path)
+    assert manager.available()["depth"] == ["depth_anything_v2_small"]
+    assert "depth" not in manager.missing()
+
+    shutil.rmtree(tmp_path / "depth_anything_v2_small")
+    assert "depth" not in manager.available()
+    assert "depth" in manager.missing()
+
+
+def test_one_unreadable_config_leaves_the_checkpoints_beside_it_listed(tmp_path):
+    """A ``config.json`` that is not JSON yet claims no kind, and the neighbours stay."""
+    broken = tmp_path / "depth_anything_v2_base"
+    broken.mkdir()
+    (broken / "config.json").write_text('{"model_type": "depth_a')
+    _checkpoint_dir(tmp_path, "rtdetr_r18vd", "rt_detr")
+
+    manager = ControlMapManager(device="cpu", controlmap_dir=str(tmp_path))
+
+    assert manager.detectors() == ["rtdetr_r18vd"]
+    assert "depth" not in manager.available()
 
 
 def test_a_non_controlmap_directory_is_ignored(tmp_path):

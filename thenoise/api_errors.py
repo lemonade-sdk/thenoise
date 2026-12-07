@@ -45,14 +45,18 @@ def guarded(failure: str, action: Callable[[], Any], present: Callable[[Any], An
             statuses: dict[type[Exception], int] | None = None) -> Any:
     """Run one request, answering with what ``present`` makes of the result or with a failure.
 
-    ``ValueError`` is the request's fault: 400 echoing the reason. A type named in
-    ``statuses`` answers with the status it names. Anything else is 500 and logged.
+    ``ValueError`` is the request's fault: 400 echoing the reason. A refusal that carries
+    an ``http_status`` answers with it, because its own vocabulary is finer than an
+    exception type. A type named in ``statuses`` answers with the status it names.
+    Anything else is 500 and logged.
     """
     try:
         return present(action())
     except ValueError as e:
         return envelope(400, str(e))
     except Exception as e:
+        if (status := getattr(e, "http_status", None)):
+            return envelope(status, str(e))
         for kind, status in (statuses or {}).items():
             if isinstance(e, kind):
                 return envelope(status, str(e))
