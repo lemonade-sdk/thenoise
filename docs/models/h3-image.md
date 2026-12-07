@@ -9,7 +9,7 @@ they are passed.
 
 - Text-to-image **and editing** (one or more reference images + instruction)
 - Reference-latent **KV cache** — automatic for edits
-- Built-in defaults: **2048×2048, 4 steps, guidance 1.0, euler** — guidance is distilled
+- Built-in defaults: **2048×2048, 6 steps, guidance 1.0, euler** — guidance is distilled
   in, so a negative prompt buys nothing
 - 21 GB int8-convrot DiT, 40 GB bf16; roughly 48 GB resident with the int8 pair
 - Tokenizer and image preprocessor are vendored in this repository; nothing is fetched
@@ -29,7 +29,7 @@ they are passed.
 | Text encoder | Qwen3-VL 32B |
 | Editing | ✓ |
 | KV cache | ✓ (references, automatic for edits) |
-| Default settings | 2048×2048, 4 steps, guidance 1.0, euler |
+| Default settings | 2048×2048, 6 steps, guidance 1.0, euler |
 
 ## Lemonade recipes
 
@@ -43,7 +43,7 @@ recipes, each pinning the three checkpoints and the defaults:
 
 INT8-ConvRot, 768x1024:
 
-- Generate @ 4 steps: **~4.1 s**
+- Generate @ 6 steps: **~6.7 s**
 
 ## Examples
 
@@ -86,11 +86,6 @@ Edit:
   --image /tmp/fox.png \
   --prompt "put the fox in snow, keep its pose" --out /tmp/fox_snow.png
 ```
-
-4 steps is the default and the fast end of the quality curve; the model was distilled on
-a 6-step schedule, so `--steps 6` is the other setting worth trying on a subject you
-care about. Guidance above 1.0 costs a second pass per step, and the reference images are
-kept in both passes — they are the edit's subject, not something to negate.
 
 `--upscale` here is a codec round trip (decode, resize, re-encode): there is no
 upscaler trained for this model's latents.

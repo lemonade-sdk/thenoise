@@ -41,9 +41,11 @@ from thenoise.models.base import (
     LATENT_REF_METHODS, VISION_REF_METHOD, DiffusionModel)
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.wan_video import VARIANTS
+from thenoise.dit.h3 import sampling as h3_sampling
 from thenoise.models.config import VideoSamplingParams
 from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
-from thenoise.samplers import sigma_steps
+from thenoise.models.h3_image import PDD_SHIFT
+from thenoise.samplers import sigma_ladder, sigma_steps
 from thenoise.upscale import STRATEGIES, Strategy
 from thenoise.utils.math import round_up
 
@@ -424,9 +426,49 @@ def test_a_shift_walks_a_published_ladder_through_the_familys_one():
     """A ladder with no shift in it is honoured with the family's shifted one."""
     model = _bare(H3ImageModel, **BARE["h3_image"])
 
-    assert _grid(model, steps=4) == pytest.approx([1.0, 0.9275362, 0.75, 0.3823914])
+    # Its own ladder is the distilled grid under the text-only bend, not the grid itself.
+    bent = h3_sampling.shifted_grid(BARE["h3_image"]["params"].pdd_sigmas, PDD_SHIFT)
+    assert _grid(model, steps=4) == pytest.approx(sigma_ladder(bent, 4)[:-1])
     assert _grid(model, steps=4, flow_shift=2.0) == pytest.approx(
         [1.0, 0.857143, 0.666667, 0.4])
+
+
+def test_the_text_only_ladder_is_bent_and_an_edits_is_not():
+    """The bend answers what text-only conditioning does to the mid and late steps, so a
+    run with reference rows walks the grid as distilled and both ends stay where they are.
+    """
+    model = _bare(H3ImageModel, **BARE["h3_image"])
+    distilled = BARE["h3_image"]["params"].pdd_sigmas
+
+    bent = _grid(model, steps=6)
+    assert bent[0] == pytest.approx(1.0)
+    assert bent > bent[1:]
+    assert all(b > d for b, d in zip(bent[1:], distilled[1:-1]))
+
+    model._refs = [object()]  # what prepare_latent leaves behind for a run with references
+    assert _grid(model, steps=6) == pytest.approx(list(distilled[:-1]))
+
+
+def test_only_the_steps_a_ratio_names_are_told_another_timestep():
+    """The steps that set composition are told the sigma they stand at; the detail steps
+    are told a noisier one, and a ladder the ratios were not tuned along is told nothing.
+    """
+    model = _bare(H3ImageModel, **BARE["h3_image"])
+    schedule = model.schedule(_params(steps=6))
+    model.begin_sampling(schedule)
+    told = [float(step.t) + offset for step, offset in zip(schedule, model._trunk_offsets)]
+    stood = [float(step.t) for step in schedule]
+
+    assert told[:3] == stood[:3]
+    assert all(noisier > own for noisier, own in zip(told[3:], stood[3:]))
+    assert all(noisier < stood[i - 1] for i, noisier in enumerate(told[3:], start=3))
+
+    for steps, refs in ((4, False), (6, True)):         # another ladder, or an edit
+        model = _bare(H3ImageModel, **BARE["h3_image"])
+        model._refs = [object()] if refs else ()
+        schedule = model.schedule(_params(steps=steps))
+        model.begin_sampling(schedule)
+        assert set(model._trunk_offsets) == {0.0}
 
 
 def test_a_shift_walks_a_half_ladder_on_the_whole_one():
