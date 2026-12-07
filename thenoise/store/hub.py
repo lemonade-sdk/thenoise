@@ -1,0 +1,263 @@
+"""Where checkpoints live: a Hugging Face hub cache, shared with Lemonade.
+
+``resolve`` answers from disk alone, so a load costs a ``stat``; ``plan`` and
+``fetch`` are the only paths that ask the registry. Nothing passes ``local_dir=``: a
+flat tree is a private tree. Two writers leave two shapes — ``hf download`` symlinks a
+snapshot into ``blobs/``, Lemonade's downloader writes plain files and keeps no
+``blobs/`` — so nothing here may assume a blob name or a symlink, only a ``stat`` on
+``snapshots/<refs/main>/<path>``.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Mapping
+
+from huggingface_hub import constants, hf_hub_download, try_to_load_from_cache
+from huggingface_hub import errors as hub_errors
+from tqdm import tqdm
+
+from .recipes import Component, role_label
+
+#: One GB, in the GB a recipe's ``size`` field means.
+GB = 1024 ** 3
+
+#: Room beyond the bytes written: a scratch file per file, and a full filesystem fails
+#: in a way no error message explains.
+HEADROOM = 1 * GB
+
+
+def cache_root(store_dir: str = "") -> Path:
+    """The store: ``--store-dir`` when given, else ``huggingface_hub``'s own answer, so
+    the two tools look in one place.
+
+    Absolute even for a relative ``--store-dir``, because a load path outlives this
+    process: a worker resolves it again.
+    """
+    root = Path(store_dir).expanduser() if store_dir else Path(constants.HF_HUB_CACHE)
+    return root.resolve()
+
+
+def resolve(component: Component, root: Path) -> str | None:
+    """The file a component names, or ``None`` when it is not on this machine. A
+    component that named a path is that path, if it exists."""
+    if component.local:
+        path = Path(component.path)
+        return str(path) if path.is_file() else None
+    found = try_to_load_from_cache(component.repo_id, component.path,
+                                   cache_dir=str(root))
+    # ``None`` is absent, ``_CACHED_NO_EXIST`` absent at the revision we would use.
+    return found if isinstance(found, str) else None
+
+
+class FetchError(Exception):
+    """A component that cannot be fetched, in the words a caller shows.
+
+    ``kind`` outlives the message: a transport turns it into a status code.
+    """
+
+    def __init__(self, message: str, kind: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+def _refusal(problem: Exception, component: Component, root: Path) -> FetchError:
+    """What went wrong, naming the repository and the file inside it.
+
+    The order of the tests is the exception hierarchy: a gated repo is a kind of missing
+    repo, offline mode and an unreachable registry both arrive as
+    ``LocalEntryNotFoundError``, and ``HfHubHTTPError`` subclasses ``OSError``, so the
+    disk case is last.
+    """
+    where = f"{component.repo_id}:{component.path} (the {role_label(component.role)})"
+    if isinstance(problem, hub_errors.GatedRepoError):
+        return FetchError(f"{where} is behind a licence: accept its terms on Hugging "
+                          f"Face, then set HF_TOKEN", "gated")
+    if isinstance(problem, hub_errors.LocalEntryNotFoundError):
+        return FetchError(f"{where} is not in the store and cannot be fetched now: "
+                          f"offline mode ($HF_HUB_OFFLINE) or no route to the registry",
+                          "offline")
+    if isinstance(problem, (hub_errors.RepositoryNotFoundError,
+                            hub_errors.HFValidationError)):
+        return FetchError(f"no repository {component.repo_id!r}, for {where}",
+                          "not-found")
+    if isinstance(problem, hub_errors.RevisionNotFoundError):
+        return FetchError(f"no such revision of {component.repo_id}, for {where}",
+                          "not-found")
+    if isinstance(problem, hub_errors.EntryNotFoundError) or isinstance(
+            problem, hub_errors.RemoteEntryNotFoundError):
+        return FetchError(f"no file {component.path!r} in {component.repo_id}, "
+                          f"for {where}", "not-found")
+    if isinstance(problem, hub_errors.HfHubHTTPError):
+        return FetchError(f"{where}: {problem}", "registry")
+    if isinstance(problem, OSError):
+        return FetchError(f"{where}: the store cannot be written — {problem}", "disk")
+    raise problem
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """One component of a plan: what it costs, and whether it is already here."""
+
+    component: Component
+    size: int
+    present: bool
+
+    @property
+    def to_fetch(self) -> bool:
+        return not self.present and not self.component.local
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What a download would do: the bytes, the free space, and what cannot be fetched."""
+
+    wanted: tuple[Wanted, ...]
+    free: int
+
+    @property
+    def needed(self) -> tuple[Wanted, ...]:
+        return tuple(one for one in self.wanted if one.to_fetch)
+
+    @property
+    def bytes_needed(self) -> int:
+        return sum(one.size for one in self.needed)
+
+    @property
+    def stranded(self) -> tuple[Wanted, ...]:
+        """Recipe paths that are not there — no registry holds them."""
+        return tuple(one for one in self.wanted
+                     if one.component.local and not one.present)
+
+    @property
+    def fits(self) -> bool:
+        return self.free >= self.bytes_needed + HEADROOM
+
+
+def free_space(root: Path) -> int:
+    """Bytes free where ``root`` is, or will be, written."""
+    return shutil.disk_usage(_existing(root)).free
+
+
+def _existing(root: Path) -> Path:
+    """``root``, or the directory it would have to be created in."""
+    while not root.is_dir() and root != root.parent:
+        root = root.parent
+    return root
+
+
+def write_refusal(root: Path) -> str | None:
+    """Why nothing can be written to this store, or ``None`` when it can.
+
+    A store mounted read-only is a thing people do on purpose — the container's
+    ``/models`` once the downloads are done — and both a load and a listing work fine
+    from it, so only the two actions that write ask. The nearest existing directory is
+    the one asked, since the store itself need not exist yet.
+
+    A courtesy, not a promise: an ACL or an idmapped mount answers wrong either way, and
+    a write that goes ahead anyway fails into ``_refusal``.
+    """
+    somewhere = _existing(root)
+    return None if os.access(somewhere, os.W_OK) else f"{somewhere} cannot be written"
+
+
+def plan(components: Mapping[str, Component], root: Path) -> Plan:
+    """What every component costs, and whether the store has it.
+
+    One request per component not already on disk, which is what lets a plan work with
+    ``$HF_HUB_OFFLINE`` set. ``local_files_only`` is not used: a file nobody has still
+    has to be sized.
+    """
+    wanted: list[Wanted] = []
+    for component in components.values():
+        if component.local:
+            here = Path(component.path)
+            wanted.append(Wanted(component, here.stat().st_size if here.is_file() else 0,
+                                 here.is_file()))
+            continue
+        # Offline first, as a load is: what is here is not asked of the registry, in
+        # either of the shapes a writer leaves it in.
+        found = resolve(component, root)
+        if found is not None:
+            wanted.append(Wanted(component, Path(found).stat().st_size, True))
+            continue
+        try:
+            answer = hf_hub_download(component.repo_id, component.path,
+                                     cache_dir=str(root), dry_run=True)
+        except Exception as problem:
+            raise _refusal(problem, component, root) from problem
+        wanted.append(Wanted(component, int(answer.file_size or 0),
+                             bool(answer.is_cached)))
+    return Plan(wanted=tuple(wanted), free=free_space(root))
+
+
+def _bar(on_progress: Callable[[int, int, Component], None] | None,
+         component: Component, *, show: bool) -> type[tqdm]:
+    """A ``tqdm`` for one file's transfer, with a hook into it.
+
+    A raise from ``on_progress`` aborts the transfer, which is how a caller cancels one;
+    what survives is a ``<etag>.<incomplete>`` scratch file, never a half-file that
+    loads. Bytes are counted here because a disabled ``tqdm`` stops counting, and
+    ``show=False`` must not cost a job its progress or a caller its cancel.
+    """
+    class Following(tqdm):
+        def __init__(self, *args, total=None, initial=0, **kwargs):
+            self.total_bytes = int(total or 0)
+            self.transferred = int(initial or 0)
+            kwargs.setdefault("disable", not show)
+            kwargs.setdefault("unit", "B")
+            kwargs.setdefault("unit_scale", True)
+            super().__init__(*args, total=total, initial=initial, **kwargs)
+
+        def update(self, count=None):
+            result = super().update(count)
+            self.transferred += int(count or 0)
+            if on_progress is not None:
+                on_progress(self.transferred, self.total_bytes, component)
+            return result
+
+    return Following
+
+
+def fetch(components: Mapping[str, Component], root: Path, *,
+          on_progress: Callable[[int, int, Component], None] | None = None,
+          show: bool = True, planned: Plan | None = None) -> dict[str, str]:
+    """Fetch what the store has not got, and answer role -> path for all of it. A recipe
+    partly here fetches only the rest; a recipe's own path is never fetched, and if it is
+    missing there is nowhere to fetch it from.
+
+    ``planned`` is a plan the caller has already shown somebody, so the registry is not
+    asked the same questions twice.
+    """
+    todo = planned if planned is not None else plan(components, root)
+    if todo.stranded:
+        raise FetchError(
+            "\n".join(["no registry holds a recipe's own file paths, so these cannot "
+                        "be fetched from a registry"]
+                      + [f"  {role_label(one.component.role):16s} {one.component}"
+                         for one in todo.stranded]), "local-missing")
+    if todo.needed:
+        if refusal := write_refusal(root):
+            raise FetchError(f"{refusal}: a store that is read-only can be served from "
+                             f"and listed, but nothing can be fetched into it", "read-only")
+        if not todo.fits:
+            raise FetchError(
+                f"needs {todo.bytes_needed / GB:.2f} GB plus {HEADROOM / GB:.0f} GB of "
+                f"room, and the store has {todo.free / GB:.2f} GB free", "no-space")
+
+    for one in todo.needed:
+        try:
+            hf_hub_download(one.component.repo_id, one.component.path,
+                            cache_dir=str(root),
+                            tqdm_class=_bar(on_progress, one.component, show=show))
+        except Exception as problem:
+            raise _refusal(problem, one.component, root) from problem
+
+    resolved = {role: resolve(component, root) for role, component in components.items()}
+    unseen = [role for role, one in resolved.items() if one is None]
+    if unseen:
+        raise FetchError(f"{', '.join(role_label(role) for role in unseen)}: fetched, and "
+                         f"still not in the store", "not-found")
+    return {role: str(one) for role, one in resolved.items()}

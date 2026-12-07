@@ -345,3 +345,51 @@ def test_a_shift_and_a_ladder_arrive_as_two_answers_to_one_question(parse):
     args = parse(["generate", *PATHS, "--prompt", "x", "--sigmas", "1.0,0.5",
                    "--flow-shift", "2.5"])
     assert (args.sigmas, args.flow_shift) == ([1.0, 0.5], 2.5)
+
+
+# --------------------------------------------------------------------------- recipes
+
+
+def test_a_recipe_names_the_model_so_the_path_flags_become_optional(parse):
+    args = parse(["serve", "--recipe", "user.Anima-Base"])
+    assert args.recipe == "user.Anima-Base"
+    assert args.dit == ""
+
+
+#: What each command insists on besides the store flags, so the parse gets that far.
+NEEDED = {"serve": [], "generate": ["--prompt", "x"],
+          "edit": ["--prompt", "x", "--image", "i.png"], "video": ["--prompt", "x"],
+          "mesh": ["--image", "i.png"]}
+
+
+def test_every_command_that_loads_a_model_can_be_told_where_things_are(parse):
+    for command, needed in NEEDED.items():
+        args = parse([command, *needed, "--recipe", "x", "--recipe-dir", "a",
+                      "--recipe-dir", "b", "--store-dir", "s"])
+        assert (args.recipe, args.recipe_dir, args.store_dir) == ("x", ["a", "b"], "s"), command
+
+
+def test_upscale_still_names_its_own_checkpoint(parse):
+    """A pixel upscaler comes from a pool, which has no recipe shape yet."""
+    args = parse(["upscale", "--pixel-upscaler", "RealESRGAN", "--input", "i.png"])
+    assert not hasattr(args, "recipe")
+
+
+def test_the_store_is_not_the_removed_model_flag(parse):
+    """`--store-dir`, not `--model-dir`: `--model` is an unambiguous prefix of it, and
+    argparse would take the abbreviation and quietly parse."""
+    with pytest.raises(SystemExit):
+        parse(["serve", "--model", "krea2"])
+    assert parse(["serve", "--store-dir", "/models"]).store_dir == "/models"
+
+
+def test_models_lists_or_shows_one(parse):
+    assert parse(["models", "list"]).action == "list"
+    shown = parse(["models", "show", "user.Anima-Base"])
+    assert (shown.action, shown.name) == ("show", "user.Anima-Base")
+    assert parse(["models", "list", "--json"]).json is True
+
+
+def test_models_demands_an_action(parse):
+    with pytest.raises(SystemExit):
+        parse(["models"])

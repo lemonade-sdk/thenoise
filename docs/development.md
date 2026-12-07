@@ -24,7 +24,9 @@ thenoise/                  the package
   multigpu.py              `--devices` / `--place`: split or place one model over several GPUs
   mediums.py               per-medium controllers and routes (`image`, `video`, …)
   api.py / cli.py          HTTP API and CLI entry points
-scripts/                   download.py — the unified model download helper
+scripts/                   check_recipes.py — is every recipe still fetchable
+                           download.py — the helper for what no recipe names
+recipes/                   one JSON per model: its checkpoints and its defaults
 build-scripts/             portable bundle build, archive, GPU qualification
 docker/                    container image, entrypoint, Compose example
 tests/                     test suite (runs without real weights)
@@ -77,25 +79,22 @@ GFX_ARCH=gfx1151 ./thenoise.sh --help
 
 ### 4. Download a model
 
-Model downloads use `huggingface_hub`, which lives in the `scripts` extra
+Model downloads use `huggingface_hub`, a dependency of the package
 (`thenoise.sh` only installs runtime deps). Install it once, then use the
 venv's Python (a bare system `python` will not work):
 
 ```bash
-uv pip install -e ".[scripts]"
-.venv/bin/python scripts/download.py --model anima
+uv pip install -e .
+./thenoise.sh models download Anima-Turbo-1.2
 ```
 
-All models and options: see the [model pages](models/anima.md) or
-`scripts/download.py --help`.
+Every recipe, with its size and whether this store has it: `models list`. The
+[model pages](models/anima.md) say what each family's recipes are for.
 
 ### 5. Generate an image
 
 ```bash
-./thenoise.sh generate \
-  --dit ./models/anima/split_files/diffusion_models/anima-turbo-v1.0.safetensors \
-  --vae ./models/anima/split_files/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/anima/split_files/text_encoders/qwen_3_06b_base.safetensors \
+./thenoise.sh generate --recipe Anima-Turbo-1.2 \
   --prompt "a fox walking in the snow" \
   --out fox.png
 ```
@@ -112,12 +111,6 @@ install the dev extras:
 uv pip install -e ".[dev]"
 ```
 
-To use the model download helper, install the `scripts` extra (or in
-addition):
-
-```bash
-uv pip install -e ".[scripts]"
-```
 
 > **Never run `uv sync`.** It would replace/break the ROCm `torch` build that
 > `thenoise.sh` installs directly into the venv. `torch` is intentionally *not*
@@ -146,8 +139,9 @@ bash build-scripts/qualify_thenoise.sh --root <bundle> --model-dir <dir>   # GPU
 ```
 
 `build_portable.sh` produces a relocatable directory (standalone CPython, ROCm
-PyTorch, all deps, bundled `clang`, `bin/thenoise` launcher, plus
-`scripts/download.py` + `huggingface-hub` for model downloads). `create_portable_archive.sh`
+PyTorch, all deps, bundled `clang`, `bin/thenoise` launcher, the `recipes/` set
+`--recipe` reads, and `scripts/download.py` + `huggingface-hub` for the checkpoints
+no recipe names). `create_portable_archive.sh`
 splits it into ≤1.9 GB parts when needed (GitHub's asset limit).
 `qualify_thenoise.sh` runs on a real GPU: import checks, model download, one
 end-to-end generation including the first-run `torch.compile`.
@@ -198,12 +192,16 @@ touches:
    `Header`, parsed once per checkpoint for the whole load (`read_header` is the
    only place a file is opened), and renames it with `relabel` when the module
    tree spells a leaf differently.
-3. **`scripts/download.py`** — a `ModelSpec` entry + artifact registry for the
-   Hugging Face files
-4. **`docs/models/<name>.md`** — presentation, specs, examples, download and
-   usage instructions
-5. **`tests/`** — detection/loading tests that run without real weights
-6. **`pyproject.toml`** — the new `thenoise.dit.<name>` package (if any)
+3. **`recipes/<family>/<Name>.json`** — the checkpoints, by `repo:path`, and the
+   defaults that fit them. That is what `--recipe`, `models download` and the UI's
+   picker read; a model with no recipe is a model nobody can fetch.
+4. **`scripts/download.py`** — only for what a recipe cannot name: a pool of
+   checkpoints (`--upscaler-dir`, `--controlmap-dir`) or a file offered as a swap for
+   one a recipe already names.
+5. **`docs/models/<name>.md`** — presentation, specs, examples, and the recipes to
+   fetch
+6. **`tests/`** — detection/loading tests that run without real weights
+7. **`pyproject.toml`** — the new `thenoise.dit.<name>` package (if any)
 
 
 General rules:

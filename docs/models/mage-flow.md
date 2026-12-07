@@ -90,25 +90,10 @@ Turbo BF16:
 ## Download
 
 ```bash
-# Turbo: t2i DiT + edit DiT + shared text encoder + VAE (default)
-.venv/bin/python scripts/download.py --model mage-flow
-
-# only one of the two DiTs (shared TE + VAE are still fetched)
-.venv/bin/python scripts/download.py --model mage-flow --image-only
-.venv/bin/python scripts/download.py --model mage-flow --edit-only
-
-# non-distilled variants
-.venv/bin/python scripts/download.py --model mage-flow --variant rl
-.venv/bin/python scripts/download.py --model mage-flow --variant base
-
-# int8-convrot DiT(s) instead of bf16 (turbo / rl)
-.venv/bin/python scripts/download.py --model mage-flow --int8-convrot
+./thenoise.sh models download Mage-Flow-Turbo
 ```
 
-Everything lands in `./models/mage_flow/...` with the DiTs under
-`diffusion_models/`; the Qwen3-VL-4B encoder and the Mage VAE are shared by all
-variants (and are always bf16). The checkpoints come from
-[Comfy-Org/Mage-Flow](https://huggingface.co/Comfy-Org/Mage-Flow).
+Text-to-image and editing are two checkpoints, not one and a flag.
 
 ## Usage
 
@@ -116,9 +101,7 @@ Generate (Turbo):
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/mage_flow/diffusion_models/mage_flow_turbo_bf16.safetensors \
-  --vae ./models/mage_flow/vae/mage_flow_vae_bf16.safetensors \
-  --text-encoder ./models/mage_flow/text_encoders/qwen3vl_4b_bf16.safetensors \
+  --recipe Mage-Flow-Turbo \
   --prompt "a fox walking in the snow" \
   --out fox.png
 ```
@@ -128,9 +111,7 @@ there is no `--kv-cache` on this model):
 
 ```bash
 ./thenoise.sh edit \
-  --dit ./models/mage_flow/diffusion_models/mage_flow_edit_turbo_bf16.safetensors \
-  --vae ./models/mage_flow/vae/mage_flow_vae_bf16.safetensors \
-  --text-encoder ./models/mage_flow/text_encoders/qwen3vl_4b_bf16.safetensors \
+  --recipe Mage-Flow-Turbo-Edit \
   --image fox.png \
   --prompt "a fox wearing a red scarf" \
   --out fox_edited.png
@@ -141,9 +122,7 @@ appears because this model supports editing:
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/mage_flow/diffusion_models/mage_flow_turbo_bf16.safetensors \
-  --vae ./models/mage_flow/vae/mage_flow_vae_bf16.safetensors \
-  --text-encoder ./models/mage_flow/text_encoders/qwen3vl_4b_bf16.safetensors \
+  --recipe Mage-Flow-Turbo \
   --host 127.0.0.1 --port 8000
 ```
 

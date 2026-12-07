@@ -63,22 +63,21 @@ Generate: **~55.7 s**
 ## Download
 
 ```bash
-# Comfy-Org's single-file repackage, into ./models/hunyuan3d-2.1/
-.venv/bin/python scripts/download.py --model hunyuan3d21
+./thenoise.sh models download Hunyuan3D-2.1-Shape
 ```
 
 ## Usage
 
 ```bash
 ./thenoise.sh mesh \
-  --dit ./models/hunyuan3d-2.1/hunyuan_3d_v2.1.safetensors \
+  --recipe Hunyuan3D-2.1-Shape \
   --image chair.png --out chair.glb
 ```
 
 Serve over HTTP with the web UI (open <http://localhost:8000/>):
 
 ```bash
-./thenoise.sh serve --dit ./models/hunyuan3d-2.1/hunyuan_3d_v2.1.safetensors
+./thenoise.sh serve --recipe Hunyuan3D-2.1-Shape
 ```
 
 ## After the cut
@@ -89,7 +88,7 @@ you change that afterwards.
 
 ```bash
 ./thenoise.sh mesh \
-  --dit ./models/hunyuan3d-2.1/hunyuan_3d_v2.1.safetensors \
+  --recipe Hunyuan3D-2.1-Shape \
   --image chair.png --out chair.glb --floaters 0.05 --triangles 0.25 --smooth 0.4
 ```
 

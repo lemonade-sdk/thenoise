@@ -65,19 +65,11 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 ## Download
 
 ```bash
-# Turbo (default)
-.venv/bin/python scripts/download.py --model zimage
-
-# non-distilled base
-.venv/bin/python scripts/download.py --model zimage --variant base
-
-# int8-convrot DiT instead of bf16 (either variant)
-.venv/bin/python scripts/download.py --model zimage --int8-convrot
+./thenoise.sh models download Z-Image-Turbo
 ```
 
-Each fetch lands in `./models/zimage/` with the DiT under
-`split_files/diffusion_models/`; the Flux VAE and Qwen3-4B encoder are shared
-between both variants.
+Turbo and base each name their own repository's copy of the encoder and VAE, so a
+variant switch costs three files where a quantisation switch costs one.
 
 ## Usage
 
@@ -85,9 +77,7 @@ Generate (Turbo):
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/zimage/split_files/diffusion_models/z_image_turbo_bf16.safetensors \
-  --vae ./models/zimage/split_files/vae/ae.safetensors \
-  --text-encoder ./models/zimage/split_files/text_encoders/qwen_3_4b.safetensors \
+  --recipe Z-Image-Turbo \
   --prompt "a snowy mountain village at night" \
   --out village.png
 ```
@@ -96,9 +86,7 @@ Generate (base — explicit schedule):
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/zimage/split_files/diffusion_models/z_image_bf16.safetensors \
-  --vae ./models/zimage/split_files/vae/ae.safetensors \
-  --text-encoder ./models/zimage/split_files/text_encoders/qwen_3_4b.safetensors \
+  --recipe Z-Image \
   --prompt "a snowy mountain village at night" \
   --steps 28 --guidance-scale 3.0 \
   --out village_base.png
@@ -108,9 +96,7 @@ Serve over HTTP with the web UI (open <http://localhost:8000/>):
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/zimage/split_files/diffusion_models/z_image_turbo_bf16.safetensors \
-  --vae ./models/zimage/split_files/vae/ae.safetensors \
-  --text-encoder ./models/zimage/split_files/text_encoders/qwen_3_4b.safetensors \
+  --recipe Z-Image-Turbo \
   --host 127.0.0.1 --port 8000
 ```
 

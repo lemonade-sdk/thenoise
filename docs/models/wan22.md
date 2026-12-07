@@ -61,26 +61,11 @@ the same model and the same request: `--image` selects one,
 ### Download
 
 ```bash
-.venv/bin/python scripts/download.py --model wan22
+./thenoise.sh models download Wan-2.2-TI2V-5B-Turbo
 ```
 
-The three files, about 23 GB together:
-
-```
-models/wan22/split_files/
-  diffusion_models/fastwan2.2_ti2v-5b_bf16.safetensors
-  text_encoders/umt5_xxl_fp16.safetensors
-  vae/wan2.2_vae.safetensors
-```
-
-`--variant base` takes the FP16 release, and `--int8-convrot` the int8-convrot form of
-the turbo DiT and of the encoder. On the base release `--int8-convrot` reaches the
-encoder alone, that DiT being published in FP16 only:
-
-```bash
-.venv/bin/python scripts/download.py --model wan22 --variant base
-.venv/bin/python scripts/download.py --model wan22 --int8-convrot
-```
+About 23 GB across three files. `Wan-2.2-TI2V-5B` is the FP16 release the turbo was
+distilled from; it has no int8 twin, being published in FP16 only.
 
 ### Serve
 
@@ -89,9 +74,7 @@ Start the server using the ROCm-configured launcher (which sets
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/wan22/split_files/diffusion_models/fastwan2.2_ti2v-5b_bf16.safetensors \
-  --text-encoder ./models/wan22/split_files/text_encoders/umt5_xxl_fp16.safetensors \
-  --vae ./models/wan22/split_files/vae/wan2.2_vae.safetensors \
+  --recipe Wan-2.2-TI2V-5B-Turbo \
   --port 8000
 ```
 
@@ -103,9 +86,7 @@ defaults is in the table above.
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/wan22/split_files/diffusion_models/fastwan2.2_ti2v-5b_bf16.safetensors \
-  --text-encoder ./models/wan22/split_files/text_encoders/umt5_xxl_fp16.safetensors \
-  --vae ./models/wan22/split_files/vae/wan2.2_vae.safetensors \
+  --recipe Wan-2.2-TI2V-5B-Turbo \
   --prompt "A fox walking through snow" \
   --width 704 --height 480 --frames 33 --steps 4 --guidance-scale 1 --sampler unipc \
   --out fox.mp4
@@ -120,9 +101,7 @@ the clip's shape.
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/wan22/split_files/diffusion_models/fastwan2.2_ti2v-5b_bf16.safetensors \
-  --text-encoder ./models/wan22/split_files/text_encoders/umt5_xxl_fp16.safetensors \
-  --vae ./models/wan22/split_files/vae/wan2.2_vae.safetensors \
+  --recipe Wan-2.2-TI2V-5B-Turbo \
   --image reference.png \
   --prompt "The fox starts walking forward while the camera tracks it" \
   --width 704 --height 480 --frames 33 --fps 24 --steps 4 --guidance-scale 1 --sampler unipc \
@@ -168,30 +147,18 @@ default); low-noise CFG is 0.75× that (3.0 by default).
 ### Download
 
 ```bash
-.venv/bin/python scripts/download.py --model wan22-14b
-.venv/bin/python scripts/download.py --model wan22-14b --variant base
+./thenoise.sh models download Wan-2.2-T2V-A14B-Turbo-INT8
 ```
 
-The default is the 4-step pair, int8-convrot because that is how it is published;
-`--variant base` takes ComfyUI's FP16 experts and `--int8-convrot` swaps the encoder for
-its int8-convrot form:
-
-```
-models/wan22/split_files/
-  diffusion_models/wan2.2_t2v_high_noise_14B_4step_int8_convrot.safetensors
-  diffusion_models/wan2.2_t2v_low_noise_14B_4step_int8_convrot.safetensors
-  text_encoders/umt5_xxl_fp16.safetensors
-  vae/wan_2.1_vae.safetensors
-```
+Four files: the high- and low-noise experts, the encoder, the codec. A recipe names
+both experts — that is what `dit_low` is for. The 4-step pair is int8-convrot because
+that is how it is published; `Wan-2.2-T2V-A14B` is the FP16 pair.
 
 ### Serve and generate
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/wan22/split_files/diffusion_models/wan2.2_t2v_high_noise_14B_4step_int8_convrot.safetensors \
-  --dit-low ./models/wan22/split_files/diffusion_models/wan2.2_t2v_low_noise_14B_4step_int8_convrot.safetensors \
-  --text-encoder ./models/wan22/split_files/text_encoders/umt5_xxl_fp16.safetensors \
-  --vae ./models/wan22/split_files/vae/wan_2.1_vae.safetensors \
+  --recipe Wan-2.2-T2V-A14B-Turbo-INT8 \
   --port 8000
 ```
 
@@ -199,10 +166,7 @@ Or one clip, with both experts passed the same way:
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/wan22/split_files/diffusion_models/wan2.2_t2v_high_noise_14B_4step_int8_convrot.safetensors \
-  --dit-low ./models/wan22/split_files/diffusion_models/wan2.2_t2v_low_noise_14B_4step_int8_convrot.safetensors \
-  --text-encoder ./models/wan22/split_files/text_encoders/umt5_xxl_fp16.safetensors \
-  --vae ./models/wan22/split_files/vae/wan_2.1_vae.safetensors \
+  --recipe Wan-2.2-T2V-A14B-Turbo-INT8 \
   --prompt "A fox walking through snow" \
   --width 704 --height 480 --frames 33 --steps 4 --guidance-scale 1 \
   --out fox_14b.mp4
@@ -241,36 +205,21 @@ the same door takes a clip that ends as well as starts — see
 ### Download
 
 ```bash
-.venv/bin/python scripts/download.py --model wan22-14b-i2v
+./thenoise.sh models download Wan-2.2-I2V-A14B-Turbo-INT8
 ```
 
-Turbo by default; `--variant base` and `--int8-convrot` mean what they mean for
-[T2V-A14B](#t2v-a14b-two-experts):
-
-```
-models/wan22/split_files/
-  diffusion_models/wan2.2_i2v_high_noise_14B_4step_int8_convrot.safetensors
-  diffusion_models/wan2.2_i2v_low_noise_14B_4step_int8_convrot.safetensors
-  text_encoders/umt5_xxl_fp16.safetensors
-  vae/wan_2.1_vae.safetensors
-```
+The same files under the image-to-video expert names, and `Wan-2.2-I2V-A14B` for the
+FP16 pair.
 
 ### Serve and generate
 
 ```bash
-./thenoise.sh serve \
-  --dit ./models/wan22/split_files/diffusion_models/wan2.2_i2v_high_noise_14B_4step_int8_convrot.safetensors \
-  --dit-low ./models/wan22/split_files/diffusion_models/wan2.2_i2v_low_noise_14B_4step_int8_convrot.safetensors \
-  --vae ./models/wan22/split_files/vae/wan_2.1_vae.safetensors \
-  --text-encoder ./models/wan22/split_files/text_encoders/umt5_xxl_fp16.safetensors
+./thenoise.sh serve --recipe Wan-2.2-I2V-A14B-Turbo-INT8
 ```
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/wan22/split_files/diffusion_models/wan2.2_i2v_high_noise_14B_4step_int8_convrot.safetensors \
-  --dit-low ./models/wan22/split_files/diffusion_models/wan2.2_i2v_low_noise_14B_4step_int8_convrot.safetensors \
-  --vae ./models/wan22/split_files/vae/wan_2.1_vae.safetensors \
-  --text-encoder ./models/wan22/split_files/text_encoders/umt5_xxl_fp16.safetensors \
+  --recipe Wan-2.2-I2V-A14B-Turbo-INT8 \
   --image reference.png --prompt "a fox in the snow" \
   --steps 4 --guidance-scale 1 \
   --out fox_i2v.mp4
@@ -291,10 +240,7 @@ checkpoint.
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/wan22/split_files/diffusion_models/wan2.2_i2v_high_noise_14B_4step_int8_convrot.safetensors \
-  --dit-low ./models/wan22/split_files/diffusion_models/wan2.2_i2v_low_noise_14B_4step_int8_convrot.safetensors \
-  --vae ./models/wan22/split_files/vae/wan_2.1_vae.safetensors \
-  --text-encoder ./models/wan22/split_files/text_encoders/umt5_xxl_fp16.safetensors \
+  --recipe Wan-2.2-I2V-A14B-Turbo-INT8 \
   --image first.png --end-image last.png \
   --prompt "the fox looks up, the snow thickens and the camera pulls back" \
   --steps 4 --guidance-scale 1 \

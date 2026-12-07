@@ -1,7 +1,7 @@
 {
   "checkpoints": {
     "main": "Comfy-Org/Krea-2:diffusion_models/krea2_turbo_bf16.safetensors",
-    "text_encoder": "Comfy-Org/Krea-2:text_encoders/qwen3vl_4b_bf16.safetensors",
+    "text_encoder": "Comfy-Org/Krea-2:text_encoders/qwen3vl_4b_int8_convrot.safetensors",
     "vae": "mikkoph/krea2-vae:krea2-vae.safetensors"
   },
   "labels": [
@@ -17,7 +17,7 @@
     "width": 1024
   },
   "registry_source": "huggingface",
-  "size": 33,
+  "size": 29.24,
   "source": "huggingface",
-  "model_name": "user.Krea-2-Turbo-betterVAE"
+  "model_name": "user.Krea-2-Turbo"
 }

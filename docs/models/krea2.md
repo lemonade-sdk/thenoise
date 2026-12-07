@@ -4,7 +4,7 @@
 
 Krea 2 is a large Turbo MMDiT — the reference for image quality in TheNoise's
 model lineup. It trades speed for detail: ~19–26 seconds per image on Strix
-Halo depending on quantization, and a ~35 GB download, but the results are the
+Halo depending on quantization, and a ~29 GB download, but the results are the
 reason people run TheNoise at all.
 
 - Text-to-image (Turbo and RAW checkpoints)
@@ -22,8 +22,8 @@ reason people run TheNoise at all.
 | Spec | Data |
 |---|---|
 | Architecture | Turbo MMDiT (flow matching) |
-| Download size | ~35 GB (Turbo + VAE + text encoder, bf16) |
-| VAE | Qwen-Image VAE |
+| Download size | ~29 GB (bf16 DiT + VAE + int8-convrot text encoder) · ~17 GB with the int8 DiT |
+| VAE | Krea-2 VAE |
 | Text encoder | Qwen3-VL-4B |
 | Reference | `vision` only — it reaches the DiT as conditioner tokens, never as a latent |
 | KV cache | — |
@@ -42,7 +42,7 @@ Ready-made [Lemonade](https://lemonade-server.ai/docs/dev/backends-reference/#ba
 recipes for this model - each pins the checkpoints and the generation defaults:
 
 - [Krea-2-Turbo-INT8.json](../../recipes/krea2/Krea-2-Turbo-INT8.json) - Turbo INT8-ConvRot, 8 steps
-- [Krea-2-better-VAE.json](../../recipes/krea2/Krea-2-better-VAE.json) - Turbo BF16, 8 steps
+- [Krea-2-Turbo.json](../../recipes/krea2/Krea-2-Turbo.json) - Turbo BF16, 8 steps
 
 ## Performance (Strix Halo)
 
@@ -59,18 +59,18 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 ## Download
 
 ```bash
-.venv/bin/python scripts/download.py --model krea2
+./thenoise.sh models download Krea-2-Turbo
 ```
 
-Fetches the bf16 Turbo DiT (~26 GB), the VAE, and the Qwen3-VL text encoder
-(~8.9 GB). Options:
+The RAW (non-turbo) DiT has no recipe and no defaults of its own, so the helper
+fetches it and `--dit` puts it on top of a recipe that has the rest:
 
 ```bash
-# also fetch the RAW (non-turbo) DiT (another ~26 GB)
 .venv/bin/python scripts/download.py --model krea2 --include-raw
 
-# int8-convrot DiT(s) instead of bf16
-.venv/bin/python scripts/download.py --model krea2 --int8-convrot
+./thenoise.sh generate --recipe Krea-2-Turbo \
+  --dit ./models/krea2/diffusion_models/krea2_raw_bf16.safetensors \
+  --prompt "a lighthouse on a cliff at dusk, storm clouds" --out lighthouse.png
 ```
 
 ## Usage
@@ -79,9 +79,7 @@ Generate:
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/krea2/diffusion_models/krea2_turbo_bf16.safetensors \
-  --vae ./models/krea2/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/krea2/text_encoders/qwen3vl_4b_bf16.safetensors \
+  --recipe Krea-2-Turbo \
   --prompt "a lighthouse on a cliff at dusk, storm clouds" \
   --out lighthouse.png
 ```
@@ -90,9 +88,7 @@ Serve over HTTP with the web UI (open <http://localhost:8000/>):
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/krea2/diffusion_models/krea2_turbo_bf16.safetensors \
-  --vae ./models/krea2/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/krea2/text_encoders/qwen3vl_4b_bf16.safetensors \
+  --recipe Krea-2-Turbo \
   --host 127.0.0.1 --port 8000
 ```
 
@@ -104,9 +100,7 @@ tower, and the run conditions on whatever that makes of the picture.
 
 ```bash
 ./thenoise.sh edit \
-  --dit ./models/krea2/diffusion_models/krea2_turbo_bf16.safetensors \
-  --vae ./models/krea2/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/krea2/text_encoders/qwen3vl_4b_bf16.safetensors \
+  --recipe Krea-2-Turbo \
   --image ./palette.png --prompt "a lighthouse on a cliff at dusk"
 ```
 

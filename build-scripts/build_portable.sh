@@ -141,6 +141,11 @@ mkdir -p "$ROOT/scripts"
 cp "$REPO_ROOT/scripts/download.py" "$ROOT/scripts/download.py"
 pip_deep install --constraint /tmp/thenoise-constraints.txt huggingface-hub
 
+# The recipe set, so `--recipe NAME` and `thenoise models list` work with no checkout
+# next to the bundle (built_in_dir() looks for recipes/ beside the bundle root).
+say "Bundling recipes"
+cp -a "$REPO_ROOT/recipes" "$ROOT/recipes"
+
 # ROCm wheels ship only versioned .so files (libfoo.so.N) without the unversioned
 # libfoo.so dev symlinks consumers rely on. Create them now so the bundle is
 # self-consistent (see ensure_soname_symlinks below).
@@ -261,6 +266,10 @@ verify_env
 "$PY" -m thenoise --help >/dev/null 2>&1 || true
 bash -n "$ROOT/bin/thenoise"
 [ -f "$ROOT/scripts/download.py" ] || { echo "missing scripts/download.py"; exit 1; }
+# The recipe set has to be found by the bundled interpreter, not by this checkout.
+[ "$("$PY" -c 'import thenoise.store.recipes as r; print(r.built_in_dir())')" = "$ROOT/recipes" ] \
+  || { echo "bundled recipes/ not found by built_in_dir()"; exit 1; }
+"$PY" -m thenoise models list | head -n1
 echo "=== Bundle size ==="
 du -sh "$ROOT"
 du -sh "$SP_DIR"/torch "$SP_DIR"/_rocm_sdk_core "$SP_DIR"/triton 2>/dev/null || true

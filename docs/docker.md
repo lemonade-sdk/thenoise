@@ -59,9 +59,9 @@ for one target does not run on another.
 
 ## Compose
 
-[`docker/docker-compose.yml`](docker-compose.yml) is the example to copy. It
+[`docker/docker-compose.yml`](docker/docker-compose.yml) is the example to copy. It
 defines one service per model (TheNoise loads one at a time) and a `download`
-service for filling the model directory:
+service for filling the store:
 
 ```bash
 # the GID that owns /dev/kfd, for group_add in the compose file. Export it, or
@@ -72,10 +72,13 @@ export KFD_GID=$(stat -c %g /dev/kfd)
 # build once, or delete the build: block and pull from ghcr.io instead
 docker compose -f docker/docker-compose.yml build
 
-# download a model into the mounted models directory (--profile because the
-# download service is deliberately not part of `up`)
+# fetch a model into the mounted store (--profile because the download service is
+# deliberately not part of `up`). The name is one of `models list`.
 docker compose -f docker/docker-compose.yml --profile tools run --rm download \
-  --model anima --out /models/anima
+  Anima-Turbo-1.2
+
+# what there is to fetch, and which of them this store already holds
+docker compose -f docker/docker-compose.yml --profile tools run --rm models list
 
 # serve it: web UI at http://localhost:8000/
 docker compose -f docker/docker-compose.yml up -d anima
@@ -84,14 +87,25 @@ docker compose -f docker/docker-compose.yml logs -f anima
 docker compose -f docker/docker-compose.yml down
 ```
 
-By default the models come from the repo's own `models/` directory, so a
-`scripts/download.py` run on the host and the container share one copy of
-everything. `THENOISE_MODELS_DIR` and `THENOISE_OUTPUT_DIR` point them apart.
+By default the checkpoints come from the repo's own `models/` directory, so a
+`thenoise models download` on the host and the container share one copy of
+everything: it is a Hugging Face cache, written the same way by either.
+`THENOISE_MODELS_DIR` and `THENOISE_OUTPUT_DIR` point them apart.
+
+A gated repository — one whose licence you have to accept on the Hugging Face
+site first — needs `HF_TOKEN` in the environment of the service that fetches, and
+the compose file passes it through.
+
+Mount the store `:ro` once the downloads are done and everything still works
+except the fetching: a load, a listing and `GET /models` only read. A
+`models download`, a `models rm` or a `POST /models/load` with `"download": true`
+against a read-only store is refused with the store named.
 
 ## docker run
 
-The Compose file is a convenience; everything is one `docker run`. Model paths
-are the container paths of the checkpoints you mounted:
+The Compose file is a convenience; everything is one `docker run`. `--recipe`
+names the checkpoints instead of pointing at them, because the image ships the
+recipe set and `/models` is the store:
 
 ```bash
 docker run --rm \
@@ -100,10 +114,7 @@ docker run --rm \
   --security-opt seccomp=unconfined --ipc=host \
   -v "$PWD/models:/models" -v thenoise-cache:/cache -v "$PWD/output:/output" \
   -p 8000:8000 \
-  thenoise:local serve \
-    --dit /models/anima/split_files/diffusion_models/anima-turbo-v1.0.safetensors \
-    --vae /models/anima/split_files/vae/qwen_image_vae.safetensors \
-    --text-encoder /models/anima/split_files/text_encoders/qwen_3_06b_base.safetensors
+  thenoise:local serve --recipe Anima-Turbo-1.2
 ```
 
 A one-shot generation instead of a server, writing `fox.png` into the mounted
@@ -115,10 +126,7 @@ docker run --rm \
   --group-add "$(stat -c %g /dev/kfd)" \
   --security-opt seccomp=unconfined --ipc=host \
   -v "$PWD/models:/models" -v thenoise-cache:/cache -v "$PWD/output:/output" \
-  thenoise:local generate \
-    --dit /models/anima/split_files/diffusion_models/anima-turbo-v1.0.safetensors \
-    --vae /models/anima/split_files/vae/qwen_image_vae.safetensors \
-    --text-encoder /models/anima/split_files/text_encoders/qwen_3_06b_base.safetensors \
+  thenoise:local generate --recipe Anima-Turbo-1.2 \
     --prompt "a fox walking in the snow" --out /output/fox.png
 ```
 
@@ -130,7 +138,7 @@ and with no arguments at all the container starts `serve`.
 
 | Path | What goes there |
 |---|---|
-| `/models` | Checkpoints — the layout `scripts/download.py` produces. Read-write so downloads can land here; mount `:ro` once you stop downloading. |
+| `/models` | The checkpoint store: a Hugging Face hub cache, what `thenoise models download` writes and Lemonade reads. Read-write while you fetch; `:ro` afterwards is supported, and only the fetches and removals are then refused. |
 | `/output` | Working directory, so a `--out fox.png` with no directory ends up somewhere you mounted. |
 | `/cache` | Compiled-kernel caches. Without a volume here every new container re-runs `torch.compile`, which is minutes per model. |
 
@@ -143,7 +151,8 @@ override any of them:
 | `TRITON_CACHE_DIR` | `/cache/triton` | Triton kernels |
 | `TORCHINDUCTOR_CACHE_DIR` | `/cache/inductor` | `torch.compile` graphs |
 | `TORCH_EXTENSIONS_DIR` | `/cache/torch-extensions` | JIT-compiled C++ extensions |
-| `HF_HOME` | `/cache/huggingface` | anything fetched from the Hub at runtime |
+| `HF_HOME` | `/cache/huggingface` | the Hub token and anything fetched from the Hub at runtime |
+| `HF_HUB_CACHE` | **`/models`** | the checkpoints — deliberately not under `/cache`, which is documented as deletable |
 
 ## Startup, shutdown, switching models
 
@@ -208,7 +217,7 @@ docker run --rm --device /dev/kfd --device /dev/dri \
 
 # a shell
 docker run --rm -it --entrypoint bash thenoise:local
-# and inside it: thenoise --help, python3, /opt/thenoise/scripts/download.py --help
+# and inside it: thenoise --help, thenoise models list, python3
 ```
 
 ## Troubleshooting

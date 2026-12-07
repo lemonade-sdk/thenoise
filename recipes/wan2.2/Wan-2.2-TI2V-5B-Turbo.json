@@ -1,7 +1,7 @@
 {
   "checkpoints": {
     "main": "thenoise-ai/diffusion-models:fastwan2.2_ti2v-5b_bf16.safetensors",
-    "text_encoder": "Comfy-Org/Wan-2.2:split_files/text_encoders/umt5_xxl_fp16.safetensors",
+    "text_encoder": "thenoise-ai/diffusion-models:umt5_xxl_int8_convrot.safetensors",
     "vae": "Comfy-Org/Wan-2.2:split_files/vae/wan2.2_vae.safetensors"
   },
   "labels": [
@@ -21,7 +21,7 @@
     "width": 1280
   },
   "registry_source": "huggingface",
-  "size": 21.21,
+  "size": 16.9,
   "source": "huggingface",
   "model_name": "user.Wan-2.2-TI2V-5B-Turbo"
 }

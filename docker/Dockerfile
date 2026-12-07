@@ -71,6 +71,11 @@ ENV MIOPEN_USER_DB_PATH=/cache/miopen \
     TORCH_EXTENSIONS_DIR=/cache/torch-extensions \
     HF_HOME=/cache/huggingface
 
+# Checkpoints are not a cache: /cache is documented as the volume you may delete
+# to reclaim a machine, and a checkpoint deleted from it takes a re-download of
+# its own. HF_HOME stays above for the token and the runtime fetches.
+ENV HF_HUB_CACHE=/models
+
 RUN mkdir -p /cache /models /output
 WORKDIR /output
 

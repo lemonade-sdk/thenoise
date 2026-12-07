@@ -70,18 +70,10 @@ Edit-2511 BF16, 1024×768:
 ## Download
 
 ```bash
-# both checkpoints + shared text encoder + VAE (default)
-.venv/bin/python scripts/download.py --model qwen-image
-
-# only one of the DiTs (shared TE + VAE are still fetched)
-.venv/bin/python scripts/download.py --model qwen-image --image-only
-.venv/bin/python scripts/download.py --model qwen-image --edit-only
-
-# int8-convrot DiTs instead of bf16 (swaps BOTH)
-.venv/bin/python scripts/download.py --model qwen-image --int8-convrot
+./thenoise.sh models download Qwen-Image-2512
 ```
 
-Everything lands in `./models/qwen_image/split_files/...`.
+Generating and editing are two checkpoints, not one and a flag.
 
 ## Usage
 
@@ -89,9 +81,7 @@ Generate (Qwen-Image 2512):
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/qwen_image/split_files/diffusion_models/qwen_image_2512_bf16.safetensors \
-  --vae ./models/qwen_image/split_files/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/qwen_image/split_files/text_encoders/qwen_2.5_vl_7b.safetensors \
+  --recipe Qwen-Image-2512 \
   --prompt "a paper crane flying over rice paddies at dawn" \
   --out crane.png
 ```
@@ -101,10 +91,7 @@ Faster generation with a Lightning LoRA (see
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/qwen_image/split_files/diffusion_models/qwen_image_2512_bf16.safetensors \
-  --vae ./models/qwen_image/split_files/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/qwen_image/split_files/text_encoders/qwen_2.5_vl_7b.safetensors \
-  --lora-dir ./models/loras \
+  --recipe Qwen-Image-2512 \
   --lora "Qwen-Image-2512-Lightning-8steps-V1.0-bf16:1.0" \
   --prompt "a paper crane flying over rice paddies at dawn" \
   --steps 8 \
@@ -115,9 +102,7 @@ Edit (Qwen-Image-Edit 2511 - `--image` is repeatable):
 
 ```bash
 ./thenoise.sh edit \
-  --dit ./models/qwen_image/split_files/diffusion_models/qwen_image_edit_2511_bf16.safetensors \
-  --vae ./models/qwen_image/split_files/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/qwen_image/split_files/text_encoders/qwen_2.5_vl_7b.safetensors \
+  --recipe Qwen-Image-Edit-2511 \
   --image fox.png \
   --prompt "a fox wearing a red scarf" \
   --kv-cache \
@@ -128,9 +113,7 @@ Serve over HTTP with the web UI (open <http://localhost:8000/>):
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/qwen_image/split_files/diffusion_models/qwen_image_edit_2511_bf16.safetensors \
-  --vae ./models/qwen_image/split_files/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/qwen_image/split_files/text_encoders/qwen_2.5_vl_7b.safetensors \
+  --recipe Qwen-Image-Edit-2511 \
   --host 127.0.0.1 --port 8000
 ```
 

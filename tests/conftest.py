@@ -6,6 +6,7 @@ Import the plain helpers directly (``from conftest import header_of``); use the
 """
 from __future__ import annotations
 
+import inspect
 import json
 import os
 from collections import Counter
@@ -14,6 +15,7 @@ from typing import Optional
 
 import torch
 
+from thenoise.store.recipes import without_prefix
 from thenoise.utils.attention import ATTENTION_METHODS
 
 # Every tensor in the suite is toy-sized, and the intra-op thread pool spends more in
@@ -1479,3 +1481,126 @@ class StubNetUpscaler(StubLatentUpscaler):
         super().__init__(scale)
         self.net = TrackedModule(nbytes, device="meta")
         self.components = {UPSCALER_ROLE: self.net}
+
+
+# ---------------------------------------------------------------------------- recipes
+
+
+def recipe_file(directory: Path, name: str = "user.Test", stem: str = "",
+                **over) -> Path:
+    """One recipe written out, with the fields every recipe has. Returns its file."""
+    document = {"model_name": name, "recipe": "thenoise", "source": "huggingface",
+                "checkpoints": {"main": "org/repo:dit/main.safetensors",
+                                "vae": "org/repo:vae/vae.safetensors"},
+                "labels": ["custom", "image"], "size": 1.25,
+                "recipe_options": {"steps": 8}}
+    document.update(over)
+    path = directory / "family" / f"{stem or without_prefix(name)}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document))
+    return path
+
+
+@pytest.fixture
+def no_shipped_recipes(monkeypatch):
+    """Close off the recipes shipped with the tree, so an index holds only the test's."""
+    monkeypatch.setattr("thenoise.store.recipes.built_in_dir", lambda: None)
+
+
+# ---------------------------------------------------------------------- the store
+
+
+#: A commit hash of the right shape; the store's snapshot directory is named for one.
+REVISION = "0123456789abcdef0123456789abcdef01234567"
+
+
+def hub_file(root: Path, repo: str, path: str, *, linked: bool = True,
+             revision: str = REVISION) -> Path:
+    """One file in the store, as a downloader leaves it. Returns the snapshot path."""
+    folder = root / f"models--{repo.replace('/', '--')}"
+    target = folder / "snapshots" / revision / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if linked:
+        blob = folder / "blobs" / ("etag-of-" + path.replace("/", "-"))
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        blob.write_bytes(b"weights")
+        if not target.exists():
+            os.symlink(os.path.relpath(blob, target.parent), target)
+    else:
+        target.write_bytes(b"weights")
+    refs = folder / "refs" / "main"
+    refs.parent.mkdir(parents=True, exist_ok=True)
+    refs.write_text(revision)
+    return target
+
+
+class HubResponse:
+    """Enough of an HTTP response for the hub's own exceptions to be built in a test."""
+
+    headers = {}
+    request = None
+    status_code = 400
+    url = "https://huggingface.co/api/models/org/repo"
+    text = ""
+
+
+def hub_error(kind, message="refused"):
+    """A `huggingface_hub` error, with the response some of them want. An already-built
+    exception — an `OSError`, the way a filesystem complains — passes through."""
+    if isinstance(kind, BaseException):
+        return kind
+    if "response" in inspect.signature(kind.__init__).parameters:
+        return kind(message, response=HubResponse())
+    return kind(message)
+
+
+class FakeHub:
+    """`hf_hub_download` for tests: a dry run answers sizes, a real call writes the
+    layout the library writes, through the progress class it is handed.
+
+    `missing` is which paths the store lacks, `raises` which path raises what. The
+    transfer leaves a `.incomplete` scratch file and moves it only at the end, so an
+    aborted fetch leaves what a real one leaves.
+    """
+
+    def __init__(self, sizes, missing=(), raises=None, chunks=4):
+        self.sizes = dict(sizes)
+        self.missing = set(missing)
+        self.raises = dict(raises or {})
+        self.chunks = chunks
+        self.calls: list[tuple] = []
+
+    def __call__(self, repo_id, filename, **kwargs):
+        from huggingface_hub.file_download import DryRunFileInfo
+
+        self.calls.append((repo_id, filename, kwargs))
+        if filename in self.raises:
+            raise self.raises[filename]
+        size = self.sizes[filename]
+        cached = filename not in self.missing
+        if kwargs.get("dry_run"):
+            return DryRunFileInfo(commit_hash=REVISION, file_size=size, filename=filename,
+                                  local_path="", is_cached=cached,
+                                  will_download=not cached)
+
+        root = Path(kwargs["cache_dir"])
+        blob = (root / f"models--{repo_id.replace('/', '--')}" / "blobs"
+                / ("etag-of-" + filename.replace("/", "-")))
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        scratch = blob.with_name(blob.name + ".01234567.incomplete")
+        scratch.write_bytes(b"")
+        step = max(1, size // self.chunks)
+        bar = kwargs["tqdm_class"](desc=filename, total=size)
+        try:
+            for _ in range(self.chunks):
+                bar.update(step)
+        finally:
+            bar.close()
+        scratch.unlink()
+        hub_file(root, repo_id, filename)
+        return str(root)
+
+    def asked(self, filename: str) -> list[str]:
+        """What the fake was called for `filename` with: dry runs and fetches apart."""
+        return ["dry" if kwargs.get("dry_run") else "fetch"
+                for repo, path, kwargs in self.calls if path == filename]

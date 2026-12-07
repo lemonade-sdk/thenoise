@@ -1,4 +1,4 @@
-# Ming-Image 0.1
+# Ming-Image 0.2
 
 **The Lumina/S3-DiT family, perfect for Web UI mockups.**
 
@@ -21,7 +21,7 @@ prompt produces a real alpha channel rather than a checkerboard.
 | Spec | Data |
 |---|---|
 | Architecture | S3-DiT (flow matching), 30 blocks + 2 refiners, dim 3840 |
-| Download size | ~49 GB bf16 (12 GB DiT + 35 GB text encoder + 0.25 GB VAE); ~15 GB int8-convrot |
+| Download size | ~30 GB (12 GB bf16 DiT + 19 GB int8-convrot text encoder + 0.25 GB VAE) · ~24 GB with the int8 DiT too |
 | VAE | Wan2.1-family (Qwen-Image layout), **RGBA**, 16ch latent at 8× |
 | Text encoder | BailingMM2 "Ling-mini-2.0" (16 B MoE thinker + 28-layer connector) |
 | Editing | — |
@@ -32,15 +32,15 @@ prompt produces a real alpha channel rather than a checkerboard.
 
 | Checkpoint | File |
 |---|---|
-| `--variant design` *(default)* | `ming_image_0.1_design_{bf16,int8_convrot}.safetensors` |
+| `--variant design` *(default)* | `ming_image_0.2_design_{bf16,int8_convrot}.safetensors` |
 
 ## Lemonade recipes
 
 Ready-made [Lemonade](https://lemonade-server.ai/docs/dev/backends-reference/#backends)
 recipes for this model - each pins the checkpoints and the generation defaults:
 
-- [Ming-Image-0.1-Design.json](../../recipes/ming-image/Ming-Image-0.1-Design.json) - Design BF16, 12 steps
-- [Ming-Image-0.1-Design-INT8.json](../../recipes/ming-image/Ming-Image-0.1-Design-INT8.json) - Design INT8-ConvRot (DiT *and* text encoder), 12 steps
+- [Ming-Image-0.2-Design.json](../../recipes/ming-image/Ming-Image-0.2-Design.json) - Design BF16 DiT, 12 steps
+- [Ming-Image-0.2-Design-INT8.json](../../recipes/ming-image/Ming-Image-0.2-Design-INT8.json) - Design INT8-ConvRot DiT, 12 steps
 
 ## Performance (Strix Halo)
 
@@ -55,11 +55,7 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 ## Download
 
 ```bash
-# bf16 (default)
-.venv/bin/python scripts/download.py --model ming-image
-
-# int8-convrot DiT + text encoder
-.venv/bin/python scripts/download.py --model ming-image --int8-convrot
+./thenoise.sh models download Ming-Image-0.2-Design
 ```
 
 ## Usage
@@ -68,9 +64,7 @@ Generate:
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/ming_image/diffusion_models/ming_image_0.1_design_bf16.safetensors \
-  --vae ./models/ming_image/vae/ming_image_vae_bf16.safetensors \
-  --text-encoder ./models/ming_image/text_encoders/ming_image_0.1_ling_mini_2.0_bf16.safetensors \
+  --recipe Ming-Image-0.2-Design \
   --prompt "带透明通道，4通道RGBA图像. A glass flask of fireflies" \
   --out flask.png
 ```
@@ -79,9 +73,7 @@ Serve over HTTP with the web UI (open <http://localhost:8000/>):
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/ming_image/diffusion_models/ming_image_0.1_design_bf16.safetensors \
-  --vae ./models/ming_image/vae/ming_image_vae_bf16.safetensors \
-  --text-encoder ./models/ming_image/text_encoders/ming_image_0.1_ling_mini_2.0_bf16.safetensors \
+  --recipe Ming-Image-0.2-Design \
   --host 127.0.0.1 --port 8000
 ```
 

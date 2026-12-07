@@ -59,12 +59,16 @@ logs a warning. There is no latent upscaler for these latents; the pixel-domain 
 ## Download
 
 ```bash
-.venv/bin/python scripts/download.py --model h3-video --int8-convrot   # 54 GB, 73 GB BF16
+./thenoise.sh models download H3-Video-INT8      # 54 GB, 73 GB in bf16
 ```
 
-`--include-turbo` adds the two 768p turbo LoRAs. The Qwen3-VL-32B encoder — 25 GB,
-published quantized only — is the one H3-Image ships, so an existing `models/h3-image`
-copy can be passed to `--text-encoder` instead of downloading it twice.
+The 768p turbo LoRAs are not a recipe — a LoRA is one more file laid on top of a
+checkpoint, not one it resolves. The helper fetches them, and
+[Turbo LoRAs](#turbo-loras) says what to put them on:
+
+```bash
+.venv/bin/python scripts/download.py --model h3-video --int8-convrot --include-turbo
+```
 
 ## Usage
 
@@ -72,10 +76,7 @@ Serve over HTTP with the web UI (open <http://localhost:8000/>). Both codecs are
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/h3/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors \
-  --vae ./models/h3/vae/minimax_h3_video_vae_fp16.safetensors \
-  --audio-vae ./models/h3/vae/minimax_h3_audio_vae_fp32.safetensors \
-  --text-encoder ./models/h3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --recipe H3-Video-INT8 \
   --port 8000
 ```
 
@@ -83,10 +84,7 @@ Generate one clip:
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/h3/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors \
-  --vae ./models/h3/vae/minimax_h3_video_vae_fp16.safetensors \
-  --audio-vae ./models/h3/vae/minimax_h3_audio_vae_fp32.safetensors \
-  --text-encoder ./models/h3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --recipe H3-Video-INT8 \
   --prompt "a lighthouse sweeping over dark water, waves breaking, the beam humming" \
   --width 1344 --height 768 --frames 124 --fps 24 --steps 20 --out lighthouse.mp4
 ```
@@ -108,10 +106,7 @@ you fetched yourself; its name is the fl2va one with `fl2va` swapped.
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/h3/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors \
-  --vae ./models/h3/vae/minimax_h3_video_vae_fp16.safetensors \
-  --audio-vae ./models/h3/vae/minimax_h3_audio_vae_fp32.safetensors \
-  --text-encoder ./models/h3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --recipe H3-Video-Ref2V-INT8 \
   --prompt "<Picture 1> trotting through a garden, late afternoon" \
   --reference dog.png --width 1344 --height 768 --frames 124 --out dog.mp4
 ```
@@ -133,10 +128,7 @@ Both 768p turbos `--include-turbo` fetches — 4-step v1.3 and 8-step v1.1 — a
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/h3/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors \
-  --vae ./models/h3/vae/minimax_h3_video_vae_fp16.safetensors \
-  --audio-vae ./models/h3/vae/minimax_h3_audio_vae_fp32.safetensors \
-  --text-encoder ./models/h3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --recipe H3-Video-INT8 \
   --lora ./models/h3/loras/minimax_h3_fl2v_turbo_4step_v1.3_768p_comfyui_bf16.safetensors \
   --prompt "a courier bike cutting through wet neon streets, tyres hissing" \
   --width 1344 --height 768 --frames 124 --steps 4 --flow-shift 6

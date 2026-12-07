@@ -25,6 +25,10 @@ Start the server with [`serve`](cli.md#serve-a-model-over-http) and TheNoise exp
 | `POST` | `/upscale` | Pixel-upscale an input image (works even with no model loaded) |
 | `GET` | `/controlmaps` | List the extractable control-map types (works even with no model loaded) |
 | `POST` | `/controlmap` | Extract a control map from an input image (works even with no model loaded) |
+| `GET` | `/models` | The recipes this server can load, which of their checkpoints the store holds, and which is resident (works even with no model loaded) |
+| `GET` | `/models/{name}` | One recipe: its files, its size, its defaults (works even with no model loaded) |
+| `POST` | `/models/load` | Queue a model swap (202): fetch what the store lacks, then make it the resident model |
+| `POST` | `/models/unload` | Queue putting the resident model down (202) |
 | `POST` | `/text2image` | Generate an image |
 | `POST` | `/edit` | Edit an image from an instruction (image + prompt → edited image); requires an editing-capable model |
 | `POST` | `/video` | Generate a video synchronously, returning MP4 or WebM bytes |
@@ -35,7 +39,7 @@ Start the server with [`serve`](cli.md#serve-a-model-over-http) and TheNoise exp
 | `POST` | `/jobs/mesh` | Queue a shape generation (202) |
 | `GET` | `/jobs` | List the jobs the queue still remembers |
 | `GET` | `/jobs/{id}` | Job status, progress, and what the request resolved to |
-| `GET` | `/jobs/{id}/content` | Download a finished job's image or clip |
+| `GET` | `/jobs/{id}/content` | Download a finished job's image or clip (409 for a job that writes no file) |
 | `POST` | `/jobs/{id}/cancel` | Cancel a queued or running job |
 
 ## Asynchronous jobs
@@ -49,7 +53,8 @@ is answered straight away with **HTTP 202** and the job that now owns it:
  "created_at": "2026-01-08T09:12:44.019236+00:00"}
 ```
 
-`kind` is the medium the job produces (`image` or `video`) and `status` runs
+`kind` is the medium the job produces (`image`, `video` or `mesh`) — or `model`, for a
+swap from `POST /models/load`, which has no file to hand back. `status` runs
 `queued → running → completed`, or ends `failed` — with `error` saying why — or
 `canceled`. `GET /jobs/{id}` adds progress and the resolved request:
 
@@ -163,8 +168,7 @@ defaults when optional fields are omitted.
 
 | Field | Type | Description |
 |---|---|---|
-| `prompt` | string | Required text prompt |
-| `model` | string | Optional loaded model name, checked if provided |
+| `prompt` | string | Text prompt |
 | `image` | string | Optional base64-encoded first frame (I2V; omit for T2V) |
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
@@ -250,7 +254,6 @@ one refuses the second picture.
 | Field | Type | Description |
 |---|---|---|
 | `image` | string \| string[] | Required base64-encoded picture, or an array of views of one object |
-| `model` | string | Optional loaded model name, checked if provided |
 | `latents` | integer | Latent tokens to denoise |
 | `steps`, `guidance_scale`, `seed` | number | Sampling parameters |
 | `sigmas` | float[] | A ladder to walk instead of the model's schedule; it settles the step count too, and `flow_shift` is refused beside it (see [Custom sigmas](#custom-sigmas)) |
@@ -278,10 +281,82 @@ curl -fS http://127.0.0.1:8000/mesh -H 'content-type: application/json' \
   -o chair.glb
 ```
 
+## Loading and unloading a model
+
+`GET /models` lists the recipes the server was started with (`--recipe-dir`, then the ones
+shipped with TheNoise), whether the store has every checkpoint each one names, and which
+is resident. It reads the recipe files and the disk and asks the registry nothing, so it
+answers offline, whatever is loaded:
+
+```json
+{"loaded": "user.Anima-Turbo",
+ "models": [{"name": "Anima-Turbo", "full_name": "user.Anima-Turbo",
+             "family": "anima", "registry": "huggingface", "labels": ["custom", "image"],
+             "medium": "image", "size_gb": 5.24, "downloaded": true,
+             "defaults": {"steps": 8, "guidance_scale": 1.0}, "loaded": false,
+             "components": {"main": {
+                 "source": "circlestone-labs/Anima:anima/dit.safetensors",
+                 "path": "anima/dit.safetensors",
+                 "repo": "circlestone-labs/Anima", "local": false,
+                 "present": true}}},
+            {"name": "LTX-2.3-10B-Text2Video-RML", "medium": "video",
+             "downloaded": false, "loaded": true, …}]}
+```
+
+`medium` is a hint for a picker, read off `labels`; what a loaded model produces is
+`/health.medium`. `defaults` is the recipe's own option values, in the names a request
+sends them, exactly as `/health` reports them for the resident model.
+
+Nothing here names a place on the server. A component's `path` is a path *inside* a
+repository, the store's own directory appears in no answer and in no failure — `thenoise
+models list` prints it, because there you are the one who could act on it. A `local` component is a path the recipe itself names instead of a
+repository's file, and `present` for one is whether that file exists.
+
+Swapping the resident model is a job, because fetching a checkpoint takes minutes:
+
+```bash
+curl -X POST localhost:8000/models/load -H 'content-type: application/json' \
+  -d '{"name": "Anima-Turbo"}'
+# 202 {"id": "job_…", "kind": "model", "status": "queued", "model": "Anima-Turbo", …}
+```
+
+Then poll `GET /jobs/{id}`. Its `progress` counts **bytes** while `stage` is
+`downloading` — `step` of `of`, over the whole recipe rather than one file at a time —
+and `stage` becomes `loading` while the weights go into RAM, which no caller can
+interrupt. A swap queues behind whatever the server is doing, so a load started during a
+generation begins when that generation ends; `/health.model_state` says which of the two
+is happening now.
+
+| Body | Default | Meaning |
+|------|---------|---------|
+| `name` | *(required)* | The recipe, by any name it answers to: `user.Anima-Turbo`, `Anima-Turbo`, or the recipe file's own name |
+| `download` | `true` | With `false`, load only if the store already holds every checkpoint |
+
+What a swap answers before it is accepted:
+
+| Status | When |
+|--------|------|
+| `400` | No recipe answers to `name`; the body lists the names that were close. A name is looked up in the recipe index and nowhere else — it cannot be a path |
+| `409` | `download: false` and the store lacks files; the body lists each one with the repository and path it would come from |
+| `429` | The job queue is full |
+
+Anything past the 202 is in the job record. A recipe this engine refuses — a component
+role the adapter has no use for, a checkpoint whose header it cannot read — fails the job
+and **leaves the resident model loaded**: those refusals run before the previous model is
+put down. A fetch that does not finish leaves what `huggingface_hub` leaves, an
+`.incomplete` scratch file, and never a half-written checkpoint.
+
+`POST /models/unload` queues the teardown of the resident model, and answers 503 when
+there is nothing to put down. The model-free pools — the pixel upscalers and the
+control-map checkpoints — are server configuration and stay up, so `/upscale` and
+`/controlmap` carry on; the generators answer 503 until something is loaded again.
+
 ## `GET /health`
 
 ```json
 {"status": "ok", "models": ["qwen_image"], "medium": "image",
+  "engine": "qwen_image", "recipe": "user.Anima-Turbo", "model_state": "ready",
+  "defaults": {"steps": 8, "guidance_scale": 1.0, "width": 768, "height": 1024},
   "samplers": ["er_sde", "euler", "unipc"],
   "capabilities": {"image": {"t2i": true, "i2i": true}, "kv_cache": true,
                    "upscale": {"default": false,
@@ -311,10 +386,22 @@ With a mesh model:
                    "attention_methods": ["auto", "full"]}}
 ```
 
-`models` is empty until a DiT is loaded, `medium` says what the loaded model produces
-(`image` when none is loaded, so every route stays listed), and `capabilities` is that
+`models` is empty until a DiT is loaded, `medium` says what the loaded model produces and
+is `null` with nothing loaded (a refusal then blames the image route, so a caller posting
+to `/video` still learns where it landed), and `capabilities` is that
 adapter's own `CAPABILITIES` dict plus the two lists a request chooses from:
 `ref_methods` and `attention_methods` (`{}` with nothing loaded).
+
+`engine`, `recipe`, `defaults` and `model_state` say what is resident and what it was
+loaded *as*. `engine` is the adapter — the same word `models` holds — and `null` with
+nothing loaded. `recipe` is the recipe a load came from, and `null` for a load whose
+files were named by path (`--dit`), which is the only difference a client can see between
+the two ways to serve. `defaults` is that recipe's `recipe_options` in the names a
+request sends them (`cfg_scale` → `guidance_scale`, `video_frames` → `frames`, anything
+else under its own name): prefill a form with it and nothing else follows, because the
+engine never reads it — an omitted field still resolves request → checkpoint marker →
+model default. `model_state` is `ready` or `empty` at rest, and `downloading` or
+`loading` while a swap from `POST /models/load` works.
 
 The request modes sit under their medium: `t2i` and `i2i` under `image`, `t2v`, `i2v`,
 `flf2v` and `ref2v` under `video`. A model answers the other medium with `null`.
@@ -371,17 +458,13 @@ model cannot do is refused with HTTP 400, not quietly downgraded. `i2v` and
 `flf2v` come from the variant you loaded, not from the model name.
 ## `POST /text2image`
 
-All fields except `prompt` are optional. An omitted field resolves as
-**request → checkpoint marker → model default**: whatever you send always wins,
-otherwise a marker in the loaded checkpoint may imply a value, and failing that
-the model's own default applies (see
-[`DiffusionModel.pref`](../thenoise/models/base.py)). Today the only marker
-read is `__index_timestep_zero__`, which implies `ref_method:
-index_timestep_zero` (see [`/edit`](#post-edit)).
+An omitted field resolves as **request → checkpoint marker → model default**: 
+whatever you send always wins, otherwise a marker in the loaded checkpoint 
+may imply a value, and failing that the model's own default applies.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `prompt` | `string` | *(required)* | Text prompt |
+| `prompt` | `string` | `""` | Text prompt |
 | `negative_prompt` | `string` | `""` | Negative prompt |
 | `width` | `int` | model default | Output width in pixels |
 | `height` | `int` | model default | Output height in pixels |
@@ -694,7 +777,7 @@ A route answers a refusal in the format it speaks.
 |--------|---------|
 | `400` | A value the loaded model refuses: a capability it lacks (e.g. `/edit` without an editing model, `kv_cache` with `ref_method: index`), a `ref_method` it does not offer, a sampler it does not implement, an `image` it cannot decode. A job's `400` arrives at submit, never in its status |
 | `404` | No such job, or its content has already been handed out |
-| `409` | A job is not in the state the request needs: content before completion, cancel after it settled |
+| `409` | A job is not in the state the request needs: content before completion, cancel after it settled. Or the request asked the resident model for another medium's work |
 | `429` | The job queue is full |
 | `500` | Unexpected failure, logged with a traceback |
 | `503` | No model loaded for `/text2image` / `/edit`, or a job the queue cannot take because nothing is loaded or the server is shutting down |

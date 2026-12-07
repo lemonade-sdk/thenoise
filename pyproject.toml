@@ -26,12 +26,11 @@ dependencies = [
     "tqdm",
     "av>=14",
     "sentencepiece>=0.2",
+    "huggingface-hub>=1.0",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest"]
-# Download helpers in scripts/ (not needed at runtime).
-scripts = ["huggingface-hub>=0.34.3"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -62,6 +61,7 @@ packages = [
     "thenoise.postprocess",
     "thenoise.controlmap",
     "thenoise.samplers",
+    "thenoise.store",
     "thenoise.text_encoders",
     "thenoise.ui",
     "thenoise.upscale",

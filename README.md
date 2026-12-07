@@ -168,17 +168,20 @@ cd thenoise
 # 2. bootstrap the environment
 ./thenoise.sh --help
 
-# 3. download a model
-uv pip install -e ".[scripts]"
-.venv/bin/python scripts/download.py --model anima
+# 3. see what there is, and fetch one (~5.2 GB)
+./thenoise.sh models list
+./thenoise.sh models download Anima-Turbo-1.2
 
 # 4. generate
-./thenoise.sh generate \
-  --dit ./models/anima/split_files/diffusion_models/anima-turbo-v1.0.safetensors \
-  --vae ./models/anima/split_files/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/anima/split_files/text_encoders/qwen_3_06b_base.safetensors \
+./thenoise.sh generate --recipe Anima-Turbo-1.2 \
   --prompt "a fox walking in the snow" --out fox.png
 ```
+
+`models download` fetches into the checkpoint store — the Hugging Face hub cache
+that `hf download` and Lemonade write, `$HF_HUB_CACHE` by default — and `--recipe`
+reads the files back out of it, so the three paths a model needs are the recipe's
+business and not yours. [Setup](docs/setup.md) has the store, the recipe set and
+what a read-only mount may not do.
 
 ## Using TheNoise
 

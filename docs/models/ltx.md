@@ -52,8 +52,8 @@ INT8-ConvRot, @ 8 steps, CFG 1:
 ## Download
 
 ```bash
-.venv/bin/python scripts/download.py --model ltx23 --int8-convrot   # 43 GB, 72 GB BF16
-.venv/bin/python scripts/download.py --model ltx25 --int8-convrot   # 40 GB, 71 GB BF16
+./thenoise.sh models download LTX-2.3-22B-Distilled-INT8   # 43 GB
+./thenoise.sh models download LTX-2.5-22B-Distilled-INT8   # 40 GB
 ```
 
 ## Usage
@@ -62,12 +62,7 @@ Serve LTX 2.3 (int8-convrot) over HTTP with the web UI (open <http://localhost:8
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/ltx23/checkpoints/ltx-2.3-22b-distilled-1.1-int8-ConvRot.safetensors \
-  --vae ./models/ltx23/vae/LTX23_video_vae_bf16.safetensors \
-  --audio-vae ./models/ltx23/vae/LTX23_audio_vae_bf16.safetensors \
-  --spatial-upscaler ./models/ltx23/ltx-2.3-spatial-upscaler-x2-1.1.safetensors \
-  --text-projection ./models/ltx23/text_encoders/ltx-2.3_text_projection_bf16.safetensors \
-  --text-encoder ./models/ltx23/gemma3/gemma_3_12B_it_int8_convrot.safetensors \
+  --recipe LTX-2.3-22B-Distilled-INT8 \
   --port 8000
 ```
 
@@ -76,9 +71,7 @@ transformer, so three flags name it all:
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/ltx23/ltx-2.3-22b-distilled-1.1.safetensors \
-  --spatial-upscaler ./models/ltx23/ltx-2.3-spatial-upscaler-x2-1.1.safetensors \
-  --text-encoder ./models/ltx23/gemma3/gemma_3_12B_it.safetensors \
+  --recipe LTX-2.3-22B-Distilled \
   --port 8000
 ```
 
@@ -87,11 +80,7 @@ LTX 2.5 ships every part apart, and its Gemma carries the text projections — p
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/ltx-2.5/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors \
-  --vae ./models/ltx-2.5/vae/ltx-2.5-video-vae-conv-bf16.safetensors \
-  --audio-vae ./models/ltx-2.5/vae/ltx-2.5-audio-vae-bf16.safetensors \
-  --spatial-upscaler ./models/ltx-2.5/latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors \
-  --text-encoder ./models/ltx-2.5/text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors \
+  --recipe LTX-2.5-22B-Distilled-INT8 \
   --port 8000
 ```
 
@@ -99,12 +88,7 @@ Generate one clip:
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/ltx23/checkpoints/ltx-2.3-22b-distilled-1.1-int8-ConvRot.safetensors \
-  --vae ./models/ltx23/vae/LTX23_video_vae_bf16.safetensors \
-  --audio-vae ./models/ltx23/vae/LTX23_audio_vae_bf16.safetensors \
-  --spatial-upscaler ./models/ltx23/ltx-2.3-spatial-upscaler-x2-1.1.safetensors \
-  --text-projection ./models/ltx23/text_encoders/ltx-2.3_text_projection_bf16.safetensors \
-  --text-encoder ./models/ltx23/gemma3/gemma_3_12B_it_int8_convrot.safetensors \
+  --recipe LTX-2.3-22B-Distilled-INT8 \
   --prompt "A fox moving through snow with footsteps" \
   --width 768 --height 512 --frames 33 --fps 24 --steps 8 --out fox.mp4
 ```

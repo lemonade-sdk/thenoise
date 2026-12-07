@@ -64,15 +64,8 @@ INT8-ConvRot, 768x1024:
 ## Download
 
 ```bash
-# bf16 DiT (40 GB) + the int8-convrot Qwen3-VL-32B text encoder + the VAE
-.venv/bin/python scripts/download.py --model h3-image
-
-# int8-convrot DiT (21 GB instead of 40)
-.venv/bin/python scripts/download.py --model h3-image --int8-convrot
+./thenoise.sh models download H3-Image
 ```
-
-The three files land under `./models/h3-image/` in `diffusion_models/`, `text_encoders/`
-and `vae/`. Plan the download without fetching with `--dry-run`.
 
 ## Usage
 
@@ -80,9 +73,7 @@ Generate:
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/h3-image/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors \
-  --vae ./models/h3-image/vae/minimax_h3_image_vae_fp16.safetensors \
-  --text-encoder ./models/h3-image/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --recipe H3-Image-INT8 \
   --prompt "a half-eaten croissant on a ceramic plate, window light" \
   --out croissant.png
 ```
@@ -91,9 +82,7 @@ Edit:
 
 ```bash
 ./thenoise.sh edit \
-  --dit ./models/h3-image/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors \
-  --vae ./models/h3-image/vae/minimax_h3_image_vae_fp16.safetensors \
-  --text-encoder ./models/h3-image/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --recipe H3-Image-INT8 \
   --image /tmp/fox.png \
   --prompt "put the fox in snow, keep its pose" --out /tmp/fox_snow.png
 ```
