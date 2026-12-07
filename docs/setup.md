@@ -113,10 +113,12 @@ Three things are not a recipe:
   ```
 
   Canny, line-art and soft-edge maps need no download at all — they are pure `torch`.
-  Depth and pose are the two kinds that pull checkpoints.
-- **A file a recipe swaps for the one it names** — Flux.2 Klein's small-decoder AE, a
-  turbo LoRA — is fetched the same way, and the model page that offers it says which
-  flag puts it in place of the recipe's file.
+  Depth and pose are the two kinds that pull checkpoints. A LoRA is fetched one file at a
+  time, by repository and path
+  ([`models download lora`](cli.md#a-lora)).
+- **A file a recipe swaps for the one it names** — Flux.2 Klein's small-decoder AE — is
+  fetched by `scripts/download.py`, and the model page that offers it says which flag puts
+  it in place of the recipe's file.
 
 A gated repository — one whose licence you accept on the Hugging Face site first —
 needs `HF_TOKEN` in the environment of whichever command fetches, and the refusal names

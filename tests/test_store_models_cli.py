@@ -20,19 +20,15 @@ from thenoise.store import hub as hub_module
 from thenoise.store.hub import GB
 from thenoise.store.models_cli import run_models
 
-from conftest import REVISION, FakeHub, hub_error, hub_file, recipe_file
+from conftest import FakeHub, hub_error, hub_file, models_args, recipe_file
 
 DIT = "dit/main.safetensors"
 VAE = "vae/vae.safetensors"
 
 
-def _args(tmp_path, action="list", name="", as_json=False, dry_run=False, keep=(),
-          variant="", **over) -> Namespace:
-    base = dict(action=action, name=name, json=as_json, dry_run=dry_run, keep=list(keep),
-                variant=variant, recipe_dir=[str(tmp_path)],
-                store_dir=str(tmp_path / "store"))
-    base.update(over)
-    return Namespace(**base)
+def _args(tmp_path, action="list", **over) -> Namespace:
+    over.setdefault("recipe_dir", [str(tmp_path)])
+    return models_args(tmp_path, action, **over)
 
 
 @pytest.fixture

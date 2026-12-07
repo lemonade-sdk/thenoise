@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
 
-from .hub import FetchError, Placement
+from .hub import Component, FetchError, Placement
 
 #: The pool's name in `pools/`, which is also the directory's name under the store.
 LORAS = "loras"
@@ -23,7 +23,6 @@ LORAS = "loras"
 SHOWN = 8
 
 _REPO = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
-_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 #: What `--as` may say: a file's stem, not a path.
 _AS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]*$")
 _URL = re.compile(r"^(?:https?://)?(?P<host>hf\.co|huggingface\.co)/(?P<rest>.*)$",
@@ -46,10 +45,10 @@ class Wanted:
 def wanted(value: object) -> Wanted:
     """``org/repo``, ``org/repo:<path>``, or a ``huggingface.co`` URL of one file.
 
-    A URL is taken apart rather than passed on: the revision in ``/resolve/<rev>/<path>``
-    is remembered so it can be reported as unpinned, and the tree and dataset pages are
-    refused here rather than at the registry, where the complaint would be about a
-    repository that does not exist.
+    A URL is taken apart rather than passed on: its ``/resolve/<rev>/`` becomes the
+    revision to fetch, and a ``tree``, ``datasets`` or ``spaces`` page is refused here
+    rather than at the registry, where the complaint would be about a repository that does
+    not exist.
     """
     given = str(value or "").strip()
     if not given:
@@ -69,9 +68,7 @@ def wanted(value: object) -> Wanted:
         if parts and parts[0].lower() in ("datasets", "spaces"):
             raise ValueError(f"{given!r} is a {parts[0].lower()}; a LoRA comes from a model "
                              f"repository")
-        # A repository is <org>/<repo>, then optionally /resolve/<rev>/<path>. A revision
-        # can itself be a path (`refs/pr/7`), which is why it is taken verbatim from the
-        # URL rather than assumed to be one segment.
+        # A repository is <org>/<repo>, then optionally /resolve/<rev>/<path>.
         repo = "/".join(parts[:2])
         parts = parts[2:]
         if parts and parts[0].lower() == "tree":
@@ -94,7 +91,8 @@ def wanted(value: object) -> Wanted:
     repo, path = repo.strip(), path.strip()
     if not _REPO.match(repo):
         raise ValueError(f"{given!r} names no repository; expected <org>/<repo>[:<path>]")
-    if path and (path.startswith(("/", ".")) or any(one.isspace() for one in path)):
+    if path and (".." in Path(path).parts or path.startswith("/")
+                 or any(one.isspace() for one in path)):
         raise ValueError(f"{given!r} names no file inside the repository")
     return Wanted(repo, path.rstrip("/"), revision)
 
@@ -107,33 +105,41 @@ def picked(one: Wanted, files: list[str]) -> str:
     """
     if one.path:
         if one.path not in files:
-            raise FetchError(_no_file(one, files))
+            raise FetchError(_no_file(one, files), "not-found")
         return one.path
-    found = [one_file for one_file in files if one_file.lower().endswith(".safetensors")]
+    found = sorted(one_file for one_file in files
+                   if one_file.lower().endswith(".safetensors"))
     if len(found) == 1:
         return found[0]
     if not found:
-        raise FetchError(_no_file(one, files))
-    raise FetchError(f"{one.repo} holds {len(found)} LoRAs, so name the file: "
-                     f"{one.repo}:<path>, with one of "
-                     f"{', '.join(sorted(found)[:SHOWN])}"
-                     + ("…" if len(found) > SHOWN else ""))
+        raise FetchError(_no_file(one, files), "not-found")
+    under = [one_file for one_file in found
+             if any("lora" in part.lower() for part in Path(one_file).parts[:-1])]
+    which = (f", {len(under)} of them under a loras path"
+             if under and len(under) < len(found) else "")
+    listed = under or found
+    raise FetchError(f"{one.repo} holds {len(found)} .safetensors files{which}, so name "
+                     f"the one you want: {one.repo}:<path>, with one of "
+                     f"{', '.join(listed[:SHOWN])}"
+                     + ("…" if len(listed) > SHOWN else ""), "ambiguous")
 
 
 def _no_file(one: Wanted, files: list[str]) -> str:
-    listed = sorted(one_file for one_file in files if one_file.lower().endswith(".safetensors"))
+    listed = sorted(one_file for one_file in files
+                    if one_file.lower().endswith(".safetensors"))
     return (f"{one.repo} has no {one.path!r}"
             + (f"; it holds {', '.join(listed[:SHOWN])}"
                + ("…" if len(listed) > SHOWN else "") if listed
                else "; it holds no .safetensors file"))
 
 
-def landing(one: Wanted, *, as_name: str = "", sub: str = "") -> Placement:
+def landing(one: Wanted, into: Path, *, as_name: str = "", sub: str = "") -> Placement:
     """Where the file lands: in the pool, under a name the engine will offer.
 
-    The name keeps the ``.safetensors`` suffix because that is how the loader finds files
-    at all, and it is a file's own name rather than the repository's path because a LoRA is
-    chosen by name in a request, where ``org/repo/files/style`` is noise.
+    The name keeps the ``.safetensors`` suffix because that is how the loader finds files at
+    all, and it is the file's own name rather than the repository's path because a LoRA is
+    chosen by name in a request, where ``org/repo/files/style`` is noise. ``root`` is the
+    pool because of that rename.
     """
     name = (as_name or Path(one.path).name).strip()
     if not name:
@@ -147,7 +153,8 @@ def landing(one: Wanted, *, as_name: str = "", sub: str = "") -> Placement:
     folder = Path(sub)
     if sub and (folder.is_absolute() or ".." in folder.parts):
         raise ValueError(f"--into {sub!r} must stay inside the pool directory")
-    return Placement(one.repo, f"{sub + '/' if sub else ''}{name}", label="lora")
+    return Placement(Component("lora", one.path, one.repo), into / folder / name,
+                     label="lora", revision=one.revision, root=into)
 
 
 def matching(name: str, available: list[str]) -> str:
@@ -168,9 +175,11 @@ def matching(name: str, available: list[str]) -> str:
              or one == f"{asking}.safetensors"]
     if len(loose) == 1:
         return loose[0]
-    listed = ", ".join(sorted(set(exact or loose))[:SHOWN])
-    if listed:
-        raise FetchError(f"{len(set(exact or loose))} LoRAs here answer to {name!r}: "
-                         f"{listed}" + ("…" if len(set(exact or loose)) > SHOWN else "")
-                         + ". Name the one to take back.")
-    raise FetchError(f"no LoRA here is named {name!r}. `models pools` lists what is")
+    several = sorted(set(exact or loose))
+    if several:
+        raise FetchError(f"{len(several)} LoRAs here answer to {name!r}: "
+                         f"{', '.join(several[:SHOWN])}"
+                         + ("…" if len(several) > SHOWN else "")
+                         + ". Name the one to take back.", "ambiguous")
+    raise FetchError(f"no LoRA here is named {name!r}. `models pools` lists what is",
+                     "not-found")

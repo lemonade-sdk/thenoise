@@ -19,8 +19,9 @@ from huggingface_hub import scan_cache_dir
 from huggingface_hub.errors import CacheNotFound, CorruptedCacheException
 from huggingface_hub.utils import CachedFileInfo, HFCacheInfo
 
-from . import acquire
-from .hub import GB, FetchError, cache_root, fetch, plan, write_refusal
+from ..utils.model_dir import strip_safetensors
+from . import acquire, loras
+from .hub import GB, FetchError, cache_root, fetch, plan, pool_dir, write_refusal
 from .manager import presence, resolve
 from .pools import Pool, load_pools
 from .recipes import Recipe, RecipeIndex, flag_of, role_label, wire_options
@@ -326,13 +327,25 @@ def _pool_listing(pools, root, as_json: bool) -> None:
             print("  nothing here yet")
 
 
+def _print_plan(plan: acquire.Plan) -> None:
+    print(_pool_planned(plan))
+
+
 def _pool_planned(plan: acquire.Plan) -> str:
-    """The plan for a download: what is here, what it would cost, and whether it fits."""
-    lines = [f"{plan.pool}: {len(plan.needed)} of {len(plan.files)} files to fetch "
-             f"into {plan.into}"]
+    """The plan for a download: where each file lands, what it costs, and whether it fits.
+
+    The landing is named inside the pool — the full path is this report's own header — and
+    the repository beside it, because a renamed file leaves nothing else to say where it
+    came from.
+    """
+    files = "file" if len(plan.files) == 1 else "files"
+    lines = [f"{plan.pool}: {len(plan.needed)} of {len(plan.files)} {files} to fetch into "
+             f"{plan.into}"]
     for one in plan.files:
         state = "here" if one.present else f"fetch {_size(one.bytes)}"
-        lines.append(f"  {state:15s} {one.source}")
+        landed = str(one.target.relative_to(plan.into))
+        from_repo = one.repo + (f"@{one.revision}" if one.revision else "")
+        lines.append(f"  {state:15s} {landed:40s}  {from_repo}")
     lines.append(f"{_size(plan.bytes_to_write)} to write, {_size(plan.free)} free in "
                  f"{plan.into}" + ("" if plan.fits else "  — not enough room"))
     return "\n".join(lines)
@@ -341,7 +354,9 @@ def _pool_planned(plan: acquire.Plan) -> str:
 def _fetch_body(plan: acquire.Plan) -> dict:
     return {"pool": plan.pool, "directory": str(plan.into), "asked": list(plan.asked),
             "files": [{"source": one.source, "file": str(one.target), "bytes": one.bytes,
-                       "present": one.present} for one in plan.files],
+                       "present": one.present,
+                       **({"revision": one.revision} if one.revision else {})}
+                      for one in plan.files],
             "bytes_to_write": plan.bytes_to_write, "free_bytes": plan.free,
             "fits": plan.fits}
 
@@ -351,18 +366,18 @@ def _download_pool(pool: Pool, entries, into: Path, *, dry_run: bool, as_json: b
     """Fetch a pool's entries. The files land where the engine looks by default, so nothing
     has to be pointed at them afterwards."""
     try:
-        plan = acquire.plan(pool, entries, into)
-        if not dry_run and not as_json:
-            print(_pool_planned(plan))     # what is about to happen, above its own progress
-        acquire.fetch(pool, entries, into, planned=plan, dry_run=dry_run,
-                      show=show and not as_json)
+        result = acquire.fetch(pool, entries, into, dry_run=dry_run,
+                               on_plan=None if as_json else _print_plan,
+                               show=show and not as_json)
+        plan = result.plan
     except KeyboardInterrupt:
         raise _cancelled(into) from None
     except FetchError as problem:
         raise SystemExit(f"models download: {problem}\npool: {into}") from None
 
     if dry_run:
-        print(json.dumps(_fetch_body(plan), indent=2) if as_json else _pool_planned(plan))
+        if as_json:
+            print(json.dumps(_fetch_body(plan), indent=2))
         if plan.needed and plan.refusal:
             print(f"  and {plan.refusal}, so this cannot be fetched here")
         if not plan.fits or (plan.needed and plan.refusal):
@@ -389,9 +404,10 @@ def _removed_body(removed: acquire.Removed) -> dict:
             "absent": list(removed.absent), "needed_by": list(removed.needed_by)}
 
 
-def _removed_pool(removed: acquire.Removed) -> str:
+def _removed_pool(removed: acquire.Removed, *,
+                  nouns: tuple[str, str] = ("checkpoint", "checkpoints")) -> str:
     verb = "would delete" if removed.dry_run else "deleted"
-    words = "checkpoint" if len(removed.going) == 1 else "checkpoints"
+    words = nouns[0] if len(removed.going) == 1 else nouns[1]
     lines = [f"{removed.pool}: {verb} {len(removed.going)} {words} from {removed.into}"]
     for one in removed.going:
         lines.append(f"  {verb:12s} {one.where}{'/' if one.is_dir else ''}  "
@@ -420,6 +436,100 @@ def _remove_pool(pool: Pool, entries, into: Path, *, dry_run: bool, as_json: boo
     if removed.going and not dry_run:
         print(f"bring them back with: thenoise models download {pool.name} "
               f"--variant {removed.asked[0]}")
+
+
+# --------------------------------------------------------------------------------- LoRAs
+
+#: Both spellings reach the same command: the pool is `loras`, and a single file reads
+#: better as `models download lora …`.
+LORA = ("lora", "loras")
+
+
+def _lora_request(args) -> tuple[str, str] | None:
+    """`download lora <spec>` or `rm lora <name>`, when this is one of them.
+
+    A name with nothing after it is not: `models download loras` is the pool, whose refusal
+    says how a LoRA arrives.
+    """
+    want = args.name.strip().lower()
+    if want not in LORA:
+        return None
+    if args.action == "show" and want == "lora":
+        raise SystemExit("models show lora: singular names nothing to show — `models show "
+                         "loras` is the pool, and `models pools` every one of them")
+    if args.action not in ("download", "rm"):
+        return None
+    if not args.extra.strip():
+        if want == "loras":
+            return None
+        raise SystemExit(f"models {args.action} lora: "
+                         + ("name the LoRA: <org>/<repo>, <org>/<repo>:<path>, or a "
+                            "huggingface.co URL of one file" if args.action == "download"
+                            else "name the file to take back, as `models pools` lists it"))
+    if args.variant:
+        raise SystemExit("models: --variant names an entry of a pool; a LoRA is named "
+                         "outright")
+    if args.action == "rm" and (args.keep or args.as_name or args.into):
+        raise SystemExit("models rm lora: one file goes, by the name it is listed under; "
+                         "--keep, --as and --into belong elsewhere")
+    if args.action == "download" and args.keep:
+        raise SystemExit("models rm: --keep goes with a removal")
+    return args.action, args.extra.strip()
+
+
+def _lora_offered(target: Path, into: Path) -> str:
+    """What the engine will call a file that has landed in the pool: its path inside the
+    pool, without the suffix every one of them has."""
+    return strip_safetensors(str(target.relative_to(into)))
+
+
+def _download_lora(spec: str, into: Path, *, dry_run: bool, as_json: bool, store_flag: str,
+                   as_name: str = "", sub: str = "", show: bool = True) -> None:
+    """Fetch one LoRA, and end by saying what to call it — which is the part a caller acts
+    on, and not the same string as the repository it came from."""
+    try:
+        result = acquire.fetch_lora(spec, into, as_name=as_name, sub=sub, dry_run=dry_run,
+                                    on_plan=None if as_json else _print_plan,
+                                    show=show and not as_json)
+    except KeyboardInterrupt:
+        raise _cancelled(into) from None
+    except FetchError as problem:
+        raise SystemExit(f"models download lora: {problem}\npool: {into}") from None
+
+    plan = result.plan
+    if dry_run:
+        if as_json:
+            print(json.dumps({**_fetch_body(plan),
+                              "lora": _lora_offered(plan.files[0].target, into)}, indent=2))
+        if plan.needed and plan.refusal:
+            print(f"  and {plan.refusal}, so this cannot be fetched here")
+        if not plan.fits or (plan.needed and plan.refusal):
+            raise SystemExit(1)
+        return
+
+    name = _lora_offered(plan.files[0].target, into)
+    if as_json:
+        print(json.dumps({**_fetch_body(plan), "lora": name,
+                          "bytes_written": plan.bytes_to_write}, indent=2))
+        return
+    print(f"here now: {name} in {into}")
+    print(f"apply it with --lora {name}"
+          + (f", or serve --store-dir {store_flag} first" if store_flag else ""))
+
+
+def _remove_lora(name: str, into: Path, *, dry_run: bool, as_json: bool) -> None:
+    """Take one LoRA back. Nothing records where it came from, so there is no "bring it
+    back with" line to print.
+    """
+    try:
+        removed = acquire.remove_lora(name, into, dry_run=dry_run)
+    except FetchError as problem:
+        raise SystemExit(f"models rm lora: {problem}"
+                         + ("" if problem.kind != "read-only" else ", so nothing was removed"))
+    if as_json:
+        print(json.dumps(_removed_body(removed), indent=2))
+        return
+    print(_removed_pool(removed, nouns=("LoRA", "LoRAs")))
 
 
 def _pool_named(name: str, pools) -> Pool | None:
@@ -455,10 +565,23 @@ def run_models(args) -> None:
 
     root = cache_root(args.store_dir)
     pools = load_pools()
+    lora = _lora_request(args)
+    if lora is None and (args.extra or args.as_name or args.into):
+        raise SystemExit("models: a second name, --as and --into belong to "
+                         "`models download lora` and `models rm lora`")
     pool = _pool_named(args.name, pools)
     if args.variant and (pool is None or args.action not in ("download", "rm")):
         raise SystemExit("models: --variant names an entry of a pool, which only "
                          "download and rm of a pool have")
+
+    if lora is not None:
+        into = pool_dir(loras.LORAS, args.store_dir)
+        if lora[0] == "download":
+            _download_lora(lora[1], into, dry_run=args.dry_run, as_json=args.json,
+                           store_flag=args.store_dir, as_name=args.as_name, sub=args.into)
+        else:
+            _remove_lora(lora[1], into, dry_run=args.dry_run, as_json=args.json)
+        return
 
     if args.action == "pools":
         _pool_listing(pools, root, args.json)

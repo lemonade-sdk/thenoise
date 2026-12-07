@@ -1517,6 +1517,29 @@ def no_shipped_recipes(monkeypatch):
 
 
 
+def models_args(tmp_path, action: str = "list", *, name: str = "", extra: str = "",
+                as_name: str = "", into: str = "", as_json: bool = False,
+                dry_run: bool = False, variant: str = "", keep=(), recipe_dir=None,
+                store_dir=None):
+    """The arguments `run_models` reads, in the shape `cli.py`\'s parser gives them.
+
+    Started from the parser rather than written out, so a flag added there cannot leave a
+    test asserting the behaviour of a command that no longer takes it.
+    """
+    from thenoise.cli import build_parser
+
+    args = build_parser().parse_args(["models", action])
+    for key, value in (("name", name), ("extra", extra), ("as_name", as_name),
+                       ("into", into), ("json", as_json), ("dry_run", dry_run),
+                       ("variant", variant), ("keep", list(keep)),
+                       ("recipe_dir", [str(tmp_path)] if recipe_dir is None
+                        else list(recipe_dir)),
+                       ("store_dir", str(tmp_path / "store") if store_dir is None
+                        else store_dir)):
+        setattr(args, key, value)
+    return args
+
+
 def pool_manifest(directory: Path, name: str = "controlmaps", **over) -> Path:
     """One valid pool manifest, written out. ``over`` replaces a top-level field."""
     document = {

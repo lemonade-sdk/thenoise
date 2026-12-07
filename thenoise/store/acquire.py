@@ -12,12 +12,14 @@ Recipes have their own front end for this — `manager.load_plan`, which fetches
 from __future__ import annotations
 
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Sequence
 
-from .hub import (Component, FetchError, Placement, Tree, fetch_tree, plan_tree,
-                  write_refusal)
+from ..utils.model_dir import ensure_safetensors, list_safetensors
+from . import loras
+from .hub import (Component, FetchError, Placement, Tree, fetch_tree, plan_tree, prune,
+                  registry_files, write_refusal)
 from .pools import Entry, Pool
 
 #: How a progress callback counts one file: bytes so far, bytes total, and which file.
@@ -26,9 +28,15 @@ Progress = Callable[[int, int, Component], None]
 
 @dataclass(frozen=True)
 class Planned:
-    """One file a request names: where it comes from, where it lands, what it costs."""
+    """One file a request names: where it comes from, where it lands, what it costs.
+
+    ``source`` and ``target`` are not one path written twice: a LoRA is renamed to what the
+    engine will call it.
+    """
 
     source: str
+    repo: str
+    revision: str
     target: Path
     bytes: int
     present: bool
@@ -38,9 +46,7 @@ class Planned:
 class Plan:
     """What filling a pool would do, before any of it happens.
 
-    ``tree`` is the hub's own answer, carried along so a transfer can be handed exactly
-    what was shown to whoever read the plan — re-planning in between would let the two
-    disagree about a size or a presence.
+    ``tree`` is the hub's own answer, so a transfer is handed exactly what was shown.
     """
 
     pool: str
@@ -59,6 +65,11 @@ class Plan:
     def needed(self) -> tuple[Planned, ...]:
         return tuple(one for one in self.files if not one.present)
 
+    def landed(self) -> Plan:
+        """The same plan with every file on disk, which is what a transfer that returned
+        without raising has done — `fetch_tree` answers for it."""
+        return replace(self, files=tuple(replace(one, present=True) for one in self.files))
+
 
 @dataclass(frozen=True)
 class Fetched:
@@ -72,8 +83,7 @@ class Fetched:
 
 @dataclass(frozen=True)
 class Gone:
-    """A unit a removal takes away, named as the pool sees it rather than by absolute
-    path, because the pool is where someone will look for it."""
+    """A unit a removal takes away, named as the pool sees it."""
 
     where: str
     bytes: int
@@ -95,10 +105,8 @@ class Removed:
 
 
 def entries_of(pool: Pool, variant: str, *, may_be_empty: bool = False) -> tuple[Entry, ...]:
-    """Which entries a `--variant` asks for, in the pool's own order.
-
-    An empty pool — LoRAs — has nothing to name, which is a fact about the pool rather than
-    a mistake by the caller, so the pool's note comes back with the refusal.
+    """Which entries a `--variant` asks for, in the pool's own order. An empty pool has
+    nothing to name, so its note comes back with the refusal.
     """
     try:
         found = pool.get(variant)
@@ -111,14 +119,11 @@ def entries_of(pool: Pool, variant: str, *, may_be_empty: bool = False) -> tuple
 
 
 def placements(pool: Pool, entries: Sequence[Entry], into: Path) -> list[Placement]:
-    """Every file of ``entries``, from its repository to where the pool keeps it.
-
-    The component's path is the file inside the repository, which is not the same as its
-    place in the pool: this is the one place the two are lined up.
+    """Every file of ``entries``, from its repository to where the pool keeps it: the one
+    place a path inside a repository and a place in the pool are lined up.
 
     Two entries can share a checkpoint — ``pose`` and ``pose-r50vd`` read through the same
-    ViTPose — and asked for together that is one file, so a target is placed once: not
-    fetched twice, not paid for twice, not listed twice.
+    ViTPose — so a target is placed once: not fetched twice, not paid for twice.
     """
     seen, items = set(), []
     for one in entries:
@@ -134,35 +139,37 @@ def placements(pool: Pool, entries: Sequence[Entry], into: Path) -> list[Placeme
 def plan(pool: Pool, entries: Sequence[Entry], into: Path) -> Plan:
     """Cost every file the entries name, and say whether this directory could take them."""
     todo = plan_tree(placements(pool, entries, into), into)
-    return _plan(pool, entries, into, todo, write_refusal(into) or "")
+    return _plan(pool.name, tuple(one.id for one in entries), into, todo,
+                 write_refusal(into) or "")
 
 
 def fetch(pool: Pool, entries: Sequence[Entry], into: Path, *, planned: Plan | None = None,
           dry_run: bool = False, on_progress: Progress | None = None,
-          show: bool = True) -> Fetched:
-    """Write what the pool has not got. The files land where the engine looks by default,
-    so nothing has to be pointed at them afterwards.
+          on_plan: Callable[[Plan], None] | None = None, show: bool = True) -> Fetched:
+    """Write what the pool has not got, where the engine looks for it by default.
 
-    ``planned`` is the plan the caller already showed someone — the same one, or the answer
-    at the end cannot be reconciled with the promise at the start.
+    ``planned`` is a plan the caller already showed someone, and ``on_plan`` is the showing:
+    either way the transfer gets the answer that was printed, once.
     """
     items = placements(pool, entries, into)
     todo = planned.tree if planned is not None else plan_tree(items, into)
     refusal = planned.refusal if planned is not None else (write_refusal(into) or "")
-    if not dry_run:
-        fetch_tree(items, into, planned=todo, on_progress=on_progress, show=show)
-    return Fetched(_plan(pool, entries, into, todo, refusal, done=not dry_run),
-                   dry_run=dry_run)
+    shown = _plan(pool.name, tuple(one.id for one in entries), into, todo, refusal)
+    if on_plan is not None:
+        on_plan(shown)
+    if dry_run:
+        return Fetched(shown, dry_run=True)
+    fetch_tree(items, into, planned=todo, on_progress=on_progress, show=show)
+    return Fetched(shown.landed(), dry_run=False)
 
 
 def remove(pool: Pool, entries: Sequence[Entry], into: Path, *,
            dry_run: bool = False) -> Removed:
     """Put a pool's checkpoints back.
 
-    Only what the manifest names is ever touched: a pool is a directory a user fills by
-    hand as well, and a checkpoint nobody recognises is left where it is. That taking out
-    the ViTPose leaves ``pose`` and ``pose-r50vd`` both short is reported, not prevented —
-    they share a file, and the caller is the one who knows which detector they want back.
+    Only what the manifest names is touched; a file nobody recognises is left where it is.
+    That taking out the ViTPose leaves ``pose`` and ``pose-r50vd`` both short is reported,
+    not prevented.
     """
     if not dry_run and (refusal := write_refusal(into)):
         raise FetchError(f"nothing was removed: {refusal}", "read-only")
@@ -180,9 +187,11 @@ def remove(pool: Pool, entries: Sequence[Entry], into: Path, *,
 
     if not dry_run:
         for unit in taken:
-            shutil.rmtree(unit) if unit.is_dir() else unit.unlink()
-            if not unit.is_dir():
-                _prune(unit, into)
+            if unit.is_dir():
+                shutil.rmtree(unit)
+            else:
+                unit.unlink()
+                prune(unit, into)   # the folders its own path had made, such as `esrgan/`
 
     needed_by = tuple(one.id for one in pool.entries
                       if one not in entries
@@ -208,12 +217,10 @@ def units(entry: Entry, into: Path) -> list[Path]:
 
 
 def unmanaged(pool: Pool, into: Path) -> list[str]:
-    """What is in the pool but came from no manifest: a checkpoint or a net the user put
-    there. The engine offers those too, so a listing that showed only the manifest's own
-    entries would read as "nothing here" over a full directory.
-
-    A pool's files sit wherever their path in the repository says, so it is the top-level
-    thing that is compared — a managed ``esrgan/`` is not hand-made.
+    """What is in the pool but came from no manifest. The engine offers those too, so a
+    listing of only the manifest's entries would read as "nothing here" over a full
+    directory. It is the top-level thing that is compared, so a managed ``esrgan/`` is not
+    reported as hand-made.
     """
     named = {one.relative_to(into).parts[0] for entry in pool.entries
              for part in entry.checkpoints for one in part.paths(into)}
@@ -237,11 +244,12 @@ def record(pool: Pool, into: Path) -> dict:
                         for one in pool.entries]}
 
 
-def _plan(pool: Pool, entries: Sequence[Entry], into: Path, todo: Tree, refusal: str,
-          *, done: bool = False) -> Plan:
-    return Plan(pool=pool.name, into=into, asked=tuple(one.id for one in entries),
-                files=tuple(Planned(str(one.placement.component), one.placement.target,
-                                    one.size, one.present or done)
+def _plan(pool: str, asked: tuple[str, ...], into: Path, todo: Tree, refusal: str) -> Plan:
+    return Plan(pool=pool, into=into, asked=asked,
+                files=tuple(Planned(str(one.placement.component),
+                                    one.placement.component.repo_id,
+                                    one.placement.revision, one.placement.target,
+                                    one.size, one.present)
                             for one in todo.wanted),
                 bytes_to_write=todo.bytes_needed, free=todo.free, fits=todo.fits,
                 tree=todo, refusal=refusal)
@@ -252,11 +260,53 @@ def _bytes_of(unit: Path) -> int:
         one.stat().st_size for one in unit.rglob("*") if one.is_file())
 
 
-def _prune(unit: Path, into: Path) -> None:
-    """Take away the directories the file's own path had made, now that it is gone. A net
-    that landed in ``esrgan/`` should not leave the pool holding an empty folder that reads
-    as something of its own."""
-    here = unit.parent
-    while here != into and here.is_dir() and not any(here.iterdir()):
-        here.rmdir()
-        here = here.parent
+# ------------------------------------------------------------------------------- LoRAs
+
+def fetch_lora(spec: object, into: Path, *, as_name: str = "", sub: str = "",
+               dry_run: bool = False, on_progress: Progress | None = None,
+               on_plan: Callable[[Plan], None] | None = None,
+               show: bool = True) -> Fetched:
+    """Put one LoRA in the pool, under the name the engine will offer it by.
+
+    The registry is asked which file of the repository the LoRA is before anything moves: a
+    repository that holds one usually holds several, and the listing is what the refusal
+    offers to choose between.
+    """
+    try:
+        one = loras.wanted(spec)
+    except ValueError as problem:
+        raise FetchError(str(problem), "no-spec") from None
+    files = registry_files(one.repo, revision=one.revision)
+    one = replace(one, path=loras.picked(one, files))
+    try:
+        placed = loras.landing(one, into, as_name=as_name, sub=sub)
+    except ValueError as problem:
+        raise FetchError(str(problem), "bad-name") from None
+
+    todo = plan_tree([placed], into)
+    shown = _plan(loras.LORAS, (str(one),), into, todo, write_refusal(into) or "")
+    if on_plan is not None:
+        on_plan(shown)
+    if dry_run:
+        return Fetched(shown, dry_run=True)
+    fetch_tree([placed], into, planned=todo, on_progress=on_progress, show=show)
+    return Fetched(shown.landed(), dry_run=False)
+
+
+def remove_lora(name: str, into: Path, *, dry_run: bool = False) -> Removed:
+    """Take one LoRA back, however it arrived: nothing records provenance, so this deletes
+    what `--lora` would have applied and names the file it removed.
+    """
+    one = loras.matching(name, list_safetensors(str(into)))
+    unit = into / ensure_safetensors(one)
+    if not unit.is_file():                       # the listing was a moment ago, not now
+        raise FetchError(f"{one} is not here any more", "not-found")
+    if not dry_run and (refusal := write_refusal(unit.parent)):
+        raise FetchError(f"nothing was removed: {refusal}", "read-only")
+    size = unit.stat().st_size
+    if not dry_run:
+        unit.unlink()
+        prune(unit, into)
+    return Removed(pool=loras.LORAS, into=into, asked=(str(name).strip(),),
+                   dry_run=dry_run, going=(Gone(one, size, False),), absent=(),
+                   bytes_freed=size, needed_by=())

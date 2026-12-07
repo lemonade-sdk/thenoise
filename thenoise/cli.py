@@ -390,7 +390,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "(default: out_control.png)")
     _add_device_arg(pre)
 
-    # models: the recipes, and which of the files they name are here
+    # models: the recipes and the pools, and which of their files are here
     models = sub.add_parser("models",
                             help="list the recipes, say which of their checkpoints are "
                                  "in the store, fetch one, or put its files back "
@@ -402,8 +402,18 @@ def build_parser() -> argparse.ArgumentParser:
                              "recipe, or list the pools of shared checkpoints")
     models.add_argument("name", nargs="?", default="",
                        help="for show, download and rm: a recipe by the name the listing "
-                            "shows it under (or its file's own name), or a pool: "
-                            "controlmaps, upscalers")
+                            "shows it under (or its file's own name), a pool: controlmaps, "
+                            "upscalers, loras, or `lora` to reach one LoRA by repository")
+    models.add_argument("extra", nargs="?", default="", metavar="SPEC",
+                       help="with download or rm `lora`: the LoRA. For download "
+                            "<org>/<repo>, <org>/<repo>:<path> or a huggingface.co URL of "
+                            "one file; for rm the name it is listed under")
+    models.add_argument("--as", dest="as_name", default="", metavar="NAME",
+                        help="with download lora: land the file under this name rather than "
+                            "the one the repository gives it (.safetensors is added)")
+    models.add_argument("--into", default="", metavar="DIR",
+                        help="with download lora: a subdirectory of the pool, to keep "
+                            "several LoRAs of one model apart")
     _add_store_args(models)
     models.add_argument("--dry-run", action="store_true",
                         help="with download: what would be fetched, its size and the room "

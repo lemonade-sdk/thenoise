@@ -136,17 +136,40 @@ They live under the store in a **pool**, and are fetched by entry rather than by
 |---|---|---|
 | `controlmaps` | `small` (default), `base`, `large`, `pose`, `pose-r50vd` | `<store>/thenoise/controlmaps/<checkpoint>/` |
 | `upscalers` | `2x-real-esrgan-plus` (default), `4x-real-esrgan-plus`, `4x-lsdir-v1`, `4x-nmkd-siax-cx-200k`, `4x-remacri` | `<store>/thenoise/upscalers/esrgan/` |
-| `loras` | none shipped — drop a `.safetensors` in the directory | `<store>/thenoise/loras/` |
+| `loras` | none shipped — one file at a time, [below](#a-lora) | `<store>/thenoise/loras/` |
 
 With no `--variant` a download takes every default entry — for control maps, the small
 depth model and both of pose's checkpoints, since pose is two checkpoints and half of it
 offers no pose map. `--variant all` takes the pool entire.
 
 [`pools/`](../pools/) says where each entry's files come from, and `models show controlmaps`
-prints it. Files you add by hand are read the same way, and are never fetched or deleted:
-`rm` takes back only what a manifest names, and `models pools` lists the rest separately.
-`--controlmap-dir` and `--upscaler-dir` point a pool elsewhere, which leaves it to fill by
-hand.
+prints it. Files you add by hand are read the same way, and are never fetched or deleted by a pool
+command: `rm` takes back only what a manifest names, and `models pools` lists the rest
+separately. `--controlmap-dir` and `--upscaler-dir` point a pool elsewhere, which leaves it
+to fill by hand.
+
+### A LoRA
+
+A LoRA is one file that one person wants, so there is no entry to pick: say which
+repository, and which file of it.
+
+```bash
+./thenoise.sh models download lora lightx2v/Minimax-h3-Turbo:minimax_h3_fl2v_turbo_4step_v1.3_768p_comfyui_bf16.safetensors
+./thenoise.sh models download lora https://huggingface.co/org/repo/resolve/main/loras/style.safetensors --as sketch
+./thenoise.sh models rm lora sketch
+```
+
+What it ends with is the name `--lora` takes afterwards: the file's own name inside the pool,
+without the suffix. `--as` chooses that name, `--into` gives a model's LoRAs a folder of
+their own (`--into h3`, then `--lora h3/sketch`). A repository holding one `.safetensors`
+needs no path; one holding several is refused with the files to choose between, because a
+LoRA picked by guess is a style nobody asked for. What arrives is an ordinary file in the
+pool — the same as one copied off Civitai, which is why `models rm lora` takes back either
+and says which file it removed.
+
+A URL naming a revision — `/resolve/refs%2Fpr%2F7/…`, a tag, a commit — fetches that
+revision and says so in its plan. The pool knows a file by its name, so two revisions of one
+filename need two names: `--as`, or a folder each.
 
 ## Serve a model over HTTP
 
@@ -485,8 +508,8 @@ to read, so no pixel pass is planned and the echoed list says so by omission.
 
 ## LoRAs
 
-Place `.safetensors` LoRA files in `<store>/thenoise/loras`, or point `--lora-dir` at
-another directory, and apply them per-request:
+Place `.safetensors` LoRA files in `<store>/thenoise/loras` — `models download lora …`
+fetches one — or point `--lora-dir` at another directory, and apply them per-request:
 
 ```bash
 ./thenoise.sh generate \

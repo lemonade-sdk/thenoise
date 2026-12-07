@@ -15,20 +15,15 @@ from thenoise.store import hub as hub_module
 from thenoise.store.hub import GB, pool_dir
 from thenoise.store.models_cli import run_models
 
-from conftest import FakeHub, pool_manifest, recipe_file
+from conftest import FakeHub, models_args, pool_manifest, recipe_file
 
 CONFIG = "config.json"
 WEIGHTS = "model.safetensors"
 SIZES = {CONFIG: 800, WEIGHTS: 2 * GB}
 
 
-def _args(tmp_path, action="list", name="", as_json=False, dry_run=False, variant="",
-          keep=(), **over) -> Namespace:
-    base = dict(action=action, name=name, json=as_json, dry_run=dry_run,
-                variant=variant, keep=list(keep), recipe_dir=[str(tmp_path / "recipes")],
-                store_dir=str(tmp_path / "store"))
-    base.update(over)
-    return Namespace(**base)
+def _args(tmp_path, action="list", **over) -> Namespace:
+    return models_args(tmp_path, action, **over)
 
 
 @pytest.fixture
