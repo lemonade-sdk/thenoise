@@ -203,6 +203,12 @@ def test_validate_requires_a_configured_dir_and_strips_the_suffix(tmp_path):
         _make_manager(upscaler_dir="").validate("x4")
 
 
+def test_a_pool_directory_that_does_not_exist_yet_offers_nothing(tmp_path):
+    """A pool directory nobody has fetched into lists nothing, and the server starts."""
+    assert PixelUpscalerManager(upscaler_dir=str(tmp_path / "never-made"),
+                                device="cpu").list() == []
+
+
 # --------------------------------------------------- standalone upscale controller
 def _make_upscale_controller(upscaler_dir="/tmp", scales=None):
     """Build a PixelUpscaleController over an injected-scale manager."""

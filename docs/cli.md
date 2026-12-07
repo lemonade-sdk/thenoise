@@ -26,7 +26,7 @@ DiT checkpoint.
 | `--dit` | — | — | Path to the DiT checkpoint (`.safetensors`) |
 | `--vae` |— | — | Path to the VAE checkpoint (`.safetensors`) |
 | `--text-encoder` | — | — | Path to the text encoder checkpoint (`.safetensors`) |
-| `--lora-dir` | no | — | Directory containing LoRA `.safetensors` files |
+| `--lora-dir` | no | `<store>/extras/loras` | Directory containing LoRA `.safetensors` files |
 | `--device` | no | `cuda` | Inference device (ROCm aliases `cuda` → `hip`) |
 | `--attention` | `generate` / `edit` / `video` / `mesh` | `auto` | How attention is computed: `auto` picks block-sparse or exact at every step, `full` is always exact, `optimized` is block-sparse even where it does not pay off yet. Only a model with block-sparse attention takes `optimized` — `/health` lists what the loaded model answers |
 | `--devices` | no | — | `serve` / `generate` / `edit` / `video` / `mesh`: stack several GPUs for one model, e.g. `cuda:0,cuda:1`; see [Several GPUs](#several-gpus-for-one-model) |
@@ -34,6 +34,9 @@ DiT checkpoint.
 
 `serve` requires only `--dit`. Any further checkpoint is determined by the loaded
 model, and named by flag if it is missing.
+
+`<store>` in these pages is the directory `--store-dir` names, or `$HF_HUB_CACHE` when no
+`--store-dir` is given.
 
 ## Recipes: named checkpoints
 
@@ -134,8 +137,8 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 | `--text-projection` | — | Text projection checkpoint, for a release that packs it apart from the transformer |
 | `--host` | `127.0.0.1` | Bind host |
 | `--port` | `8000` | Bind port |
-| `--upscaler-dir` | — | Directory containing pixel upscaler `.safetensors` files (e.g. Real-ESRGAN); selected per-request via `pixel_upscaler` |
-| `--controlmap-dir` | — | Directory of control-map checkpoints; each subdirectory's `config.json` declares the kind it implements |
+| `--upscaler-dir` | `<store>/extras/upscalers` | Directory containing pixel upscaler `.safetensors` files (e.g. Real-ESRGAN); selected per-request via `pixel_upscaler` |
+| `--controlmap-dir` | `<store>/extras/controlmaps` | Directory of control-map checkpoints; each subdirectory's `config.json` declares the kind it implements |
 | `--cache-dir` | `~/.cache/thenoise` | Where generated files are kept; queued jobs' images and clips land in `<cache-dir>/jobs` |
 
 ## Generate a single image
@@ -315,11 +318,9 @@ openpose-style pose skeleton - from an existing image. Model-free.
 ./thenoise.sh controlmap \
   --input /tmp/photo.jpg --type canny --out /tmp/photo_canny.png
 ./thenoise.sh controlmap \
-  --input /tmp/photo.jpg --type depth --out /tmp/photo_depth.png \
-  --controlmap-dir ./models/controlmaps
+  --input /tmp/photo.jpg --type depth --out /tmp/photo_depth.png
 ./thenoise.sh controlmap \
-  --input /tmp/photo.jpg --type pose --out /tmp/photo_pose.png \
-  --controlmap-dir ./models/controlmaps
+  --input /tmp/photo.jpg --type pose --out /tmp/photo_pose.png
 ```
 
 Depth needs its checkpoint and pose needs two (a keypoint model and a person detector):
@@ -330,7 +331,8 @@ see [Control-map extraction](controlmap.md#installing-and-downloading-what-each-
 | `--input` | yes* | — | Input image to extract from (*unless `--list`) |
 | `--type` | yes* | — | Control map to extract; repeatable, each extra type writes its own `<out>_<type>.png` |
 | `--model` | no | type default | Implementation to use for that type |
-| `--controlmap-dir` | no | — | Directory of control-map checkpoints (e.g. `./models/controlmaps`); each subdirectory's `config.json` declares the kind it implements |
+| `--controlmap-dir` | no | `<store>/extras/controlmaps` | Directory of control-map checkpoints (e.g. `./models/controlmaps`); each subdirectory's `config.json` declares the kind it implements |
+| `--store-dir` | no | `$HF_HUB_CACHE` | The store the default pool is under |
 | `--list` | no | — | List the available control-map types, and what a half-installed kind still needs, then exit |
 | `--canny-low` | no | `100` | Canny low threshold, in Sobel magnitude units |
 | `--canny-high` | no | `200` | Canny high threshold; weak edges connected to a strong one are kept |
@@ -427,8 +429,9 @@ total to ask for no longer exists. The old `no-refiner` is `--no-upscale` with a
 
 Pixel upscaling operates purely in pixel space, after the decode, and uses a dedicated
 upscaler model, Real-ESRGAN. It is **not** a model concern: the upscaler directory is
-server configuration (`--upscaler-dir`), and the named model is selected per-request via
-`--pixel-upscaler`. Only the last-used upscaler is kept loaded (switched on change).
+server configuration (`--upscaler-dir`, by default `<store>/extras/upscalers`), and the
+named model is selected per-request via `--pixel-upscaler`. A net in that directory is
+named without a path. Only the last-used upscaler is kept loaded (switched on change).
 
 ```bash
 # download the optional Real-ESRGAN x4 pixel upscaler (portable bundle:
@@ -453,8 +456,8 @@ to read, so no pixel pass is planned and the echoed list says so by omission.
 
 ## LoRAs
 
-Place `.safetensors` LoRA files in a directory and point `--lora-dir` at it
-(both `serve` and `generate`). Then apply LoRAs per-request:
+Place `.safetensors` LoRA files in `<store>/extras/loras`, or point `--lora-dir` at
+another directory, and apply them per-request:
 
 ```bash
 ./thenoise.sh generate \

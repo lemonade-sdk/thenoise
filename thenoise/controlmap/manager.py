@@ -152,7 +152,8 @@ class ControlMapManager:
         """What ``kind`` still needs before it can run, or ``""`` when it can: a
         discoverable one needs its checkpoint, and pose needs a person detector too."""
         if kind in _KIND_CLASSES and not self._implementations(kind):
-            return "has no checkpoint in the control-map directory"
+            return (f"has no checkpoint in {self.controlmap_dir}" if self.controlmap_dir
+                    else "has no checkpoint in the control-map directory")
         if kind == PoseControlMap.kind and not self.detectors():
             return "needs a person detector (RT-DETR) beside its keypoint model"
         return ""
@@ -172,7 +173,7 @@ class ControlMapManager:
     def _discover(self) -> Dict[str, Dict[str, str]]:
         """``kind -> name -> directory``, from each subdirectory's ``config.json``."""
         paths: Dict[str, Dict[str, str]] = {}
-        if not self.controlmap_dir:
+        if not self.controlmap_dir or not os.path.isdir(self.controlmap_dir):
             return paths
         for entry in sorted(os.listdir(self.controlmap_dir)):
             directory = os.path.join(self.controlmap_dir, entry)

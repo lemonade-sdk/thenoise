@@ -38,7 +38,8 @@ def load(args, medium: str, command: str):
 
     require_model(args, command)
     runtime = Runtime(Settings(device=args.device, devices=args.devices,
-                               placement=args.place, lora_dir=args.lora_dir))
+                               placement=args.place, lora_dir=args.lora_dir,
+                               recipe_dir=tuple(args.recipe_dir), store_dir=args.store_dir))
     try:
         paths, recipe = model_of(args)
     except ValueError as problem:

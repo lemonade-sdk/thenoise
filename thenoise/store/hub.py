@@ -40,6 +40,17 @@ def cache_root(store_dir: str = "") -> Path:
     return root.resolve()
 
 
+#: Control maps, pixel upscalers and LoRAs live under this, next to the ``models--*``
+#: directories. ``huggingface_hub`` walks only those, so ``models rm`` never sees a pool.
+EXTRAS = "extras"
+
+
+def extras_dir(pool: str, store_dir: str = "") -> Path:
+    """Where a pool lives by default, under the store, so one ``--store-dir`` holds every
+    file the engine reads. A read-only store can serve a pool but not fill one."""
+    return cache_root(store_dir) / EXTRAS / pool
+
+
 def resolve(component: Component, root: Path) -> str | None:
     """The file a component names, or ``None`` when it is not on this machine. A
     component that named a path is that path, if it exists."""

@@ -6,11 +6,12 @@ library's symlink-into-``blobs/`` and a plain file in the snapshot appear.
 """
 from __future__ import annotations
 
+import pytest
 from pathlib import Path
 
-from huggingface_hub import constants
+from huggingface_hub import constants, scan_cache_dir
 
-from thenoise.store.hub import cache_root, resolve
+from thenoise.store.hub import EXTRAS, cache_root, extras_dir, resolve
 from thenoise.store.recipes import component_of
 
 from conftest import hub_file
@@ -35,6 +36,29 @@ def test_a_relatively_named_store_is_still_an_absolute_place(tmp_path, monkeypat
     monkeypatch.chdir(tmp_path)
     (tmp_path / "hub").mkdir()
     assert cache_root("hub") == tmp_path / "hub"
+
+
+# ---------------------------------------------------------------- the pools
+
+
+@pytest.mark.parametrize("pool", ["controlmaps", "upscalers", "loras"])
+def test_a_pool_of_checkpoints_no_recipe_names_lives_under_the_store(pool, tmp_path):
+    """These sit under the store, next to the hub cache's own directories, so one
+    ``--store-dir`` or one container volume covers them too."""
+    assert extras_dir(pool, str(tmp_path)) == tmp_path / EXTRAS / pool
+
+
+def test_a_pool_follows_the_hubs_root_when_no_store_is_named():
+    assert extras_dir("loras") == Path(constants.HF_HUB_CACHE) / EXTRAS / "loras"
+
+
+def test_the_store_cannot_see_the_pools(tmp_path):
+    """``models rm`` deletes whatever ``scan_cache_dir`` reports, so a pool must never
+    appear in that answer: removing the files of one recipe must not be able to take a
+    directory the user filled by hand with them."""
+    (tmp_path / EXTRAS / "controlmaps" / "depth_anything_v2_small").mkdir(parents=True)
+    hub_file(tmp_path, "org/repo", "main.safetensors")
+    assert {one.repo_id for one in scan_cache_dir(str(tmp_path)).repos} == {"org/repo"}
 
 
 # ---------------------------------------------------------------- resolution

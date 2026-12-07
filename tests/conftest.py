@@ -66,6 +66,15 @@ from thenoise.utils.lora_roles import DEFAULT_LORA_ROLE  # noqa: E402
 from thenoise.vae import AutoencoderKLFlux2  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def a_store_of_our_own(monkeypatch, tmp_path):
+    """Never the developer's own store. A ``Settings`` with no directory reads the store's
+    pools, so a test that means *nothing installed* would otherwise depend on what this
+    machine happens to have fetched."""
+    from huggingface_hub import constants
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(tmp_path / "hub"))
+
+
 # --------------------------------------------------------------- safetensors helpers
 
 

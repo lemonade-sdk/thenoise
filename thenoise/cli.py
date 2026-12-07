@@ -22,7 +22,17 @@ def _add_model_paths(p: argparse.ArgumentParser, required: bool = True) -> None:
                    help="text encoder checkpoint (.safetensors)")
     p.add_argument("--lora-dir", default="", metavar="PATH",
                    help="directory containing LoRA .safetensors files "
-                        "(subdirectories allowed)")
+                        "(subdirectories allowed; default: extras/loras under "
+                        "--store-dir or $HF_HUB_CACHE)")
+
+
+def _add_store_dir(p: argparse.ArgumentParser) -> None:
+    """The store. Control maps, pixel upscalers and LoRAs live under it too, so a command
+    that loads no model needs this flag as well."""
+    p.add_argument("--store-dir", default="", metavar="DIR",
+                   help="the checkpoint store: a Hugging Face hub cache, the layout "
+                        "Lemonade shares, where a recipe's files are looked for "
+                        "(default: $HF_HUB_CACHE, else $HF_HOME/hub).")
 
 
 def _add_store_args(p: argparse.ArgumentParser) -> None:
@@ -30,12 +40,7 @@ def _add_store_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--recipe-dir", action="append", default=[], metavar="DIR",
                    help="directory to search for recipes, repeatable; searched in the "
                         "order given, before the recipes shipped with TheNoise")
-    p.add_argument("--store-dir", default="", metavar="DIR",
-                   help="the checkpoint store: a Hugging Face hub cache, the layout "
-                        "Lemonade shares, where a recipe's files are looked for "
-                        "(default: $HF_HUB_CACHE, else $HF_HOME/hub). Not --model-dir: "
-                        "a flag beginning --model would be typed where --model was "
-                        "removed on purpose.")
+    _add_store_dir(p)
 
 
 def _add_recipe_args(p: argparse.ArgumentParser) -> None:
@@ -54,7 +59,8 @@ def _add_mesh_paths(p: argparse.ArgumentParser) -> None:
                    help="shape model checkpoint (.safetensors)")
     p.add_argument("--lora-dir", default="", metavar="PATH",
                    help="directory containing LoRA .safetensors files "
-                        "(subdirectories allowed)")
+                        "(subdirectories allowed; default: extras/loras under "
+                        "--store-dir or $HF_HUB_CACHE)")
 
 
 def require_model(args, command: str) -> None:
@@ -91,7 +97,8 @@ def _add_upscaler_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--upscaler-dir", default="", metavar="PATH",
                    help="directory containing pixel upscaler .safetensors files "
                         "(e.g. Real-ESRGAN); selected per-request via the "
-                        "'pixel_upscaler' API field")
+                        "'pixel_upscaler' API field (default: extras/upscalers "
+                        "under --store-dir or $HF_HUB_CACHE)")
 
 
 def _add_controlmap_args(p: argparse.ArgumentParser) -> None:
@@ -100,7 +107,8 @@ def _add_controlmap_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--controlmap-dir", default="", metavar="PATH",
                    help="directory containing control-map checkpoints "
                         "(e.g. Depth-Anything-V2); each subdirectory's config.json "
-                        "declares the kind it implements")
+                        "declares the kind it implements (default: "
+                        "extras/controlmaps under --store-dir or $HF_HUB_CACHE)")
 
 
 def _add_controlmap_option_args(p: argparse.ArgumentParser) -> None:
@@ -372,6 +380,7 @@ def build_parser() -> argparse.ArgumentParser:
                      help="implementation to use for the chosen type "
                           "(default: the type's own)")
     _add_controlmap_args(pre)
+    _add_store_dir(pre)   # its control-map pool is under the store
     pre.add_argument("--list", action="store_true",
                      help="list the available control-map types and exit")
     _add_controlmap_option_args(pre)

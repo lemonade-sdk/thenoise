@@ -15,7 +15,8 @@ def run_controlmap(args) -> None:
     from .runtime import Settings, Runtime
     from .utils.image_tensor import load_image
 
-    runtime = Runtime(Settings(device=args.device, controlmap_dir=args.controlmap_dir))  # no load(): extraction is model-free
+    runtime = Runtime(Settings(device=args.device, controlmap_dir=args.controlmap_dir,
+                               store_dir=args.store_dir))
 
     if args.list:
         for kind, names in runtime.controlmaps.available().items():

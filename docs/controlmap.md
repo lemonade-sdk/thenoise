@@ -26,23 +26,24 @@ python scripts/download.py --model controlmaps --variant pose       # pose + per
 python scripts/download.py --model controlmaps --variant pose-r50vd # the better detector
 ```
 
-Everything lands in `./models/controlmaps`, one directory per checkpoint. Point
-`--controlmap-dir` at that directory and the engine works out which checkpoint is
-which:
+Each checkpoint gets its own directory, and the engine reads them from
+`<store>/extras/controlmaps` (`<store>` is `--store-dir`, or `$HF_HUB_CACHE`). It works out
+which checkpoint is which, so a download aimed at that directory needs no flag:
 
 ```bash
-./thenoise.sh controlmap --input photo.jpg --type depth \
-  --controlmap-dir ./models/controlmaps --out depth.png
-./thenoise.sh controlmap --input photo.jpg --type pose \
-  --controlmap-dir ./models/controlmaps --out pose.png
+python scripts/download.py --model controlmaps --out /models/extras/controlmaps  # store at /models
+./thenoise.sh controlmap --input photo.jpg --type depth --out depth.png
+./thenoise.sh controlmap --input photo.jpg --type pose --out pose.png
 ```
+
+A pool kept somewhere else is named with `--controlmap-dir`.
 
 Pose needs **both** of its checkpoints: one finds the people, the other measures their
 joints. With only one in the directory `pose` is not offered, and `--list` says what is
 missing rather than staying quiet about it:
 
 ```bash
-./thenoise.sh controlmap --list --controlmap-dir ./models/controlmaps
+./thenoise.sh controlmap --list
 ```
 
 Ask for more than one `--type` and each map gets its own file (`map_canny.png`,

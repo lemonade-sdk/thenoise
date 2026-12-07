@@ -152,7 +152,7 @@ override any of them:
 | `TORCHINDUCTOR_CACHE_DIR` | `/cache/inductor` | `torch.compile` graphs |
 | `TORCH_EXTENSIONS_DIR` | `/cache/torch-extensions` | JIT-compiled C++ extensions |
 | `HF_HOME` | `/cache/huggingface` | the Hub token and anything fetched from the Hub at runtime |
-| `HF_HUB_CACHE` | **`/models`** | the checkpoints — deliberately not under `/cache`, which is documented as deletable |
+| `HF_HUB_CACHE` | **`/models`** | the checkpoints, plus the control maps, pixel upscalers and LoRAs under `extras/` — deliberately not under `/cache`, which is documented as deletable |
 
 ## Startup, shutdown, switching models
 

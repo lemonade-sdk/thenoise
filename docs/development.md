@@ -196,7 +196,7 @@ touches:
    defaults that fit them. That is what `--recipe`, `models download` and the UI's
    picker read; a model with no recipe is a model nobody can fetch.
 4. **`scripts/download.py`** — only for what a recipe cannot name: a pool of
-   checkpoints (`--upscaler-dir`, `--controlmap-dir`) or a file offered as a swap for
+   checkpoints (under `<store>/extras/`) or a file offered as a swap for
    one a recipe already names.
 5. **`docs/models/<name>.md`** — presentation, specs, examples, and the recipes to
    fetch

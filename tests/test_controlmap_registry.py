@@ -76,6 +76,26 @@ def test_pose_is_offered_only_with_both_of_its_checkpoints(tmp_path):
     assert "pose" not in manager.missing()
 
 
+def test_the_download_metadata_beside_a_checkpoint_is_not_a_checkpoint(tmp_path):
+    """Downloading into a pool leaves a ``.cache/huggingface`` directory inside the
+    checkpoint. Discovery lists the checkpoint once and ignores that directory."""
+    checkpoint = _depth_dir(tmp_path)
+    (checkpoint / ".cache" / "huggingface" / "download").mkdir(parents=True)
+    (checkpoint / ".cache" / "huggingface" / ".gitignore").write_text("*\n")
+    manager = ControlMapManager(device="cpu", controlmap_dir=str(tmp_path))
+    assert manager.available()["depth"] == ["depth_anything_v2_small"]
+
+
+def test_a_pool_directory_that_does_not_exist_yet_is_an_empty_pool(tmp_path):
+    """The default directory exists only once something was fetched into it. A server on a
+    fresh store lists the weight-free kinds, and a refusal for depth says which directory
+    it looked in."""
+    manager = ControlMapManager(device="cpu", controlmap_dir=str(tmp_path / "never-made"))
+    assert manager.available() == {"canny": ["canny"], "lineart": ["lineart"],
+                                   "softedge": ["softedge"]}
+    assert "never-made" in manager.missing()["depth"]
+
+
 def test_a_kind_with_no_checkpoint_at_all_is_simply_not_on_offer(tmp_path):
     """Nothing half-installed: a kind with no checkpoint is absent, and ``--list``
     explains what would complete it."""
@@ -86,9 +106,9 @@ def test_a_kind_with_no_checkpoint_at_all_is_simply_not_on_offer(tmp_path):
         "softedge": ["softedge"],
     }
     assert manager.missing() == {
-        "depth": "has no checkpoint in the control-map directory; run "
+        "depth": f"has no checkpoint in {tmp_path}; run "
         "'scripts/download.py --model controlmaps' to fetch it",
-        "pose": "has no checkpoint in the control-map directory; run "
+        "pose": f"has no checkpoint in {tmp_path}; run "
         "'scripts/download.py --model controlmaps --variant pose' to fetch it",
     }
 

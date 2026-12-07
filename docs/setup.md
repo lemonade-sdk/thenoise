@@ -70,6 +70,12 @@ variants of one family, in practice — fetch it once. Repositories that publish
 same bytes separately, which upstream does often, get separate copies: the store keys
 a file by where it came from.
 
+Control maps, pixel upscalers and LoRAs are not part of a recipe. They live under the
+store, in `extras/controlmaps`, `extras/upscalers` and `extras/loras`, and every command
+reads them from there with no flag. To keep a pool elsewhere, pass `--controlmap-dir`,
+`--upscaler-dir` or `--lora-dir`. A pool directory that is empty or missing is not an
+error: the features that need it are simply unavailable.
+
 Then the name is all a command needs, on `generate` as on `serve`:
 
 ```bash
@@ -96,13 +102,19 @@ Three things are not a recipe:
   recipe points at it either. Its [model page](models/flux3.md) lists the three files
   to get by hand and the paths to pass.
 - **The pixel upscaler and the control-map checkpoints** are pools, not one
-  checkpoint a model depends on: `--upscaler-dir` and `--controlmap-dir` take a
-  directory each. The download helper that ships beside this bundle fills them:
+  checkpoint a model depends on, so they live under the store rather than beside a
+  model: `extras/upscalers` and `extras/controlmaps`. The download helper that ships
+  beside this bundle fills them, with `--out` aimed at those directories — it writes
+  under `./models` unless it is told otherwise:
 
   ```bash
-  ./bin/python3 scripts/download.py --model esrgan
-  ./bin/python3 scripts/download.py --model controlmaps
+  ./bin/python3 scripts/download.py --model esrgan \
+      --out /models/extras/upscalers
+  ./bin/python3 scripts/download.py --model controlmaps \
+      --out /models/extras/controlmaps
   ```
+
+  That is the store `--store-dir /models` reads; aim `--out` at yours.
 
   Canny, line-art and soft-edge maps need no download at all — they are pure `torch`.
   Depth and pose are the two kinds that pull checkpoints.
