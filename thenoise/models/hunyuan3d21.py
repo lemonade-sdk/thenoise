@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import Callable
 
 import torch
@@ -20,14 +21,13 @@ from thenoise.dit.hunyuan3d21 import (
 )
 from thenoise.mesh.extract import Mesh, extract_surface
 from thenoise.mesh.octree import sample_sdf
-from thenoise.mesh.spec import DEFAULT_MESH_SCALE
 from thenoise.utils.math import time_shift
 from thenoise.models.base import (
     Conditioning,
-    DiffusionModel,
     Step,
     VISION_REF_METHOD,
 )
+from thenoise.models.mesh_base import MeshModel
 from thenoise.models.config import (
     EncodePromptArgs,
     MeshDecodeParams,
@@ -44,28 +44,22 @@ REFERENCE_SIDE = 518
 NEAR_BAND = 0.95
 
 
-class Hunyuan3D21ShapeModel(DiffusionModel):
+class Hunyuan3D21ShapeModel(MeshModel):
     name = "hunyuan3d21"
 
-    MEDIUM = "mesh"
     REQUIRED_COMPONENTS = ()
     REF_METHODS = (VISION_REF_METHOD,)
 
-    CAPABILITIES = {**DiffusionModel.CAPABILITIES,
-                    "mesh": {"i2d": True, "t2d": False}}
+    CAPABILITIES = {**MeshModel.CAPABILITIES, "mesh": {"i2d": True, "t2d": False}}
 
     DEFAULT_PREFS = {
-        **DiffusionModel.DEFAULT_PREFS,
+        **MeshModel.DEFAULT_PREFS,
         "steps": 30,
         "guidance_scale": 5.0,
-        "sampler": "euler",
-        "negative_prompt": "",
-        "output_format": "glb",
         "num_latents": 4096,
         "octree_resolution": 384,
         "bounds": 1.01,
         "mc_level": 1 / 512,
-        "scale": DEFAULT_MESH_SCALE,
     }
 
     SIGNATURE = SHAPE_SIGNATURE
@@ -156,6 +150,13 @@ class Hunyuan3D21ShapeModel(DiffusionModel):
         return -self.dit(latents, t, context)
 
     # ------------------------------------------------------------ the mesh half
+    def mesh_sampling_params(self, spec) -> MeshSamplingParams:
+        """The run, at the number of latents this request asked the model for."""
+        return replace(super().mesh_sampling_params(spec), num_latents=spec.latents)
+
+    def mesh_work(self, spec) -> int:
+        return spec.latents
+
     def sdf_function(self, latents: torch.Tensor) -> Callable[[torch.Tensor], torch.Tensor]:
         """One SDF query to ``[M]``, over tokens refined once for the whole volume.
 

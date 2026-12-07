@@ -286,9 +286,10 @@ def _reaches(labels: torch.Tensor) -> torch.Tensor:
 
 
 def test_the_budget_is_met_and_the_surface_stays_closed():
-    cut, keep = sphere_cut(64), 0.25
-    reduced = reduce_to(cut, keep)
-    assert len(reduced.faces) == max(4, round(len(cut.faces) * keep))
+    cut = sphere_cut(64)
+    budget = round(len(cut.faces) * 0.25)
+    reduced = reduce_to(cut, budget)
+    assert len(reduced.faces) == max(4, budget)
     assert torch.equal(edge_multiplicity(reduced.faces),
                        torch.full_like(edge_multiplicity(reduced.faces), 2))
     assert float(reduced.signed_volume()) == pytest.approx(float(cut.signed_volume()), rel=0.01)
@@ -297,35 +298,31 @@ def test_the_budget_is_met_and_the_surface_stays_closed():
 def test_a_hundredth_of_the_triangles_still_holds_a_closed_shape():
     """The floor of the ladder: a million triangles to ten thousand still encloses."""
     cut = sphere_cut(128)
-    reduced = reduce_to(cut, 0.01)
+    reduced = reduce_to(cut, round(len(cut.faces) * 0.01))
     assert torch.equal(edge_multiplicity(reduced.faces),
                        torch.full_like(edge_multiplicity(reduced.faces), 2))
     assert float(reduced.signed_volume()) == pytest.approx(float(cut.signed_volume()), rel=0.05)
 
 
-def test_keeping_everything_hands_back_the_very_mesh():
-    cut = sphere_cut(32)
-    assert reduce_to(cut, 1.0) is cut
+@pytest.mark.parametrize("budget", [0, 8, 80])
+def test_a_budget_the_cut_already_meets_hands_back_the_very_mesh(budget):
+    """No budget, and a target at or above the count it is given: the reducer refuses
+    both, and rounding a fraction used to reach them by accident."""
+    cut = beside_the_shape(tetra(), tetra((4.0, 4.0, 4.0)))
+    assert len(cut.faces) == 8
+    assert reduce_to(cut, budget) is cut
 
 
 def test_a_tetrahedron_is_the_least_a_closed_shape_can_be():
     """Every collapse opens it, so the smallest closed piece is handed back whole."""
     cut = tetra()
-    assert reduce_to(cut, 0.01) is cut
-
-
-@pytest.mark.parametrize("keep", [0.9, 0.95, 0.99])
-def test_a_fraction_that_rounds_up_to_the_cut_still_asks_for_less(keep):
-    """Eight triangles and a fraction near one round back to eight, which is refused."""
-    cut = beside_the_shape(tetra(), tetra((4.0, 4.0, 4.0)))
-    reduced = reduce_to(cut, keep)
-    assert 0 < len(reduced.faces) <= len(cut.faces)
+    assert reduce_to(cut, 1) is cut
 
 
 def test_the_mesh_comes_back_the_kind_the_cut_was():
     """The library works in float64 on the host; the writers see what they saw before."""
     cut = sphere_cut(32)
-    reduced = reduce_to(cut, 0.5)
+    reduced = reduce_to(cut, round(len(cut.faces) * 0.5))
     assert (reduced.vertices.dtype, reduced.faces.dtype) == (cut.vertices.dtype,
                                                             cut.faces.dtype)
     assert reduced.vertices.device == cut.vertices.device

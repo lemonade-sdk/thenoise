@@ -8,7 +8,7 @@ from typing import Callable
 
 from thenoise.inference import inference
 from thenoise.jobs import Cancellation, stepping
-from thenoise.models.config import EncodePromptArgs, MeshDecodeParams, MeshSamplingParams
+from thenoise.models.config import EncodePromptArgs, MeshDecodeParams
 from thenoise.samplers import check_sampler, create_sampler, run_schedule
 from thenoise.stages import Stages
 from thenoise.utils.image_tensor import load_image
@@ -57,15 +57,9 @@ class MeshPipelineController:
         with inference():
             if spec.lora_specs and not model.lora_dir:
                 raise ValueError("mesh LoRAs require --lora-dir")
-            params = MeshSamplingParams(
-                height=0, width=0, steps=spec.steps, seed=spec.seed,
-                guidance_scale=spec.guidance_scale, sampler=spec.sampler,
-                attention=spec.attention, num_latents=spec.latents,
-                flow_shift=spec.flow_shift,
-            )
+            params = model.mesh_sampling_params(spec)
             stages = Stages(model, self._cache)
-            # A shape moves no pixel grid of its own: its token count sizes the claim.
-            work = spec.latents
+            work = model.mesh_work(spec)
 
             progress("conditioning")
             cond = stages.run(
@@ -105,7 +99,8 @@ class MeshPipelineController:
             )
             cut = mesh.faces.shape[0]
             mesh = finish_mesh(mesh.scaled(spec.scale), spec.finish, token.check,
-                               progress)
+                               progress,
+                               budget=model.triangle_budget(cut, spec.finish.triangles))
             drawn = write_mesh(mesh, output, spec.output_format)
             logger.info("shape: %d triangles cut, %d written (%s)",
                         cut, drawn.faces.shape[0], spec.finish)

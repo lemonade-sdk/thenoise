@@ -29,9 +29,10 @@ class _JunkFactory(FakeShapeModel):
 
 def test_the_finish_knobs_a_pane_sends_reach_the_written_file(tmp_path):
     """One HTTP body to the bytes on disk: the wire field, the resolved spec, the chain."""
+    model = _JunkFactory()
     queue = JobQueue(tmp_path)
     try:
-        with _client(MeshPipelineController(_JunkFactory()), queue) as client:
+        with _client(MeshPipelineController(model), queue) as client:
             answer = client.post("/jobs/mesh", json={"image": _b64(), "output_format": "obj",
                                                      "floaters": 0.15, "triangles": 0.5})
             assert answer.status_code == 202
@@ -41,8 +42,9 @@ def test_the_finish_knobs_a_pane_sends_reach_the_written_file(tmp_path):
     finally:
         queue.close()
     finished = finish_mesh(_CUT, MeshFinishOptions(floaters=0.15, triangles=0.5),
-                           (lambda: None), (lambda _stage: None))
-    assert finished.faces.shape[0] == max(4, round((len(_CUT.faces) - 4) * 0.5))
+                           (lambda: None), (lambda _stage: None),
+                           budget=model.triangle_budget(len(_CUT.faces), 0.5))
+    assert finished.faces.shape[0] == round(len(_CUT.faces) * 0.5)
     assert written == finished.without_degenerate().faces.shape[0]
 
 

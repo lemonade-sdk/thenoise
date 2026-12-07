@@ -13,6 +13,7 @@ from thenoise.mesh.extract import Mesh
 from thenoise.mesh.finish.chain import finish_mesh
 from thenoise.mesh.spec import MeshSpec
 from thenoise.models.base import Conditioning, DiffusionModel
+from thenoise.models.mesh_base import MeshModel
 from thenoise.utils.attention import ATTENTION_METHODS
 
 PNG = io.BytesIO()
@@ -89,6 +90,12 @@ class FakeShapeModel:
         self.token = None
         # A tower that numbers views is the exception, so a test says which model it means.
         self.caps = caps if caps is not None else {"i2d": True, "mv2d": 4, "t2d": False}
+
+    mesh_sampling_params = MeshModel.mesh_sampling_params
+    triangle_budget = MeshModel.triangle_budget
+
+    def mesh_work(self, spec):
+        return spec.latents
 
     def capability(self, medium):
         return dict(self.caps)
@@ -273,7 +280,8 @@ def _obj_counts(path: Path) -> tuple[int, int]:
 
 
 def test_the_file_carries_the_finished_mesh_not_the_cut(tmp_path):
-    """The junk goes before the budget is taken, and the file is what is left."""
+    """The budget is the cut's own, taken before the junk goes, and the file is what is
+    left of it."""
     model = _TwoPieceModel()
     controller = MeshPipelineController(model)
     resolved = controller.resolve(MeshSpec(floaters=0.15, triangles=0.5,
@@ -282,9 +290,9 @@ def test_the_file_carries_the_finished_mesh_not_the_cut(tmp_path):
     seen: list[str] = []
     controller.render(resolved, Cancellation(), lambda stage, *rest: seen.append(stage), out)
 
-    shape_faces = len(model.cut.faces) - 4
-    finished = finish_mesh(model.cut, resolved.finish, (lambda: None), (lambda _stage: None))
-    assert finished.faces.shape[0] == max(4, round(shape_faces * 0.5))
+    finished = finish_mesh(model.cut, resolved.finish, (lambda: None), (lambda _stage: None),
+                           budget=model.triangle_budget(len(model.cut.faces), 0.5))
+    assert finished.faces.shape[0] == round(len(model.cut.faces) * 0.5)
     written_vertices, written_faces = _obj_counts(out)
     assert written_faces == finished.without_degenerate().faces.shape[0]
     assert written_vertices < len(model.cut.vertices)
