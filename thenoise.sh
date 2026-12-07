@@ -161,8 +161,8 @@ install_torch() {
     echo "Installing ROCm torch for $GFX_ARCH ..."
     if ! uv pip install --python "$VENV_DIR/bin/python" \
       --reinstall-package torch --reinstall-package torchvision \
-      "torch[device-$GFX_ARCH]==2.14.0+rocm10.1.0rc2" \
-      "torchvision[device-$GFX_ARCH]==0.29.0a0+rocm10.1.0rc2" \
+      "torch[device-$GFX_ARCH]==2.14.0+rocm10.3.0rc0" \
+      "torchvision[device-$GFX_ARCH]==0.29.0+rocm10.3.0rc0" \
       --index-url https://rc.repo.amd.com/rocm/whl-next/ \
       ${UV_PRERELEASE_ARGS[@]+"${UV_PRERELEASE_ARGS[@]}"}; then
       echo "Error: ROCm torch install failed (uv: ${uv_version_line:-unknown})." >&2
@@ -280,6 +280,7 @@ fi
 if [ "$backend" = "rocm" ]; then
   export TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1
   export MIOPEN_FIND_MODE=FAST
+  export TRITON_DEFAULT_FP_FUSION=1
 fi
 
 # ---- 6. Launch the project, forwarding all arguments ----------------------

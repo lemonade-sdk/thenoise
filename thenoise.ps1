@@ -379,8 +379,8 @@ Then open a new terminal and try again.
 }
 
 # uv < 0.12 ignores pre-release markers discovered transitively, so it cannot
-# resolve the ROCm graph (torch -> rocm-sdk-* == 10.1.0rc2) without
-# '--prerelease=allow' - which we add to that one install, never elsewhere.
+# resolve the ROCm graph without '--prerelease=allow' - which we add to that 
+# one install, never elsewhere.
 $UvVerLine = ''
 $UvPrereleaseArgs = @()
 try { $UvVerLine = ((& uv --version) | Select-Object -First 1) } catch {}
@@ -424,8 +424,8 @@ if (-not $torchInstalled) {
   # shadow the +rocm wheels. --index = AMD, --default-index = PyPI fallback.
   $TorchArgs = @(
     'pip', 'install',
-    "torch[device-$GFX]==2.14.0+rocm10.1.0rc2",
-    "torchvision[device-$GFX]==0.29.0a0+rocm10.1.0rc2",
+    "torch[device-$GFX]==2.14.0+rocm10.3.0rc0",
+    "torchvision[device-$GFX]==0.29.0+rocm10.3.0rc0",
     '--index', 'https://rc.repo.amd.com/rocm/whl-next/',
     '--default-index', 'https://pypi.org/simple/'
   )
@@ -437,7 +437,7 @@ if (-not $torchInstalled) {
     exit $LASTEXITCODE
   }
 
-  & uv pip install "triton-windows<3.9"
+  & uv pip install "triton-windows<3.10"
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
@@ -448,6 +448,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # ---- 5. Set ROCm-specific environment variables ---------------------------
 $env:TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL = "1"
 $env:MIOPEN_FIND_MODE = "FAST"
+$env:TRITON_DEFAULT_FP_FUSION = "1"
 # Off unless asked for, as in the portable launcher: compiling needs a C
 # toolchain, and dying at the first kernel is worse than running slow. Any value
 # other than 1 enables compilation.

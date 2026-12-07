@@ -51,6 +51,7 @@ $env:PATH = "$SPDir\_rocm_sdk_core\bin;$SPDir\_rocm_sdk_core\lib;$SPDir\_rocm_sd
 # The ROCm environment thenoise.bat sets, for the python calls below that skip it.
 $env:TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL = "1"
 $env:MIOPEN_FIND_MODE = "FAST"
+$env:TRITON_DEFAULT_FP_FUSION = "1"
 
 Write-Host "=== import checks ==="
 try {

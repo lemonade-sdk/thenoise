@@ -50,8 +50,8 @@ $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $PbsTag = if ($env:PBS_TAG) { $env:PBS_TAG } else { "20260901" }
 $PbsPy = if ($env:PBS_PY) { $env:PBS_PY } else { "3.14.7" }
 $PyVer = if ($env:PYVER) { $env:PYVER } else { "3.14" }
-$TorchVer = if ($env:TORCH_VER) { $env:TORCH_VER } else { "2.14.0+rocm10.1.0rc2" }
-$TorchVisionVer = if ($env:TORCHVISION_VER) { $env:TORCHVISION_VER } else { "0.29.0a0+rocm10.1.0rc2" }
+$TorchVer = if ($env:TORCH_VER) { $env:TORCH_VER } else { "2.14.0+rocm10.3.0rc0" }
+$TorchVisionVer = if ($env:TORCHVISION_VER) { $env:TORCHVISION_VER } else { "0.29.0+rocm10.3.0rc0" }
 $TorchIndex = if ($env:TORCH_INDEX) { $env:TORCH_INDEX } else { "https://rc.repo.amd.com/rocm/whl-next/" }
 
 $SP = "Lib\site-packages"
@@ -127,7 +127,7 @@ pip-deep install --index-url $TorchIndex `
 pip-deep install --index-url $TorchIndex `
   --extra-index-url https://pypi.org/simple/ `
   "torchvision[${GfxDevices}]==${TorchVisionVer}"
-pip-deep install "triton-windows<3.9"
+pip-deep install "triton-windows<3.10"
 
 say "Installing thenoise + dependencies (from $RepoRoot)"
 # torch is intentionally absent from pyproject.toml. A constraints file is
