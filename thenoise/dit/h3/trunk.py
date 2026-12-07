@@ -301,6 +301,11 @@ class FinalLayer(nn.Module):
               sample_sigmas: Optional[torch.Tensor]):
         """One head for a step: the intervals between its endpoints on the distilled
         grid, averaged with weights proportional to the sigma distance each covers.
+
+        A run with one step per interval takes its head by position instead. A ladder the
+        heads were not distilled on — a shifted one, a hand-written one — still has one
+        head for every step of it, while reading its sigmas back off the distilled grid
+        hands each step the interval behind it.
         """
         if sample_sigmas is None:
             raise ValueError(
@@ -309,15 +314,19 @@ class FinalLayer(nn.Module):
             )
         n, grid = self.pdd_steps, self.pdd_sigmas
         i = int((sample_sigmas - sigma).abs().argmin())
-        sigma_next = float(sample_sigmas[min(i + 1, sample_sigmas.shape[0] - 1)])
-        start = min(min(range(n + 1), key=lambda k: abs(grid[k] - sigma)), n - 1)
-        stop = max(min(range(n + 1), key=lambda k: abs(grid[k] - sigma_next)), start + 1)
+        if sample_sigmas.shape[0] - 1 == n:
+            start, spans = min(i, n - 1), [1.0]
+        else:
+            sigma_next = float(sample_sigmas[min(i + 1, sample_sigmas.shape[0] - 1)])
+            start = min(min(range(n + 1), key=lambda k: abs(grid[k] - sigma)), n - 1)
+            stop = max(min(range(n + 1), key=lambda k: abs(grid[k] - sigma_next)), start + 1)
+            spans = [grid[k] - grid[k + 1] for k in range(start, stop)]
+        stop = start + len(spans)
 
-        dt = [grid[k] - grid[k + 1] for k in range(start, stop)]
         weight_of = head.weight
-        w = torch.tensor(dt, dtype=weight_of.dtype, device=weight_of.device) / sum(dt)
-        rows = weight_of.reshape(len(grid) - 1, -1, weight_of.shape[1])
-        bias_rows = head.bias.reshape(len(grid) - 1, -1)
+        w = torch.tensor(spans, dtype=weight_of.dtype, device=weight_of.device) / sum(spans)
+        rows = weight_of.reshape(n, -1, weight_of.shape[1])
+        bias_rows = head.bias.reshape(n, -1)
         first = max(start, 1)
         return (
             rows[0] + torch.einsum("n,noi->oi", w[first - start:], rows[first:stop]),

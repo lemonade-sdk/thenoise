@@ -2,7 +2,8 @@
 
 A distilled model with a fixed recipe: steps along the sigma grid baked into the
 checkpoint, guidance folded into the weights, and a canvas of 2048x2048 pixels of area
-at any aspect, rounded to 32.
+at any aspect, rounded to 32. Text-to-image walks that grid bent by :data:`PDD_SHIFT`,
+which is this model's own correction and is explained next to the constant.
 
 An editing reference is fed in twice on purpose: the language model sees it as vision
 tokens inside the prompt, the DiT as latent rows that are never denoised. Both paths must
@@ -13,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import torch
 
@@ -44,6 +45,18 @@ logger = logging.getLogger(__name__)
 #: The model's own canvas multiple.
 CANVAS_MULTIPLE = 32
 
+#: The grid a text-only run walks, as a flow shift of the distilled one, and the timestep
+#: each of its steps is told — a fraction of the gap to a neighbouring step, positive
+#: toward the noisier one. Without vision rows in its conditioning this model commits to
+#: high-frequency detail on its mid and late steps and never clears it: grain in
+#: text-to-image, absent from the same model with a reference. Bent sigmas hold those
+#: steps noisy enough that the detail does not set, and they are what the community fix for
+#: the artifact is — a schedule-only port of H3-ImageSigmaFix, with the reasoning and the
+#: alternative (vision tokens for an empty picture) in docs/research/h3.md. Both numbers
+#: are tuned there, not derived here, and both were tuned on a 16 MP canvas.
+PDD_SHIFT = 1.75
+LIE_RATIOS = (0.0, 0.0, 0.0, 0.25, 0.49, 0.05)
+
 
 @dataclass
 class H3ImageConditioning(Conditioning):
@@ -63,7 +76,7 @@ class H3ImageModel(PixelModel):
         **PixelModel.DEFAULT_PREFS,
         "width": 2048,
         "height": 2048,
-        "steps": 4,
+        "steps": 6,
         "guidance_scale": 1.0,
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
@@ -82,6 +95,15 @@ class H3ImageModel(PixelModel):
     LATENT_UPSCALE = UpscalerSpec("vae-round-trip", scale=2)
 
     SIGNATURE = H3_IMAGE_SIGNATURE
+
+    #: The reference rows of the run being stepped, empty until :meth:`prepare_latent`
+    #: fills them: the ladder depends on them.
+    _refs: Sequence = ()
+    #: Whether this run walks the shifted grid, which is what makes the lie ratios and a
+    #: head per interval the reading of that ladder rather than of the distilled one.
+    _shift_ladder = False
+    #: How much each step's timestep is moved off the sigma it stands at.
+    _trunk_offsets: Tuple[float, ...] = ()
 
     def __init__(self, *, config: ModelConfig):
         super().__init__(config=config)
@@ -170,6 +192,7 @@ class H3ImageModel(PixelModel):
         lat_h, lat_w = x.shape[-2], x.shape[-1]
         shapes = [(r.shape[-2], r.shape[-1]) for r in refs]
         self._refs = refs
+        self._shift_ladder = False
         self._seed = params.seed
         self._layout = Layout.image(cond.cond.shape[1], lat_h, lat_w, shapes)
         self._null_layout = (
@@ -195,19 +218,35 @@ class H3ImageModel(PixelModel):
         return latents
 
     def begin_sampling(self, schedule: List[Step]) -> None:
-        """The sigmas of this run's schedule, which the head bank averages over."""
+        """The sigmas of this run's schedule, which the head bank averages over, and the
+        offset each step's timestep is told at.
+        """
         super().begin_sampling(schedule)
         self._sample_sigmas = torch.tensor(self._run_sigmas, dtype=torch.float32)
+        # The ratios count intervals of the distilled grid, so along a ladder of any other
+        # length they would be pointing at steps they were never tuned for.
+        lies = self._shift_ladder and len(schedule) == self.params.pdd_steps
+        self._trunk_offsets = tuple(
+            (h3_sampling.lie_sigma(i, LIE_RATIOS, self._run_sigmas) - float(step.t))
+            if lies else 0.0
+            for i, step in enumerate(schedule)
+        )
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         """Uniform in the distilled grid's index — the grid itself at ``pdd_steps`` steps.
 
-        The grid has no shift in it to bend, so a requested one walks the audiovisual
-        model's instead, which is this repo's only other H3 recipe.
+        A run with nothing but text in its conditioning walks that grid under
+        :data:`PDD_SHIFT`; a run with references is already in the regime the bend imitates,
+        so it walks the grid as distilled. The grid has no shift in it to bend, so a
+        requested one walks the audiovisual model's instead, which is this repo's only other
+        H3 recipe.
         """
         shift = params.flow_shift
         if shift is None:
-            ladder = sigma_ladder(self.params.pdd_sigmas, params.steps)
+            self._shift_ladder = not self._refs
+            grid = (h3_sampling.shifted_grid(self.params.pdd_sigmas, PDD_SHIFT)
+                    if self._shift_ladder else tuple(self.params.pdd_sigmas))
+            ladder = sigma_ladder(grid, params.steps)
         else:
             ladder = h3_sampling.get_sigmas(params.steps, shift=shift)
             self.warn_off_release_ladder(
@@ -226,16 +265,21 @@ class H3ImageModel(PixelModel):
     ) -> torch.Tensor:
         """One packed forward; ``t`` is the sigma itself."""
         sigma = float(t)
+        # An offset rather than a timestep of its own: a higher-order solver reads a step
+        # between its endpoints, and that sigma wants the same lie the step carries.
+        offset = self._trunk_offsets[i] if i < len(self._trunk_offsets) else 0.0
+        trunk = min(max(sigma + offset, 0.0), 1.0)
         v = self.dit(
             latents, sigma, cond.cond, self._layout, self._refs,
             tags=getattr(cond, "tags", None), seed=self._seed,
-            sample_sigmas=self._sample_sigmas, kv=self.kv_cache("cond"),
+            sample_sigmas=self._sample_sigmas, trunk_sigma=trunk,
+            kv=self.kv_cache("cond"),
         )
         if guidance_scale > 1.0 and cond.null is not None:
             neg = self.dit(
                 latents, sigma, cond.null, self._null_layout, self._refs,
                 tags=getattr(cond, "null_tags", None), seed=self._seed,
-                sample_sigmas=self._sample_sigmas, rope="uncond",
+                sample_sigmas=self._sample_sigmas, trunk_sigma=trunk, rope="uncond",
                 kv=self.kv_cache("uncond"),
             )
             return neg + guidance_scale * (v - neg)

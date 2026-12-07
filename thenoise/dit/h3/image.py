@@ -57,11 +57,17 @@ class H3ImageDiT(H3DiT):
         sample_sigmas: Optional[torch.Tensor] = None,
         rope: str = "cond",
         kv: Optional[KVCache] = None,
+        trunk_sigma: Optional[float] = None,
     ) -> torch.Tensor:
         """One forward pass, the target's velocity out, padding cut back off the result.
 
         ``sample_sigmas`` is the schedule being stepped through, which a head bank of more
         than one row requires.
+
+        ``trunk_sigma`` is the timestep the blocks are told when it is not the one the run
+        stands at — a step can be read as noisier than it is. The output heads keep
+        ``sigma``, because a head answers the interval it was distilled for and not the
+        timestep it happens to be addressed by.
 
         A cached run walks the whole sequence once, then runs only its leading rows: the
         conditioned ones are the only K/V that is step-invariant.
@@ -76,7 +82,7 @@ class H3ImageDiT(H3DiT):
                 f"{lat_h}x{lat_w}")
 
         mode = cache_mode(kv, bool(refs))
-        t = 1.0 - float(sigma)
+        t = 1.0 - float(sigma if trunk_sigma is None else trunk_sigma)
         timesteps = layout.timesteps(t)
         rows = layout.modulation_rows(timesteps, tags)
         cos, sin = self.pe_embedder[rope]
