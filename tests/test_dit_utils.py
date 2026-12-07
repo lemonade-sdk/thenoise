@@ -218,6 +218,30 @@ def test_qk_norm_key_map_maps_the_legacy_spellings(key, legacy, expected):
     assert qk_norm_key_map(key, *legacy) == expected
 
 
+# ------------------------------------------------------------------------------ norms
+
+
+def test_a_head_wide_rms_norm_gives_each_head_its_own_gain():
+    from thenoise.utils.rms_norm import RMSNorm
+
+    norm = RMSNorm(4, heads=2)
+    assert norm.weight.shape == (2, 4)
+    with torch.no_grad():
+        norm.weight[0] = 1.0
+        norm.weight[1] = 0.0
+    out = norm(torch.randn(3, 5, 2, 4, dtype=torch.float64))
+    assert out.shape == (3, 5, 2, 4)
+    assert out.dtype == torch.float64
+    assert torch.count_nonzero(out[:, :, 1]) == 0
+
+
+def test_a_channel_norm_normalizes_every_position_of_the_volume():
+    from thenoise.utils.norm import ChannelLayerNorm
+
+    x = torch.arange(2 * 3 * 2, dtype=torch.float32).reshape(2, 3, 2)
+    out = ChannelLayerNorm(3)(x)
+    assert out.shape == x.shape
+    assert torch.allclose(out.mean(dim=1), torch.zeros(2, 2), atol=1e-6)
 
 
 # ------------------------------------------------------------------ sequence padding
