@@ -14,7 +14,9 @@ from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.safetensors import Header
 from thenoise.utils.timestep import timestep_embedding
 
-from .keys import DIT_PREFIX, Hunyuan3D21ShapeParams, shape_key_map, take_prefix
+from thenoise.utils.loader import take_prefix
+
+from .keys import DIT_PREFIX, Hunyuan3D21ShapeParams, shape_key_map
 
 
 class Attention(nn.Module):

@@ -125,15 +125,15 @@ function parseGlb(buffer) {
   return meshShape(positions, indices, colours);
 }
 
-const GLB_BYTES = 5121, GLB_SHORT = 5123, GLB_FLOAT = 5126;
+const GLB_FLOAT = 5126;
+const GLB_TOP = {5121: 255, 5123: 65535, [GLB_FLOAT]: 1};
 
 function glbColour(json, buffer, binStart, number, corner, out) {
   const accessor = json.accessors[number];
   const fields = GLB_ELEMENTS[accessor.type];
-  const top = accessor.componentType === GLB_FLOAT ? 1
-    : accessor.normalized && accessor.componentType === GLB_BYTES ? 255
-    : accessor.normalized && accessor.componentType === GLB_SHORT ? 65535 : null;
-  if (!top || (fields !== 3 && fields !== 4)) {
+  const top = GLB_TOP[accessor.componentType];
+  const whole = accessor.componentType !== GLB_FLOAT && !accessor.normalized;
+  if (!top || whole || (fields !== 3 && fields !== 4)) {
     throw new Error('a glb colour attribute this viewer cannot read');
   }
   const raw = glbView(json, buffer, binStart, number);

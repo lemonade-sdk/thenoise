@@ -193,11 +193,6 @@ def _activation_scale(
     return scale
 
 
-def parameter_dtype(module: torch.nn.Module) -> torch.dtype:
-    """What a module was loaded in, so its inputs can be made to match without asking."""
-    return next(module.parameters()).dtype
-
-
 def _map_keys(state_dict: dict, key_map: Callable[[str], str], path: str) -> dict:
     """Apply ``key_map``, refusing a map under which two keys collide.
 
@@ -212,9 +207,6 @@ def _map_keys(state_dict: dict, key_map: Callable[[str], str], path: str) -> dic
             "keys map onto the same module parameter"
         )
     return mapped
-
-
-DIT_PREFIX = "model."
 
 
 def take_prefix(prefix: str) -> Callable[[dict], dict]:
@@ -945,5 +937,4 @@ __all__ = [
     "drop_runtime_state",
     "drop_checkpoint_markers",
     "take_prefix",
-    "DIT_PREFIX",
 ]

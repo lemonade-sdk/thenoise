@@ -11,7 +11,9 @@ from thenoise.utils.image_tensor import pil_to_pixels
 from thenoise.utils.loader import build_dit
 from thenoise.utils.safetensors import Header
 
-from .keys import CONDITIONER_PREFIX, Hunyuan3D21ConditionerParams, conditioner_key_map, take_prefix
+from thenoise.utils.loader import take_prefix
+
+from .keys import (CONDITIONER_PREFIX, Hunyuan3D21ConditionerParams, conditioner_key_map)
 
 #: The views a multi-view request's pictures fill, in the order the view embeddings number them.
 VIEW_SLOTS = ("front", "left", "back", "right")

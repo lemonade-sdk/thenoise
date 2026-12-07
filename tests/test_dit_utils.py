@@ -236,7 +236,7 @@ def test_a_head_wide_rms_norm_gives_each_head_its_own_gain():
 
 
 def test_a_channel_norm_normalizes_every_position_of_the_volume():
-    from thenoise.utils.norm import ChannelLayerNorm
+    from thenoise.utils.layer_norm import ChannelLayerNorm
 
     x = torch.arange(2 * 3 * 2, dtype=torch.float32).reshape(2, 3, 2)
     out = ChannelLayerNorm(3)(x)

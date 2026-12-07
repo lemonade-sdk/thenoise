@@ -25,7 +25,6 @@ from .keys import (
     detect_params,
     shape_key_map,
     shape_params,
-    take_prefix,
 )
 from .models import Hunyuan3D21ShapeDiT, load_hunyuan3d21_shape_dit
 
@@ -56,5 +55,4 @@ __all__ = [
     "load_hunyuan3d21_shape_dit",
     "shape_key_map",
     "shape_params",
-    "take_prefix",
 ]

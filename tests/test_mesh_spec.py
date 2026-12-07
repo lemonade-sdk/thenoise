@@ -1,3 +1,4 @@
+import logging
 import math
 from dataclasses import dataclass
 from typing import Optional
@@ -203,6 +204,16 @@ def test_only_an_option_with_a_figure_and_words_to_offer_is_offered():
 
     assert list(figures(Flat, {"rings": 4, "scale": 1.0})) == ["scale"]
     assert options_for(MeshSpec(rings=6), Flat, {"rings": 4, "scale": 1.0}).rings == 6
+
+
+def test_a_number_for_a_knob_this_model_lacks_is_said_to_be_left_out(caplog):
+    """A request aimed at another model keeps working; it just says which names it dropped,
+    since the CLI and the pane offer one architecture's numbers."""
+    with caplog.at_level(logging.DEBUG, logger="thenoise.mesh.options"):
+        resolved = resolve(pixal_voxels=64)
+
+    assert resolved.options.octree_resolution == DEFAULTS["octree_resolution"]
+    assert "pixal_voxels" in caplog.text
 
 
 def test_an_option_is_declared_once_on_the_request():

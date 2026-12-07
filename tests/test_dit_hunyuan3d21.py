@@ -19,10 +19,10 @@ from thenoise.dit.hunyuan3d21 import (
     load_hunyuan3d21_shape_dit,
     shape_key_map,
     shape_params,
-    take_prefix,
 )
 from thenoise.dit.hunyuan3d21.models import Attention, MoE
 from thenoise.utils.attention import interleaved_heads
+from thenoise.utils.loader import take_prefix
 from thenoise.utils.fourier import (fourier_dim, fourier_features, fourier_frequencies,
                                     sinusoidal_positions)
 

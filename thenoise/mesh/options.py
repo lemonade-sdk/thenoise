@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, fields
 from typing import Any, Mapping, Optional
 
 from thenoise.utils.options import option, validate
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,10 @@ def options_for(request, options: type, prefs: Mapping[str, Any]) -> ShapeOption
         if value is None:
             raise ValueError(f"{options.__name__} declares {entry.name}, which nothing answers")
         solved[entry.name] = value
+    left_out = sorted(set(asked) - set(solved))
+    if left_out:
+        logger.debug("shape: %s declares no knob %s, so the request asks for nothing",
+                     options.__name__, ", ".join(left_out))
     return options(**solved)
 
 

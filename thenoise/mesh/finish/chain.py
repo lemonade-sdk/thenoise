@@ -5,7 +5,11 @@ from typing import Callable, Dict
 
 from thenoise.utils.options import apply_chain
 
+from .cleanup import drop_islands
+from .fill import close_artefacts
 from .options import DEFAULTS, FINISH, filter_specs
+from .simplify import reduce_to
+from .smooth import relax_surface
 
 
 @dataclass(frozen=True)
@@ -17,17 +21,14 @@ class Ask:
 
 
 def _floaters(mesh, ask: Ask, *, floaters: float):
-    from .cleanup import drop_islands
     return drop_islands(mesh, floaters)
 
 
 def _simplify(mesh, ask: Ask, *, triangles: float):
-    from .simplify import reduce_to
     return reduce_to(mesh, ask.budget)
 
 
 def _smooth(mesh, ask: Ask, *, smooth: float):
-    from .smooth import relax_surface
     return relax_surface(mesh, smooth, ask.check)
 
 FILTERS: Dict[str, Callable] = {"floaters": _floaters, "simplify": _simplify,
@@ -51,7 +52,6 @@ def finish_mesh(mesh, options, check: Callable[[], None],
                          {spec.name: _asked(spec, ask) for spec in stages}, DEFAULTS,
                          check=check,
                          on_filter=lambda _spec: progress(FINISH))
-    from .fill import close_artefacts
     return close_artefacts(shaped)
 
 

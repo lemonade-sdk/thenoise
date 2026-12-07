@@ -9,16 +9,11 @@ from thenoise.dit.feed_forward import FeedForward
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import attention, interleaved_heads
 from thenoise.utils.fourier import fourier_dim, fourier_features
-from thenoise.utils.loader import build_dit
+from thenoise.utils.loader import build_dit, take_prefix
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.safetensors import Header
 
-from .keys import (
-    CODEC_PREFIX,
-    Hunyuan3D21CodecParams,
-    codec_key_map,
-    take_prefix,
-)
+from .keys import CODEC_PREFIX, Hunyuan3D21CodecParams, codec_key_map
 
 #: The shape VAE's own ``include_pi: false``, which no tensor shape reveals.
 INCLUDE_PI = False

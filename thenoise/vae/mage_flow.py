@@ -32,7 +32,7 @@ import torch.nn.functional as F
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import single_head_attention
 from thenoise.utils.loader import load_codec
-from thenoise.utils.norm import ChannelLayerNorm
+from thenoise.utils.layer_norm import ChannelLayerNorm
 from thenoise.utils.safetensors import Signature, read_header
 from thenoise.utils.setup_logging import setup_logging
 from .flux2 import FLUX2_AE_SIGNATURE, AutoencoderKLFlux2, load_flux2_vae

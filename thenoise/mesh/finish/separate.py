@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import multiprocessing
-import threading
 from typing import Callable
 
 from ..extract import Mesh
@@ -12,6 +11,7 @@ from .options import MeshFinishOptions
 MIN_FACES = 2_000_000
 ACK_TIMEOUT = 30.0
 START = multiprocessing.get_context("spawn")
+BEAT = 1.0
 
 
 class _Forward(logging.Handler):
@@ -27,34 +27,20 @@ class _Forward(logging.Handler):
 
 
 def _child(pipe, mesh: Mesh, options: MeshFinishOptions, budget: int) -> None:
-    writes = threading.Lock()
-
-    def say(message: tuple) -> None:
-        with writes:
-            pipe.send(message)
-
-    forward = _Forward(say)
+    forward = _Forward(pipe.send)
     ours = logging.getLogger("thenoise")
     ours.addHandler(forward)
     ours.setLevel(logging.INFO)
-    quiet = threading.Event()
-
-    def beat() -> None:
-        while not quiet.wait(1.0):
-            say(("beat",))
-
-    pulse = threading.Thread(target=beat, daemon=True)
-    pulse.start()
     try:
         finished = finish_mesh(mesh, options, lambda: None,
-                               lambda stage, step=0, of=0: say(("stage", stage, step, of)),
+                               lambda stage, step=0, of=0: pipe.send(("stage", stage,
+                                                                 step, of)),
                                budget)
-        say(("mesh", finished.cpu()))
+        pipe.send(("mesh", finished.cpu()))
         pipe.poll(ACK_TIMEOUT)
     except Exception as error:
-        say(("error", f"{type(error).__name__}: {error}"))
+        pipe.send(("error", f"{type(error).__name__}: {error}"))
     finally:
-        quiet.set()
         ours.removeHandler(forward)
         pipe.close()
 
@@ -70,6 +56,8 @@ def finish_apart(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], Non
     try:
         while True:
             check()
+            if not parent.poll(BEAT):
+                continue
             kind, *rest = parent.recv()
             if kind == "log":
                 level, message, name = rest
@@ -80,7 +68,7 @@ def finish_apart(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], Non
                 mesh = rest[0]
                 parent.send(("ack",))
                 return mesh
-            elif kind != "beat":
+            else:
                 raise RuntimeError(rest[0])
     finally:
         if run.is_alive():

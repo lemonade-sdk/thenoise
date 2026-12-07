@@ -4,11 +4,11 @@ import math
 from dataclasses import dataclass
 from typing import Mapping, Tuple, Union
 
-from thenoise.utils.loader import DIT_PREFIX, take_prefix
 from thenoise.utils.qk_norm import qk_norm_key_map
 from thenoise.utils.safetensors import Header, Signature, as_header
 
 #: One Hunyuan3D shape file keeps the DiT at home and files the rest around it.
+DIT_PREFIX = "model."
 CONDITIONER_PREFIX = "conditioner.main_image_encoder.model."
 CODEC_PREFIX = "vae."
 
@@ -295,5 +295,4 @@ __all__ = [
     "SHAPE_SIGNATURE",
     "shape_key_map",
     "shape_params",
-    "take_prefix",
 ]
