@@ -352,13 +352,13 @@ class Runtime:
         recipe = self.recipe
         return wire_options(recipe.options) if recipe else {}
 
-    def model_knobs(self) -> dict:
-        """The loaded model's knob menus; empty with no model, or a medium of free numbers."""
+    def model_figures(self) -> dict:
+        """The numbers the resident model would answer with; empty with no model."""
         if self._model is None:
             return {}
-        from .mediums import knobs_for
+        from .mediums import model_figures
 
-        return knobs_for(self.medium, self._model)
+        return model_figures(self.medium, self._model)
 
     def postprocess_options(self) -> type:
         """The options class behind ``GET /postprocess``: a shape's finish filters, or the

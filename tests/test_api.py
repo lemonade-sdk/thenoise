@@ -22,6 +22,7 @@ from thenoise.api import (
     create_app,
 )
 from thenoise.controlmap.options import OPTIONS_BY_KIND
+from thenoise.mesh.options import VolumeOptions, figures
 from thenoise.postprocess import POSTPROCESS_NAMES, PostprocessOptions
 from thenoise.runtime import Loaded, ModelPaths, Runtime, Settings
 from thenoise.samplers import SAMPLERS
@@ -153,39 +154,38 @@ def test_health_reports_the_loaded_model():
                                    "attention_methods": list(ATTENTION_METHODS)}
     # Every solver this build has, whichever model is loaded.
     assert res["samplers"] == sorted(SAMPLERS)
-    # An image model's knobs are free numbers, so there is nothing for a menu to hold.
-    assert res["knobs"] == {}
+    # An image model's knobs are free numbers, so there is no figure for a pane to scale.
+    assert res["figures"] == {}
     assert res["pixel_channels"] == 4
 
 
-def test_health_publishes_the_shape_knobs_of_the_loaded_model():
-    """A shape model's menus are its own values scaled, so a second one answers with its
-    own numbers and the page changes not at all."""
-    from thenoise.mesh.spec import knob_menu
-
+def test_health_publishes_the_numbers_a_shape_would_answer_with():
+    """A second model answers with its own numbers and the page changes not at all."""
     hunyuan = {"num_latents": 4096, "octree_resolution": 384, "bounds": 1.01,
                "mc_level": 1 / 512, "scale": 1.0}
     runtime = _runtime()
     runtime._model = type("M", (), {"MEDIUM": "mesh", "default_prefs": hunyuan,
+                                    "MESH_OPTIONS": VolumeOptions,
                                     "CAPABILITIES": {"mesh": {"i2d": True}},
                                     "upscale_capability": lambda self: False,
                                     "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
                                     "attention_methods": lambda self: self.ATTENTION_METHODS})()
-    knobs = _endpoint(create_app(runtime), "/health")()["knobs"]
+    numbers = _endpoint(create_app(runtime), "/health")()["figures"]
 
-    assert knobs == knob_menu(hunyuan)
+    assert numbers == figures(VolumeOptions, hunyuan)
 
     # Another model, another set of numbers: same code path, different trained values.
     second = {"num_latents": 3072, "octree_resolution": 256, "bounds": 1.0,
               "mc_level": 1 / 256}
     runtime._model = type("M", (), {"MEDIUM": "mesh", "default_prefs": second,
+                                    "MESH_OPTIONS": VolumeOptions,
                                     "CAPABILITIES": {"mesh": {"i2d": True}},
                                     "upscale_capability": lambda self: False,
                                     "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
                                     "attention_methods": lambda self: self.ATTENTION_METHODS})()
-    knobs = _endpoint(create_app(runtime), "/health")()["knobs"]
-    assert knobs == knob_menu(second)
-    assert "scale" not in knobs
+    numbers = _endpoint(create_app(runtime), "/health")()["figures"]
+    assert numbers == figures(VolumeOptions, second)
+    assert "scale" not in numbers
 
 
 def test_health_with_nothing_loaded():
@@ -194,7 +194,7 @@ def test_health_with_nothing_loaded():
     assert res["medium"] is None
     assert res["capabilities"] == {}
     assert res["samplers"] == sorted(SAMPLERS)  # a solver needs no weights
-    assert res["knobs"] == {}
+    assert res["figures"] == {}
     assert res["pixel_channels"] == 3  # nothing loaded -> nothing can be transparent
 
 

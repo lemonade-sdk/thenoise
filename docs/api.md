@@ -383,6 +383,11 @@ With a mesh model:
 ```json
 {"status": "ok", "models": ["hunyuan3d21"], "medium": "mesh",
   "samplers": ["er_sde", "euler", "unipc"],
+  "figures": {"scale": {"figure": 1.0, "low": 0.001, "high": 1000.0},
+              "latents": {"figure": 4096, "low": 1, "high": 16384},
+              "octree_resolution": {"figure": 384, "low": 8, "high": 768},
+              "bounds": {"figure": 1.01, "low": 0.05, "high": 8.0},
+              "mc_level": {"figure": 0.001953125, "low": -0.5, "high": 0.5}},
   "capabilities": {"kv_cache": false, "mesh": {"i2d": true, "t2d": false},
                    "attention_methods": ["auto", "full"]}}
 ```
@@ -403,6 +408,11 @@ else under its own name): prefill a form with it and nothing else follows, becau
 engine never reads it — an omitted field still resolves request → checkpoint marker →
 model default. `model_state` is `ready` or `empty` at rest, and `downloading` or
 `loading` while a swap from `POST /models/load` works.
+
+`figures` is what each shape knob is worth on the resident model (`figure`, what an omitted
+field resolves to) and the edges a request is refused past, so a form can offer its steps as
+ratios of these and a second model answers with its own numbers. It is `{}` with nothing
+loaded, and for a medium whose numbers no model resizes.
 
 The request modes sit under their medium: `t2i` and `i2i` under `image`, `t2v`, `i2v`,
 `flf2v` and `ref2v` under `video`. A model answers the other medium with `null`.

@@ -8,7 +8,7 @@ from typing import Callable
 
 from thenoise.inference import inference
 from thenoise.jobs import Cancellation, stepping
-from thenoise.models.config import EncodePromptArgs, MeshDecodeParams
+from thenoise.models.config import EncodePromptArgs
 from thenoise.samplers import check_sampler, create_sampler, run_schedule
 from thenoise.stages import Stages
 from thenoise.utils.image_tensor import load_image
@@ -16,6 +16,7 @@ from thenoise.utils.lora_roles import check_lora_roles
 from thenoise.utils.pipeline_cache import PipelineCache, content_digest
 
 from .finish import finish
+from .options import stage_reads
 from .spec import MeshSpec, ResolvedMesh
 from .write import write_mesh
 
@@ -44,7 +45,7 @@ class MeshPipelineController:
         if spec.mode == "mv2d" and len(spec.images) > capacity:
             raise ValueError(f"{model.name} takes at most {capacity} views, "
                              f"got {len(spec.images)}")
-        resolved = spec.resolve(model.default_prefs)
+        resolved = spec.resolve(model.default_prefs, model.MESH_OPTIONS)
         check_sampler(resolved.sampler)
         model.resolve_attention(resolved.attention)
         check_lora_roles(resolved.lora_specs, model.lora_components())
@@ -59,7 +60,7 @@ class MeshPipelineController:
                 raise ValueError("mesh LoRAs require --lora-dir")
             params = model.mesh_sampling_params(spec)
             stages = Stages(model, self._cache)
-            work = model.mesh_work(spec)
+            work = model.mesh_work(spec.knobs)
 
             progress("conditioning")
             cond = stages.run(
@@ -80,7 +81,7 @@ class MeshPipelineController:
                     model.switch_loras(spec.lora_specs.get(role), component, role)
 
             # A sampling hit implies a prompt hit: the sampling key carries it.
-            key = self._sampling_key(spec)
+            key = self._sampling_key(spec, self._knob_key(spec, "sampling"))
             x = stages.run(self._denoise, latents, model.fuse_text(cond), params, spec,
                            token, progress, resident=("dit",), pixels=work,
                            prepare=wear_loras,
@@ -90,17 +91,15 @@ class MeshPipelineController:
             progress("cutting")
             # A cut hit implies a sampling hit: the cut key carries the sampling key.
             mesh = stages.run(
-                model.decode_mesh, x,
-                MeshDecodeParams(octree_resolution=spec.octree_resolution,
-                                 bounds=spec.bounds, mc_level=spec.mc_level),
+                model.decode_mesh, x, spec.knobs,
                 resident=("codec",), pixels=work,
                 cache="decode",
-                key=(*key, spec.octree_resolution, spec.bounds, spec.mc_level),
+                key=(*key, *self._knob_key(spec, "decode")),
             )
             cut = mesh.faces.shape[0]
-            mesh = finish(mesh.scaled(spec.scale), spec.finish, token.check,
-                               progress,
-                               budget=model.triangle_budget(cut, spec.finish.triangles))
+            mesh = finish(mesh.scaled(spec.knobs["scale"]), spec.finish,
+                          token.check, progress,
+                          budget=model.triangle_budget(cut, spec.finish.triangles))
             drawn = write_mesh(mesh, output, spec.output_format)
             logger.info("shape: %d triangles cut, %d written (%s)",
                         cut, drawn.faces.shape[0], spec.finish)
@@ -112,13 +111,16 @@ class MeshPipelineController:
                 content_digest(load_image(io.BytesIO(one)) for one in spec.images))
 
     @classmethod
-    def _sampling_key(cls, spec: ResolvedMesh) -> tuple:
+    def _sampling_key(cls, spec: ResolvedMesh, knobs: list) -> tuple:
         """Another seed, sampler, attention method, LoRA, token count, ladder or shift is
         another shape."""
         worn = tuple(sorted((role, tuple(files))
                             for role, files in spec.lora_specs.items()))
         return (*cls._cache_key(spec), spec.seed, spec.steps, spec.sigmas,
-                spec.flow_shift, spec.sampler, spec.attention, spec.latents, worn)
+                spec.flow_shift, spec.sampler, spec.attention, *knobs, worn)
+
+    def _knob_key(self, spec: ResolvedMesh, stage: str) -> list:
+        return stage_reads(self.model.MESH_OPTIONS, spec.knobs, stage)
 
     def _denoise(self, latents, cond, params, spec: ResolvedMesh, token: Cancellation,
                  progress):

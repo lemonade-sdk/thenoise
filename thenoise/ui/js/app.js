@@ -154,25 +154,6 @@ function fillAttention(methods) {
   }
 }
 
-function knobLabel(knob, value) {
-  if (knob === 'mc_level' && value > 0) {
-    const over = 1 / value;
-    if (over > 1 && Math.abs(over - Math.round(over)) < 1e-6) return '1/' + Math.round(over);
-  }
-  return String(value);
-}
-function fillKnobs(knobs) {
-  if (!knobs) return;
-  for (const [knob, steps] of Object.entries(knobs)) {
-    const sel = $('mesh_' + knob);
-    if (!sel || !Array.isArray(steps)) continue;
-    const words = new Map(steps.map(step => [String(step.value), step.name]));
-    const offered = [...words.keys()];
-    const keep = sel.value;
-    fillSelect(sel, offered, value => words.get(value));
-    sel.value = offered.includes(keep) ? keep : '';
-  }
-}
 let modelHealth = null;   /* the whole answer, for the model chip's own use */
 
 let defaultsApplied = null;   /* the recipe whose option values are in the panes */
@@ -194,7 +175,7 @@ async function applyModelState() {
   let models = null;
   let caps = {};
   let samplers = null;
-  let knobs = null;
+  let figures = null;
   let rgba = false;
   try {
     const res = await fetchOrGone('/health', undefined, PATIENCE);
@@ -204,7 +185,7 @@ async function applyModelState() {
       models = data.models || [];
       caps = data.capabilities || {};
       samplers = data.samplers || null;
-      knobs = data.knobs || null;
+      figures = data.figures || null;
       rgba = (data.pixel_channels || 3) > 3;
     } else {
       modelHealth = null;
@@ -265,7 +246,7 @@ async function applyModelState() {
   }
   fillSamplers(samplers);
   fillAttention(caps.attention_methods);
-  fillKnobs(knobs);
+  fillMenus(figures);
   applyRecipeDefaults();
   refreshForm();
   updateFinalRes('');

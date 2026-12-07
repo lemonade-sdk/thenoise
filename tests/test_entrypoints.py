@@ -514,9 +514,10 @@ def test_mesh_wires_the_picture_the_tokens_and_the_volume(mesh_runtime, tmp_path
     rendered = rt.pipeline.rendered
     spec = rendered["spec"]
     assert spec.images == (b"png bytes",)
-    assert (spec.latents, spec.steps, spec.octree_resolution) == (1024, 5, 96)
+    assert (spec.steps, spec.seed) == (5, 7)
+    assert (spec.knobs["latents"], spec.knobs["octree_resolution"]) == (1024, 96)
     assert spec.sigmas == (1.0, 0.8, 0.6, 0.4, 0.2, 0.0), "the grid settles the length"
-    assert (spec.bounds, spec.mc_level, spec.seed) == (1.2, 0.01, 7)
+    assert (spec.knobs["bounds"], spec.knobs["mc_level"]) == (1.2, 0.01)
     assert spec.lora_specs == {"dit": ["style:0.7"]}
     assert rendered["output"].suffix == ".glb"
     assert rendered["output"].read_bytes() == b"glTF"

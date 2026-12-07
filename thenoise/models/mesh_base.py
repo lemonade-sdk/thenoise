@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Mapping
 
-from thenoise.mesh.spec import DEFAULT_MESH_SCALE
+from thenoise.mesh.options import DEFAULT_MESH_SCALE, ShapeOptions
 from thenoise.models.base import DiffusionModel
 from thenoise.models.config import MeshSamplingParams
 
@@ -12,6 +12,8 @@ class MeshModel(DiffusionModel):
 
     CAPABILITIES: ClassVar[Mapping[str, Any]] = {**DiffusionModel.CAPABILITIES,
                                                  "mesh": {"i2d": False, "t2d": False}}
+
+    MESH_OPTIONS: ClassVar[type] = ShapeOptions
 
     DEFAULT_PREFS = {
         **DiffusionModel.DEFAULT_PREFS,
@@ -27,7 +29,7 @@ class MeshModel(DiffusionModel):
                                   guidance_scale=spec.guidance_scale, sampler=spec.sampler,
                                   attention=spec.attention, flow_shift=spec.flow_shift)
 
-    def mesh_work(self, spec) -> int:
+    def mesh_work(self, knobs) -> int:
         """What one shape run is worth, which is what the memory claim is sized by."""
         raise ValueError(f"{self.name} varies no shape size and answers no mesh_work()")
 

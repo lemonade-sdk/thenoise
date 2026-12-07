@@ -17,8 +17,9 @@ metadata:
   request sends and the pool naming the list the UI fills from;
 * ``hint``/``ui_min``/``ui_max`` — what the control shows when the honest declared
   range is wider than a useful slider;
-* anything else is stored untouched for the owning surface to interpret (the
-  post-decode chain reads ``filter`` and ``stage``).
+* anything else is stored untouched for the owning surface to interpret
+  (``filter``/``stage`` for a filter chain, ``whole``/``pref``/``stage`` for a shape
+  knob).
 
 Only ``label`` is required, so a knob nobody may leave at an unusable value cannot
 forget to say what it accepts.
@@ -284,6 +285,16 @@ def _bounded(kind: type, name: str, meta: Dict[str, Any]):
     return parse
 
 
+def _simple(hint):
+    """``Optional[X]`` parses as ``X``."""
+    held = getattr(hint, "__args__", ())
+    if type(None) in held:
+        rest = [one for one in held if one is not type(None)]
+        if len(rest) == 1:
+            return rest[0]
+    return hint
+
+
 def add_flags(
     parser: argparse.ArgumentParser,
     cls: type,
@@ -307,8 +318,9 @@ def add_flags(
         meta = entry.metadata
         flag = f"--{prefix}-" if prefix else "--"
         flag += entry.name.replace("_", "-")
-        help = f"{meta.get('help', '')} (default: {entry.default})".strip()
-        kind = hints[entry.name]
+        said = "the model's" if entry.default is None else entry.default
+        help = f"{meta.get('help', '')} (default: {said})".strip()
+        kind = _simple(hints[entry.name])
         default = argparse.SUPPRESS if suppress_unset else entry.default
         if kind is bool:
             parser.add_argument(

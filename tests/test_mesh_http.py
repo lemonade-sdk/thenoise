@@ -263,7 +263,7 @@ def test_a_knob_no_shape_can_use_is_refused_before_the_job(tmp_path):
         with _client(_controller(), queue) as client:
             for knob, value in [("bounds", 700.0), ("mc_level", 3.0), ("latents", 100_000)]:
                 answer = client.post("/jobs/mesh", json={"image": _b64(), knob: value})
-                assert answer.status_code == 400, (knob, answer.text)
+                assert answer.status_code == 422, (knob, answer.text)
                 assert knob in answer.text, (knob, answer.text)
     finally:
         queue.close()

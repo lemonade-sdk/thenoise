@@ -4,10 +4,12 @@ from PIL import Image, ImageDraw
 from conftest import header_of
 from test_dit_hunyuan3d21 import TINY
 from thenoise.dit.hunyuan3d21 import Hunyuan3D21ShapeParams
+from thenoise.mesh.octree import CHUNK
+from thenoise.mesh.options import VolumeOptions
 from thenoise.mesh.spec import OUTPUT_FORMATS, MeshSpec
 
 from thenoise.models.base import Conditioning
-from thenoise.models.config import EncodePromptArgs, MeshDecodeParams, MeshSamplingParams
+from thenoise.models.config import EncodePromptArgs, MeshSamplingParams
 from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
 
 
@@ -172,17 +174,18 @@ def test_a_picture_is_required_and_no_words_stand_in_for_one():
 def test_the_scale_factor_comes_off_before_the_codec_is_queried():
     model = bare()
     latents = torch.full((1, 4, TINY["in_channels"]), 4.0)
-    model.decode_mesh(latents, MeshDecodeParams(octree_resolution=8, bounds=1.0,
-                                                mc_level=0.0, chunk=64))
+    model.decode_mesh(latents, {"octree_resolution": 8, "bounds": 1.0, "mc_level": 0.0})
     assert model.codec.token_calls == 1
     assert torch.allclose(model.codec.last, torch.full((1, 4, TINY["in_channels"]), 2.0))
 
 
 def test_the_tokens_are_refined_once_for_the_whole_volume():
     model = bare()
+    side = 2
+    while (side + 1) ** 3 <= CHUNK:   # wide enough that the sampler has to tile it
+        side += 1
     model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                      MeshDecodeParams(octree_resolution=16, bounds=1.0, mc_level=0.0,
-                                       chunk=32))
+                      {"octree_resolution": side, "bounds": 1.0, "mc_level": 0.0})
     assert model.codec.token_calls == 1
     assert len(model.codec.sdf_calls) > 1
 
@@ -190,8 +193,7 @@ def test_the_tokens_are_refined_once_for_the_whole_volume():
 def test_a_mesh_comes_out_of_the_decode():
     model = bare()
     mesh = model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                             MeshDecodeParams(octree_resolution=32, bounds=1.0, mc_level=0.0,
-                                              chunk=512))
+                             {"octree_resolution": 32, "bounds": 1.0, "mc_level": 0.0})
     assert not mesh.is_empty
     assert mesh.signed_volume() > 0
 
@@ -200,8 +202,7 @@ def test_a_bf16_codec_still_yields_a_mesh():
     model = bare()
     model.codec = LowPrecisionCodec()
     mesh = model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                             MeshDecodeParams(octree_resolution=32, bounds=1.0, mc_level=0.0,
-                                              chunk=512))
+                             {"octree_resolution": 32, "bounds": 1.0, "mc_level": 0.0})
     assert not mesh.is_empty
     assert mesh.vertices.dtype is torch.float32
 
@@ -211,20 +212,20 @@ def test_a_shape_that_never_surfaces_blames_the_field_it_saw():
     model.codec = OneSignCodec()
     with pytest.raises(RuntimeError) as caught:
         model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                          MeshDecodeParams(octree_resolution=16, bounds=1.0, mc_level=0.0,
-                                           chunk=64))
+                          {"octree_resolution": 16, "bounds": 1.0, "mc_level": 0.0})
     assert "no corner changed sign" in str(caught.value)
     assert "3.0000..3.0000" in str(caught.value)
     assert "latents mean 0.000 std 0.000" in str(caught.value)
 
 
 def test_the_volume_defaults_are_a_request_the_mesh_layer_takes():
-    """The numbers are the model's to choose; that they survive the request contract,
-    which is where a defaults change would surface, is what holds here."""
+    """Including the hop from the name a model writes a figure under to the name a request
+    sends it."""
     prefs = Hunyuan3D21ShapeModel.DEFAULT_PREFS
-    resolved = MeshSpec().resolve(prefs)
-    assert resolved.latents == prefs["num_latents"]
-    assert (resolved.octree_resolution, resolved.bounds, resolved.mc_level) == (
+    resolved = MeshSpec().resolve(prefs, VolumeOptions)
+    assert resolved.knobs["latents"] == prefs["num_latents"]
+    assert tuple(resolved.knobs[name] for name in
+                 ("octree_resolution", "bounds", "mc_level")) == (
         prefs["octree_resolution"], prefs["bounds"], prefs["mc_level"])
     assert resolved.output_format in OUTPUT_FORMATS
 

@@ -46,6 +46,21 @@ def fields():
     return found
 
 
+def rungs(name):
+    """The shortcut words a field offers, and the ratio of the model's figure each is."""
+    detail = field_detail(name)
+    if "rungs:" not in detail:
+        return []
+    block = detail[detail.index("rungs:"):]
+    block = block[:block.rindex("]]") + 2]
+    return [(word, float(ratio)) for word, ratio
+            in re.findall(r"\['([^']+)', ([0-9.]+)\]", block)]
+
+
+def fields_with_rungs():
+    return [name for name in fields() if rungs(name)]
+
+
 def field_detail(name):
     body = _object_body("const FIELDS = {", table_source())
     return re.search(rf"^  {name}: \{{(.*?)\}},?$", body, re.S | re.M)[1]

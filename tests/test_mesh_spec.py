@@ -2,13 +2,12 @@ import math
 
 import pytest
 
-from thenoise.mesh.finish.options import DEFAULTS as FINISH_DEFAULTS
-from thenoise.mesh.spec import (
-    DEFAULT_MESH_SCALE, KNOB_PREFS, KNOB_STEPS, OUTPUT_FORMATS, MeshSpec, knob_menu,
-    limits, mode_of,
-)
+from thenoise.mesh.finish.options import DEFAULTS as FINISH_DEFAULTS, MeshFinishOptions
+from thenoise.mesh.options import DEFAULT_MESH_SCALE, VolumeOptions, figures
+from thenoise.mesh.spec import OUTPUT_FORMATS, MeshSpec, mode_of
 from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
 from thenoise.utils.attention import DEFAULT_ATTENTION
+from thenoise.utils.options import option_meta, option_names
 
 DEFAULTS = {
     "attention": DEFAULT_ATTENTION,
@@ -22,14 +21,20 @@ DEFAULTS = {
     "octree_resolution": 384,
     "bounds": 1.01,
     "mc_level": 0.0,
+    "scale": DEFAULT_MESH_SCALE,
 }
 
+PREF_TO_KNOB = {option_meta(VolumeOptions, name).get("pref") or name: name
+                for name in option_names(VolumeOptions)}
 
-PREF_TO_KNOB = {own: knob for knob, own in KNOB_PREFS.items()}
+
+def edges(knob):
+    meta = option_meta(VolumeOptions, knob)
+    return meta["ge"], meta["le"]
 
 
 def resolve(**overrides):
-    return MeshSpec(**overrides).resolve(DEFAULTS)
+    return MeshSpec(**overrides).resolve(DEFAULTS, VolumeOptions)
 
 
 def test_a_picture_makes_it_an_image_to_shape_request():
@@ -47,18 +52,20 @@ def test_several_pictures_are_views_of_the_one_shape_asked_for():
 
 def test_the_models_defaults_fill_what_the_request_left_out():
     resolved = resolve()
-    for knob, own in DEFAULTS.items():
-        assert getattr(resolved, PREF_TO_KNOB.get(knob, knob)) == own, knob
+    for own, value in DEFAULTS.items():
+        name = PREF_TO_KNOB.get(own, own)
+        seen = resolved.knobs[name] if name in resolved.knobs else getattr(resolved, name)
+        assert seen == value, own
 
 
 def test_the_request_values_win_over_the_defaults():
     resolved = resolve(latents=1024, steps=4, guidance_scale=1.0, sampler="dpm++_3m_sde",
                        octree_resolution=96, bounds=1.5, mc_level=0.02, seed=7)
-    assert resolved.latents == 1024
+    assert resolved.knobs["latents"] == 1024
     assert resolved.steps == 4
-    assert resolved.octree_resolution == 96
-    assert resolved.bounds == 1.5
-    assert resolved.mc_level == 0.02
+    assert resolved.knobs["octree_resolution"] == 96
+    assert resolved.knobs["bounds"] == 1.5
+    assert resolved.knobs["mc_level"] == 0.02
     assert resolved.seed == 7
 
 
@@ -92,7 +99,7 @@ def test_a_ladder_that_is_not_one_is_refused_by_what_makes_it_one():
 
 
 def test_the_latent_field_is_the_token_count_not_the_image_size():
-    assert resolve(latents=8192).latents == 8192
+    assert resolve(latents=8192).knobs["latents"] == 8192
     with pytest.raises(Exception, match="greater than"):
         MeshSpec(latents=0)
 
@@ -166,70 +173,66 @@ def test_every_promised_container_resolves_and_is_written():
     {"num_latents": 3072, "octree_resolution": 256, "bounds": 1.0, "mc_level": 1 / 256,
      "scale": 400},
 ])
-def test_a_menu_is_the_models_own_numbers_scaled_by_each_step(prefs):
-    """The pane's menus are the shipped model's own values scaled: a request picks a word and
-    the number arrives with it, and another model of the medium answers with its own."""
-    menu = knob_menu(prefs)
-    for knob, steps in KNOB_STEPS.items():
-        own = prefs.get(KNOB_PREFS.get(knob, knob))
+def test_the_server_answers_with_its_numbers_and_their_edges(prefs):
+    offered = figures(VolumeOptions, prefs)
+    for knob in option_names(VolumeOptions):
+        own = prefs.get(option_meta(VolumeOptions, knob).get("pref") or knob)
         if own is None:
-            assert knob not in menu, knob
+            assert knob not in offered, knob
             continue
-        offered = menu[knob]
-        assert [one["name"] for one in offered] == [word for word, _ in
-                                                    steps][:len(offered)]
-        for one, (_, ratio) in zip(offered, steps):
-            assert one["value"] == pytest.approx(own * ratio)
+        low, high = edges(knob)
+        assert offered[knob] == {"figure": own, "low": low, "high": high}, knob
 
 
-def test_a_menu_stops_where_a_request_would_be_refused():
-    """A model trained near an edge must not be offered past it, and a step that falls away
-    takes its word with it rather than renaming what is left."""
-    prefs = {"num_latents": 12000, "octree_resolution": 700, "bounds": 7.0,
-             "mc_level": 0.4}
-    menu = knob_menu(prefs)
-    for knob, offered in menu.items():
-        assert len(offered) < len(KNOB_STEPS[knob]), knob
-        assert offered[-1]["value"] == prefs[KNOB_PREFS.get(knob, knob)], knob
-        assert [one["name"] for one in offered] == [word for word, _ in
-                                                    KNOB_STEPS[knob]][:len(offered)]
+def test_a_knob_the_model_has_no_figure_for_is_not_offered():
+    assert list(figures(VolumeOptions, {"num_latents": 4096})) == ["latents"]
+    assert figures(VolumeOptions, {}) == {}
 
 
-def test_a_knob_the_model_has_no_value_for_offers_no_menu():
-    assert set(knob_menu({"num_latents": 4096})) == {"latents"}
-    assert knob_menu({}) == {}
+def test_the_figures_a_pane_scales_by_are_ones_a_request_can_ask_for():
+    for knob, own in figures(VolumeOptions,
+                             Hunyuan3D21ShapeModel.DEFAULT_PREFS).items():
+        assert resolve(**{knob: own["figure"]}).knobs[knob] == own["figure"], knob
 
 
-def test_every_offered_value_is_one_a_request_can_ask_for():
-    for knob, steps in knob_menu(Hunyuan3D21ShapeModel.DEFAULT_PREFS).items():
-        for step in steps:
-            assert getattr(resolve(**{knob: step["value"]}), knob) == step["value"], step
+def test_a_knob_is_declared_once_on_the_request():
+    """A name restated by the hand-written body takes its edges from whichever pydantic
+    saw it last."""
+    declared = set(option_names(VolumeOptions)) | set(option_names(MeshFinishOptions))
+    for base in MeshSpec.__mro__[1:]:
+        restated = declared & set(getattr(base, "__annotations__", ()))
+        assert not restated, f"{base.__name__} restates {sorted(restated)}"
+    for knob in option_names(VolumeOptions):
+        assert knob in MeshSpec.model_fields, (
+            f"{knob} is only an extra name, so the wire never types it")
 
 
 def test_the_numbers_no_shape_can_use_are_refused_by_name():
-    """Past either edge, and named: the refusal has to say which knob it was, and the
-    edges are the ones the check, the pane and this test all read from."""
-    for knob in KNOB_STEPS:
-        low, high, _ = limits(knob)
+    """Named, and read from the declaration rather than a copy of its edges."""
+    for knob in option_names(VolumeOptions):
+        low, high = edges(knob)
         for bad in (high + 1, low - 1):
             with pytest.raises(ValueError, match=knob):
                 resolve(**{knob: bad})
 
 
-def test_a_refusal_names_the_edges_it_was_checked_against():
-    for knob in ("latents", "bounds", "mc_level", "octree_resolution", "scale"):
-        low, high, why = limits(knob)
-        with pytest.raises(ValueError, match=f"{knob} must be between {low} and {high}"):
+def test_a_refusal_names_the_edge_it_was_checked_against():
+    for knob in option_names(VolumeOptions):
+        low, high = edges(knob)
+        with pytest.raises(ValueError) as refused:
             resolve(**{knob: high * 1000 if low >= 0 else -high * 1000})
+        said = str(refused.value)
+        assert any(one in said for one in (f"{high:g}", f"{low:g}")), (knob, said)
 
 
 def test_an_unscaled_shape_spans_the_volume_it_was_sampled_from():
-    assert resolve().scale == DEFAULT_MESH_SCALE
+    assert resolve().knobs["scale"] == DEFAULT_MESH_SCALE
 
 
 def test_units_are_nobody_s_business_until_someone_asks():
-    assert resolve(scale=100.0).scale == 100.0
-    assert MeshSpec().resolve({**DEFAULTS, "scale": 0.001}).scale == 0.001
+    assert resolve(scale=100.0).knobs["scale"] == 100.0
+    assert MeshSpec().resolve({**DEFAULTS, "scale": 0.001},
+                              VolumeOptions).knobs["scale"] == 0.001
 
 
 def test_a_scale_that_is_not_a_positive_number_refuses_the_request():
