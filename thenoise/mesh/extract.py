@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Optional
 
 import torch
 from torch import Tensor
@@ -67,24 +68,40 @@ _FLIP = (ORIENTATION < 0).to(torch.long)
 
 @dataclass(frozen=True)
 class Mesh:
-    """A triangle soup: ``[V, 3]`` positions and ``[F, 3]`` indices into them."""
+    """A triangle soup: ``[V, 3]`` positions, ``[F, 3]`` indices into them, and one colour per
+    position when it has one."""
 
     vertices: Tensor
     faces: Tensor
+    colors: Optional[Tensor] = None
+
+    def __post_init__(self) -> None:
+        if self.colors is None:
+            return
+        if self.colors.ndim != 2 or self.colors.shape[0] != self.vertices.shape[0]:
+            raise ValueError(f"a colour per position is [V, 3] or [V, 4], got "
+                             f"{tuple(self.colors.shape)}")
+        if self.colors.shape[1] not in (3, 4):
+            raise ValueError(f"a colour is three or four channels, got {self.colors.shape[1]}")
 
     @property
     def is_empty(self) -> bool:
         return self.faces.shape[0] == 0
 
+    def with_colors(self, colors: Optional[Tensor]) -> "Mesh":
+        """The same surface, painted."""
+        return Mesh(self.vertices, self.faces, colors)
+
     def cpu(self) -> "Mesh":
         """The mesh detached and on the host, which is where every writer starts."""
-        return Mesh(self.vertices.detach().cpu(), self.faces.detach().cpu())
+        return Mesh(self.vertices.detach().cpu(), self.faces.detach().cpu(),
+                    None if self.colors is None else self.colors.detach().cpu())
 
     def scaled(self, factor: float) -> "Mesh":
         """Positions about the origin; unscaled is the same mesh, not a copy."""
         if factor == 1.0:
             return self
-        return Mesh(self.vertices * factor, self.faces)
+        return Mesh(self.vertices * factor, self.faces, self.colors)
 
     def corners(self) -> Tensor:
         """Every face as its three positions."""
@@ -121,7 +138,8 @@ class Mesh:
                             device=self.faces.device)
         lookup[keep_vertices] = torch.arange(int(keep_vertices.sum()),
                                              device=self.faces.device)
-        return Mesh(self.vertices[keep_vertices], lookup[self.faces[keep_faces]])
+        return Mesh(self.vertices[keep_vertices], lookup[self.faces[keep_faces]],
+                    None if self.colors is None else self.colors[keep_vertices])
 
     def signed_volume(self) -> Tensor:
         """The volume the faces enclose, positive when they face outward."""
