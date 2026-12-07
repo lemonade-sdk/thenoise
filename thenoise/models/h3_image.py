@@ -17,13 +17,13 @@ from typing import List, Optional, Tuple
 
 import torch
 
-from thenoise.dit.h3 import sampling as h3_sampling
 from thenoise.dit.h3.encoder import VISION_SHORT_EDGE, load_h3_text_encoder
 from thenoise.dit.h3.checkpoint import (
     H3_IMAGE_SIGNATURE,
     detect_params,
     load_h3_image_dit,
 )
+from thenoise.dit.h3 import sampling as h3_sampling
 from thenoise.dit.h3.layout import PATCH_SIZE, Layout, pad_to_patch
 from thenoise.dit.h3.trunk import H3Params
 from thenoise.models.base import (
@@ -33,7 +33,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.samplers import Step, sigma_ladder
-from thenoise.upscale import LatentUpscaler, VAEPixelUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing, resize_to_short_edge
 from thenoise.utils.text_encoder import PICTURE_LABEL
 from thenoise.utils.math import round_up
@@ -78,6 +78,8 @@ class H3ImageModel(PixelModel):
     )
 
     REF_METHODS = ("index_timestep_zero", VISION_REF_METHOD)
+
+    LATENT_UPSCALE = UpscalerSpec("vae-round-trip", scale=2)
 
     SIGNATURE = H3_IMAGE_SIGNATURE
 
@@ -194,20 +196,25 @@ class H3ImageModel(PixelModel):
 
     def begin_sampling(self, schedule: List[Step]) -> None:
         """The sigmas of this run's schedule, which the head bank averages over."""
-        sigmas = [float(step.t) for step in schedule]
-        if schedule:
-            sigmas.append(float(schedule[-1].t) - float(schedule[-1].delta))
-        self._sample_sigmas = torch.tensor(sigmas, dtype=torch.float32)
+        super().begin_sampling(schedule)
+        self._sample_sigmas = torch.tensor(self._run_sigmas, dtype=torch.float32)
 
     def schedule(self, params: SamplingParams) -> list[Step]:
-        """Uniform in the distilled grid's index — the grid itself at ``pdd_steps`` steps."""
-        ladder = sigma_ladder(self.params.pdd_sigmas, params.steps)
+        """Uniform in the distilled grid's index — the grid itself at ``pdd_steps`` steps.
+
+        The grid has no shift in it to bend, so a requested one walks the audiovisual
+        model's instead, which is this repo's only other H3 recipe.
+        """
+        shift = params.flow_shift
+        if shift is None:
+            ladder = sigma_ladder(self.params.pdd_sigmas, params.steps)
+        else:
+            ladder = h3_sampling.get_sigmas(params.steps, shift=shift)
+            self.warn_off_release_ladder(
+                shift, "the audiovisual model's grid, while its output heads are the "
+                       f"{self.params.pdd_steps} points of the distilled one")
         return [Step(t=ladder[i], delta=ladder[i] - ladder[i + 1])
                 for i in range(params.steps)]
-
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma along the distilled grid."""
-        return h3_sampling.percent_to_sigma(self.params.pdd_sigmas, percent)
 
     def denoise_step(
         self,
@@ -245,11 +252,6 @@ class H3ImageModel(PixelModel):
     # ------------------------------------------------------------ editing
     def encode_reference(self, pixels: torch.Tensor) -> torch.Tensor:
         return self.vae.encode_pixels_to_latents(pixels.unsqueeze(0))
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        """Weight-free VAE round trip: no latent upscaler has been trained for 24 channels."""
-        return VAEPixelUpscaler(self.vae, scale=self.UPSCALE_SCALE)
 
 
 def _as_list(value) -> list:

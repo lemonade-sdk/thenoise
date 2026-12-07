@@ -259,11 +259,13 @@ class Runtime:
 
         The adapter's ``CAPABILITIES`` plus ``ref_methods``, which lives on the class
         as :attr:`DiffusionModel.REF_METHODS` because it describes a request field
-        rather than a feature switch.
+        rather than a feature switch, and ``upscale``, which is asked of the adapter
+        because a pass can depend on a component this runtime did or did not load.
         """
         if self._model is None:
             return {}
         return {**self._model.CAPABILITIES,
+                "upscale": self._model.upscale_capability(),
                 "ref_methods": list(self._model.REF_METHODS),
                 "attention_methods": list(self._model.attention_methods())}
 

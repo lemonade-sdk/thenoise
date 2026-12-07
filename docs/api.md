@@ -59,7 +59,8 @@ is answered straight away with **HTTP 202** and the job that now owns it:
  "progress": {"stage": "sampling", "step": 6, "of": 8},
  "resolved": {"mode": "t2i", "width": 1024, "height": 1024, "steps": 8, "sigmas": null,
               "guidance_scale": 1.0, "sampler": "euler", "seed": 7412,
-              "upscale_factor": 1.0, "upscale_type": "refined", "pixel_upscaler": null,
+              "upscale": {"passes": [], "sampled": [1024, 1024],
+                          "delivered": [1024, 1024]},
               "kv_cache": false, "ref_method": null, "lora_specs": {}}}
 ```
 
@@ -70,8 +71,9 @@ serve is answered with **400**.
 
 `progress.stage` runs `loading`, then `conditioning`, `sampling` (counting `step` of
 `of`), `decoding` and `postprocessing` for an image — with `upscaling` between sampling
-and decode when the request refines — and `loading`, `sampling`, `decoding`, `encoding`
-for a video. A finished job's stage is its terminal status.
+and decode when the request refines — and `loading`, `sampling`, `upscaling`, `decoding` and `encoding`
+for a video, where `of` counts the spans and the cleaning together. A finished job's stage
+is its terminal status.
 
 Once the status is `completed`, `GET /jobs/{id}/content` answers with the PNG or the
 MP4/WebM bytes whose `mime_type` the status names. A finished artifact is **handed out
@@ -100,6 +102,58 @@ curl -sS localhost:8000/jobs/$id | jq -r .status      # queued, running, complet
 curl -sS localhost:8000/jobs/$id/content -o fox.png
 ```
 
+## Custom sigmas
+
+Every diffused medium can be told which ladder of noise levels to walk instead of the
+model's own schedule: `sigmas` is a list of decreasing values in `[0.0, 1.0]`, where `1.0`
+is pure noise and `0.0` is clean. The values are the ones the model's own schedule
+produces, so they are used verbatim — no resolution-dependent shift is applied on top.
+
+- The trailing `0.0` is implied: `[1.0, 0.8, 0.5]` and `[1.0, 0.8, 0.5, 0.0]` are the
+  same 3-step schedule (ComfyUI's `BasicScheduler` convention). The grid decides how long
+  the run is — `steps` becomes `len(sigmas) - 1` — and progress, the echo and the cache
+  keys all read that one number.
+- The grid must be strictly decreasing and inside `[0.0, 1.0]`; anything else is rejected
+  with **HTTP 400**.
+- `sigmas: []` switches a grid off explicitly, taking the model's schedule back.
+- A grid can arrive from a checkpoint marker as well as from the request, and which one
+  brought it decides what gives way: a request asking its own `steps` is the newer answer,
+  so a marker's grid steps aside and the model schedule runs, while a grid the request
+  brought wins over `steps` — the server logs a warning when the two disagree.
+- Beside `flow_shift`, the other way of choosing a ladder, `sigmas` is a **400**: the two
+  are one question and answering it twice leaves every later reader to guess which was
+  meant. A model's own default shift is the ladder the grid replaces rather than a second
+  answer, so a grid on its own is fine.
+- A refine pass keeps its own short, low-strength sub-schedule: the ladder is the DiT's.
+  `refine_sigmas` writes that tail out, and refuses the same company
+  (see [Upscale passes](#upscale-passes)).
+- The resolved grid, terminal `0.0` included, is echoed with the run under `sigmas`, and
+  for an image it is recorded in the PNG `generation_data` chunk too.
+
+On the command line the same field is `--sigmas`, on `generate`, `edit`, `video` and
+`mesh`.
+
+## Ladder shifts
+
+Every diffused medium can also be told how the model's own ladder is bent, rather than which
+ladder to walk: `flow_shift` re-weights the schedule the model would have used and leaves
+`steps` the length of the run. It is the other answer to *what ladder*, so it is refused
+beside `sigmas`.
+
+The number is the linear form of the shift; where a model was released by the exponential form,
+the conversion happens inside that adapter, and the wire, the CLI and the record all carry the
+linear one. A model that derives its shift from the size of the canvas keeps deriving it until a
+request answers the question, and then walks one ladder at every size. A model whose released
+ladder has no shift in it honours the field with the ladder its family shifts, and says once in
+the log that it left the release's.
+
+The shift a run settled on is echoed with it under `flow_shift` — even beside a `sigmas` grid,
+where it describes the ladder the grid replaced — and for an image it is recorded in the PNG
+`generation_data` chunk too.
+
+On the command line the same field is `--flow-shift`, on `generate`, `edit`, `video` and
+`mesh`.
+
 ## Video generation
 
 When a video model is loaded, TheNoise serves it through either the synchronous
@@ -116,11 +170,15 @@ defaults when optional fields are omitted.
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
 | `attention` | string | `auto` (default), `full` or `optimized` — how attention is computed. See [`attention_methods`](#get-health) |
 | `negative_prompt` | string | Optional negative text prompt |
-| `width`, `height` | integer | Video dimensions |
+| `width`, `height` | integer | Where the DiT samples, as the model rounds it. The echo also gives `delivered_width` / `delivered_height`, which is what the file holds |
 | `frames` | integer | Desired frame count |
 | `duration`, `fps` | number, integer | Duration in seconds and frames/second; explicit `frames` takes priority |
 | `steps`, `guidance_scale`, `seed` | number | Sampling parameters |
-| `flow_shift` | number | Noise schedule shift. Defaults to the model's release value |
+| `sigmas` | float[] | A ladder to walk instead of the model's schedule; it settles the step count too, and `flow_shift` is refused beside it (see [Custom sigmas](#custom-sigmas)) |
+| `upscale` | boolean \| null | The clip's latent pass. `null` takes `GET /health`'s `upscale.default` — `true` for a release whose recipe is the pass; `false` delivers what the DiT sampled |
+| `refine_steps`, `refine_denoise` | int, number | How long the cleaning runs and how far it re-noises. Asking for either asks for the pass. See [upscale passes](#upscale-passes) |
+| `refine_sigmas` | float[] | The cleaning's tail written out, `0.0` implied: where it starts and how long it runs. Refused beside the two above |
+| `flow_shift` | number | The model's ladder walked at this bend instead (see [Ladder shifts](#ladder-shifts)) |
 | `sampler` | string | Denoising solver, model default when omitted — one of `GET /health`'s `samplers` |
 | `lora_specs` | string[] \| object | Optional LoRAs, as `name:weight`, looked up in `--lora-dir`. A model with more than one LoRA-able component also takes them by component: `{"dit": ["a:0.8"], "dit_low": ["b"]}` |
 | `output_format` | string | `mp4` or `webm` (model default when omitted) |
@@ -195,6 +253,8 @@ one refuses the second picture.
 | `model` | string | Optional loaded model name, checked if provided |
 | `latents` | integer | Latent tokens to denoise |
 | `steps`, `guidance_scale`, `seed` | number | Sampling parameters |
+| `sigmas` | float[] | A ladder to walk instead of the model's schedule; it settles the step count too, and `flow_shift` is refused beside it (see [Custom sigmas](#custom-sigmas)) |
+| `flow_shift` | number | The model's ladder walked at this bend instead (see [Ladder shifts](#ladder-shifts)) |
 | `sampler` | string | Denoising solver — one of `GET /health`'s `samplers` |
 | `octree_resolution` | integer | Finest voxel grid the surface is cut from; the field that costs the most |
 | `bounds` | number | Half-width of the sampled volume, in latent units |
@@ -224,7 +284,11 @@ curl -fS http://127.0.0.1:8000/mesh -H 'content-type: application/json' \
 {"status": "ok", "models": ["qwen_image"], "medium": "image",
   "samplers": ["er_sde", "euler", "unipc"],
   "capabilities": {"image": {"t2i": true, "i2i": true}, "kv_cache": true,
-                   "upscale": true, "ref_methods": ["index", "index_timestep_zero", "vision"],
+                   "upscale": {"default": false,
+                               "passes": [{"domain": "latent", "name": "sesqui:wan21",
+                                           "scale": 2,
+                                           "refine": {"steps": 1, "denoise": 0.25}}]},
+                   "ref_methods": ["index", "index_timestep_zero", "vision"],
                    "attention_methods": ["auto", "full"]}}
 ```
 
@@ -254,8 +318,18 @@ adapter's own `CAPABILITIES` dict plus the two lists a request chooses from:
 
 The request modes sit under their medium: `t2i` and `i2i` under `image`, `t2v`, `i2v`,
 `flf2v` and `ref2v` under `video`. A model answers the other medium with `null`.
-`kv_cache` and `upscale` are not modes, so they stay at the top; either medium
-can use them.
+`kv_cache` is not a mode, so it stays at the top; either medium can use it.
+
+`upscale` is the latent pass on offer, or `false` where the model has none — a shape
+model, whose latent has no grid to grow, a clip whose release ships no upscaler, and any
+model whose pass *is* a checkpoint that was not loaded.
+`default` answers a request that says nothing about upscaling: `true` means the model runs
+its pass unless it is told not to. Each pass names its `domain` (`latent` before the decode,
+`pixel` after it), its `name`, the `scale` it multiplies each side by, and the `refine`
+that cleans what it grew — `denoise` being the sigma that starts from. These are the same
+keys a request sets and a PNG records, so a client reads one vocabulary everywhere. A tail
+the caller wrote out is recorded as the grid it is (`{"sigmas": [0.4, 0.1, 0.0]}`), since
+`steps` and `denoise` both follow from it.
 
 `ref2v` is whether the loaded model has anywhere in its packing for a picture the clip is
 asked to resemble — as opposed to the frames it starts or ends on, which are `i2v` and
@@ -287,7 +361,8 @@ tower, which steers what gets drawn and leaves nothing of the picture in place. 
 model's `ref_methods` says which of those it offers; naming one it lacks is a 400.
 
 The web UI reads all of this to decide what to show: the Edit tab follows
-`i2i`, the clip form's Reference box follows `video.ref2v`, and
+`i2i`, the clip form's Reference box follows `video.ref2v`, the Upscale picker and its
+refine knobs follow `upscale` on either medium, and
 `attention_methods` decides whether the Attention picker is there at all — the picker's
 own first option is the empty one, so two further words are needed before it is a choice,
 and a model answering `auto` and `full` only hides the control. `medium` decides what the Generate tab becomes — a clip form for a
@@ -312,12 +387,14 @@ index_timestep_zero` (see [`/edit`](#post-edit)).
 | `height` | `int` | model default | Output height in pixels |
 | `steps` | `int` | model default | Number of denoising steps |
 | `sigmas` | `float[]` | model default | Custom sigma grid, replacing `steps` (see [Custom sigmas](#custom-sigmas)) |
+| `flow_shift` | `float` | model default | The model's ladder walked at this bend instead; refused beside `sigmas` (see [Ladder shifts](#ladder-shifts)) |
 | `guidance_scale` | `float` | model default | CFG scale (≤ 1.0 disables CFG) |
 | `seed` | `int` | random | Random seed (`-1` for random) |
-| `upscale` | `bool` | `false` | 2× latent-space upscale with refine denoise |
-| `upscale_factor` | `float` | `1.0` | Upscale factor (max depends on the pixel upscaler scale) |
-| `upscale_type` | `string` | `refined` | `refined` (latent 2x + refiner) or `no-refiner` (pixel upscaler only) |
-| `pixel_upscaler` | `string` | `null` | Pixel upscaler name (no `.safetensors` suffix) from `--upscaler-dir` |
+| `upscale` | `bool\|null` | the model's answer | Run the model's latent upscale pass: its own transform of the latent, then the low-strength refine that cleans it. `null` takes the answer `GET /health` reports as `upscale.default`; `false` decodes what the DiT sampled |
+| `refine_steps` | `int\|null` | the model's recipe | Solver steps the refine runs; `0` hands the transform's output to the codec undenoised. Asking for it also asks for the latent pass |
+| `refine_denoise` | `float\|null` | the model's recipe | How far the refine re-noises the grown latent, in `[0.0, 1.0]` — the sigma it starts from, so it means the same on a shifted schedule. Asking for it also asks for the latent pass |
+| `refine_sigmas` | `float[]\|null` | the model's recipe | The cleaning's ladder written out, decreasing to an implied `0.0`: where it starts and how long it runs. Refused beside the two above. Asks for the latent pass |
+| `pixel_upscaler` | `string` | `null` | Pixel upscaler name (no `.safetensors` suffix) from `--upscaler-dir`, run after the decode. Its own scale comes off its file |
 | `sampler` | `string` | model default | Denoising solver — one of `GET /health`'s `samplers` |
 | `attention` | `string` | model default | How attention is computed — one of `GET /health`'s `attention_methods`. Every medium takes it; a model with one way to compute it answers only `auto` and `full` |
 | `kv_cache` | `boolean` | auto | Reuse step-invariant K/V across denoising steps. T2I defaults off (opt-in); compatible edits auto-enable based on `ref_method`. Explicit `true` requires model support |
@@ -348,27 +425,40 @@ curl -s localhost:8000/text2image \
   --output /tmp/fox.png
 ```
 
-### Custom sigmas
+### Upscale passes
 
-`sigmas` replaces `steps` with an explicit denoising schedule: a list of decreasing
-noise levels in `[0.0, 1.0]`, where `1.0` is pure noise and `0.0` is clean. The values
-are the same ones the model's own schedule produces, so they are used verbatim - no
-resolution-dependent shift is applied on top.
+Between the DiT and the file on disk a run may make up to two **passes**: a *latent* pass
+that transforms the sampled latent before the decode and is then cleaned by a short,
+low-strength **refine** — the assumption being that whatever enlarged a latent did not
+do it cleanly — and a *pixel* pass after the decode, the named net from
+`--upscaler-dir`. What a request asks for is turned into that list once, before any
+weight is staged, and the list is what every later stage reads: the job's `resolved`
+echo, the PNG's `upscale` record, and the size of the file.
 
-- The trailing `0.0` is implied: `[1.0, 0.8, 0.5]` and `[1.0, 0.8, 0.5, 0.0]` are the
-  same 3-step schedule (ComfyUI's `BasicScheduler` convention). The step count is
-  always `len(sigmas) - 1`.
-- The grid must be strictly decreasing and inside `[0.0, 1.0]`; anything else is
-  rejected with **HTTP 400**.
-- `sigmas` wins over `steps` in the same request. When the two disagree
-  the server logs a warning and runs the grid.
-- `sigmas: []` switches a default grid off explicitly.
-- The upscale refine pass is unaffected: it keeps its own short, low-strength
-  sub-schedule.
-- The resolved grid (terminal `0.0` included) is recorded in the PNG `generation_data`
-  chunk.
+The gains are not asked for, because they cannot be negotiated. A latent pass multiplies
+by what its weights were trained for — 2× for every image release today — and a pixel net
+by the scale read off its own file. So a request cannot name a total that the passes
+cannot deliver, and what a caller gets back is what ran:
 
-There is no CLI flag for `sigmas`: it is an API-only field.
+```json
+{"upscale": {"passes": [{"domain": "latent", "name": "sesqui:wan21", "scale": 2,
+                         "refine": {"steps": 1, "denoise": 0.25}},
+                        {"domain": "pixel", "name": "RealESRGAN_x4plus", "scale": 4}],
+             "sampled": [1024, 1024], "delivered": [8192, 8192]}}
+```
+
+`sampled` is what `width`/`height` meant — the canvas the DiT samples, which is still
+what those fields are charged for on every medium — and `delivered` is what the file
+holds. An upscale that names nothing leaves both equal and `passes` empty.
+
+`upscale: false` alongside `refine_steps`, `refine_denoise` or `refine_sigmas` is a **400**:
+those size a pass the request declined. So is `refine_sigmas` beside either of the other two,
+whose answers a grid already gives. Asking for a latent pass from a model that has none is a
+**400** naming the model.
+
+There used to be `upscale_factor` and `upscale_type` here. What a run delivers follows from
+the passes and the weights behind them, so there is nothing left to ask for: the factor is
+what the passes multiply to, and `no-refiner` is `upscale: false` with a `pixel_upscaler`.
 
 ```bash
 curl -s localhost:8000/text2image \
@@ -609,4 +699,7 @@ A route answers a refusal in the format it speaks.
 | `500` | Unexpected failure, logged with a traceback |
 | `503` | No model loaded for `/text2image` / `/edit`, or a job the queue cannot take because nothing is loaded or the server is shutting down |
 
-A body the request contract itself refuses — an unknown field, a type it cannot read, a value outside its bounds (`frames: 0`) — is FastAPI's `422` JSON report.
+A body the request contract itself refuses — a type it cannot read, a value outside its
+bounds (`frames: 0`, `refine_denoise: 1.5`) — is FastAPI's `422` JSON report.
+
+Unknown fields are ignored.

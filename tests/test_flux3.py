@@ -11,7 +11,7 @@ import contextlib
 import pytest
 import torch
 
-from conftest import write_safetensors
+from conftest import place_lora, write_safetensors
 from thenoise.dit.flux3.encoder import (
     OUTPUT_LAYERS,
     PAD_MULTIPLE,
@@ -34,7 +34,8 @@ from thenoise.dit.flux3.utils import detect_params, fuse_qkv_state
 from thenoise.models import Flux3Model
 from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, SamplingParams
-from thenoise.utils.lora import _combine, _normalize_lora_sd
+from thenoise.utils.lora import _combine
+from thenoise.utils.math import time_shift
 from thenoise.utils.timestep import timestep_embedding
 
 # Two heads of the released 128; ``(2, 2, 2, 2)`` is the released 4-axis split.
@@ -261,8 +262,7 @@ def test_schedule_is_the_reference_shift_of_a_linear_grid():
     assert all(a > b for a, b in zip(ts, ts[1:]))
 
     raw = torch.linspace(1, 0, 5).tolist()
-    shifted = [(s * FLOW_SHIFT) / (1 + (FLOW_SHIFT - 1) * s) for s in raw]
-    assert ts == pytest.approx(shifted)
+    assert ts == pytest.approx([time_shift(s, FLOW_SHIFT) for s in raw])
 
 
 def test_target_times_are_the_grid_each_step_jumps_to():
@@ -534,7 +534,7 @@ def test_loras_naming_the_separate_projections_land_on_the_fused_one():
         parts[f"single_blocks.0.{proj}.lora_B.weight"] = up
         deltas[proj] = up @ down
 
-    fused, _ = _normalize_lora_sd(parts, None, {"qkv": Flux3Model.lora_fusions["qkv"]})
+    fused = place_lora(parts, ["single_blocks.0.qkv"], Flux3Model.lora_aliases)
 
     assert set(fused) == {"single_blocks.0.qkv"}
     pair = _combine(fused["single_blocks.0.qkv"], 3 * out)

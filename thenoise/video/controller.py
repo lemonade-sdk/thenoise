@@ -1,10 +1,10 @@
 """The video pipeline controller — what ``PipelineController`` is to an image model.
 
 Owns the inference-mode boundary, what a request may ask of the loaded model, the
-single-entry cache over the two encode stages, which component is resident for which
-span and the headroom each stage asks for, progress and cancellation, LoRA switching,
-the streamed decode and the container. The adapter keeps the kernels — encode, seed,
-schedule, one denoise step, the codec's frames — and knows nothing about jobs or how
+single-entry cache over the encode stages and the clip latent, which component is resident
+for which span and the headroom each stage asks for, progress and cancellation, LoRA
+switching, the streamed decode and the container. The adapter keeps the kernels — encode,
+seed, schedule, one denoise step, the codec's frames — and knows nothing about jobs or how
 long a stage may take, which is also what lets ``Runtime.run`` rebuild an adapter that
 reports itself unfit.
 """
@@ -24,8 +24,9 @@ from tqdm import tqdm
 from thenoise.inference import inference
 from thenoise.jobs import Cancellation, stepping
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
-from thenoise.samplers import check_sampler, create_sampler
+from thenoise.samplers import check_sampler, create_sampler, run_schedule
 from thenoise.stages import Stages
+from thenoise.upscale import run_pass
 from thenoise.utils.image_tensor import load_image, pil_to_pixels, pixels_to_pil
 from thenoise.utils.media import ReferenceMedia, read_reference
 from thenoise.utils.lora_roles import check_lora_roles
@@ -85,6 +86,27 @@ class VideoPipelineController:
                 file_digest([guide.media for guide in spec.references]))
 
     @staticmethod
+    def _cache_key_sampling(prompt_key: tuple, params: VideoSamplingParams,
+                            spec: ResolvedVideo) -> tuple:
+        """Key for the denoise spans: the clip latent as the DiT left it.
+
+        The plan is not in it, which is the point of the slot: the spans walk the same
+        ladder whether or not a latent pass follows them, so a request that declined one
+        can be finished at the pass's canvas for the price of the cleaning alone. Nor does
+        anything upstream of here depend on the plan, which is what keeps a slot written
+        later from invalidating the spans: ``store`` clears every slot after the one it
+        writes, and the reference encode is upstream of here.
+
+        ``params`` is the whole of what a span consumes besides its conditioning, and the
+        LoRAs travel with the role they were asked for, because a span switches them per
+        expert. The ladder travels beside ``params`` rather than inside it — a grid is the
+        run's business, not an adapter's — so two ladders of one count cannot share a slot.
+        """
+        return ("sampling", prompt_key, params, spec.sigmas,
+                tuple(sorted((role, tuple(specs))
+                             for role, specs in spec.lora_specs.items())))
+
+    @staticmethod
     def _reference_images(spec: ResolvedVideo) -> list[Image.Image]:
         """The clip's own frames, [] for text-to-video."""
         return [load_image(io.BytesIO(data))
@@ -113,14 +135,17 @@ class VideoPipelineController:
                 progress: Callable[[str, int, int], None], output: Path) -> None:
         """Encode -> denoise -> decode into ``output``, checking ``token`` throughout.
 
-        The clip latent is not cached: nothing downstream of sampling exists for video.
+        The clip latent the DiT hands back is cached, so a request that declined a latent
+        pass can be answered with one without walking the spans again.
         """
         model = self.model
-        # A frame sizes the stages that hold a frame. Decoding is the model's to size:
-        # frames reach the container as they are handed back, but a codec whose decoder
-        # runs over the whole clip first holds the whole clip while it does.
+        # A frame sizes the stages that hold a frame, at the canvas the DiT samples.
+        # Decoding is the model's to size: frames reach the container as they are handed
+        # back, but a codec whose decoder runs over the whole clip first holds the whole
+        # clip while it does -- and it decodes the canvas the file holds, not this one.
         pixels = spec.width * spec.height
         decoding = model.decoded_pixels(spec)
+        passes = spec.plan.pre_decode if spec.plan is not None else ()
         with inference():
             if spec.lora_specs and not model.lora_dir:
                 raise ValueError("video LoRAs require --lora-dir")
@@ -132,8 +157,6 @@ class VideoPipelineController:
             )
             images = self._reference_images(spec)
             guides = self._guides(spec)
-            # What the text encoder is shown: a reference clip is one picture to it, for
-            # as long as the presentation of a clip and its sound is unwritten.
             posters = [media.frames[0] for media in guides if media.frames]
             ref_key = None
             if images or guides:
@@ -167,61 +190,75 @@ class VideoPipelineController:
                 cache="prompt", key=prompt_key)
             token.check()
 
-            latents = model.init_latents(params)
             x = None
             cond = None
             done = 0
 
             segments = model.segments(
-                params, model.schedule(params), spec.guidance_scale
+                params, run_schedule(model, params, spec.sigmas), spec.guidance_scale
             )
-            total_steps = sum(len(segment.steps) for segment in segments)
-            previous = None
+            # One clock over the spans and whatever cleaning the passes run, so a clip
+            # whose recipe is two spans still reports one schedule to completion.
+            total_steps = sum(len(segment.steps) for segment in segments) + sum(
+                passed.refine.count for passed in passes if passed.refine is not None)
+            sampling_key = self._cache_key_sampling(prompt_key, params, spec)
 
-            for segment in segments:
-                # LTX requires an upscaling/re-noising transition between
-                # its two sampling phases. Other models use the default no-op.
-                if previous is not None:
-                    x = model.transition_segment(
-                        x, previous, segment, params, token
+            if self._cache.hit("sampling", sampling_key):
+                x = self._cache.get("sampling")
+                latents = None
+                done = sum(len(segment.steps) for segment in segments)
+                progress("sampling", done, total_steps)
+                if passes:
+                    last = segments[-1]
+                    cond = stages.run(self._open_span, spec, last, cond_raw,
+                                      resident=(last.stage,), pixels=pixels)
+            else:
+                latents = model.init_latents(params)
+                for segment in segments:
+                    def prepare(segment=segment):
+                        nonlocal x, cond
+                        cond = self._open_span(spec, segment, cond_raw)
+
+                        # Preparation must happen while the stage is resident.
+                        if x is None:
+                            # Asked for only by a model that takes reference conditions, so
+                            # the ones without them keep their own signature.
+                            pinned = {"conditions": ref[1]} if ref[1] else {}
+                            x = model.prepare_latent(
+                                latents, cond, params, ref=ref[0] or None,
+                                ref_method=model.pref("ref_method"), **pinned,
+                            )
+
+                    x = stages.run(
+                        lambda: self._denoise(
+                            x, segment, cond, params, token,
+                            progress, done, total_steps,
+                        ),
+                        resident=(segment.stage,),
+                        pixels=pixels,
+                        prepare=prepare,
                     )
-                    token.check()
 
-                def prepare(segment=segment):
-                    nonlocal x, cond
-                    model.switch_loras(
-                        spec.lora_specs.get(segment.stage),
-                        segment.module,
-                        segment.stage,
-                    )
-                    model.begin_segment(segment)
-                    cond = model.fuse_text(cond_raw)
+                    done += len(segment.steps)
 
-                    # Preparation must happen while the stage is resident.
-                    if x is None:
-                        # Asked for only by a model that takes reference conditions, so
-                        # the ones without them keep their own signature.
-                        pinned = {"conditions": ref[1]} if ref[1] else {}
-                        x = model.prepare_latent(
-                            latents, cond, params, ref=ref[0] or None,
-                            ref_method=model.pref("ref_method"), **pinned,
-                        )
+                self._cache.store("sampling", sampling_key, x)
 
-                x = stages.run(
-                    lambda: self._denoise(
-                        x, segment, cond, params, token,
-                        progress, done, total_steps,
-                    ),
-                    resident=(segment.stage,),
-                    pixels=pixels,
-                    prepare=prepare,
-                )
-
-                done += len(segment.steps)
-                previous = segment
+            # Fitted at the canvas the spans sampled; a pass re-expresses them at its own.
+            held = ([pil_to_pixels(frame, model.pixel_channels)
+                     for frame in model.fit_references(images, (spec.width, spec.height))]
+                    if passes and images else [])
+            for passed in passes:
+                progress("upscaling")
+                x, params = run_pass(
+                    model, x, cond, params, passed, stages=stages,
+                    pixels=spec.delivered[0] * spec.delivered[1], token=token,
+                    step_hook=stepping(token, progress, "sampling", done, total_steps),
+                    frames=held)
+                done += passed.refine.count if passed.refine is not None else 0
+                token.check()
 
             x = model.finalize_latent(x, params)
-            del cond_raw, latents, ref
+            del cond_raw, latents, ref, held
 
             # Audio decoding is optional and gets its own residency stage.
             audio = None
@@ -283,6 +320,17 @@ class VideoPipelineController:
                 raise ValueError(f"reference {index} is neither a picture, a clip nor a sound")
             conditions.append(Condition(video=picture, audio=sound, frame=guide.frame))
         return (encoded(images, model.fit_references) if images else [], conditions)
+
+    def _open_span(self, spec: ResolvedVideo, segment, cond):
+        """What a span leaves in the run besides its latent: adapters, geometry, text.
+
+        Ordered, because a model that splits its experts projects the conditioning with
+        the one it is about to step.
+        """
+        self.model.switch_loras(spec.lora_specs.get(segment.stage),
+                                segment.module, segment.stage)
+        self.model.begin_segment(segment)
+        return self.model.fuse_text(cond)
 
     def _denoise(self, x, segment, cond, params, token: Cancellation, progress,
                  done: int, total: int):

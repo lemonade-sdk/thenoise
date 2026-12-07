@@ -14,9 +14,10 @@ import torch
 SHIFT = 3.0
 
 
-def get_sigmas(steps: int, device: torch.device) -> torch.Tensor:
+def get_sigmas(steps: int, device: torch.device,
+               shift: float = SHIFT) -> torch.Tensor:
     """Z-Image-Turbo sigma grid (1 -> ~1/steps) plus a trailing 0."""
     sigmas = torch.linspace(1.0, 1.0 / steps, steps)
-    sigmas = SHIFT * sigmas / (1.0 + (SHIFT - 1.0) * sigmas)
+    sigmas = shift * sigmas / (1.0 + (shift - 1.0) * sigmas)
     sigmas = torch.cat([sigmas, torch.zeros(1)])
     return sigmas.to(torch.float32).to(device)

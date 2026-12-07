@@ -227,12 +227,15 @@ def test_a_controller_refusal_is_a_bad_request_not_a_crash(tmp_path):
         queue.close()
 
 
-def test_a_field_nobody_offers_is_refused_rather_than_ignored(tmp_path):
+def test_a_field_nobody_offers_is_ignored_like_every_other_body(tmp_path):
+    """The lenience is one policy for all four bodies: a field this engine never had
+    does not cost a client its shape.
+    """
     queue = JobQueue(tmp_path)
     try:
         with _client(_controller(), queue) as client:
             answer = client.post("/mesh", json={"image": _b64(), "num_frames": 4})
-            assert answer.status_code == 422
+            assert answer.status_code == 200
     finally:
         queue.close()
 
@@ -274,3 +277,38 @@ def test_a_knob_no_shape_can_use_is_refused_before_the_job(tmp_path):
                 assert knob in answer.text, (knob, answer.text)
     finally:
         queue.close()
+
+
+def test_a_ladder_and_a_shift_are_two_answers_on_the_wire(tmp_path):
+    """The route answers the resolve's refusal with 400, before a worker is spent."""
+    queue = JobQueue(tmp_path)
+    try:
+        with _client(_controller(), queue) as client:
+            answer = client.post("/mesh", json={"image": _b64(), "sigmas": [1.0, 0.5],
+                                                "flow_shift": 2.0})
+            assert answer.status_code == 400
+            assert "two answers to what ladder to walk" in answer.text
+    finally:
+        queue.close()
+
+
+def test_a_shift_travels_the_wire_and_walks_the_shape(tmp_path):
+    """The field is served, not merely refused."""
+    real = MeshPipelineController(FakeShapeModel())
+    seen = []
+
+    class Controller:
+        resolve = real.resolve
+
+        def render(self, spec, token, progress, output):
+            seen.append(spec.flow_shift)
+            output.write_bytes(b"glTF fake")
+
+    queue = JobQueue(tmp_path)
+    try:
+        with _client(Controller(), queue) as client:
+            assert client.post("/mesh", json={"image": _b64(),
+                                              "flow_shift": 2.5}).status_code == 200
+    finally:
+        queue.close()
+    assert seen == [2.5]

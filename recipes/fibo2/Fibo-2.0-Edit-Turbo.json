@@ -4,12 +4,6 @@
     "text_encoder": "Comfy-Org/Fibo-2.0:text_encoders/qwen3vl_4b_int8_convrot.safetensors",
     "vae": "Comfy-Org/Fibo-2.0:vae/flux2-vae.safetensors"
   },
-  "image_defaults": {
-    "cfg_scale": 1,
-    "height": 1024,
-    "steps": 4,
-    "width": 1024
-  },
   "labels": [
     "custom",
     "image",

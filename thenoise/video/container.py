@@ -53,7 +53,8 @@ def encode_video(frames: Iterable, spec: ResolvedVideo, token: Cancellation, out
     try:
         with av.open(str(tmp), mode="w", format=spec.output_format) as container:
             stream = container.add_stream(codec, rate=spec.fps)
-            stream.width, stream.height = spec.width, spec.height
+            # The canvas the file holds, not the one the DiT sampled.
+            stream.width, stream.height = spec.delivered
             stream.pix_fmt = "yuv420p"
             if codec == "libx264":
                 stream.options = {"crf": "17"}
@@ -95,7 +96,7 @@ def encode_video(frames: Iterable, spec: ResolvedVideo, token: Cancellation, out
                     frame = np.asarray(frame.convert("RGB"))
                 else:
                     frame = np.asarray(frame)
-                if frame.shape != (spec.height, spec.width, 3):
+                if frame.shape != (*reversed(spec.delivered), 3):
                     raise ValueError(f"decoded video frame has unexpected shape {frame.shape}")
                 av_frame = av.VideoFrame.from_ndarray(frame, format="rgb24")
                 for packet in stream.encode(av_frame):

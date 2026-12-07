@@ -4,15 +4,10 @@
     "text_encoder": "Comfy-Org/MOSS-Image:text_encoders/qwen3.5_9b_int8_convrot.safetensors",
     "vae": "Comfy-Org/MOSS-Image:vae/flux2-vae_small.safetensors"
   },
-  "image_defaults": {
-    "cfg_scale": 3,
-    "height": 1024,
-    "steps": 25,
-    "width": 1024
-  },
   "labels": [
     "custom",
-    "image"
+    "image",
+    "edit"
   ],
   "recipe": "thenoise",
   "recipe_options": {

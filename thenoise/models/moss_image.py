@@ -18,7 +18,7 @@ import torch
 
 from thenoise.dit.moss_image.encoder import load_moss_image_text_encoder
 from thenoise.dit.moss_image.models import MossImageParams, joint_positions
-from thenoise.dit.moss_image.sampling import get_schedule
+from thenoise.dit.moss_image.sampling import FLOW_SHIFT, get_schedule
 from thenoise.dit.moss_image.utils import MOSS_SIGNATURE, detect_params, load_moss_image_dit
 from thenoise.models.base import (
     VISION_REF_METHOD,
@@ -27,8 +27,9 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import Refine, UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
+from thenoise.utils.lora_names import stacked
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
 
@@ -43,6 +44,7 @@ class MossImageModel(PixelModel):
         "steps": 25,
         "guidance_scale": 3.0,
         "ref_method": VISION_REF_METHOD,
+        "flow_shift": FLOW_SHIFT,
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": False,
@@ -53,11 +55,12 @@ class MossImageModel(PixelModel):
 
     REFERENCE_SIZING = ReferenceSizing(cap=384 * 384, align=32)
 
-    REFINE_DENOISE = 0.1
+    LATENT_UPSCALE = UpscalerSpec("sesqui:flux2",
+                                 refine=Refine(ladder=(0.1, 0.0)))
 
     # A LoRA trained on separate q/k/v projections is stacked onto the fused matrix
     # before matching, in that matrix's row order.
-    lora_fusions = {"qkv": ("q", "k", "v")}
+    lora_aliases = (stacked("qkv", ("q", "k", "v")),)
 
     #: Joint blocks the **unconditional** branch does not run: the release recipe
     #: drops one from the negative forward, which measurably sharpens the CFG
@@ -163,7 +166,7 @@ class MossImageModel(PixelModel):
         return self.dit.text_states(ctx, self.dit.pe_embedder[txt_name])
 
     def schedule(self, params: SamplingParams) -> list[Step]:
-        image_ts = get_schedule(params.steps)
+        image_ts = get_schedule(params.steps, shift=self.ladder_shift(params))
         # Step.t is the flow timestep (1 -> 0); delta = t_i - t_{i+1}.
         return [Step(t=image_ts[i], delta=image_ts[i] - image_ts[i + 1])
                 for i in range(params.steps)]
@@ -207,10 +210,6 @@ class MossImageModel(PixelModel):
         # One token per latent cell, so the VAE's own compression is the grid step.
         align = self.vae.spatial_compression
         return round_up(width, align), round_up(height, align)
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("flux2", device=self.device, dtype=self.dtype)
 
 
 __all__ = ["MossImageModel"]

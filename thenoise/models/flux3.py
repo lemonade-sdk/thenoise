@@ -1,6 +1,6 @@
 """Flux.3 adapter — mode-routed flow DiT on the Flux.2 latent, Qwen3-VL-4B conditioned.
 
-The released ``f3-image`` checkpoints are step-distilled **flow maps**: 15 Euler
+The released ``f3-image`` checkpoints are step-distilled **flow maps**: 16 Euler
 steps at guidance 1.0 (the reference default), where every modulation additionally
 carries the timestep the step jumps to. Latent geometry is Flux.2's packed 128-channel latent at 16 pixels per
 token, so the VAE, the token packing and the latent upscaler are all Flux.2's; what is
@@ -27,7 +27,7 @@ from thenoise.dit.flux3.models import (
     text_ids,
     tokens_to_latent,
 )
-from thenoise.dit.flux3.sampling import get_schedule, target_times
+from thenoise.dit.flux3.sampling import FLOW_SHIFT, get_schedule, target_times
 from thenoise.dit.flux3.utils import FLUX3_SIGNATURE, detect_params, load_flux3_dit
 from thenoise.models.base import (
     LATENT_REF_METHODS,
@@ -36,7 +36,8 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
+from thenoise.utils.lora_names import stacked
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
 
@@ -46,14 +47,15 @@ logger = logging.getLogger(__name__)
 class Flux3Model(PixelModel):
     name = "flux3"
 
-    # The reference samples this distilled flow map at 15 steps, guidance 1.0 — more
-    # than the other distilled models here, because a flow map is conditioned on the
-    # step size as well as the noise level. A base (CFG) release would want guidance > 1.
+    # The distilled flow map's own recipe: 16 steps, guidance 1.0 — more steps than the
+    # other distilled models here, because a flow map is conditioned on the step size as
+    # well as the noise level. A base (CFG) release would want guidance > 1.
     DEFAULT_PREFS = {
         **PixelModel.DEFAULT_PREFS,
-        "steps": 15,
+        "steps": 16,
         "guidance_scale": 1.0,
         "sampler": "euler",
+        "flow_shift": FLOW_SHIFT,
     }
 
     # Reference-latent editing, no KV cache (see the module docstring).
@@ -65,9 +67,11 @@ class Flux3Model(PixelModel):
     # the tower on ordinary edits — so it stays latent-only until the encoder is told.
     REF_METHODS = LATENT_REF_METHODS
 
+    LATENT_UPSCALE = UpscalerSpec("sesqui:flux2")
+
     # The DiT fuses q/k/v even where the checkpoint does not; a LoRA trained on the
     # separate projections is stacked onto it before matching.
-    lora_fusions = {"qkv": ("q_proj", "k_proj", "v_proj")}
+    lora_aliases = (stacked("qkv", ("q_proj", "k_proj", "v_proj")),)
 
     #: Flux.3's mode routing is unique among the models here: per-mode blocks and
     #: per-mode joint modulations. (The same fingerprint ComfyUI detects on.)
@@ -205,10 +209,11 @@ class Flux3Model(PixelModel):
 
     def begin_sampling(self, schedule: list[Step]) -> None:
         """Remember where each step is going: a flow map embeds its target timestep."""
+        super().begin_sampling(schedule)
         self._targets = target_times(schedule)
 
     def schedule(self, params: SamplingParams) -> list[Step]:
-        image_ts = get_schedule(params.steps)
+        image_ts = get_schedule(params.steps, shift=self.ladder_shift(params))
         # Step.t is the flow timestep (1 -> 0); delta = t_i - t_{i+1}.
         return [Step(t=image_ts[i], delta=image_ts[i] - image_ts[i + 1])
                 for i in range(params.steps)]
@@ -302,10 +307,6 @@ class Flux3Model(PixelModel):
         return tokens, image_ids(
             latents.shape[-2], latents.shape[-1], -ref_index, device=dev
         )
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("flux2", device=self.device, dtype=self.dtype)
 
 
 __all__ = ["Flux3Model"]

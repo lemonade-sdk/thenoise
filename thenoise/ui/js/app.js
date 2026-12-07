@@ -2,35 +2,45 @@
 let currentUrl = null;
 let currentMeta = null;
 
+/* The latent pass /health says the loaded model ships. The preview is the server's own
+   arithmetic on the server's own numbers. */
+let latentPass = null;
+
+/* The latent pass's own gain as a form asks for it: an unset select takes the loaded
+   model's answer, which for a release whose recipe is the pass means that it runs. */
+function latentFactor(prefix) {
+  const asked = parseTriState($(prefix + 'upscale').value);
+  return latentPass && (asked === true || (asked === null && latentPass.default))
+    ? latentPass.scale : 1;
+}
+
+function upscaleFactor(prefix) {
+  let factor = latentFactor(prefix);
+  const name = $(prefix + 'pixel_upscaler').value;
+  if (name) factor *= upscalerScales[name] || 1;
+  return factor;
+}
+
 function updateFinalRes(prefix) {
   if (prefix === 'edit_') { updateEditFinalRes(); return; }
   const w = parseInt($('width').value, 10);
   const h = parseInt($('height').value, 10);
-  const factor = parseFloat($('upscale_factor').value) || 1;
-  renderRes($('final_res'), w, h, factor);
+  renderRes($('final_res'), w, h, upscaleFactor(''));
 }
 
-function updateUpscaleMax(prefix) {
-  const slider = $(prefix + 'upscale_factor');
-  const type = $(prefix + 'upscale_type').value;
-  const name = $(prefix + 'pixel_upscaler').value;
-  const scale = name ? (upscalerScales[name] || 2) : 0;
-  const max = type === 'no-refiner'
-    ? (scale || 1)
-    : (scale ? LATENT_SCALE * scale : LATENT_SCALE);
-  clampSlider(slider, max);
-  rangeLabel(prefix + 'upscale_factor', prefix + 'upscale_factor_val');
-  updateFinalRes(prefix);
+function updateEditFinalRes() {
+  const d = editTargetDims();
+  renderRes($('edit_final_res'), d && d.w, d && d.h, upscaleFactor('edit_'));
 }
 
 ['', 'edit_'].forEach(p => {
-  $(p + 'upscale_type').addEventListener('change', () => updateUpscaleMax(p));
-  $(p + 'pixel_upscaler').addEventListener('change', () => updateUpscaleMax(p));
-  $(p + 'upscale_factor').addEventListener('input', () => {
-    rangeLabel(p + 'upscale_factor', p + 'upscale_factor_val');
-    updateFinalRes(p);
-  });
+  $(p + 'upscale').addEventListener('change', () => updateFinalRes(p));
+  $(p + 'pixel_upscaler').addEventListener('change', () => updateFinalRes(p));
 });
+
+/* Panes outside app.js register their size preview here: the loaded model's pass is what
+   scales it, and that answer can arrive after the pane first drew. */
+const RES_PREVIEW = [];
 $('width').addEventListener('input', () => updateFinalRes(''));
 $('height').addEventListener('input', () => updateFinalRes(''));
 
@@ -42,11 +52,6 @@ function editTargetDims() {
   return ew && eh ? { w: ew, h: eh } : null;
 }
 
-function updateEditFinalRes() {
-  const d = editTargetDims();
-  const factor = parseFloat($('edit_upscale_factor').value) || 1;
-  renderRes($('edit_final_res'), d && d.w, d && d.h, factor);
-}
 $('edit_width').addEventListener('input', updateEditFinalRes);
 $('edit_height').addEventListener('input', updateEditFinalRes);
 
@@ -64,35 +69,13 @@ const genHist = makeHistory({
 
 function applySettings(prefix, meta) {
   if (!meta) return;
-  const p = prefix ? prefix + '_' : '';
-  $(p + 'prompt').value = meta.prompt ?? '';
-  $(p + 'negative_prompt').value = meta.negative_prompt ?? '';
-  if (meta.width != null) $(p + 'width').value = meta.width;
-  if (meta.height != null) $(p + 'height').value = meta.height;
-  if (meta.steps != null) $(p + 'steps').value = meta.steps;
-  if (meta.guidance_scale != null) $(p + 'guidance_scale').value = meta.guidance_scale;
-  if (meta.seed != null) $(p + 'seed').value = meta.seed;
-  if (meta.sampler) $(p + 'sampler').value = meta.sampler;
-  if (meta.attention) $(p + 'attention').value = meta.attention;
-  if (meta.upscale_factor != null) {
-    setRange(p + 'upscale_factor', p + 'upscale_factor_val', meta.upscale_factor);
-  } else if (meta.upscale === true) {
-    setRange(p + 'upscale_factor', p + 'upscale_factor_val', 2);
-    $(p + 'upscale_type').value = 'refined';
-  }
-  if (meta.upscale_type) $(p + 'upscale_type').value = meta.upscale_type;
-  restoreKnobs('postprocess', p, meta);
-  if (Array.isArray(meta.lora_specs)) {
-    $(p + 'lora_specs').value = meta.lora_specs.join('\n');
-  }
-  if (meta.pixel_upscaler) {
-    $(p + 'pixel_upscaler').value = meta.pixel_upscaler;
-  }
-  updateUpscaleMax(p);
+  fillFields(prefix, PANES[prefix], meta);
+  restoreKnobs('postprocess', prefix, meta);
+  updateFinalRes(prefix);
 }
 
 bindSwap('swap', 'width', 'height');
-bindSwap('eswap', 'edit_width', 'edit_height', updateEditFinalRes);
+bindSwap('edit_swap', 'edit_width', 'edit_height');
 
 $('download').addEventListener('click', () =>
   download(currentUrl, `thenoise_${seedName(currentMeta, 'x')}.png`));
@@ -107,11 +90,7 @@ async function loadUpscalers() {
     upscalerScales = data.scales || {};
   }
   for (const p of ['', 'edit_']) {
-    const sel = $(p + 'pixel_upscaler');
-    const none = sel.firstElementChild;
-    sel.innerHTML = '';
-    sel.appendChild(none);
-    fillSelect(sel, names);
+    fillSelect($(p + 'pixel_upscaler'), names);
   }
   fillSelect($('upscaler_model'), names);
   applyUpscalerDefaults();
@@ -119,16 +98,9 @@ async function loadUpscalers() {
   $('no_upscaler').classList.toggle('hidden', !noUpscalers);
   for (const p of ['', 'edit_']) {
     $(p + 'pixel_upscaler_field').classList.toggle('hidden', noUpscalers);
-    const noRefiner = $(p + 'no_refiner_opt');
-    if (noUpscalers) {
-      if (noRefiner.parentElement) noRefiner.remove();
-      if ($(p + 'upscale_type').value === 'no-refiner') $(p + 'upscale_type').value = 'refined';
-    } else if (!$(p + 'upscale_type').contains(noRefiner)) {
-      $(p + 'upscale_type').appendChild(noRefiner);
-    }
+    updateFinalRes(p);
   }
-  updateUpscaleMax('');
-  updateUpscaleMax('edit_');
+  refreshForm();
 }
 
 initLora('');
@@ -143,8 +115,6 @@ document.addEventListener('click', e => {
 loadUpscalers();
 registerKnobs('postprocess', '/postprocess');
 loadKnobs('postprocess', ['', 'edit_']);
-updateUpscaleMax('');
-updateUpscaleMax('edit_');
 
 const MODEL_VIEWS = ['generate', 'video', 'mesh', 'edit'];
 
@@ -166,7 +136,7 @@ function fillSamplers(names) {
   for (const id of ['sampler', 'edit_sampler', 'video_sampler', 'mesh_sampler']) {
     const sel = $(id);
     const keep = sel.value;
-    fillSelect(sel, ['', ...names], name => name || 'auto');
+    fillSelect(sel, names);
     sel.value = keep === '' || names.includes(keep) ? keep : '';
   }
 }
@@ -178,7 +148,7 @@ function fillAttention(methods) {
     const sel = $(id);
     if (!sel) continue;
     const keep = sel.value;
-    fillSelect(sel, ['', ...words], (m) => m || 'auto');
+    fillSelect(sel, words);
     sel.value = choice && words.includes(keep) ? keep : '';
     $(id + '_field').classList.toggle('hidden', !choice);
   }
@@ -199,7 +169,7 @@ function fillKnobs(knobs) {
     const words = new Map(steps.map(step => [String(step.value), step.name]));
     const offered = [...words.keys()];
     const keep = sel.value;
-    fillSelect(sel, ['', ...offered], value => words.get(value) || 'auto');
+    fillSelect(sel, offered, value => words.get(value));
     sel.value = offered.includes(keep) ? keep : '';
   }
 }
@@ -252,9 +222,32 @@ async function applyModelState() {
   const views = (mesh && mesh.mv2d) || 1;
   $('mesh_file').multiple = views > 1;
   $('mesh_views_hint').classList.toggle('hidden', views < 2);
+  const up = caps.upscale || null;
+  latentPass = up && up.passes && up.passes.length
+    ? { scale: up.passes[0].scale, default: !!up.default } : null;
+  for (const p of ['', 'edit_', 'video_']) {
+    $(p + 'upscale_field').classList.toggle('hidden', !latentPass);
+    /* The refine knobs say what to do with the grown latent; with no latent pass nothing
+       grows. */
+    for (const [name, field] of Object.entries(FIELDS)) {
+      if (field.onlyWith !== 'latent pass' || !$(p + name + '_field')) continue;
+      $(p + name + '_field').classList.toggle('hidden', !latentPass);
+    }
+    if (!latentPass) {
+      // A knob left filled would ask this model for the pass it does not have.
+      $(p + 'upscale').value = '';
+      $(p + 'refine_steps').value = '';
+      $(p + 'refine_denoise').value = '';
+      $(p + 'refine_sigmas').value = '';
+    }
+  }
   fillSamplers(samplers);
   fillAttention(caps.attention_methods);
   fillKnobs(knobs);
+  refreshForm();
+  updateFinalRes('');
+  updateEditFinalRes();
+  RES_PREVIEW.forEach((refresh) => refresh());
 }
 applyModelState();
 const genJob = { id: null };
@@ -262,7 +255,7 @@ const GEN_PROGRESS = { root: 'genprogress', label: 'genprogress_label', bar: 'ge
   labels: { conditioning: 'reading the prompt', sampling: 'drawing',
             decoding: 'finishing the image' } };
 $('generate').addEventListener('click', () => {
-  if (!validateDims('')) return;
+  if (!checkPane('', PANES[''], paneFail('timer', 'timer_text'))) return;
   runQueuedJob({
     job: genJob,
     submit: '/jobs/text2image',
@@ -302,7 +295,7 @@ async function loadUpscaleFile(file) {
     singleImg: 'usingle_img', single: 'usingle', result: 'uresult',
     placeholder: 'uplaceholder', dzName: 'dz_name', dzHint: 'dz_hint',
   });
-  $('upscale').disabled = false;
+  $('upscale_run').disabled = false;
   applyUpscalerDefaults();
 }
 bindDropzone('dropzone', 'file', files => loadUpscaleFile(files[0]));
@@ -336,7 +329,7 @@ function renderUpscaleInfo(meta) {
   }
   renderInfoRows(rows);
 }
-$('upscale').addEventListener('click', () => {
+$('upscale_run').addEventListener('click', () => {
   const model = $('upscaler_model').value;
   const factor = Math.max(1, parseFloat($('u_factor').value) || 1);
   if (!model || !uInputB64) {
@@ -427,21 +420,15 @@ const editHist = makeHistory({
     eOutUrl = item.url;
     eOutMeta = item.meta;
     showResult('e_img', 'eplaceholder', item.url);
-    renderInfo(item.meta);
-    applySettings('edit', item.meta);
+    renderInfo(item.meta, PANES.edit_);
+    applySettings('edit_', item.meta);
     setStageActions($('edownload'), $('einfo_btn'), true);
   },
 });
 function editExtras() {
-  const extra = {
+  return {
     image: editRefs.length === 1 ? editRefs[0].b64 : editRefs.map(r => r.b64),
   };
-  const kvSelect = $('edit_kv_cache');
-  const kv = kvSelect.disabled ? null : parseTriState(kvSelect.value);
-  if (kv !== null) extra.kv_cache = kv;
-  const method = $('edit_ref_method').value;
-  if (method) extra.ref_method = method;
-  return extra;
 }
 const editJob = { id: null };
 const EDIT_PROGRESS = { root: 'editprogress', label: 'editprogress_label', bar: 'editbar',
@@ -449,7 +436,7 @@ const EDIT_PROGRESS = { root: 'editprogress', label: 'editprogress_label', bar: 
             decoding: 'finishing the image' } };
 $('edit_btn').addEventListener('click', () => {
   if (editRefs.length === 0) return;
-  if (!validateDims('edit_')) return;
+  if (!checkPane('edit_', PANES.edit_, paneFail('etimer', 'etimer_text'))) return;
   runQueuedJob({
     job: editJob,
     submit: '/jobs/edit',
@@ -465,7 +452,7 @@ $('edit_btn').addEventListener('click', () => {
       showResult('e_img', 'eplaceholder', eOutUrl);
       setStageActions($('edownload'), $('einfo_btn'), true);
       eOutMeta = await decodeMeta(blob, 'edit_data');
-      renderInfo(eOutMeta);
+      renderInfo(eOutMeta, PANES.edit_);
       editHist.add(eOutUrl, eOutMeta);
     },
   });
@@ -475,7 +462,8 @@ $('edownload').addEventListener('click', () =>
   download(eOutUrl, `thenoise_edit_${seedName(eOutMeta, 'x')}.png`));
 $('info_btn').addEventListener('click', () => openInfo('Image info', () => renderInfo(currentMeta)));
 $('uinfo_btn').addEventListener('click', () => openInfo('Upscale info', () => renderUpscaleInfo(uOutMeta)));
-$('einfo_btn').addEventListener('click', () => openInfo('Edit info', () => renderInfo(eOutMeta)));
+$('einfo_btn').addEventListener('click', () =>
+  openInfo('Edit info', () => renderInfo(eOutMeta, PANES.edit_)));
 $('info_modal_close').addEventListener('click', closeInfo);
 $('info_backdrop').addEventListener('click', closeInfo);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeInfo(); });

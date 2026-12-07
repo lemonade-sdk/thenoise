@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-import re
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Tuple
 
 import torch
 
@@ -23,13 +22,12 @@ from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
 from thenoise.models.pixel_base import expect_latent_width
 from thenoise.models.video_base import Segment, VideoModel
-from thenoise.samplers import Step, sigma_steps
+from thenoise.samplers import Step, schedule_sigmas, sigma_steps
 from thenoise.utils.attention import DEFAULT_ATTENTION
 from thenoise.text_encoders.wan_video import load_wan_text_encoder
 from thenoise.utils.image_tensor import cover_crop
 from thenoise.utils.safetensors import Header
 from thenoise.utils.sol_attention import SolAttention, routing_unavailable
-from thenoise.utils.wan_weights import wan_dit_key
 from thenoise.vae.wan_video import detect_latent_width, load_wan_video_vae, TEMPORAL_COMPRESSION
 from thenoise.video.spec import ResolvedVideo, VideoSpec, frame_grid
 
@@ -144,12 +142,10 @@ class Wan22Model(VideoModel):
     """
 
     name = "wan22"
-    # A clip is made bigger by being generated bigger, not by upscaling a latent.
-    CAPABILITIES = {**VideoModel.CAPABILITIES, "upscale": False,
+    CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {**VideoModel.CAPABILITIES["video"], "t2v": True}}
-    # The answer for the variants that say nothing: the conditioned I2V frame is
-    # denoised at timestep zero, which is what the edit contract calls
-    # `index_timestep_zero`.
+
+    LATENT_UPSCALE = None
     DEFAULT_PREFS = {**VideoModel.DEFAULT_PREFS, "ref_method": "index_timestep_zero"}
     ATTENTION_METHODS = (*VideoModel.ATTENTION_METHODS, "optimized")
 
@@ -185,28 +181,6 @@ class Wan22Model(VideoModel):
         if Path(checkpoints["low"].path).resolve() == Path(primary.path).resolve():
             raise ValueError("--dit and --dit-low must be different checkpoints")
 
-    def _lora_key_map(self, key: str) -> str:
-        """Map native ComfyUI Wan LoRA projection names to our DiT module paths."""
-        for suffix in (".lora_A.weight", ".lora_B.weight", ".alpha"):
-            if not key.endswith(suffix):
-                continue
-            stem = key[:-len(suffix)]
-            if stem.startswith("lora_unet_"):
-                raw = stem.removeprefix("lora_unet_")
-                match = re.fullmatch(r"blocks_(\d+)_(self_attn|cross_attn)_(q|k|v|o)", raw)
-                ffn = re.fullmatch(r"blocks_(\d+)_ffn_(0|2)", raw)
-                if match:
-                    stem = f"blocks.{match[1]}.{match[2]}.{match[3]}"
-                elif ffn:
-                    stem = f"blocks.{ffn[1]}.ffn.{ffn[2]}"
-                else:
-                    return key  # unknown training schema: never guess a projection
-            stem = (stem.removeprefix("transformer.")
-                    .removeprefix("model.diffusion_model.")
-                    .removeprefix("diffusion_model."))
-            return wan_dit_key(stem + ".weight").removesuffix(".weight") + suffix
-        return key
-
     def __init__(self, *, config):
         super().__init__(config=config)
         self.params: Wan22Params = detect_params(self.header)
@@ -241,10 +215,6 @@ class Wan22Model(VideoModel):
         self.memory.register("vae", self.vae)
         logger.info("Wan 2.2 %s loaded (%s)", self.variant.name,
                  "two experts" if self.low_dit is not None else "one transformer")
-
-    # ------------------------------------------------------------ latent upscaler
-    def _create_upscaler(self):
-        raise NotImplementedError(f"{self.name} has no latent upscaler")
 
     def lora_components(self) -> dict[str, torch.nn.Module]:
         """Each expert takes its own LoRAs, by the name `Segment.stage` answers for it.
@@ -407,12 +377,13 @@ class Wan22Model(VideoModel):
         return latents
 
     def schedule(self, params) -> list[Step]:
-        return sigma_steps(wan_sampling.get_sigmas(params.steps, shift=params.flow_shift),
-                           self.device, torch.float32)
+        return sigma_steps(
+            wan_sampling.get_sigmas(params.steps, shift=self.ladder_shift(params)),
+            self.device, torch.float32)
 
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma under this variant's flow shift."""
-        return wan_sampling.percent_to_sigma(percent, shift=self.pref("flow_shift"))
+    #: The whole clip's ladder, which the routing window is read on. A percent is a
+    #: fraction of the descent, and a two-expert run walks one descent in two spans.
+    _clip_sigmas: Tuple[float, ...] = ()
 
     def segments(self, params, schedule, guidance_scale) -> list[Segment]:
         """The two halves of the sigma range, one expert each.
@@ -420,7 +391,12 @@ class Wan22Model(VideoModel):
         Both spans are handed over as separate stages and nothing here says they cannot
         share a device: the memory manager keeps the second expert resident when there is
         room and displaces the first when there is not.
+
+        This is also where the run's ladder is recorded, because it is the one call that
+        sees all of it: each span gets a solver of its own, and a solver hands
+        ``begin_sampling`` only the steps it is about to walk.
         """
+        self._clip_sigmas = schedule_sigmas(schedule)
         experts = self.variant.experts
         if experts is None:
             return super().segments(params, schedule, guidance_scale)
@@ -482,7 +458,7 @@ class Wan22Model(VideoModel):
         return wan_plan(tokens=(t // pt) * (h // ph) * (w // pw),
                         tokens_per_frame=(h // ph) * (w // pw), dtype=x.dtype,
                         head_dim=module.params.head_dim, device=x.device, sigma=sigma,
-                        window=window_sigmas(self.percent_to_sigma), method=method)
+                        window=window_sigmas(self._clip_sigmas), method=method)
 
     @staticmethod
     def _velocity(module, x, timestep, context,

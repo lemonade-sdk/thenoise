@@ -43,9 +43,9 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, Qwen21TranscodeUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
-from thenoise.utils.lora import FUSE_GATE_UP
+from thenoise.utils.lora_names import GATE_UP
 from thenoise.utils.math import round_up
 from thenoise.vae import load_wan22_vae
 
@@ -83,6 +83,8 @@ class QwenImage21Model(PixelModel):
     # conditioner instead of encoded: a hint rather than a canvas to repaint.
     REF_METHODS = LATENT_REF_METHODS + (VISION_REF_METHOD,)
 
+    LATENT_UPSCALE = UpscalerSpec("qwen21:transcode")
+
     # The step-invariant slice is the LEADING text/reference prefix (target last).
     KV_CACHED_SLICE = "prefix"
 
@@ -103,7 +105,7 @@ class QwenImage21Model(PixelModel):
         )
 
         # A fused-MLP checkpoint needs a LoRA's split SwiGLU names fused onto gate_up.
-        self.lora_fusions = FUSE_GATE_UP if self.params.fused_mlp else {}
+        self.lora_aliases = (GATE_UP,) if self.params.fused_mlp else ()
 
         # Per-run state, filled in by ``prepare_latent``.
         self._seqs: dict[str, QwenImage21Sequence] = {}
@@ -193,7 +195,8 @@ class QwenImage21Model(PixelModel):
         # One token per latent cell, so the shift's token count is the 16x grid.
         comp = self.vae.spatial_compression
         image_seq_len = (params.height // comp) * (params.width // comp)
-        ts = qwen21_sampling.get_schedule(params.steps, image_seq_len)
+        ts = qwen21_sampling.get_schedule(params.steps, image_seq_len,
+                                       flow_shift=self.ladder_shift(params))
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(params.steps)]
 
     def denoise_step(
@@ -249,10 +252,6 @@ class QwenImage21Model(PixelModel):
             )
         dev = torch.device(self.device)
         return latents.to(device=dev, dtype=self.dtype), None
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        return Qwen21TranscodeUpscaler(self.vae, device=self.device, dtype=self.dtype)
 
 
 __all__ = ["QwenImage21Conditioning", "QwenImage21Model"]

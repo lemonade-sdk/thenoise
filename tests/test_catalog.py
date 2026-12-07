@@ -59,12 +59,13 @@ def test_an_image_default_sampler_names_a_registered_solver(model):
 
 
 @pytest.mark.parametrize("model", IMAGE_CATALOG, ids=IMAGE_CATALOG_IDS)
-def test_every_image_adapter_supplies_a_latent_upscaler(model):
-    """``_create_upscaler`` stays abstract, which is what lets ``upscale`` be a base
-    capability rather than a claim each adapter repeats — as long as no image adapter
-    inherits the refusal a video adapter answers with.
+def test_every_image_adapter_declares_its_latent_pass(model):
+    """Declared on the adapter, not inherited from a model that has no pass. That the
+    strategy exists and keeps the scale it advertises is checked when the class body
+    runs, which is earlier than any test can be.
     """
-    assert "_create_upscaler" in vars(model)
+    assert "LATENT_UPSCALE" in vars(model)
+    assert model.LATENT_UPSCALE.resolved_scale > 1
 
 
 @pytest.fixture(scope="module")

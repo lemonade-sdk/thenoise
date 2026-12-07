@@ -4,12 +4,6 @@
     "text_encoder": "Comfy-Org/z_image:split_files/text_encoders/qwen_3_4b.safetensors",
     "vae": "Comfy-Org/z_image:split_files/vae/ae.safetensors"
   },
-  "image_defaults": {
-    "cfg_scale": 3,
-    "height": 1024,
-    "steps": 28,
-    "width": 1024
-  },
   "labels": [
     "custom",
     "image"

@@ -1,0 +1,21 @@
+{
+  "checkpoints": {
+    "main": "Comfy-Org/Hunyuan-3D-2.1:hunyuan_3d_v2.1.safetensors"
+  },
+  "labels": [
+    "custom",
+    "3d"
+  ],
+  "recipe": "thenoise",
+  "recipe_options": {
+    "cfg_scale": 5.0,
+    "octree_resolution": 384,
+    "sampler": "euler",
+    "steps": 30,
+    "triangles": 0.05
+  },
+  "registry_source": "huggingface",
+  "size": 6.86,
+  "source": "huggingface",
+  "model_name": "user.Hunyuan3D-2.1-Shape"
+}

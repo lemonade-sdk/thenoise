@@ -1,0 +1,28 @@
+{
+  "checkpoints": {
+    "dit_low": "Comfy-Org/Wan-2.2:split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp16.safetensors",
+    "main": "Comfy-Org/Wan-2.2:split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp16.safetensors",
+    "text_encoder": "Comfy-Org/Wan-2.2:split_files/text_encoders/umt5_xxl_fp16.safetensors",
+    "vae": "Comfy-Org/Wan-2.2:split_files/vae/wan_2.1_vae.safetensors"
+  },
+  "labels": [
+    "custom",
+    "video",
+    "image-to-video"
+  ],
+  "recipe": "thenoise",
+  "recipe_options": {
+    "cfg_scale": 3.5,
+    "flow_shift": 5.0,
+    "fps": 16,
+    "height": 480,
+    "sampler": "euler",
+    "steps": 40,
+    "video_frames": 33,
+    "width": 832
+  },
+  "registry_source": "huggingface",
+  "size": 64.05,
+  "source": "huggingface",
+  "model_name": "user.Wan-2.2-I2V-A14B"
+}

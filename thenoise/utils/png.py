@@ -5,13 +5,16 @@ Controllers attach a :class:`PngInfo` to their result; the writers here keep it 
 from __future__ import annotations
 
 import json
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
 from PIL.PngImagePlugin import PngInfo, iTXt
 
 from thenoise.postprocess.options import PostprocessOptions
 from thenoise.utils.options import option_values
 from thenoise.utils.paths import ensure_png_extension
+
+if TYPE_CHECKING:  # pragma: no cover - only for annotations
+    from thenoise.upscale import UpscalePlan
 
 
 def _provenance(image, keyword: str, data: dict) -> PngInfo:
@@ -38,14 +41,12 @@ def build_pnginfo(
     steps: int,
     guidance_scale: float,
     seed: int,
-    upscale: bool,
-    upscale_factor: float,
-    upscale_type: str,
+    upscale: UpscalePlan,
     sampler: str,
     postprocess: PostprocessOptions,
     lora_specs: Optional[List[str]],
-    pixel_upscaler: Optional[str],
     sigmas: Optional[List[float]] = None,
+    flow_shift: Optional[float] = None,
     ref_method: Optional[str] = None,
     kv_cache: Optional[bool] = None,
     source: Optional["PIL.Image.Image"] = None,
@@ -62,15 +63,14 @@ def build_pnginfo(
         "steps": steps,
         "guidance_scale": guidance_scale,
         "seed": seed,
-        "upscale": upscale,
-        "upscale_factor": upscale_factor,
-        "upscale_type": upscale_type,
+        "upscale": upscale.describe(),
         "sampler": sampler,
         # Every post-decode knob, flat and by its declared name.
         **option_values(postprocess),
         "lora_specs": lora_specs,
-        "pixel_upscaler": pixel_upscaler,
         "sigmas": sigmas,
+        # Both answers to what ladder, since a grid says nothing about the other one.
+        "flow_shift": flow_shift,
         "ref_method": ref_method,
         "kv_cache": kv_cache,
     }
@@ -93,17 +93,16 @@ def build_pnginfo(
         f"Cfg scale: {guidance_scale}",
         f"Seed: {seed}",
     ]
-    if upscale:
-        meta_parts.append("Upscale: true")
-    if upscale_factor != 1.0:
-        meta_parts.append(f"Upscale factor: {upscale_factor:g}")
-        meta_parts.append(f"Upscale type: {upscale_type}")
+    if upscale.upscaled:
+        meta_parts.append("Upscale: "
+                          + ", ".join(f"{p.name} {p.scale}x" for p in upscale.passes))
+        meta_parts.append("Delivered: {}x{}".format(*upscale.delivered))
     if lora_specs:
         meta_parts.append(f"LoRA: {'; '.join(lora_specs)}")
-    if pixel_upscaler:
-        meta_parts.append(f"Pixel upscaler: {pixel_upscaler}")
     if sigmas:
         meta_parts.append(f"Sigmas: {'/'.join(f'{s:g}' for s in sigmas)}")
+    if flow_shift is not None:
+        meta_parts.append(f"Flow shift: {flow_shift:g}")
     parts.append(", ".join(meta_parts))
     pnginfo.add_text("parameters", "\n".join(parts))
 

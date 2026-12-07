@@ -91,9 +91,26 @@ def _add_postprocess_args(p: argparse.ArgumentParser) -> None:
     add_flags(p, PostprocessOptions, bounds=True)
 
 
+def _sigma_ladder(value: str) -> list[float]:
+    """``S1,S2,...`` as a ladder. Whether the numbers make one is the spec's business."""
+    try:
+        return [float(one) for one in value.split(",") if one.strip()]
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"wants comma-separated sigmas (e.g. 1.0,0.8,0.5), got {value!r}") from None
+
+
 def _add_solver_args(p: argparse.ArgumentParser) -> None:
     """What every diffused medium is asked for in the same words, all of them optional."""
     p.add_argument("--steps", type=int)
+    p.add_argument("--sigmas", type=_sigma_ladder, metavar="S1,S2,...",
+                   help="the ladder to walk instead of the model's schedule, decreasing "
+                        "towards 0.0 (implied): one step per interval, so --steps is "
+                        "beside it")
+    p.add_argument("--flow-shift", type=float,
+                   help="the model's ladder walked at this shift instead of its own; a "
+                        "model whose ladder is a published grid has no shift in it, and "
+                        "answers by walking its family's shiftable one")
     p.add_argument("--guidance-scale", type=float)
     p.add_argument("--sampler", metavar="NAME",
                    help="denoising solver (default: the model's)")
@@ -133,20 +150,7 @@ def _add_generation_args(p: argparse.ArgumentParser, out_default: str = "out.png
                    metavar="FILE[:WEIGHT]",
                    help="LoRA to apply (format: 'style:0.8' or 'sub/style', "
                         ".safetensors auto-appended, repeatable)")
-    p.add_argument("--upscale", action="store_true",
-                   help="upscale the latent 2x in latent space and run a "
-                        "low-strength refine denoise "
-                        "before decoding")
-    p.add_argument("--upscale-factor", type=float, default=1.0,
-                   help="upscale factor, > 0.0 (default: 1.0 = no upscale); "
-                        "max depends on the pixel upscaler scale: 'no-refiner' "
-                        "is limited to the model scale, 'refined' to latent 2x * "
-                        "model scale")
-    p.add_argument("--upscale-type", choices=["refined", "no-refiner"],
-                   default="refined",
-                   help="'refined' (default): latent 2x + refiner, plus pixel "
-                        "upscaler above factor 2; 'no-refiner': pixel upscaler "
-                        "only (no latent 2x)")
+    _add_latent_pass_args(p)
     p.add_argument("--kv-cache", dest="kv_cache", action="store_true",
                    help="reuse step-invariant K/V during denoising (T2I opt-in; "
                         "automatic for compatible edits)")
@@ -167,6 +171,28 @@ def _add_generation_args(p: argparse.ArgumentParser, out_default: str = "out.png
     _add_multigpu_args(p)
 
 
+def _add_latent_pass_args(p: argparse.ArgumentParser) -> None:
+    """The latent pass and its cleaning, on every medium that can run one."""
+    p.add_argument("--upscale", dest="upscale", action="store_true",
+                   help="run the model's latent upscale pass: its own transform "
+                        "of the latent, then a low-strength refine, before decoding")
+    p.add_argument("--no-upscale", dest="upscale", action="store_false",
+                   help="deliver what the DiT sampled, on a model that runs a "
+                        "latent upscale pass by default")
+    p.set_defaults(upscale=None)
+    p.add_argument("--refine-steps", type=int, default=None, metavar="N",
+                   help="solver steps the refine runs (default: the model's own "
+                        "recipe; 0 hands the transform's output on undenoised). "
+                        "Asks for the latent pass")
+    p.add_argument("--refine-denoise", type=float, default=None, metavar="SIGMA",
+                   help="how far the refine re-noises the grown latent, 0.0-1.0 "
+                        "(default: the model's own recipe). Asks for the latent pass")
+    p.add_argument("--refine-sigmas", type=_sigma_ladder, metavar="S1,S2,...",
+                   help="the cleaning's ladder written out, decreasing towards 0.0 "
+                        "(implied): where it starts and how long, so it is refused beside "
+                        "the two above. Asks for the latent pass")
+
+
 def _add_video_args(p: argparse.ArgumentParser) -> None:
     """The clip knobs. Nothing defaults but the output path and the device: what a
     release ships is the model's to answer for."""
@@ -180,8 +206,7 @@ def _add_video_args(p: argparse.ArgumentParser) -> None:
                    help="clip length, an alternative to --frames")
     p.add_argument("--fps", type=int)
     _add_solver_args(p)
-    p.add_argument("--flow-shift", type=float,
-                   help="schedule shift; a distilled LoRA wants the one it ships with")
+    _add_latent_pass_args(p)
     p.add_argument("--output-format", choices=["mp4", "webm"],
                    help="container; --out's extension is taken when this is left out")
     p.add_argument("--image", metavar="PATH",

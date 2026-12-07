@@ -14,7 +14,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.math import round_up
 from thenoise.utils.text_encoder import load_qwen3_text_encoder, load_t5_tokenizer
 from thenoise.vae import load_qwen_vae
@@ -30,10 +30,12 @@ class AnimaModel(PixelModel):
         **PixelModel.DEFAULT_PREFS,
         "steps": 8,
         "guidance_scale": 1,
+        "flow_shift": 3.0,
     }
-    DEFAULT_FLOW_SHIFT = 3.0
 
     SIGNATURE = anima_utils.ANIMA_SIGNATURE
+
+    LATENT_UPSCALE = UpscalerSpec("sesqui:wan21")
 
     def __init__(
         self,
@@ -136,7 +138,8 @@ class AnimaModel(PixelModel):
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         dev = torch.device(self.device)
-        timesteps, sigmas = anima_sampling.get_timesteps_sigmas(params.steps, self.DEFAULT_FLOW_SHIFT, dev)
+        timesteps, sigmas = anima_sampling.get_timesteps_sigmas(
+            params.steps, self.ladder_shift(params), dev)
         timesteps = (timesteps / 1000).to(dev, dtype=self.dtype)
         sigmas = sigmas.to(dev)
         return [
@@ -167,16 +170,3 @@ class AnimaModel(PixelModel):
         # Pixel dims must be a multiple of the VAE compression * DiT patch size.
         align = self.vae.spatial_compression * self.dit.patch_spatial
         return round_up(width, align), round_up(height, align)
-
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma under the flow shift (ER-SDE needs sigma_0 < 1)."""
-        if percent <= 0.0:
-            return 1.0
-        if percent >= 1.0:
-            return 0.0
-        t = 1.0 - percent
-        shift = self.DEFAULT_FLOW_SHIFT
-        return (shift * t) / (1.0 + (shift - 1.0) * t)
-
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("wan21", device=self.device, dtype=self.dtype)

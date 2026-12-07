@@ -131,16 +131,13 @@ def test_pixel_upscale_of_an_rgba_generation_keeps_it_rgba(tmp_path, monkeypatch
     image = controller.generate(
         _request(
             steps=1,
-            upscale=True,
-            upscale_factor=4.0,
-            upscale_type="no-refiner",
             pixel_upscaler="esrgan",
         )
     )
 
     assert seen == [(4, 4)]  # the alpha was still there when ESRGAN was called
     assert image.mode == "RGBA"
-    assert image.size == (256, 256)  # 64 * the requested 4x
+    assert image.size == (256, 256)  # 64 * the net's own scale
 
 
 def test_the_alpha_survives_into_the_png_bytes():

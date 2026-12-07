@@ -4,15 +4,10 @@
     "text_encoder": "Comfy-Org/Krea-2:text_encoders/qwen3vl_4b_bf16.safetensors",
     "vae": "mikkoph/krea2-vae:krea2-vae.safetensors"
   },
-  "image_defaults": {
-    "cfg_scale": 1,
-    "height": 1024,
-    "steps": 8,
-    "width": 1024
-  },
   "labels": [
     "custom",
-    "image"
+    "image",
+    "edit"
   ],
   "recipe": "thenoise",
   "recipe_options": {

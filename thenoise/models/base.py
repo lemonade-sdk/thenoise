@@ -5,6 +5,7 @@ asked for, where its weights live, and how one denoise pass runs. ``PixelModel``
 from __future__ import annotations
 
 import logging
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional, Tuple
@@ -20,7 +21,7 @@ from thenoise.utils.attention import DEFAULT_ATTENTION, LOSSY_ATTENTION
 from thenoise.utils.dynamo import apply_recompile_limit
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.utils.image_tensor import ReferenceSizing, flatten_alpha
-from thenoise.samplers import Step
+from thenoise.samplers import Step, schedule_sigmas, sigma_at
 
 if TYPE_CHECKING:  # pragma: no cover - only for annotations
     from PIL import Image
@@ -29,6 +30,9 @@ from thenoise.utils.lora_roles import DEFAULT_LORA_ROLE
 from thenoise.utils.safetensors import Header, Signature
 
 logger = logging.getLogger(__name__)
+
+#: Models that have already said out loud that a requested shift left their release ladder.
+_off_release_warned: set[str] = set()
 
 
 @dataclass
@@ -76,7 +80,11 @@ class DiffusionModel(LoRASupport, ABC):
         # CFG scale; <= 1.0 disables the unconditional forward.
         "guidance_scale": 0.0,
         "sampler": "er_sde",
-        "sigmas": None
+        "sigmas": None,
+        # The shift the model's own ladder is walked at, and the declaration a request's
+        # ``flow_shift`` overrules. ``None`` means no single shift describes the ladder:
+        # a published grid, a uniform grid, or a derivation from the canvas.
+        "flow_shift": None,
     }
 
     #: Features ``/health`` reports verbatim; a medium nests its own under its name.
@@ -206,6 +214,15 @@ class DiffusionModel(LoRASupport, ABC):
             raise KeyError(f"unknown capability {name!r}; known: {sorted(self.CAPABILITIES)}")
         return self.CAPABILITIES[name]
 
+    def upscale_capability(self) -> Any:
+        """The latent pass this model can run now, or ``False``.
+
+        Computed rather than listed in :attr:`CAPABILITIES` because a pass can depend on a
+        component read after the base constructor has run, and on the checkpoint being
+        there at all.
+        """
+        return False
+
     # ------------------------------------------------------------ devices
     def _load_target(self, path: str) -> str:
         """The device to build the weights at ``path`` on, the manager's decision.
@@ -254,6 +271,35 @@ class DiffusionModel(LoRASupport, ABC):
         """
         return latents
 
+    # ------------------------------------------------------------ schedule
+    def ladder_shift(self, params: SamplingParams) -> Optional[float]:
+        """The shift the ladder being walked is at.
+
+        Params built without a spec in front of them answer this model's own declaration.
+        """
+        return self.pref("flow_shift", params.flow_shift)
+
+    def ladder_mu(self, params: SamplingParams) -> Optional[float]:
+        """:meth:`ladder_shift` answered in μ, for the ladders built in that form.
+
+        The wire's field is linear and the two forms are one curve, so the conversion
+        happens here and nowhere else.
+        """
+        shift = self.ladder_shift(params)
+        return None if shift is None else math.log(shift)
+
+    def warn_off_release_ladder(self, shift: float, walked: str) -> None:
+        """One sentence, once per model, that a requested shift left the release's ladder.
+
+        For a model whose own ladder has no shift in it, where honouring the knob means
+        walking something the checkpoint was not distilled for.
+        """
+        if self.name in _off_release_warned:
+            return
+        _off_release_warned.add(self.name)
+        logger.warning("%s: flow_shift=%g walks %s, not the ladder this model was "
+                       "released on", self.name, shift, walked)
+
     @abstractmethod
     def schedule(self, params: SamplingParams) -> list[Step]:
         """Build the model's denoising schedule (one ``Step`` per iteration)."""
@@ -264,8 +310,14 @@ class DiffusionModel(LoRASupport, ABC):
         ``schedule()`` builds a model's *own* grid, but the pipeline may substitute an
         explicit sigma grid and the refine runs a short one of its own: this is where a
         kernel that needs the whole grid — a flow-map DiT embeds the timestep each step
-        jumps to — learns the one it will actually be stepped through.
+        jumps to — learns the one it will actually be stepped through. The base records
+        it as :attr:`_run_sigmas`; an override that replaces this must call
+        ``super()``, or :meth:`percent_to_sigma` loses the ladder it reads.
         """
+        self._run_sigmas = schedule_sigmas(schedule)
+
+    #: The grid of the pass :meth:`begin_sampling` started; empty before the first one.
+    _run_sigmas: Tuple[float, ...] = ()
 
     @abstractmethod
     def denoise_step(
@@ -287,12 +339,20 @@ class DiffusionModel(LoRASupport, ABC):
         return latents
 
     def percent_to_sigma(self, percent: float) -> float:
-        """Map a percent (0..1) to a sigma, used by the sampler's SNR offset.
+        """A fraction of the pass (``0`` = its first step, ``1`` = clean) as a sigma.
 
-        The ER-SDE solver needs its first sigma strictly below 1, so flow models
-        override this with their shift.
+        Interpolated on :attr:`_run_sigmas` rather than mapped through an adapter's own
+        shift, because the pass may not be walking that ladder: a request's grid, a
+        distilled checkpoint's resample and a cleaning pass's short tail each move it.
         """
-        return 1.0 - percent
+        grid = self._run_sigmas
+        if not grid:
+            raise ValueError(f"{self.name}: percent_to_sigma needs begin_sampling's schedule")
+        if percent <= 0.0:
+            return grid[0]
+        if percent >= 1.0:
+            return grid[-1]
+        return sigma_at(grid, 1.0 - percent)
 
     # ------------------------------------------------------------ references
     #: Fitted before anything encodes it; the pipeline caches on this struct, so stay pure.

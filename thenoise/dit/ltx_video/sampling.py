@@ -8,7 +8,7 @@ the recipe it has in the release — three of the eight intervals.
 """
 from __future__ import annotations
 
-from thenoise.samplers import sigma_ladder
+from thenoise.utils.math import time_shift
 
 #: The released distilled ladder: eight intervals, one per denoise step at the default.
 MAIN_GRID = (1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0)
@@ -17,13 +17,25 @@ MAIN_GRID = (1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.
 REFINE_GRID = (0.909375, 0.725, 0.421875, 0.0)
 
 
-def stage_grids(steps: int) -> tuple[list[float], list[float]]:
-    """``(main, refine)`` sigma grids for a request of ``steps`` main steps.
+#: The full, non-distilled model's ladder ends here rather than on clean: the grid is
+#: stretched to it after the shift is applied.
+FULL_TERMINAL = 0.1
 
-    At the released count this returns both published grids unchanged.
+
+def full_sigmas(steps: int, shift: float) -> list[float]:
+    """The full model's ladder at ``shift``: a uniform grid warped by the shift, then
+    stretched so its last value lands on :data:`FULL_TERMINAL`. ``steps`` steps,
+    descending, terminal ``0.0`` last.
+
+    Upstream takes the shift from the latent's token count; a request answers that
+    question itself, which makes this the same construction with the count pinned.
     """
-    refine_steps = max(1, round(steps * (len(REFINE_GRID) - 1) / (len(MAIN_GRID) - 1)))
-    return sigma_ladder(MAIN_GRID, steps), sigma_ladder(REFINE_GRID, refine_steps)
+    grid = [time_shift(1.0 - i / steps, shift) for i in range(steps)]
+    tail = 1.0 - grid[-1]
+    if tail > 0.0:
+        scale = tail / (1.0 - FULL_TERMINAL)
+        grid = [1.0 - (1.0 - one) / scale for one in grid]
+    return grid + [0.0]
 
 
-__all__ = ["MAIN_GRID", "REFINE_GRID", "stage_grids"]
+__all__ = ["FULL_TERMINAL", "MAIN_GRID", "REFINE_GRID", "full_sigmas"]

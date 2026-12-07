@@ -191,7 +191,9 @@ def test_er_sde_nudges_the_first_sigma_below_one():
     out = ErSdeSampler(model).sample(torch.randn(1, 4, 8, 8), schedule, None, 1.0, 1)
 
     assert model.percent_calls == [1e-4]  # nudged exactly once, for sigma[0]
-    assert 0.0 < object.__new__(StubModel).percent_to_sigma(1e-4) < 1.0
+    # Read on the schedule the solver just recorded: under the 1 the solver cannot take,
+    # and above the rung below it.
+    assert float(schedule[1].t) < model.percent_to_sigma(1e-4) < 1.0
     assert torch.isfinite(out).all()
 
 

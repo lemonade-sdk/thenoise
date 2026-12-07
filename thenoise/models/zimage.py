@@ -10,7 +10,7 @@ import logging
 
 import torch
 
-from thenoise.dit.lumina.keys import has_learned_pad_tokens, is_s3dit
+from thenoise.dit.lumina.keys import LORA_ALIASES, has_learned_pad_tokens, is_s3dit
 from thenoise.dit.zimage import sampling as zimage_sampling
 from thenoise.dit.zimage.utils import (
     load_zimage_dit,
@@ -23,8 +23,8 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
-from thenoise.utils.lora import FUSE_QKV
+from thenoise.upscale import UpscalerSpec
+from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
 from thenoise.utils.safetensors import Header
 from thenoise.vae import load_flux_vae
@@ -41,16 +41,14 @@ class ZImageModel(PixelModel):
         "steps": 8,
         "guidance_scale": 1.0,
         "sampler": "euler",
+        "flow_shift": zimage_sampling.SHIFT,
     }
 
     MAX_SEQUENCE_LENGTH = 512
 
-    lora_fusions = FUSE_QKV
+    LATENT_UPSCALE = UpscalerSpec("sesqui:flux")
 
-    def _lora_key_map(self, key: str) -> str:
-        """Diffusers LoRAs name the output projection ``to_out.0``; the model names it
-        ``out``."""
-        return key.replace(".to_out.0", ".out")
+    lora_aliases = (QKV, *LORA_ALIASES)
 
     @classmethod
     def detect(cls, header: Header) -> bool:
@@ -148,7 +146,8 @@ class ZImageModel(PixelModel):
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         dev = torch.device(self.device)
-        sigmas = zimage_sampling.get_sigmas(params.steps, dev)
+        sigmas = zimage_sampling.get_sigmas(params.steps, dev,
+                                                 self.ladder_shift(params))
         # Step.t carries the sigma grid (1 -> 0); the model timestep t = 1 - sigma is
         # derived in ``denoise_step``.
         return [
@@ -190,10 +189,3 @@ class ZImageModel(PixelModel):
         # Pixel dims must be a multiple of the VAE compression * DiT patch size.
         align = self.vae.spatial_compression * self.dit.patch_size
         return round_up(width, align), round_up(height, align)
-
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("flux", device=self.device, dtype=self.dtype)
-
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma (ER-SDE needs sigma_0 < 1)."""
-        return 1.0 - percent

@@ -2,7 +2,7 @@
 
 The kernel's rules and the kept-fraction readout are tested in ``test_h3_sparse.py`` beside
 the module that owns them; what is asserted here is Wan's contribution — the first frame as
-the only sink, a window read through the run's flow shift — and the trunk wiring that decides
+the only sink, a window read on the run's own ladder — and the trunk wiring that decides
 self-attention routes and the text branch does not.
 """
 
@@ -28,7 +28,7 @@ CUDA = "cuda"
 CPU = "cpu"
 HEADS = 2
 DIM = HEADS * 128
-#: Sigmas routing is confined to, high first: what ``window_sigmas`` answers for a shift.
+#: Sigmas routing is confined to, high first: what ``window_sigmas`` reads off a ladder.
 SIGMA_WINDOW = (0.6, 0.0)
 
 
@@ -91,10 +91,10 @@ def test_the_earliest_steps_stay_dense(monkeypatch):
     assert _plan(sigma=SIGMA_WINDOW[0] + 1e-6) is None
 
 
-def test_the_window_is_placed_by_the_runs_own_shift():
+def test_the_window_is_placed_by_the_runs_own_ladder():
     """The adapter supplies the schedule; the percents stay this module's to own."""
-    assert window_sigmas(lambda percent: 1.0 - percent) == (0.8, 0.0)
-    assert window_sigmas(lambda percent: 1.0 - percent, window=(0.3, 1.0)) == (0.7, 0.0)
+    assert window_sigmas((1.0, 0.5, 0.0)) == (0.8, 0.0)
+    assert window_sigmas((1.0, 0.5, 0.0), window=(0.3, 1.0)) == (0.7, 0.0)
     assert WINDOW == (0.2, 1.0)
 
 
@@ -229,11 +229,12 @@ def test_the_trunk_hands_one_plan_to_every_block(monkeypatch):
 # ---------------------------------------------------------------- the adapter
 
 
-class _Shift:
-    """An adapter's own sigma axis: the flow shift is its business, not the trunk's."""
+class _Ladder:
+    """An adapter mid-run: the trunk reads the window off the ladder it was handed."""
 
-    def percent_to_sigma(self, percent: float) -> float:
-        return 1.0 - percent
+    _clip_sigmas = (1.0, 0.5, 0.0)
+    # The span being walked is not what a fraction of the descent is read against.
+    _run_sigmas = (0.5, 0.25, 0.0)
 
 
 def test_the_adapter_counts_the_tokens_the_trunk_will_see(monkeypatch):
@@ -242,7 +243,7 @@ def test_the_adapter_counts_the_tokens_the_trunk_will_see(monkeypatch):
                         lambda **kw: seen.update(kw) or None)
     module = SimpleNamespace(params=SimpleNamespace(patch_size=(1, 2, 2), head_dim=128))
     # 2 latent frames, 4x4 latents, patch (1,2,2): 2 * 2 * 2 tokens, 4 of them per frame.
-    wan_adapter_module.Wan22Model._sol(_Shift(), module, torch.zeros(1, 16, 2, 4, 4), 0.5)
+    wan_adapter_module.Wan22Model._sol(_Ladder(), module, torch.zeros(1, 16, 2, 4, 4), 0.5)
     assert seen["tokens"] == 8
     assert seen["tokens_per_frame"] == 4
     assert seen["sigma"] == 0.5
@@ -252,7 +253,7 @@ def test_the_adapter_counts_the_tokens_the_trunk_will_see(monkeypatch):
 
 def test_a_short_clip_is_never_routed_by_the_adapter(monkeypatch):
     """Nothing is plumbed in to say so: the floor is reached through the same gate."""
-    monkeypatch.setattr(wan_adapter_module, "window_sigmas", lambda read: (1.0, 0.0))
+    monkeypatch.setattr(wan_adapter_module, "window_sigmas", lambda sigmas: (1.0, 0.0))
     module = SimpleNamespace(params=SimpleNamespace(patch_size=(1, 2, 2), head_dim=128))
-    assert wan_adapter_module.Wan22Model._sol(_Shift(), module,
+    assert wan_adapter_module.Wan22Model._sol(_Ladder(), module,
                                               torch.zeros(1, 16, 2, 4, 4), 0.5) is None

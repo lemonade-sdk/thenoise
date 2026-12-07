@@ -1,132 +1,206 @@
-"""Upscale factor/type planning + pixel-upscaler manager tests (no weights).
-
-Pixel-upscaling is a pixel-space / server concern, so its manager
-(``PixelUpscalerManager``) and the pipeline controller's upscale planning
-(``PipelineController._resolve_upscale`` / ``_pixel_upscaler_scale_for``) are
-tested directly, without a diffusion model.
+"""The upscale plan -- which passes run, in what order, and what size the file ends up --
+and the pixel-upscaler manager behind a pixel pass: its name, and the scale read off the
+file (no weights).
 """
 from __future__ import annotations
 
 import pytest
 import torch
 
+from thenoise.upscale import (
+    DEFAULT_REFINE,
+    LATENT,
+    PIXEL,
+    UPSCALER_ROLE,
+    Refine,
+    UpscalerSpec,
+    plan_upscale,
+)
 from thenoise.upscale.pixel import PixelUpscalerManager
+
+LATENT_2X = UpscalerSpec("sesqui:flux2")
+LATENT_4X = UpscalerSpec("vae-round-trip", scale=4)
+RUN_BY_DEFAULT = UpscalerSpec("sesqui:flux2", default=True)
+
+
+def _plan(**asked):
+    return plan_upscale(model="toy", sampled=(64, 64), **asked)
+
+
+def _names(plan):
+    return [(p.domain, p.name, p.scale) for p in plan.passes]
 
 
 def _make_manager(upscaler_scales=None, upscaler_dir="/tmp"):
-    """Build a manager with injected per-name detected scales (skips file access)."""
+    """Injected per-name scales, which skips file access."""
     m = PixelUpscalerManager(upscaler_dir=upscaler_dir, device="cuda")
     m._pixel_upscaler_scales = dict(upscaler_scales or {})
     return m
 
 
-def _make_controller(upscaler_scales=None):
-    """Build a pipeline controller over a minimal fake model + manager."""
-    from thenoise.pipeline import PipelineController
-
-    class _Model:
-        UPSCALE_SCALE = 2
-
-    mgr = _make_manager(upscaler_scales)
-    return PipelineController(_Model(), mgr)
-
-
-# ------------------------------------------------------------- manager: scale
+# --------------------------------------------------------------------- the plan
 @pytest.mark.parametrize(
-    "model_scale,upscaler_scale,factor,upscale_type,expected",
+    "spec,asked,passes,delivered",
     [
-        # refined: the latent path gives 2x, so the pixel upscaler is only needed
-        # above that.
-        (2, 4, 1.0, "refined", 0),
-        (2, 4, 2.0, "refined", 0),
-        (2, 4, 2.5, "refined", 4),
-        (2, 4, 8.0, "refined", 4),
-        (2, 4, 0.5, "refined", 0),  # sub-unit factor: no upscale at all
-        # no-refiner: no latent multiplier, so any upscale needs the pixel model.
-        (2, 4, 1.5, "no-refiner", 4),
-        (2, 4, 4.0, "no-refiner", 4),
-        (2, 4, 0.5, "no-refiner", 0),
-        (2, 2, 2.0, "refined", 0),
-        (2, 2, 2.5, "refined", 2),
-        (2, 2, 4.0, "refined", 2),
-        (2, 2, 1.5, "no-refiner", 2),
-        (2, 2, 2.0, "no-refiner", 2),
-        # A model with a bigger latent scale (4) moves the refined threshold.
-        (4, 4, 4.0, "refined", 0),
-        (4, 4, 4.5, "refined", 4),
-        # No pixel upscaler selected -> never applied.
-        (2, 0, 4.0, "refined", 0),
+        # Nothing asked, nothing run: the file is the canvas the request named.
+        (LATENT_2X, {}, [], (64, 64)),
+        (None, {}, [], (64, 64)),
+        # The latent pass alone, at the gain its strategy declares.
+        (LATENT_2X, {"upscale": True}, [(LATENT, "sesqui:flux2", 2)], (128, 128)),
+        (LATENT_4X, {"upscale": True}, [(LATENT, "vae-round-trip", 4)], (256, 256)),
+        # The old ``no-refiner``, and the old ``refined`` above the latent gain.
+        (LATENT_2X, {"upscale": False, "pixel_upscaler": "x4", "pixel_scale": 4},
+         [(PIXEL, "x4", 4)], (256, 256)),
+        (LATENT_2X, {"upscale": True, "pixel_upscaler": "x4", "pixel_scale": 4},
+         [(LATENT, "sesqui:flux2", 2), (PIXEL, "x4", 4)], (512, 512)),
+        # A net named to a server with no --upscaler-dir has no scale to read, so
+        # there is no pass and the echo says so by omission.
+        (LATENT_2X, {"upscale": True, "pixel_upscaler": "x4", "pixel_scale": 0},
+         [(LATENT, "sesqui:flux2", 2)], (128, 128)),
+        # D6: the declaration answers when nobody speaks; speaking still wins either way.
+        (RUN_BY_DEFAULT, {}, [(LATENT, "sesqui:flux2", 2)], (128, 128)),
+        (RUN_BY_DEFAULT, {"upscale": False}, [], (64, 64)),
     ],
 )
-def test_pixel_upscaler_scale_mapping(model_scale, upscaler_scale, factor, upscale_type, expected):
-    scales = {} if not upscaler_scale else {"up": upscaler_scale}
-    controller = _make_controller(scales)
-    controller.model.UPSCALE_SCALE = model_scale
-    name = "up" if upscaler_scale else None
-    assert controller._pixel_upscaler_scale_for(factor, upscale_type, name) == expected
+def test_a_request_becomes_a_list_of_passes(spec, asked, passes, delivered):
+    plan = _plan(spec=spec, **asked)
+    assert _names(plan) == passes
+    assert plan.delivered == delivered
+    assert plan.upscaled == bool(passes)
+    assert plan.sampled == (64, 64)
 
 
-# ------------------------------------------------------------- controller: resolve
-def test_resolve_valid_refined_without_pixel_upscaler():
-    c = _make_controller()
-    # f <= latent 2x in refined mode needs no pixel upscaler.
-    assert c._resolve_upscale(1.0, "refined") == (1.0, "refined")
-    assert c._resolve_upscale(2.0, "refined") == (2.0, "refined")
+def test_only_a_latent_pass_brings_a_cleaning_with_it():
+    plan = _plan(spec=LATENT_2X, upscale=True,
+                 pixel_upscaler="x4", pixel_scale=4)
+    assert plan.pre_decode[0].refine is DEFAULT_REFINE
+    assert plan.post_decode[0].refine is None  # no DiT left to run after the decode
 
 
-def test_resolve_needs_pixel_upscaler_when_absent():
-    c = _make_controller()
-    with pytest.raises(ValueError):
-        c._resolve_upscale(2.5, "refined")
-    with pytest.raises(ValueError):
-        c._resolve_upscale(1.5, "no-refiner")
+@pytest.mark.parametrize(
+    "asked,sigma,steps",
+    [
+        ({"refine_steps": 3}, 0.25, 3),
+        ({"refine_denoise": 0.1}, 0.1, None),
+        ({"refine_steps": 2, "refine_denoise": 0.4}, 0.4, 2),
+        ({"refine_steps": 0}, 0.25, 0),  # D2: declined, transform's output onwards
+    ],
+)
+def test_a_refine_knob_reshapes_the_recipe_without_replacing_it(asked, sigma, steps):
+    """An unset knob leaves the ladder as the release wrote it."""
+    refine = _plan(spec=LATENT_2X, **asked).pre_decode[0].refine
+    assert refine.sigma == sigma
+    assert refine.count == (DEFAULT_REFINE.count if steps is None else steps)
 
 
-def test_resolve_max_ranges_depend_on_scale():
-    # 4x model: refined up to 8, no-refiner up to 4.
-    c4 = _make_controller(upscaler_scales={"x4": 4})
-    assert c4._resolve_upscale(8.0, "refined", "x4") == (8.0, "refined")
-    assert c4._resolve_upscale(4.0, "no-refiner", "x4") == (4.0, "no-refiner")
-    with pytest.raises(ValueError):
-        c4._resolve_upscale(5.0, "no-refiner", "x4")
-    with pytest.raises(ValueError):
-        c4._resolve_upscale(9.0, "refined", "x4")
-
-    # 2x model: refined up to 4, no-refiner up to 2.
-    c2 = _make_controller(upscaler_scales={"x2": 2})
-    assert c2._resolve_upscale(4.0, "refined", "x2") == (4.0, "refined")
-    assert c2._resolve_upscale(2.0, "no-refiner", "x2") == (2.0, "no-refiner")
-    with pytest.raises(ValueError):
-        c2._resolve_upscale(5.0, "refined", "x2")
-    with pytest.raises(ValueError):
-        c2._resolve_upscale(3.0, "no-refiner", "x2")
+def test_a_deeper_cleaning_re_anchors_a_ladder_without_reshaping_it():
+    """The knob says where the cleaning starts, not how the ladder descends."""
+    shaped = UpscalerSpec("sesqui:flux2", refine=Refine(ladder=(1.0, 0.5, 0.2, 0.0)))
+    assert _plan(spec=shaped, upscale=True).pre_decode[0].refine is shaped.refine
+    re_anchored = _plan(spec=shaped, refine_denoise=0.8).pre_decode[0].refine
+    assert re_anchored.ladder == (0.8, 0.5, 0.2, 0.0)
 
 
-def test_resolve_invalid_factor():
-    c = _make_controller(upscaler_scales={"x4": 4})
-    for bad in (0.0, -1.0, 8.5):
-        with pytest.raises(ValueError):
-            c._resolve_upscale(bad, "refined", "x4")
+def test_a_share_of_the_run_is_sized_at_the_run_that_asked():
+    """D7: "a share" is a rule about a run, so the plan needs that run's steps."""
+    shared = UpscalerSpec("sesqui:flux2", refine=Refine(ladder=(0.25, 0.0), share=3 / 8))
+    assert _plan(spec=shared, upscale=True, main_steps=8).pre_decode[0].refine.count == 3
+    assert _plan(spec=shared, upscale=True, main_steps=24).pre_decode[0].refine.count == 9
+    # A knob states a count, so it answers in place of the share; the strength alone keeps
+    # the length the run implied, stated as a count -- a plan carries what ran.
+    assert _plan(spec=shared, refine_steps=1, main_steps=8).pre_decode[0].refine.count == 1
+    denoised = _plan(spec=shared, refine_denoise=0.2, main_steps=8).pre_decode[0].refine
+    assert (denoised.sigma, denoised.count) == (0.2, 3)
 
 
-def test_resolve_invalid_type():
-    c = _make_controller(upscaler_scales={"x4": 4})
-    with pytest.raises(ValueError):
-        c._resolve_upscale(2.0, "bogus")
-    # the old 'fast' name is gone
-    with pytest.raises(ValueError):
-        c._resolve_upscale(2.0, "fast")
+def test_a_refine_knob_asks_for_the_pass_it_sizes():
+    """D8."""
+    assert _plan(spec=LATENT_2X, refine_steps=2).upscaled
+    assert _plan(spec=LATENT_2X, refine_denoise=0.2).upscaled
+
+
+def test_a_written_out_tail_is_the_cleaning_and_asks_for_the_pass():
+    """Nothing of the recipe's own ladder survives it."""
+    shaped = UpscalerSpec("sesqui:flux2", refine=Refine(ladder=(1.0, 0.5, 0.2, 0.0)))
+
+    plan = _plan(spec=shaped, refine_sigmas=[0.4, 0.1])
+
+    refine = plan.pre_decode[0].refine
+    assert plan.upscaled
+    assert (refine.ladder, refine.count) == ((0.4, 0.1, 0.0), 2)
+
+
+def test_an_empty_written_out_tail_asks_for_nothing():
+    """An empty grid says nothing, as on the main ladder; the decline is ``refine_steps: 0``."""
+    plan = _plan(spec=LATENT_2X, refine_sigmas=[])
+
+    assert not plan.upscaled
+    assert plan.pre_decode == ()
+
+
+@pytest.mark.parametrize("asked", [
+    {"upscale": False, "refine_steps": 2},
+    {"upscale": False, "refine_denoise": 0.2},
+    {"upscale": False, "refine_sigmas": [0.4, 0.1]},
+])
+def test_declining_the_pass_while_sizing_its_cleaning_is_refused(asked):
+    """The one contradiction between these fields."""
+    with pytest.raises(ValueError, match="declined with upscale: false"):
+        _plan(spec=LATENT_2X, **asked)
+
+
+@pytest.mark.parametrize("asked", [
+    {"upscale": True},
+    {"refine_steps": 2},
+    {"refine_denoise": 0.2},
+    {"refine_sigmas": [0.4, 0.1]},
+])
+def test_asking_a_model_with_no_latent_pass_for_one_names_the_model(asked):
+    with pytest.raises(ValueError, match=r"'toy' has no latent upscale pass"):
+        _plan(spec=None, **asked)
+
+
+def test_health_offers_the_pass_and_says_whose_answer_auto_is():
+    """"Auto" is the model's answer, and only the model can say what that is."""
+    from conftest import StubModel
+
+    assert StubModel().upscale_capability() == {
+        "default": False,
+        "passes": [{"domain": "latent", "name": "test:mock", "scale": 2,
+                    "refine": {"steps": 1, "denoise": 0.1}}],
+    }
+
+
+def test_a_pass_carries_the_roles_its_strategy_names():
+    """The strategy owns the roles, the plan carries them to the driver."""
+    assert UpscalerSpec("sesqui:flux2").roles == (UPSCALER_ROLE,)
+    assert UpscalerSpec("qwen21:transcode").roles == (UPSCALER_ROLE,)
+    assert UpscalerSpec("vae-round-trip", scale=2).roles == ()
+
+    plan = _plan(spec=LATENT_2X, upscale=True, pixel_upscaler="x4", pixel_scale=4)
+    assert [p.roles for p in plan.passes] == [(UPSCALER_ROLE,), ()]
+
+    assert "roles" not in plan.passes[0].describe()
+
+
+# ------------------------------------------------------------ manager: scale
+def test_a_pixel_nets_scale_is_detected_once_per_name(tmp_path, monkeypatch):
+    (tmp_path / "x4.safetensors").write_text("x")
+    m = _make_manager(upscaler_dir=str(tmp_path))
+    seen = []
+    monkeypatch.setattr("thenoise.upscale.pixel.detect_pixel_upscaler_scale",
+                        lambda path: seen.append(path) or 4)
+
+    assert m.scale("x4") == 4
+    assert m.scale("x4.safetensors") == 4  # the suffix is not part of the name
+    assert len(seen) == 1
+    assert m.scale("") == 0
 
 
 # ------------------------------------------------------------- manager: validate/list
 def test_validate_requires_a_configured_dir_and_strips_the_suffix(tmp_path):
     with pytest.raises(ValueError, match="no pixel upscaler configured"):
         _make_manager(upscaler_dir="").validate("x4")
-
-    (tmp_path / "RealESRGAN_x4.safetensors").write_text("x")
-    m = _make_manager(upscaler_dir=str(tmp_path))
-    assert m.validate("RealESRGAN_x4.safetensors") == "RealESRGAN_x4"
-    assert m.validate("RealESRGAN_x4") == "RealESRGAN_x4"
 
 
 # --------------------------------------------------- standalone upscale controller

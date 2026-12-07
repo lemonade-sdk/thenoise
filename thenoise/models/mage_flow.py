@@ -35,7 +35,7 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.math import round_up
 from thenoise.utils.positions import grid_positions
@@ -54,6 +54,7 @@ class MageFlowModel(PixelModel):
         "steps": 4,
         "guidance_scale": 1.0,
         "sampler": "euler",
+        "flow_shift": mage_sampling.SHIFT,
     }
 
     # The single-row timestep embedding modulates the references at ``t``, so their
@@ -63,6 +64,8 @@ class MageFlowModel(PixelModel):
     # The Qwen3-VL conditioner is multimodal already, so a reference can be read by it
     # instead of encoded: no alignment, and no reference tokens in the sequence.
     REF_METHODS = LATENT_REF_METHODS + (VISION_REF_METHOD,)
+
+    LATENT_UPSCALE = UpscalerSpec("sesqui:flux2")
 
     # Upstream caps a reference's longest side instead of normalising its area.
     REFERENCE_SIZING = ReferenceSizing(fit="long_edge", cap=1024, align=16)
@@ -166,7 +169,7 @@ class MageFlowModel(PixelModel):
     def schedule(self, params: SamplingParams) -> list[Step]:
         # Static shift (resolution independent); Step.t is the shifted sigma the DiT
         # is fed.
-        ts = mage_sampling.get_schedule(params.steps)
+        ts = mage_sampling.get_schedule(params.steps, shift=self.ladder_shift(params))
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(params.steps)]
 
     def denoise_step(
@@ -251,10 +254,6 @@ class MageFlowModel(PixelModel):
             device=dev,
         ).unsqueeze(0)
         return tokens, pe
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("flux2", device=self.device, dtype=self.dtype)
 
 
 __all__ = ["MageFlowModel"]

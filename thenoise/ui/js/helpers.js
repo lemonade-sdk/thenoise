@@ -137,7 +137,7 @@ function buildKnobs(name, prefix) {
     box.append(option.type === 'boolean'
       ? checkControl(prefix, option) : rangeControl(prefix, option));
   }
-  box.hidden = !knobSets[name].options.length;
+  tuck(box, !knobSets[name].options.length);
 }
 
 function knobNote(name, prefix) {
@@ -224,6 +224,7 @@ async function loadKnobs(name, prefixes) {
   knobSets[name].prefixes = prefixes;
   for (const prefix of prefixes) buildKnobs(name, prefix);
   refreshKnobNotes();
+  refreshForm();
 }
 
 let loras = [];
@@ -383,21 +384,10 @@ function bindRange(sliderId, valId, digits = 2) {
     $(valId).textContent = parseFloat(e.target.value).toFixed(digits));
 }
 
-function setRange(sliderId, valId, value, digits = 2) {
-  $(sliderId).value = value;
-  $(valId).textContent = value.toFixed(digits);
-}
-
-function rangeLabel(sliderId, valId, digits = 2) {
-  $(valId).textContent = parseFloat($(sliderId).value).toFixed(digits);
-}
-
 function clampSlider(slider, max) {
   slider.max = max;
   if (parseFloat(slider.value) > max) slider.value = max;
 }
-
-const LATENT_SCALE = 2;
 
 function renderRes(resEl, w, h, factor) {
   resEl.textContent = (w && h)
@@ -452,20 +442,6 @@ async function decodeMeta(blob, keyword) {
   return meta;
 }
 
-const FIELD_LABELS = {
-  model: 'Model', prompt: 'Prompt', negative_prompt: 'Negative prompt',
-  width: 'Width', height: 'Height', steps: 'Steps',
-  guidance_scale: 'CFG scale', seed: 'Seed', upscale: 'Upscale',
-  upscale_factor: 'Upscale factor', upscale_type: 'Upscale type',
-  sampler: 'Sampler', lora_specs: 'LoRA',
-  mode: 'Mode', frame_count: 'Frames', fps: 'FPS', duration: 'Duration',
-  references: 'References', attention: 'Attention',
-  flow_shift: 'Flow shift', output_format: 'Output',
-  latents: 'Detail level', octree_resolution: 'Voxel resolution',
-  bounds: 'Bounding volume', mc_level: 'Surface offset', scale: 'Export scale',
-  picture: 'Reference image',
-};
-
 function addRow(grid, label, value, cls) {
   const dt = document.createElement('dt'); dt.textContent = label;
   const dd = document.createElement('dd'); if (cls) dd.className = cls;
@@ -480,7 +456,17 @@ function renderInfoRows(rows) {
   for (const [label, value, cls] of rows) addRow(grid, label, value, cls);
 }
 
-function renderInfo(meta) {
+function formatUpscale(upscale) {
+  /* The record of passes a generation_data chunk carries, as one line. */
+  if (upscale == null) return 'none';
+  if (!Array.isArray(upscale.passes)) return upscale ? 'yes' : 'none';
+  if (!upscale.passes.length) return 'none';
+  const passes = upscale.passes.map(p => `${p.name} ${p.scale}x`).join(', ');
+  const [w, h] = upscale.delivered || [];
+  return w ? `${passes} -> ${w}x${h}` : passes;
+}
+
+function renderInfo(meta, names) {
   if (!meta || typeof meta !== 'object') {
     const grid = $('info_modal_grid');
     grid.innerHTML = '';
@@ -491,15 +477,9 @@ function renderInfo(meta) {
     return;
   }
   const rows = [];
-  for (const key of ['model','prompt','negative_prompt','width','height','steps','sampler','guidance_scale','seed']) {
-    if (key in meta) rows.push([FIELD_LABELS[key], meta[key], key === 'prompt' || key === 'negative_prompt' ? 'prompt' : '']);
-  }
-  if ('upscale' in meta) rows.push(['Upscale', meta.upscale, '']);
-  if ('upscale_factor' in meta) rows.push(['Upscale factor', meta.upscale_factor, '']);
-  if ('upscale_type' in meta) rows.push(['Upscale type', meta.upscale_type, '']);
-  if ('pixel_upscaler' in meta && meta.pixel_upscaler) rows.push(['Pixel upscaler', meta.pixel_upscaler, '']);
+  if (meta.model) rows.push(['Model', meta.model, '']);
+  rows.push(...fieldRows(meta, names || PANES['']));
   rows.push(...knobInfoRows('postprocess', meta));
-  if ('lora_specs' in meta && meta.lora_specs) rows.push([FIELD_LABELS.lora_specs, formatLora(meta.lora_specs), '']);
   renderInfoRows(rows);
 }
 
@@ -654,9 +634,14 @@ function seedName(meta, fallback) {
   return meta && meta.seed != null ? meta.seed : fallback;
 }
 
+/* Fill a menu the server answers. A menu drawn with a blank first choice — the field asking
+   for nothing — keeps it, so a filled menu can still ask for nothing. */
 function fillSelect(sel, names, label) {
+  const blank = Array.from(sel.options).find(one => one.value === '');
   sel.innerHTML = '';
+  if (blank) sel.appendChild(blank);
   for (const name of names) {
+    if (name === '') continue;
     const opt = document.createElement('option');
     opt.value = name;
     opt.textContent = label ? label(name) : name;
@@ -849,44 +834,11 @@ async function runWithBusy({ btn, overlay, timerEl, timerTextEl, request, onSucc
   });
 }
 
-function validateDims(prefix) {
-  for (const f of ['width', 'height']) {
-    const v = $(prefix + f).value === '' ? null : parseInt($(prefix + f).value, 10);
-    if (v !== null && !(v >= 1)) {
-      alert(`error: ${f} must be at least 1 (got ${v}).`);
-      return false;
-    }
-  }
-  return true;
-}
-
-function addNumbers(body, prefix, ints, floats) {
-  for (const f of ints) {
-    const v = $(prefix + f).value;
-    if (v !== '') body[f] = parseInt(v, 10);
-  }
-  for (const f of floats) {
-    const v = $(prefix + f).value;
-    if (v !== '') body[f] = parseFloat(v);
-  }
-  return body;
-}
-
 function collectSettings(prefix, extra) {
   const body = {
-    prompt: $(prefix + 'prompt').value,
-    negative_prompt: $(prefix + 'negative_prompt').value,
-    upscale_factor: parseFloat($(prefix + 'upscale_factor').value),
-    upscale_type: $(prefix + 'upscale_type').value,
-    pixel_upscaler: $(prefix + 'pixel_upscaler').value || null,
+    ...fieldValues(prefix, PANES[prefix]),
     ...collectKnobs('postprocess', prefix),
-    lora_specs: parseLora($(prefix + 'lora_specs').value),
   };
-  addNumbers(body, prefix, ['width', 'height', 'steps', 'seed'], ['guidance_scale']);
-  const samplerVal = $(prefix + 'sampler').value;
-  if (samplerVal) body.sampler = samplerVal;
-  const attention = $(prefix + 'attention');
-  if (attention && attention.value) body.attention = attention.value;
   Object.assign(body, extra);
   return body;
 }
@@ -896,13 +848,116 @@ function parseTriState(value) {
   return value === 'true';
 }
 
-function bindSwap(swapId, wId, hId, after) {
+function announceSize(el) {
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function bindSwap(swapId, wId, hId) {
   $(swapId).addEventListener('click', () => {
     const w = $(wId), h = $(hId);
     const tmp = w.value; w.value = h.value; h.value = tmp;
-    if (after) after();
+    announceSize(w);
   });
 }
+
+/* ---------- the size pair's calculator ---------- */
+
+const MEGAPIXEL = 1024 * 1024;
+const RES_GRID = 16;
+const CHIP_NEAR = 0.02;
+
+function ratioOf(shown) {
+  const [wide, tall] = shown.split(':').map(Number);
+  return wide / tall;
+}
+
+function wideRatio(ratio) {
+  return ratio < 1 ? 1 / ratio : ratio;
+}
+
+function asAsked(ratio, was) {
+  return was < 1 ? 1 / ratio : ratio;
+}
+
+function onGrid(pixels) {
+  return Math.max(RES_GRID, Math.round(pixels / RES_GRID) * RES_GRID);
+}
+
+function pixelsFor(ratio, stop, kind) {
+  if (kind === 'side') {
+    const long = onGrid(stop * wideRatio(ratio));
+    return ratio < 1 ? { w: stop, h: long } : { w: long, h: stop };
+  }
+  const tall = onGrid(Math.sqrt(stop * MEGAPIXEL / ratio));
+  return { w: onGrid(tall * ratio), h: tall };
+}
+
+function initResCalc(row) {
+  const calc = row.querySelector('.res-calc');
+  const [wide, tall] = calc.dataset.sizes.split(',').map(one => $(one));
+  const kind = calc.dataset.kind;
+  const readout = calc.querySelector('.res-out');
+  const chips = Array.from(calc.querySelectorAll('.res-chip'));
+  let asked = { ratio: ratioOf(calc.dataset.aspect), stop: Number(calc.dataset.start) };
+
+  function near(one) {
+    const shape = wideRatio(asked.ratio);
+    return one.dataset.ratio
+      ? Math.abs(ratioOf(one.dataset.ratio) - shape) < shape * CHIP_NEAR
+      : Math.abs(Number(one.dataset.stop) - asked.stop) < asked.stop * CHIP_NEAR;
+  }
+
+  function currentPair() {
+    const w = parseInt(wide.value, 10);
+    const h = parseInt(tall.value, 10);
+    return w > 0 && h > 0 ? { w, h } : pixelsFor(asked.ratio, asked.stop, kind);
+  }
+
+  function show() {
+    const pair = currentPair();
+    readout.textContent = `${pair.w} × ${pair.h} · `
+      + (pair.w * pair.h / MEGAPIXEL).toFixed(2) + ' MP';
+    for (const one of chips) one.classList.toggle('on', near(one));
+  }
+
+  function write() {
+    const pair = pixelsFor(asked.ratio, asked.stop, kind);
+    wide.value = pair.w;
+    tall.value = pair.h;
+    announceSize(wide);
+    show();
+  }
+
+  function open() {
+    const w = parseInt(wide.value, 10);
+    const h = parseInt(tall.value, 10);
+    if (w > 0 && h > 0) {
+      asked = { ratio: w / h,
+                stop: kind === 'side' ? Math.min(w, h) : w * h / MEGAPIXEL };
+    }
+    show();
+    calc.classList.add('open');
+  }
+
+  row.addEventListener('focusout', e => {
+    if (!row.contains(e.relatedTarget)) calc.classList.remove('open');
+  });
+  row.addEventListener('keydown', e => {
+    if (e.key === 'Escape') e.target.blur();
+  });
+  for (const one of [wide, tall]) one.addEventListener('focusin', open);
+  for (const one of chips) {
+    one.addEventListener('mousedown', e => e.preventDefault());
+    one.addEventListener('click', () => {
+      asked = one.dataset.ratio
+        ? { ratio: asAsked(ratioOf(one.dataset.ratio), asked.ratio), stop: asked.stop }
+        : { ratio: asked.ratio, stop: Number(one.dataset.stop) };
+      write();
+    });
+  }
+}
+
+document.querySelectorAll('.swap-row').forEach(initResCalc);
 
 function bindDropzone(dzId, inputId, onFile) {
   const dz = $(dzId);

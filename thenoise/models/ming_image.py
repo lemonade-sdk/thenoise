@@ -11,7 +11,7 @@ from typing import Optional, Tuple
 
 import torch
 
-from thenoise.dit.lumina.keys import has_learned_pad_tokens, is_s3dit, lumina_key_map
+from thenoise.dit.lumina.keys import LORA_ALIASES, has_learned_pad_tokens, is_s3dit
 from thenoise.dit.ming_image import sampling as ming_sampling
 from thenoise.dit.ming_image.utils import load_ming_dit
 from thenoise.text_encoders.ming_image import encode_ming_prompt, load_ming_text_encoder
@@ -21,8 +21,8 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, VAEPixelUpscaler
-from thenoise.utils.lora import FUSE_QKV
+from thenoise.upscale import UpscalerSpec
+from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
 from thenoise.utils.safetensors import Header
 from thenoise.vae import load_ming_vae
@@ -56,12 +56,9 @@ class MingImageModel(PixelModel):
         "sampler": "euler",
     }
 
-    lora_fusions = FUSE_QKV
+    LATENT_UPSCALE = UpscalerSpec("vae-round-trip", scale=2)
 
-    def _lora_key_map(self, key: str) -> str:
-        """Resolve LoRAs named after either generation (``to_out.0``/``norm_q``, or
-        this tree's ``out``/``q_norm``)."""
-        return lumina_key_map(key)
+    lora_aliases = (QKV, *LORA_ALIASES)
 
     @classmethod
     def detect(cls, header: Header) -> bool:
@@ -159,7 +156,8 @@ class MingImageModel(PixelModel):
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         dev = torch.device(self.device)
-        sigmas = ming_sampling.get_sigmas(params.steps, params.height, params.width, dev)
+        sigmas = ming_sampling.get_sigmas(params.steps, params.height, params.width,
+                                        dev, self.ladder_shift(params))
         # ``Step.t`` carries the sigma grid; the model timestep ``t = 1 - sigma`` is
         # derived in ``denoise_step``.
         return [
@@ -208,11 +206,6 @@ class MingImageModel(PixelModel):
         # Pixel dims must be a multiple of the VAE compression * DiT patch size.
         align = self.vae.spatial_compression * self.dit.patch_size
         return round_up(width, align), round_up(height, align)
-
-    # -------------------------------------------------------------- upscaling
-    def _create_upscaler(self) -> LatentUpscaler:
-        """Weight-free VAE round trip: decode, bicubic-upscale the pixels, re-encode."""
-        return VAEPixelUpscaler(self.vae, scale=self.UPSCALE_SCALE)
 
 
 __all__ = ["MingConditioning", "MingImageModel"]

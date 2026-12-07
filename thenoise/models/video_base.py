@@ -16,6 +16,7 @@ from thenoise.memory import MemoryManager
 from thenoise.models.config import VideoSamplingParams
 from thenoise.models.pixel_base import PixelModel
 from thenoise.samplers import Step
+from thenoise.upscale import plan_upscale
 from thenoise.utils.attention import DEFAULT_ATTENTION
 from thenoise.utils.image_tensor import load_image
 from thenoise.utils.media import media_size
@@ -82,6 +83,9 @@ class VideoModel(PixelModel):
 
     #: Per-run state, set between steps and never carried across a component swap.
     _segment: Optional[Segment] = None
+    #: The params of the canvas a latent pass is cleaning at, while it runs: the trunk
+    #: reads its geometry from run state, not from a sigma.
+    _refining: Optional[VideoSamplingParams] = None
     _attention: str = DEFAULT_ATTENTION
 
     # ------------------------------------------------------------ request
@@ -109,20 +113,39 @@ class VideoModel(PixelModel):
         resolved = spec.resolve(self.default_prefs)
         self.resolve_attention(resolved.attention)
         width, height = self.resolve_size(resolved.width, resolved.height)
-        if (width, height) != (resolved.width, resolved.height):
-            resolved = dataclasses.replace(resolved, width=width, height=height)
+        plan = plan_upscale(
+            model=self.name, sampled=(width, height), spec=self.latent_pass(),
+            upscale=spec.upscale, refine_steps=spec.refine_steps,
+            refine_denoise=spec.refine_denoise, refine_sigmas=spec.refine_sigmas,
+            main_steps=resolved.steps)
+        # Attached whatever it says: a declined pass echoes an empty list, not silence.
+        resolved = dataclasses.replace(resolved, width=width, height=height, plan=plan)
         return resolved
 
     # ------------------------------------------------------------ schedule
-    def transition_segment(self, latents: torch.Tensor, previous: Segment,
-                           next_segment: Segment, params, token) -> torch.Tensor:
-        """Optional latent transition between complete segments, run after the previous
-        stage releases its weights and before the next is held.
+    @property
+    def step_params(self):
+        """The canvas the step now running is on: the span's, or the pass's while a
+        cleaning runs -- a clip's latent spans a canvas change and its steps do not.
         """
+        return self._segment.params if self._refining is None else self._refining
+
+    def enter_refine(self, latents: torch.Tensor, cond, params,
+                     frames: Sequence[torch.Tensor] = ()) -> torch.Tensor:
+        """Nothing crosses for a clip but the canvas, which the run state carries forward.
+
+        An adapter that pins frames into the latent re-writes them here from ``frames``.
+        """
+        self._refining = params
+        return latents
+
+    def exit_refine(self, latents: torch.Tensor, params) -> torch.Tensor:
+        self._refining = None
         return latents
 
     def clear_video_state(self) -> None:
         """Release transient, request-owned reference state on success or failure."""
+        self._refining = None
 
     def segments(self, params, schedule: Sequence[Step],
                  guidance_scale: float) -> list[Segment]:

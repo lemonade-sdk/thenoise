@@ -6,23 +6,30 @@ output is the velocity the shared sampler integrates.
 """
 from __future__ import annotations
 
+import math
 from typing import Union
 
 import torch
 
-#: Static flow shift of the released sampler. Above 1 it holds every grid point
-#: closer to noise than the uniform grid, which the few-step variants want.
-SHIFT = 1.15
+#: The shift the Edit Turbo ships, stated as the release states it: a **μ**, because Fibo 2
+#: is sampled in the exponential form — ComfyUI types it ``ModelType.FLUX``. Read in the
+#: linear form the same 1.15 is a far weaker ladder.
+MU = 1.15
+
+#: :data:`MU` in this repo's linear parameterisation, which is what the wire carries.
+SHIFT = math.exp(MU)
 
 
-def shift(sigma: Union[float, torch.Tensor]) -> Union[float, torch.Tensor]:
+def shift(sigma: Union[float, torch.Tensor], flow_shift: float = SHIFT
+          ) -> Union[float, torch.Tensor]:
     """The model's own sigma for a uniform-grid ``sigma``."""
-    return SHIFT * sigma / (1 + (SHIFT - 1) * sigma)
+    return flow_shift * sigma / (1 + (flow_shift - 1) * sigma)
 
 
-def get_sigmas(steps: int, device: torch.device) -> torch.Tensor:
+def get_sigmas(steps: int, device: torch.device,
+               flow_shift: float = SHIFT) -> torch.Tensor:
     """``steps + 1`` timesteps from 1 -> 0, uniformly spaced then shifted."""
-    return shift(torch.linspace(1.0, 0.0, steps + 1, device=device))
+    return shift(torch.linspace(1.0, 0.0, steps + 1, device=device), flow_shift)
 
 
-__all__ = ["SHIFT", "get_sigmas", "shift"]
+__all__ = ["MU", "SHIFT", "get_sigmas", "shift"]

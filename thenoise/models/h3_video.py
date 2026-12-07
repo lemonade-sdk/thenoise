@@ -125,9 +125,11 @@ class H3VideoModel(VideoModel):
         "sampler": "euler", "ref_method": "index_timestep_zero",
     }
 
-    CAPABILITIES = {**VideoModel.CAPABILITIES, "upscale": False,
+    CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
                                   "ref2v": True}}
+
+    LATENT_UPSCALE = None
 
     #: What the canvas means to a reference: an area to fit into, never a frame to crop
     #: to. ``guide_fit`` restates the cap as the run's own canvas.
@@ -251,8 +253,7 @@ class H3VideoModel(VideoModel):
         latent frame is a fixed number of samples at the codec's rate, so the sound has to
         arrive on that grid to be a condition at all.
         """
-        with torch.no_grad():
-            return self.audio_vae.encode_to_latents(pcm, sample_rate)
+        return self.audio_vae.encode_to_latents(pcm, sample_rate)
 
     def encode_references(self, pixels, frames=1) -> List[torch.Tensor]:
         """One latent per condition, in the order the prompt labels them.
@@ -262,10 +263,9 @@ class H3VideoModel(VideoModel):
         ladder the decoder walks. One frame in is the codec's posterior mean, the same
         answer every time.
         """
-        with torch.no_grad():
-            clips = [one[:, None] if one.ndim == 3 else one[:, :guide_clip(one.shape[1])]
-                     for one in pixels]
-            return [self.vae.encode_pixels_to_latents(clip[None]) for clip in clips]
+        clips = [one[:, None] if one.ndim == 3 else one[:, :guide_clip(one.shape[1])]
+                 for one in pixels]
+        return [self.vae.encode_pixels_to_latents(clip[None]) for clip in clips]
 
     # ------------------------------------------------------------ conditioning
     def encode_prompt(self, args: EncodePromptArgs) -> H3VideoConditioning:
@@ -403,7 +403,7 @@ class H3VideoModel(VideoModel):
             if sound is not None:
                 sound_rows.append(sound)
         self._streams_ = streams
-        self._shift = float(params.flow_shift)
+        self._shift = float(self.ladder_shift(params))
         self._seed = params.seed
         self._keyframes = [one.to(dev, self.dtype) for one in [*video_rows, *ahead_video]]
         self._condition_audio = [one.to(dev, self.dtype)
@@ -423,14 +423,13 @@ class H3VideoModel(VideoModel):
 
     def begin_sampling(self, schedule: List[Step]) -> None:
         """This run's sigmas, which a PDD head bank averages over."""
-        sigmas = [float(step.t) for step in schedule]
-        if schedule:
-            sigmas.append(float(schedule[-1].t) - float(schedule[-1].delta))
-        self._sample_sigmas = torch.tensor(sigmas, dtype=torch.float32)
+        super().begin_sampling(schedule)
+        self._sample_sigmas = torch.tensor(self._run_sigmas, dtype=torch.float32)
 
     def schedule(self, params: VideoSamplingParams) -> list[Step]:
         """The video stream's shifted ladder; the audio rides it, re-shifted per step."""
-        ladder = h3_sampling.get_sigmas(params.steps, shift=params.flow_shift)
+        ladder = h3_sampling.get_sigmas(params.steps,
+                                         shift=self.ladder_shift(params))
         return [Step(t=ladder[i], delta=ladder[i] - ladder[i + 1])
                 for i in range(params.steps)]
 
@@ -491,12 +490,6 @@ class H3VideoModel(VideoModel):
         return spec.width * spec.height * (plan.chunk_tokens
                                            + plan.overlap_tokens) * plan.ratio_t
 
-    def _create_upscaler(self):
-        raise NotImplementedError(
-            "no upscaler has been released for this codec; the canvas a request names is "
-            "the canvas the clip is sampled and decoded on"
-        )
-
     def audio_components(self) -> tuple:
         return ("audio_vae",)
 
@@ -508,7 +501,7 @@ class H3VideoModel(VideoModel):
         ``S`` times the latent it was trained on.
         """
         _, carried = self._streams(params).split(latents)
-        own = h3_sampling.carry(carried, 0.0, shift=params.flow_shift)
+        own = h3_sampling.carry(carried, 0.0, shift=self.ladder_shift(params))
         pcm = self.audio_vae.decode_to_pcm(own.to(self.device))
         return Waveform(pcm[0].float(), self.audio_vae.sample_rate)
 

@@ -12,12 +12,15 @@ their kernel reads: no checkpoints, no device.
 from __future__ import annotations
 
 from dataclasses import replace
+import logging
+import math
 from types import SimpleNamespace
 
 import pytest
 import torch
 
 from conftest import CATALOG_IDS, IMAGE_CATALOG, IMAGE_CATALOG_IDS, MODEL_CATALOG
+from thenoise.memory import MemoryManager
 from thenoise.models import (
     AnimaModel,
     Fibo2Model,
@@ -25,6 +28,7 @@ from thenoise.models import (
     FluxKleinModel,
     H3ImageModel,
     Krea2Model,
+    LTX23Video,
     MageFlowModel,
     MingImageModel,
     MossImageModel,
@@ -32,11 +36,15 @@ from thenoise.models import (
     QwenImage21Model,
     ZImageModel,
 )
+from thenoise.models import base as model_base
 from thenoise.models.base import (
     LATENT_REF_METHODS, VISION_REF_METHOD, DiffusionModel)
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.wan_video import VARIANTS
 from thenoise.models.config import VideoSamplingParams
+from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
+from thenoise.samplers import sigma_steps
+from thenoise.upscale import STRATEGIES, Strategy
 from thenoise.utils.math import round_up
 
 
@@ -45,16 +53,18 @@ def _bare(cls, **attrs):
     model = object.__new__(cls)
     model.device = "cpu"
     model.dtype = torch.float32
+    model.memory = MemoryManager("cpu", "cpu")
     for key, value in attrs.items():
         setattr(model, key, value)
     return model
 
 
-def _params(steps=8, width=1024, height=1024):
+def _params(steps=8, width=1024, height=1024, flow_shift=None):
     # The video subclass: the catalog holds video adapters, whose params carry the
     # schedule's shift. An image kernel ignores what the subclass adds.
     return VideoSamplingParams(
-        height=height, width=width, steps=steps, seed=0, guidance_scale=1.0, sampler="euler"
+        height=height, width=width, steps=steps, seed=0, guidance_scale=1.0,
+        sampler="euler", flow_shift=flow_shift,
     )
 
 
@@ -88,7 +98,7 @@ BARE = {
     # schedule interpolating sigmas instead of grid indices.
     "h3_image": {
         "vae": _vae(24, 16),
-        "params": SimpleNamespace(pdd_sigmas=(
+        "params": SimpleNamespace(pdd_steps=6, pdd_sigmas=(
             1.0, 0.9675236940383911, 0.8875485062599182, 0.75,
             0.5327739119529724, 0.23200887441635132, 0.0,
         )),
@@ -175,13 +185,39 @@ def test_image_sizes_round_up_to_the_patched_latent_grid(model_cls):
 def test_percent_to_sigma_stays_strictly_below_one(model_cls):
     """ER-SDE divides by ``1 - sigma``: sigma_0 must be nudged below 1, never on it.
 
-    The same function maps the ends of the percent axis onto the sigma axis.
+    The fraction is read on the ladder the pass walks, so its ends land on the ladder's
+    ends and a nudge lands between its first two rungs.
     """
     model = _bare(model_cls, **BARE[model_cls.name])
+    schedule = model.schedule(_params(steps=8))
+    model.begin_sampling(schedule)
+    grid = [float(s.t) for s in schedule] + [0.0]
+
+    assert model.percent_to_sigma(0.0) == pytest.approx(grid[0])
+    assert model.percent_to_sigma(1.0) == pytest.approx(grid[-1])
     nudged = model.percent_to_sigma(1e-4)
-    assert 0.0 < nudged < 1.0
-    assert model.percent_to_sigma(0.0) == 1.0
-    assert model.percent_to_sigma(1.0) == 0.0
+    assert grid[1] < nudged < grid[0]
+
+
+@pytest.mark.parametrize("model_cls", MODEL_CATALOG, ids=CATALOG_IDS)
+def test_percent_to_sigma_refuses_a_pass_that_never_started(model_cls):
+    """No schedule means no answer, so it is refused rather than guessed from a shift —
+    which is what would happen on a model whose ladder is not a shift at all.
+    """
+    model = _bare(model_cls, **BARE[model_cls.name])
+    with pytest.raises(ValueError, match="needs begin_sampling"):
+        model.percent_to_sigma(1e-4)
+
+
+def test_percent_to_sigma_follows_the_grid_the_pipeline_handed_over():
+    """The whole point of reading the pass: an explicit grid is a ladder too, and the one
+    the run walks is the one a fraction means something on.
+    """
+    model = _bare(AnimaModel, **BARE["anima"])
+    model.begin_sampling(sigma_steps([1.0, 0.97, 0.94, 0.0], torch.device("cpu"),
+                                     torch.float32))
+    # Halfway down this grid, not halfway down anima's shift of 3.0 (which would be 0.75).
+    assert model.percent_to_sigma(0.5) == pytest.approx(0.955)
 
 
 # Keyed by adapter name and parametrized over the catalog's own ids, so a row can
@@ -307,19 +343,128 @@ def test_base_fuse_text_and_prepare_latent_are_identities():
     assert DiffusionModel.prepare_latent(model, latents, cond, _params()) is latents
 
 
-def test_get_upscaler_is_lazy_and_cached():
-    """``_create_upscaler`` loads weights: building twice would load twice, and
-    building eagerly would tax every plain generation.
+def test_get_upscaler_is_lazy_and_cached(monkeypatch):
+    """A transform loads weights, so building it twice loads twice and building it
+    eagerly taxes every plain generation.
     """
     built = []
 
-    class _Spy(AnimaModel):
-        def _create_upscaler(self):
-            built.append(self)
-            return "upscaler"
+    class _Built:
+        """A transform with no weights of its own, which is what the stub builds."""
 
-    model = _bare(_Spy, _upscaler=None)
+        components: dict = {}
+
+    sentinel = _Built()
+    monkeypatch.setitem(
+        STRATEGIES, "sesqui:wan21",
+        Strategy(2, lambda model, spec: built.append(model) or sentinel))
+
+    model = _bare(AnimaModel, _upscaler=None)
     assert built == []  # constructing the adapter loads nothing
-    assert model.get_upscaler() == "upscaler"
-    assert model.get_upscaler() == "upscaler"
+    assert model.get_upscaler() is sentinel
+    assert model.get_upscaler() is sentinel
     assert len(built) == 1
+    assert model.memory.component_names() == set()  # nothing offered, nothing registered
+
+
+# ------------------------------------------------- the ladder a shift walks
+
+MODEL_BY_NAME = {cls.name: cls for cls in MODEL_CATALOG}
+
+#: The shift each adapter declares, pinned as the releases state it rather than read off
+#: this code. krea2 and fibo2 state a μ, written here in the linear units the wire carries.
+#: A model absent from the table declares no shift: its ladder is a published grid, a
+#: uniform grid, or a derivation from the canvas.
+DECLARED_SHIFT = {
+    "anima": 3.0,
+    "zimage": 3.0,
+    "flux3": 6.93,
+    "mage_flow": 6.0,
+    "moss_image": 5.0,
+    "krea2": math.exp(1.15),
+    "fibo2": math.exp(1.15),
+    "h3_video": 12.0,
+}
+
+
+def _grid(model, **asked):
+    return [float(step.t) for step in model.schedule(_params(**asked))]
+
+
+@pytest.mark.parametrize(("name", "shift"), sorted(DECLARED_SHIFT.items()))
+def test_a_declared_shift_is_the_ladder_the_model_walks(name, shift):
+    """Asking a model for the shift it already declares is asking for its own ladder."""
+    model = _bare(MODEL_BY_NAME[name], **BARE[name])
+
+    assert model.pref("flow_shift") == pytest.approx(shift)
+    assert _grid(model) == pytest.approx(_grid(model, flow_shift=shift))
+
+
+@pytest.mark.parametrize("name", sorted(DECLARED_SHIFT))
+def test_a_shift_from_a_request_moves_a_declared_ladder(name):
+    """The field is honoured, not ignored: another number is another ladder."""
+    model = _bare(MODEL_BY_NAME[name], **BARE[name])
+
+    assert _grid(model) != _grid(model, flow_shift=2.0)
+
+
+@pytest.mark.parametrize("name", ["ming_image", "flux_klein", "qwen_image", "qwen_image21"])
+def test_a_shift_from_a_request_replaces_a_derivation_from_the_canvas(name):
+    """A pinned shift is one ladder at every canvas; unasked these models derive one per
+    canvas, which is the ladder they were released on.
+    """
+    model = _bare(MODEL_BY_NAME[name], **BARE[name])
+
+    assert _grid(model, width=512, height=512, flow_shift=2.0) == pytest.approx(
+        _grid(model, width=1024, height=1024, flow_shift=2.0))
+    assert _grid(model, width=512, height=512) != _grid(model, width=1024, height=1024)
+
+
+def test_a_shift_walks_a_published_ladder_through_the_familys_one():
+    """A ladder with no shift in it is honoured with the family's shifted one."""
+    model = _bare(H3ImageModel, **BARE["h3_image"])
+
+    assert _grid(model, steps=4) == pytest.approx([1.0, 0.9275362, 0.75, 0.3823914])
+    assert _grid(model, steps=4, flow_shift=2.0) == pytest.approx(
+        [1.0, 0.857143, 0.666667, 0.4])
+
+
+def test_a_shift_walks_a_half_ladder_on_the_whole_one():
+    """A shift walks LTX on the full model's ladder, which keeps its terminal off clean."""
+    model = _bare(LTX23Video)
+
+    assert _grid(model, steps=4) == pytest.approx([1.0, 0.9875, 0.975, 0.725])
+    assert _grid(model, steps=4, flow_shift=1.0) == pytest.approx([1.0, 0.7, 0.4, 0.1])
+    assert _grid(model, steps=4, flow_shift=2.0) == pytest.approx([1.0, 0.785714, 0.5, 0.1])
+
+
+def test_a_shape_walks_its_uniform_ladder_through_the_shift():
+    """The shape sampler never shifted anything; a shift shifts its uniform ladder."""
+    model = _bare(Hunyuan3D21ShapeModel, checkpoint_prefs={})
+
+    assert _grid(model, steps=4) == pytest.approx([1.0, 0.75, 0.5, 0.25])
+    assert _grid(model, steps=4, flow_shift=2.0) == pytest.approx(
+        [1.0, 0.857143, 0.666667, 0.4])
+
+
+def test_leaving_a_release_ladder_is_said_once(caplog, monkeypatch):
+    """Leaving the released ladder is a decision, so it is a sentence — one per model,
+    not one per step."""
+    monkeypatch.setattr(model_base, "_off_release_warned", set())
+    caplog.set_level(logging.WARNING, logger="thenoise.models.base")
+    model = _bare(LTX23Video)
+
+    for _ in range(2):
+        model.schedule(_params(steps=4, flow_shift=2.0))
+
+    assert caplog.text.count("flow_shift=2") == 1
+    assert "not the ladder this model was released on" in caplog.text
+
+
+def test_a_ladder_built_for_a_shift_stays_quiet_about_one(caplog):
+    """The warning is about leaving a ladder, not about the field being used."""
+    caplog.set_level(logging.WARNING, logger="thenoise.models.base")
+
+    _bare(AnimaModel, **BARE["anima"]).schedule(_params(steps=4, flow_shift=2.0))
+
+    assert caplog.text == ""

@@ -5,6 +5,7 @@ import torch
 from PIL import Image
 
 from thenoise.models import QwenImage21Model
+from thenoise.memory import MemoryManager
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs
 from thenoise.upscale import LatentTranscodeNet, Qwen21TranscodeUpscaler
@@ -26,6 +27,7 @@ def _bare(**attrs):
     model = object.__new__(QwenImage21Model)
     model.device = "cpu"
     model.dtype = torch.float32
+    model.memory = MemoryManager("cpu", "cpu")
     for key, value in attrs.items():
         setattr(model, key, value)
     return model
@@ -88,7 +90,7 @@ def test_the_adapter_upscales_with_the_trained_transcoder(monkeypatch):
 
     assert isinstance(upscaler, Qwen21TranscodeUpscaler)
     assert upscaler.vae is model.vae  # conditioned on the model's own decoder
-    assert upscaler.scale == QwenImage21Model.UPSCALE_SCALE
+    assert upscaler.scale == QwenImage21Model.LATENT_UPSCALE.resolved_scale
     assert loaded == [(torch.device("cpu"), torch.float32)]
     assert model.get_upscaler() is upscaler  # built once, then cached
 

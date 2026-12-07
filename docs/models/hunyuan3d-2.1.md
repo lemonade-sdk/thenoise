@@ -38,6 +38,13 @@ a reference photo and writes it as `.glb`, `.obj` or `.stl`. A picture is the wh
 |---|---|
 | `--dit` *(the only one there is)* | `hunyuan_3d_v2.1.safetensors` |
 
+## Lemonade recipes
+
+Ready-made [Lemonade](https://lemonade-server.ai/docs/dev/backends-reference/#backends)
+recipes for this model - each pins the checkpoints and the generation defaults:
+
+- [Hunyuan3D-2.1-Shape.json](../../recipes/hunyuan3d2.1/Hunyuan3D-2.1-Shape.json) - the one-file shape model, 30 steps, guidance 5, a 384³ surface cut kept down to 5 % of its triangles
+
 ## Performance (Strix Halo)
 
 BF16, 4096 tokens, 30 steps, guidance 5.0, euler, 384³:

@@ -144,6 +144,23 @@ def test_the_keys_it_was_given_are_the_keys_it_reads(tmp_path):
     torch.testing.assert_close(module.weight, torch.full((2, 2), 3.))
 
 
+def test_a_layer_the_file_names_differently_keeps_the_file_name(tmp_path):
+    """A LoRA trained against the file names the layer the file's way."""
+    path = tmp_path / "renamed.safetensors"
+    save_file({"model.diffusion_model.adaln_single.linear.weight": torch.ones(2, 2),
+               "model.diffusion_model.out.weight": torch.ones(2, 2)}, str(path))
+    with torch.device("meta"):
+        module = torch.nn.Module()
+        module.time_embed = torch.nn.Module()
+        module.time_embed.linear = torch.nn.Linear(2, 2, bias=False)
+        module.out = torch.nn.Linear(2, 2, bias=False)
+    load_selected_state(module, [(str(path), {
+        "model.diffusion_model.adaln_single.linear.weight": "time_embed.linear.weight",
+        "model.diffusion_model.out.weight": "out.weight",
+    })], device="cpu", dtype=torch.float32, what="dit")
+    assert module._checkpoint_names == {"time_embed.linear": "adaln_single.linear"}
+
+
 def test_int8_without_its_scale_is_refused(tmp_path):
     from thenoise.dit.quantized import QuantizedLinear
 

@@ -209,6 +209,18 @@ def test_a_variant_without_a_reference_mask_refuses_a_last_frame(tmp_path):
         queue.close()
 
 
+def test_a_ladder_and_a_shift_are_one_question_answered_twice(tmp_path):
+    queue = JobQueue(tmp_path)
+    try:
+        with _client(_controller(lambda *a: None), queue) as c:
+            r = c.post("/jobs/video", json={"prompt": "fox", "sigmas": [1.0, 0.5],
+                                            "flow_shift": 3.0})
+            assert r.status_code == 400
+            assert "send one of them" in r.json()["error"]
+    finally:
+        queue.close()
+
+
 def test_video_cancel_running_and_rejection(tmp_path):
     entered, proceed = Event(), Event()
 
@@ -226,6 +238,10 @@ def test_video_cancel_running_and_rejection(tmp_path):
             assert c.post("/jobs/video", json={"prompt": "fox", "width": 7680, "height": 4320,
                                                "fps": 120, "steps": 250}).status_code == 202
             assert c.post("/jobs/video", json={"prompt": "fox", "flow_shift": 0}).status_code == 422
+            # A field nobody offers is ignored, not refused: the same policy the image
+            # body has, so a rename does not cost a client its clip.
+            assert c.post("/jobs/video", json={"prompt": "fox",
+                                               "upscale_factor": 2}).status_code == 202
             assert c.post("/jobs/video", json={"prompt": "fox", "image": "invalid!?"}).status_code == 400
             assert c.post("/jobs/video", json={"prompt": "fox",
                                                "image": base64.b64encode(b"not an image").decode()}).status_code == 400

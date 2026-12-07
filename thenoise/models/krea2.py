@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 
 import torch
 from einops import rearrange
@@ -16,17 +17,40 @@ from thenoise.models.base import (
 )
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
-from thenoise.upscale import LatentUpscaler, SesquiLSRUpscaler
+from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
+from thenoise.utils.lora_names import Alias
 from thenoise.utils.math import round_up
 from thenoise.utils.safetensors import Signature
 from thenoise.vae import load_qwen_vae
 
 logger = logging.getLogger(__name__)
 
+#: Diffusers' names for each block and the layers in it, as diffusers' own Krea 2 LoRA
+#: conversion maps them. Every layer keeps its rows, so each name is the whole layer.
+_DIFFUSERS_BLOCKS = (
+    (r"blocks\.(\d+)", r"transformer_blocks.\1"),
+    (r"txtfusion\.(layerwise_blocks|refiner_blocks)\.(\d+)", r"text_fusion.\1.\2"),
+)
+_DIFFUSERS_BLOCK_LAYERS = (
+    ("attn.wq", "attn.to_q"), ("attn.wk", "attn.to_k"), ("attn.wv", "attn.to_v"),
+    ("attn.wo", "attn.to_out.0"), ("attn.gate", "attn.to_gate"),
+    ("mlp.gate", "ff.gate"), ("mlp.up", "ff.up"), ("mlp.down", "ff.down"),
+)
+_DIFFUSERS_LAYERS = (
+    ("first", "img_in"), ("last.linear", "final_layer.linear"),
+    ("tmlp.0", "time_embed.linear_1"), ("tmlp.2", "time_embed.linear_2"),
+    ("tproj.1", "time_mod_proj"), ("txtmlp.1", "txt_in.linear_1"),
+    ("txtmlp.3", "txt_in.linear_2"), ("txtfusion.projector", "text_fusion.projector"),
+)
+
 
 class Krea2Model(PixelModel):
     name = "krea2"
+
+    #: The μ the distilled checkpoint was trained at, which is how the release states it;
+    #: the wire's field is linear, so the declaration below is its exponential.
+    DEFAULT_MU = 1.15
 
     # Model-owned defaults, including the schedule shaping constants below.
     DEFAULT_PREFS = {
@@ -34,6 +58,7 @@ class Krea2Model(PixelModel):
         "steps": 8,
         "guidance_scale": 1.0,
         "ref_method": VISION_REF_METHOD,
+        "flow_shift": math.exp(DEFAULT_MU),
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,
@@ -42,12 +67,13 @@ class Krea2Model(PixelModel):
     # read by the Qwen3-VL conditioner it already ships with and nothing else.
     REF_METHODS = (VISION_REF_METHOD,)
 
+    LATENT_UPSCALE = UpscalerSpec("sesqui:wan21")
+
     # One merged vision token per 32 px, and about 144 of them per picture at this
     # area: the conditioner's text window is 512, so a reference is a hint by design.
     REFERENCE_SIZING = ReferenceSizing(cap=384 * 384, align=32)
     DEFAULT_Y1 = 0.5
     DEFAULT_Y2 = 1.15
-    DEFAULT_MU = 1.15
 
     # Resolution-aware schedule interpolation endpoints (image-token counts).
     DEFAULT_MINRES = 256
@@ -55,6 +81,12 @@ class Krea2Model(PixelModel):
 
     #: The prompt's own two streams, which nothing else here has.
     SIGNATURE = Signature("Krea2 DiT", prefixes=("txtfusion.", "txtmlp."))
+
+    lora_aliases = (
+        *(Alias(rf"{block}\.{re.escape(ours)}", (f"{theirs_block}.{theirs}",))
+          for block, theirs_block in _DIFFUSERS_BLOCKS for ours, theirs in _DIFFUSERS_BLOCK_LAYERS),
+        *(Alias(re.escape(ours), (theirs,)) for ours, theirs in _DIFFUSERS_LAYERS),
+    )
 
     def __init__(
         self,
@@ -184,7 +216,7 @@ class Krea2Model(PixelModel):
         x2 = (self.DEFAULT_MAXRES // align) ** 2
         ts = timesteps(
             seq_len, params.steps, x1, x2,
-            y1=self.DEFAULT_Y1, y2=self.DEFAULT_Y2, mu=self.DEFAULT_MU,
+            y1=self.DEFAULT_Y1, y2=self.DEFAULT_Y2, mu=self.ladder_mu(params),
         )
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(len(ts) - 1)]
 
@@ -230,16 +262,3 @@ class Krea2Model(PixelModel):
         # Pixel dims must be a multiple of the VAE compression * DiT patch size.
         align = self._compression * self.dit.config.patch
         return round_up(width, align), round_up(height, align)
-
-    def percent_to_sigma(self, percent: float) -> float:
-        """Percent -> sigma under the flux shift (ER-SDE needs sigma_0 < 1)."""
-        if percent <= 0.0:
-            return 1.0
-        if percent >= 1.0:
-            return 0.0
-        t = 1.0 - percent
-        mu = self.DEFAULT_MU
-        return math.exp(mu) / (math.exp(mu) + (1.0 / t - 1.0))
-
-    def _create_upscaler(self) -> LatentUpscaler:
-        return SesquiLSRUpscaler("wan21", device=self.device, dtype=self.dtype)
