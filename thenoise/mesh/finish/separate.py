@@ -11,7 +11,7 @@ from .options import MeshFinishOptions
 MIN_FACES = 2_000_000
 ACK_TIMEOUT = 30.0
 START = multiprocessing.get_context("spawn")
-BEAT = 1.0
+POLL_SECONDS = 1.0
 
 
 class _Forward(logging.Handler):
@@ -31,11 +31,12 @@ def _child(pipe, mesh: Mesh, options: MeshFinishOptions, budget: int) -> None:
     ours = logging.getLogger("thenoise")
     ours.addHandler(forward)
     ours.setLevel(logging.INFO)
+
+    def stage(name, at=0, of=0):
+        pipe.send(("stage", name, at, of))
+
     try:
-        finished = finish_mesh(mesh, options, lambda: None,
-                               lambda stage, step=0, of=0: pipe.send(("stage", stage,
-                                                                 step, of)),
-                               budget)
+        finished = finish_mesh(mesh, options, lambda: None, stage, budget)
         pipe.send(("mesh", finished.cpu()))
         pipe.poll(ACK_TIMEOUT)
     except Exception as error:
@@ -56,7 +57,7 @@ def finish_apart(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], Non
     try:
         while True:
             check()
-            if not parent.poll(BEAT):
+            if not parent.poll(POLL_SECONDS):
                 continue
             kind, *rest = parent.recv()
             if kind == "log":
