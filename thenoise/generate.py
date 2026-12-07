@@ -45,7 +45,7 @@ def _build_runtime(args, command: str):
 
     require_model(args, command)
     settings = Settings(device=args.device, devices=args.devices,
-                        placement=args.place)
+                        placement=args.place, lora_dir=args.lora_dir)
 
     upscaler_dir = ""
     pixel_upscaler = None

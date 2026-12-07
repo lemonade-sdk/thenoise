@@ -25,15 +25,14 @@ STATE_READY = "ready"
 
 @dataclass
 class Settings:
-    """Runtime knobs, all passed on the CLI (bf16 is fixed for this engine).
-    ``upscaler_dir`` is server configuration: pixel upscaling needs no diffusion model.
-    """
+    """Runtime knobs, all passed on the CLI (bf16 is fixed for this engine)."""
     device: str = "cuda"      # ROCm torch aliases cuda -> hip
     offload_device: str = "cpu"   # the compute device itself keeps every weight set
     host: str = "127.0.0.1"
     port: int = 8000
     upscaler_dir: str = ""     # directory of pixel-domain upscaler models
     controlmap_dir: str = ""  # directory of control-map checkpoints
+    lora_dir: str = ""        # directory of LoRA checkpoints
     devices: str = ""         # "cuda:0,cuda:1": stack GPUs for one model (multigpu.py)
     placement: str = ""       # "dit=split,text_encoder=cuda:1" (default: multigpu.default_placement)
     recipe_dir: tuple[str, ...] = ()  # --recipe-dir, in the order given
@@ -42,14 +41,10 @@ class Settings:
 
 @dataclass
 class ModelPaths:
-    """Checkpoint paths supplied by the CLI.
-
-    ``lora_dir`` is model-bound: LoRAs mutate the DiT weights.
-    """
+    """The checkpoints one load reads, each named by path."""
     dit_path: str
     vae_path: str = ""
     text_encoder_path: str = ""
-    lora_dir: str = ""
     dit_low_path: str = ""
     #: Component checkpoints by role: ``"audio_vae"``, ``"upscaler"``,
     #: ``"text_projection"``. Which roles a model reads is the adapter's; a role left
@@ -133,7 +128,7 @@ class Runtime:
             text_encoder_path=paths.text_encoder_path,
             device=self._device,
             offload_device=self._settings.offload_device,
-            lora_dir=paths.lora_dir or None,
+            lora_dir=self._settings.lora_dir or None,
             extra_paths=paths.extra_paths,
         )
         # A component file the adapter has no role for is refused, not left out quietly.

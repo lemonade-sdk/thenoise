@@ -113,8 +113,8 @@ def test_component_files_reach_the_adapter_by_role(catalog, tmp_path):
 
 def test_load_resolves_the_model_from_the_dit_and_passes_the_paths_through(catalog):
     constructed = catalog()
-    runtime = Runtime(Settings(device="cpu", offload_device="cpu"))
-    runtime.load(ModelPaths("dit", "vae", "te", lora_dir="/loras"))
+    runtime = Runtime(Settings(device="cpu", offload_device="cpu", lora_dir="/loras"))
+    runtime.load(ModelPaths("dit", "vae", "te"))
 
     assert runtime.available() == ["fake"]
     assert runtime.model_name == "fake"

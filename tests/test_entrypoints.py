@@ -228,12 +228,12 @@ def test_serve_builds_settings_and_loads_model(monkeypatch, fake_runtime):
         host="0.0.0.0",
         port=9000,
         upscaler_dir="ups",
+        lora_dir="loras",   # the server's, so a later load has it too
     )
     assert rt.loaded == ModelPaths(
         dit_path="d.safetensors",
         vae_path="v.safetensors",
         text_encoder_path="t.safetensors",
-        lora_dir="loras",
         dit_low_path="low.safetensors",
     )
 
@@ -428,9 +428,9 @@ def test_video_wires_paths_frames_and_lora_roles(video_runtime, tmp_path):
     ]))
     rt = video_runtime[0]
     assert rt.settings.device == "hip"
+    assert rt.settings.lora_dir == "loras"
     assert rt.loaded == ModelPaths(dit_path="high", vae_path="v",
-                                   text_encoder_path="t", lora_dir="loras",
-                                   dit_low_path="low")
+                                   text_encoder_path="t", dit_low_path="low")
 
     spec = rt.pipeline.spec
     assert (spec.image, spec.end_image) == (b"first bytes", b"last bytes")
@@ -508,9 +508,9 @@ def test_mesh_wires_the_picture_the_tokens_and_the_volume(mesh_runtime, tmp_path
     ]))
     rt = mesh_runtime[0]
     assert rt.settings.device == "hip"
+    assert rt.settings.lora_dir == "loras"
     assert rt.loaded == ModelPaths(dit_path="shape.safetensors", vae_path="",
-                                   text_encoder_path="", lora_dir="loras",
-                                   dit_low_path="")
+                                   text_encoder_path="", dit_low_path="")
     rendered = rt.pipeline.rendered
     spec = rendered["spec"]
     assert spec.images == (b"png bytes",)

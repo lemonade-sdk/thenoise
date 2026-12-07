@@ -70,7 +70,7 @@ def missing_text(recipe: Recipe, missing: Sequence[Component],
     return "\n".join(lines)
 
 
-def model_paths(files: Mapping[str, str], lora_dir: str = "") -> ModelPaths:
+def model_paths(files: Mapping[str, str]) -> ModelPaths:
     """The checkpoints found under each recipe role, as :class:`ModelPaths`.
 
     Recipe roles are the wire's, so ``main`` becomes the DiT and the extra roles keep
@@ -82,7 +82,6 @@ def model_paths(files: Mapping[str, str], lora_dir: str = "") -> ModelPaths:
         dit_path=files.get("main", ""),
         vae_path=files.get("vae", ""),
         text_encoder_path=files.get("text_encoder", ""),
-        lora_dir=lora_dir,
         dit_low_path=files.get("dit_low", ""),
         extra_paths={component_role(role): value for role, value in files.items()
                      if role in EXTRA_ROLES},
@@ -177,7 +176,7 @@ class Store:
                 raise ValueError(missing_text(recipe, wanted, self.root))
             files = {**result.files, **files}
 
-        return model_paths(files, getattr(args, "lora_dir", "")), recipe
+        return model_paths(files), recipe
 
 
 def _clock(progress: Progress, total: int) -> Callable[[int, int, Component], None]:

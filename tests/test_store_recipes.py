@@ -250,8 +250,8 @@ def test_a_flag_replaces_the_recipe_file_for_its_role(local_recipe, tmp_path):
 
 def test_a_command_that_names_no_recipe_loads_what_its_flags_named():
     paths = paths_of(_args(dit="/m/d.safetensors", vae="/m/v.safetensors",
-                           audio_vae="/m/a.safetensors", lora_dir="/loras"))
-    assert paths.dit_path == "/m/d.safetensors" and paths.lora_dir == "/loras"
+                           audio_vae="/m/a.safetensors"))
+    assert paths.dit_path == "/m/d.safetensors"
     assert paths.extra_paths == {"audio_vae": "/m/a.safetensors"}
 
 

@@ -48,6 +48,11 @@ def world(tmp_path, monkeypatch, no_shipped_recipes, fake_model_cls):
     came from — so a swap is a different engine because the recipe named a different file.
     """
     recipes, store = tmp_path / "recipes", tmp_path / "store"
+    loras, upscalers, controlmaps = (tmp_path / n for n in
+                                     ("loras", "upscalers", "controlmaps"))
+    for one in (loras, upscalers, controlmaps):
+        one.mkdir()
+    (loras / "style.safetensors").write_bytes(b"x")
     built: list = []
     one = fake_model_cls(name="one", constructed=built, REQUIRED_COMPONENTS=("vae",))
     two = fake_model_cls(name="two", MEDIUM="video", constructed=built,
@@ -74,14 +79,23 @@ def world(tmp_path, monkeypatch, no_shipped_recipes, fake_model_cls):
         hub_file(store, "org/one", path)
 
     runtime = Runtime(Settings(device="cpu", offload_device="cpu",
-                               recipe_dir=(str(recipes),), store_dir=str(store)))
+                               recipe_dir=(str(recipes),), store_dir=str(store),
+                               lora_dir=str(loras), upscaler_dir=str(upscalers),
+                               controlmap_dir=str(controlmaps)))
     queue = JobQueue(tmp_path / "jobs")
     client = TestClient(create_app(runtime, jobs=queue))
     try:
         yield SimpleNamespace(runtime=runtime, client=client, queue=queue, hub=hub,
-                              built=built, recipes=recipes, store=store)
+                              built=built, recipes=recipes, store=store,
+                              loras=loras, upscalers=upscalers,
+                              controlmaps=controlmaps)
     finally:
         queue.close()
+
+
+def config_of(world, index: int = -1) -> dict:
+    """The ``ModelConfig`` the ``index``th engine of this test was built with."""
+    return world.built[index]["config"]
 
 
 def health(world) -> dict:
@@ -165,6 +179,21 @@ def test_a_swap_replaces_the_resident_model_and_everything_read_off_it(world):
     assert world.client.get("/models").json()["loaded"] == "user.Two"
     by_name = {one["name"]: one for one in world.client.get("/models").json()["models"]}
     assert by_name["Two"]["loaded"] is True and by_name["One"]["loaded"] is False
+
+
+def test_the_checkpoint_directories_outlive_the_model_used_with_them(world):
+    """A load through this API names no path at all — that is what makes it safe — so the
+    server's ``--lora-dir`` is the only place one can come from. The model-free pools are
+    the server's too, and a swap has no business rebuilding them."""
+    assert loaded(world, "One")["status"] == "completed"
+    assert config_of(world).lora_dir == str(world.loras)
+    pools = (id(world.runtime.pixel_upscalers), id(world.runtime.controlmaps))
+
+    assert loaded(world, "Two")["status"] == "completed"
+    assert config_of(world).lora_dir == str(world.loras)
+    assert (id(world.runtime.pixel_upscalers), id(world.runtime.controlmaps)) == pools
+    assert world.runtime.pixel_upscalers.upscaler_dir == str(world.upscalers)
+    assert world.runtime.controlmaps.controlmap_dir == str(world.controlmaps)
 
 
 def test_a_load_the_store_cannot_serve_without_a_download_is_refused_with_the_list(world):

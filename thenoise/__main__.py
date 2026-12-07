@@ -21,7 +21,7 @@ def _serve(args) -> None:
     settings = Settings(
         device=args.device, host=args.host, port=args.port,
         upscaler_dir=args.upscaler_dir, offload_device=args.offload_device,
-        controlmap_dir=args.controlmap_dir,
+        controlmap_dir=args.controlmap_dir, lora_dir=args.lora_dir,
         devices=args.devices, placement=args.place,
         recipe_dir=tuple(args.recipe_dir), store_dir=args.store_dir,
     )
