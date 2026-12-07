@@ -55,8 +55,9 @@ is answered straight away with **HTTP 202** and the job that now owns it:
  "created_at": "2026-01-08T09:12:44.019236+00:00"}
 ```
 
-`kind` is the medium the job produces (`image`, `video` or `mesh`) — or `model`, for a
-swap from `POST /models/load`, which has no file to hand back. `status` runs
+`kind` is the medium the job produces (`image`, `video` or `mesh`), or `model` for a swap from
+`POST /models/load` and `pool` for a fill from `POST /<pool>/download`, neither of which has a
+file to hand back. `status` runs
 `queued → running → completed`, or ends `failed` — with `error` saying why — or
 `canceled`. `GET /jobs/{id}` adds progress and the resolved request:
 
