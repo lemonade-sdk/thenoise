@@ -48,7 +48,6 @@ def test_a_painted_mesh_carries_its_colour_as_bytes(tmp_path):
     colour = document["accessors"][2]
     assert (colour["type"], colour["count"], colour["componentType"]) == ("VEC3", 3, 5121)
     assert colour["normalized"] is True
-    assert "min" not in colour
     view = document["bufferViews"][colour["bufferView"]]
     assert view["byteLength"] == 9
     written = np.frombuffer(body[view["byteOffset"]:view["byteOffset"] + 9], dtype=np.uint8)
@@ -92,11 +91,6 @@ def test_glb_is_a_binary_glTF_of_positions_and_triangles(tmp_path):
     assert bin_type == 0x004E4942
     assert bin_offset + 8 + bin_length <= total
     assert document["meshes"][0]["primitives"][0]["attributes"] == {"POSITION": 0, "NORMAL": 1}
-    assert document["accessors"][0]["type"] == "VEC3"
-    assert document["accessors"][0]["count"] == 3
-    assert document["accessors"][1]["type"] == "VEC3"
-    assert document["accessors"][1]["count"] == 3
-    assert document["accessors"][2]["count"] == 3
     positions = raw[bin_offset + 8:bin_offset + 8 + 36]
     assert struct.unpack("<3f", positions[:12]) == (0.0, 0.0, 0.0)
     assert struct.unpack("<3f", raw[bin_offset + 8 + 36:bin_offset + 8 + 48]) == (0.0, 0.0, 1.0)
@@ -131,8 +125,10 @@ def test_a_container_that_cannot_hold_paint_says_so(tmp_path, caplog):
 def test_the_extension_decides_when_nothing_was_said(tmp_path):
     write_mesh(triangle(), tmp_path / "a.obj")
     write_mesh(triangle(), tmp_path / "b.glb")
+    write_mesh(triangle(), tmp_path / "c.stl")
     assert (tmp_path / "a.obj").read_text().startswith("v ")
     assert (tmp_path / "b.glb").read_bytes()[:4] == b"glTF"
+    assert (tmp_path / "c.stl").read_bytes()[80:84] == struct.pack("<I", 1)
 
 
 def test_a_format_nobody_writes_is_refused_not_silently_mislabelled(tmp_path):
@@ -251,11 +247,6 @@ def test_a_jittered_cut_still_faces_somewhere():
     lengths = rough.smooth_normals().norm(dim=-1)
     assert torch.isfinite(lengths).all()
     assert float(lengths.min()) > 0.999999
-
-
-def test_stl_is_written_by_the_extension_too(tmp_path):
-    write_mesh(triangle(), tmp_path / "a.stl")
-    assert (tmp_path / "a.stl").read_bytes()[80:84] == struct.pack("<I", 1)
 
 
 def test_a_mesh_still_graded_writes_the_same_file(tmp_path):

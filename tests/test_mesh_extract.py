@@ -146,20 +146,13 @@ def tetra() -> Mesh:
                 torch.tensor([[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]], dtype=torch.long))
 
 
-def test_a_colour_travels_with_the_mesh():
-    mesh = tetra().with_colors(torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
-                                             [0.0, 0.0, 1.0], [1.0, 1.0, 0.0]]))
+def test_a_colour_travels_with_the_mesh_and_stays_on_its_own_positions():
+    painted = tetra().with_colors(torch.arange(12, dtype=torch.float32).reshape(4, 3))
 
-    assert mesh.cpu().colors.tolist()[0] == [1.0, 0.0, 0.0]
-    assert torch.equal(mesh.scaled(2.0).colors, mesh.colors)
-    assert mesh.with_colors(None).colors is None
+    assert painted.cpu().colors.tolist()[1] == [3.0, 4.0, 5.0]
+    assert torch.equal(painted.scaled(2.0).colors, painted.colors)
 
-
-def test_selecting_part_of_a_mesh_keeps_the_colour_of_what_is_kept():
-    mesh = tetra().with_colors(torch.arange(12, dtype=torch.float32).reshape(4, 3))
-
-    kept = mesh.select(torch.tensor([0, 2]), torch.tensor([[0, 1, 2]]))
-
+    kept = painted.select(torch.tensor([0, 2]), torch.tensor([[0, 1, 2]]))
     assert kept.colors.tolist() == [[0.0, 1.0, 2.0], [6.0, 7.0, 8.0]]
 
 

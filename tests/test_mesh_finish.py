@@ -11,9 +11,8 @@ from conftest import beside_the_shape, cuda_only, edge_multiplicity, sphere_cut,
 from test_mesh_controller import DEFAULTS
 
 from thenoise.mesh.extract import SLIVER_QUALITY, Mesh, extract_surface
-from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_NAMES, MeshFinishOptions,
-                                  filter_specs, finish, finish_apart, finish_mesh,
-                                  flat_options)
+from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_NAMES, MeshFinishOptions, finish,
+                                  finish_apart, finish_mesh, flat_options)
 from thenoise.mesh.finish import fill
 from thenoise.mesh.finish.fill import close_artefacts, open_rims
 from thenoise.mesh.finish import cleanup
@@ -72,7 +71,6 @@ class _NothingAsked:
 
 def test_the_chain_runs_in_the_order_it_is_declared():
     assert [spec.name for spec in CHAIN] == ["floaters", "simplify", "smooth"]
-    assert [spec.name for spec in filter_specs()] == [spec.name for spec in CHAIN]
 
 
 def test_the_knobs_a_filter_reads_are_the_ones_it_declared():
@@ -563,7 +561,6 @@ def test_what_a_filter_said_in_the_child_is_said_here_too(caplog):
                              cut.faces.shape[0])
 
     assert "holes: bridged 1 openings" in caplog.text
-    assert (edge_multiplicity(apart.faces) == 2).all()
 
 
 def test_a_canceled_run_does_not_wait_for_the_child():

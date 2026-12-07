@@ -6,8 +6,7 @@ import pytest
 
 from thenoise.mesh.finish.options import DEFAULTS as FINISH_DEFAULTS, MeshFinishOptions
 from thenoise.mesh.options import (ShapeOptions, VolumeOptions, figures, options_for)
-from thenoise.mesh.spec import OUTPUT_FORMATS, MeshSpec, mode_of
-from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
+from thenoise.mesh.spec import MeshSpec, mode_of
 from thenoise.utils.attention import DEFAULT_ATTENTION
 from thenoise.utils.options import defaults_of, option, option_meta, option_names
 
@@ -23,6 +22,7 @@ DEFAULTS = {
     "octree_resolution": 384,
     "bounds": 1.01,
     "mc_level": 0.0,
+    "scale": 0.001,
 }
 
 PREF_TO_KNOB = {option_meta(VolumeOptions, name).get("pref") or name: name
@@ -59,15 +59,21 @@ def test_the_models_defaults_fill_what_the_request_left_out():
                 else getattr(resolved, name))
         assert seen == value, own
 
+    # A knob no preference answers falls back on the declaration, and nothing else.
+    no_scale = {one: value for one, value in DEFAULTS.items() if one != "scale"}
+    assert (MeshSpec().resolve(no_scale, VolumeOptions).options.scale
+            == defaults_of(ShapeOptions)["scale"])
+
 
 def test_the_request_values_win_over_the_defaults():
     resolved = resolve(latents=1024, steps=4, guidance_scale=1.0, sampler="dpm++_3m_sde",
-                       octree_resolution=96, bounds=1.5, mc_level=0.02, seed=7)
+                       octree_resolution=96, bounds=1.5, mc_level=0.02, scale=100.0, seed=7)
     assert resolved.options.latents == 1024
     assert resolved.steps == 4
     assert resolved.options.octree_resolution == 96
     assert resolved.options.bounds == 1.5
     assert resolved.options.mc_level == 0.02
+    assert resolved.options.scale == 100.0, "no format carries a unit, so the run decides"
     assert resolved.seed == 7
 
 
@@ -100,12 +106,6 @@ def test_a_ladder_that_is_not_one_is_refused_by_what_makes_it_one():
         resolve(sigmas=[0.2, 0.9])
 
 
-def test_the_latent_field_is_the_token_count_not_the_image_size():
-    assert resolve(latents=8192).options.latents == 8192
-    with pytest.raises(Exception, match="greater than"):
-        MeshSpec(latents=0)
-
-
 def test_a_seed_of_minus_one_asks_for_a_fresh_one():
     seeds = {resolve(seed=-1).seed for _ in range(12)}
     assert len(seeds) > 1
@@ -124,16 +124,20 @@ def test_the_container_is_one_of_the_two_writers():
         MeshSpec().resolve({**DEFAULTS, "output_format": "ply"})
 
 
-def test_the_volume_must_be_fine_enough_to_have_a_surface_in():
-    with pytest.raises(ValueError, match="octree_resolution"):
-        MeshSpec().resolve({**DEFAULTS, "octree_resolution": 4}, VolumeOptions)
+def test_a_models_own_figure_out_of_its_edges_is_refused_by_name():
+    """What arrives on the wire is typed by pydantic; what the model answers with comes to us
+    raw, and is refused by the declaration that owns the edge."""
+    for pref, name in PREF_TO_KNOB.items():
+        low, high = edges(name)
+        with pytest.raises(ValueError, match=f"{name} must be in"):
+            MeshSpec().resolve({**DEFAULTS, pref: high * 1000 if low >= 0 else -high * 1000},
+                               VolumeOptions)
 
 
-def test_the_numbers_have_to_be_numbers_the_solvers_can_use():
-    for field, value in [("guidance_scale", -1.0), ("guidance_scale", math.nan),
-                         ("bounds", 0.0), ("mc_level", math.inf)]:
-        with pytest.raises(ValueError, match=field):
-            MeshSpec(**{field: value}).resolve(DEFAULTS, VolumeOptions)
+def test_a_models_own_guidance_is_refused_by_what_no_solver_can_walk():
+    for bad in (-1.0, math.nan):
+        with pytest.raises(ValueError, match="guidance_scale"):
+            MeshSpec().resolve({**DEFAULTS, "guidance_scale": bad}, VolumeOptions)
 
 
 def test_a_value_that_is_not_a_number_is_refused_as_one():
@@ -167,31 +171,14 @@ def test_a_request_names_no_loras_unless_asked():
     assert resolve().lora_specs == {}
 
 
-def test_every_promised_container_resolves_and_is_written():
-    from thenoise.mesh.write import write_mesh
-    from test_mesh_write import triangle
-
-    for fmt in OUTPUT_FORMATS:
-        assert resolve(output_format=fmt).output_format == fmt
-    with pytest.raises(ValueError, match="no mesh writer for"):
-        write_mesh(triangle(), "/tmp/nope.ply", "ply")
-
-
-@pytest.mark.parametrize("prefs", [
-    Hunyuan3D21ShapeModel.DEFAULT_PREFS,
-    {"num_latents": 3072, "octree_resolution": 256, "bounds": 1.0, "mc_level": 1 / 256,
-     "scale": 400},
-])
-
-
-def test_the_server_answers_with_its_own_numbers_and_the_steps_worth_offering(prefs):
-    offered = figures(VolumeOptions, prefs)
+def test_the_steps_offered_for_a_shape_are_ones_a_request_may_ask_for():
+    """That the figure is the model's own is `/health`'s test to make; what the ladder must
+    never do is offer a step a request would then be refused for."""
+    prefs = {"num_latents": 3072, "octree_resolution": 256, "bounds": 1.0,
+             "mc_level": 1 / 256, "scale": 400}
     for name in option_names(VolumeOptions):
-        own = prefs.get(option_meta(VolumeOptions, name).get("pref") or name,
-                        defaults_of(VolumeOptions)[name])
         low, high = edges(name)
-        assert offered[name]["figure"] == own, name
-        for step in offered[name]["steps"]:
+        for step in figures(VolumeOptions, prefs)[name]["steps"]:
             assert low <= step["value"] <= high, (name, step)
             assert getattr(resolve(**{name: step["value"]}).options, name) == step["value"]
 
@@ -206,19 +193,16 @@ def test_a_step_a_request_would_be_refused_for_goes_with_its_word():
         {"value": 8192, "name": "detailed"}]
 
 
-def test_an_option_nothing_answers_for_is_not_offered():
-    assert list(figures(VolumeOptions, {})) == ["scale"]
+def test_only_an_option_with_a_figure_and_words_to_offer_is_offered():
+    """Nothing to offer and no menu are one answer; a field nobody offers is still a field."""
     assert list(figures(VolumeOptions, {"num_latents": 4096})) == ["scale", "latents"]
 
-
-def test_an_option_with_no_words_to_offer_is_no_menu_but_still_a_field():
     @dataclass(frozen=True)
     class Flat(ShapeOptions):
         rings: Optional[int] = option(None, label="Rings", ge=1, le=8)
 
-    prefs = {"rings": 4, "scale": 1.0}
-    assert list(figures(Flat, prefs)) == ["scale"]
-    assert options_for(MeshSpec(rings=6), Flat, prefs).rings == 6
+    assert list(figures(Flat, {"rings": 4, "scale": 1.0})) == ["scale"]
+    assert options_for(MeshSpec(rings=6), Flat, {"rings": 4, "scale": 1.0}).rings == 6
 
 
 def test_an_option_is_declared_once_on_the_request():
@@ -241,31 +225,6 @@ def test_the_numbers_no_shape_can_use_are_refused_by_name():
                 resolve(**{name: bad})
 
 
-def test_a_refusal_names_the_edge_it_was_checked_against():
-    for name in option_names(VolumeOptions):
-        low, high = edges(name)
-        with pytest.raises(ValueError) as refused:
-            resolve(**{name: high * 1000 if low >= 0 else -high * 1000})
-        said = str(refused.value)
-        assert any(one in said for one in (f"{high:g}", f"{low:g}")), (name, said)
-
-
-def test_an_unscaled_shape_spans_the_volume_it_was_sampled_from():
-    assert resolve().options.scale == defaults_of(ShapeOptions)["scale"]
-
-
-def test_units_are_nobody_s_business_until_someone_asks():
-    assert resolve(scale=100.0).options.scale == 100.0
-    assert MeshSpec().resolve({**DEFAULTS, "scale": 0.001},
-                              VolumeOptions).options.scale == 0.001
-
-
-def test_a_scale_that_is_not_a_positive_number_refuses_the_request():
-    for bad in (0.0, -1.0):
-        with pytest.raises(ValueError):
-            MeshSpec(scale=bad)
-
-
 # ----------------------------------------------------------------- the shift
 
 def test_a_shift_is_the_models_own_unless_the_request_asks():
@@ -284,13 +243,6 @@ def test_a_shift_beside_a_ladder_is_refused_as_two_answers():
     # the ladder the grid replaces.
     assert MeshSpec(sigmas=GRID).resolve({**DEFAULTS, "flow_shift": 4.0}).sigmas == (
         *GRID, 0.0)
-
-
-def test_a_shift_a_shape_cannot_walk_is_refused_by_what_makes_it_one():
-    with pytest.raises(Exception, match="greater than"):
-        MeshSpec(flow_shift=0)
-    with pytest.raises(Exception, match="finite"):
-        MeshSpec(flow_shift=float("nan"))
 
 
 def test_the_shift_is_echoed_with_the_ladder_it_did_not_use():

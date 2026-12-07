@@ -118,16 +118,13 @@ def test_the_table_is_loaded_before_the_scripts_that_read_it():
 # ------------------------------------------------------------------ the shape menus
 
 
-def test_the_page_hands_the_model_s_numbers_to_the_control_that_shows_them():
-    """Plain scripts have no import to lean on."""
-    assert "data.figures" in scripts()["app.js"], "the figures are not read"
-    assert "fillFigures(figures)" in scripts()["app.js"], "the steps are not offered"
-
-
-def test_a_menu_the_answer_omits_is_not_left_holding_the_previous_models_steps():
-    """A model swap takes the numbers with it: the loop walks the pane's menus, so one the
-    answer omits comes back empty rather than stale."""
+def test_the_page_hands_the_model_s_numbers_to_the_menu_that_shows_them():
+    """Plain scripts have no import to lean on, and the loop walks the pane's own menus rather
+    than the payload it was handed: a knob a swapped-in model does not answer for comes back
+    empty, not still holding the previous model's steps."""
     app = scripts()["app.js"]
+    assert "data.figures" in app, "the figures are not read"
+    assert "fillFigures(figures)" in app, "the steps are not offered"
     assert "for (const name of FIGURED)" in app, "the menu loop follows the payload"
     assert "Object.entries(figures" not in app
 

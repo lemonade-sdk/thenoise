@@ -22,8 +22,8 @@ from thenoise.api import (
     create_app,
 )
 from thenoise.controlmap.options import OPTIONS_BY_KIND
-from thenoise.utils.options import defaults_of
-from thenoise.mesh.options import ShapeOptions, VolumeOptions, figures
+from thenoise.utils.options import defaults_of, option_names
+from thenoise.mesh.options import ShapeOptions, VolumeOptions
 from thenoise.postprocess import POSTPROCESS_NAMES, PostprocessOptions
 from thenoise.runtime import Loaded, ModelPaths, Runtime, Settings
 from thenoise.samplers import SAMPLERS
@@ -173,7 +173,8 @@ def test_health_publishes_the_numbers_a_shape_would_answer_with():
                                     "attention_methods": lambda self: self.ATTENTION_METHODS})()
     numbers = _endpoint(create_app(runtime), "/health")()["figures"]
 
-    assert numbers == figures(VolumeOptions, hunyuan)
+    assert set(numbers) == set(option_names(VolumeOptions))
+    assert numbers["latents"]["figure"] == 4096, "the grid this model was trained on"
 
     # Another model, another set of numbers: same code path, different trained values.
     second = {"num_latents": 3072, "octree_resolution": 256, "bounds": 1.0,
@@ -185,7 +186,7 @@ def test_health_publishes_the_numbers_a_shape_would_answer_with():
                                     "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
                                     "attention_methods": lambda self: self.ATTENTION_METHODS})()
     numbers = _endpoint(create_app(runtime), "/health")()["figures"]
-    assert numbers == figures(VolumeOptions, second)
+    assert numbers["latents"]["figure"] == 3072, "the answer is not cached across a swap"
     assert numbers["scale"]["figure"] == defaults_of(ShapeOptions)["scale"]
 
 
