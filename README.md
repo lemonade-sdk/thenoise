@@ -99,10 +99,11 @@ it is a good fit when:
 
 ## Performance
 
-TheNoise is tuned for the hardware it runs on, and its performance is quite
-similar to ComfyUI's - and sometimes even better. The numbers below are
-seconds per image - per 33-frame clip in the video table - on a Strix Halo
-(gfx1151, 128 GB unified), measured after a warmup run.
+TheNoise is tuned for Strix Halo, and its performance is quite similar to 
+ComfyUI's - and sometimes even better. The numbers below are seconds per 
+image - per 33-frame clip in the video table - on a Strix Halo (128 GB unified), 
+running Linux with kernel params `amd_iommu=off ttm.pages_limit=32505856` 
+measured after a warmup run at each size.
 
 *Text to image (generation):*
 
@@ -121,7 +122,7 @@ seconds per image - per 33-frame clip in the video table - on a Strix Halo
 | Flux 3 Klein · INT8-ConvRot · 15 steps | 13.4s | 75.8s |
 | MOSS-Image · BF16 + [8 step DMD LoRA](https://huggingface.co/lodestones/MOSS-Image-SFT-8-steps-dmd) · 8 steps | 12.6s | 48.3s |
 | Fibo 2.0 Turbo Edit · INT8-ConvRot · 4 steps | 9.2s | 35.6s |
-| H3-Image · INT8-ConvRot · 4 steps | 5.3s | 16.7s |
+| H3-Image · INT8-ConvRot · 6 steps | 8.8s | 24.8s |
 
 
 *Image + simple instruction to edited image (editing):*

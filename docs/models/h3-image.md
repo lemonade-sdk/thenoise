@@ -43,7 +43,7 @@ recipes, each pinning the three checkpoints and the defaults:
 
 INT8-ConvRot, 768x1024:
 
-- Generate @ 4 steps: **~4.1 s**
+- Generate @ 6 steps: **~6.7 s**
 
 ## Examples
 
