@@ -1,9 +1,4 @@
-"""The shape after it is cut: the declared finish chain, and what each filter does.
-
-The assertions are made against spheres and detached tetrahedra cut by the real
-extractor, so a filter that quietly opened the surface or ate the shape shows up here
-rather than in a file somebody tries to print.
-"""
+import logging
 import math
 import subprocess
 import sys
@@ -15,11 +10,12 @@ import torch
 from conftest import beside_the_shape, cuda_only, edge_multiplicity, sphere_cut, tetra
 from test_mesh_controller import DEFAULTS
 
-from thenoise.mesh.extract import Mesh, extract_surface
+from thenoise.mesh.extract import SLIVER_QUALITY, Mesh, extract_surface
 from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_NAMES, MeshFinishOptions,
                                   filter_specs, finish, finish_apart, finish_mesh,
                                   flat_options)
-from thenoise.mesh.finish.fill import fill_holes, open_rims
+from thenoise.mesh.finish import fill
+from thenoise.mesh.finish.fill import close_artefacts, open_rims
 from thenoise.mesh.finish import cleanup
 from thenoise.mesh.finish.cleanup import drop_islands
 from thenoise.mesh.finish.simplify import reduce_to
@@ -75,13 +71,12 @@ class _NothingAsked:
 
 
 def test_the_chain_runs_in_the_order_it_is_declared():
-    assert [spec.name for spec in CHAIN] == ["floaters", "holes", "simplify", "smooth"]
+    assert [spec.name for spec in CHAIN] == ["floaters", "simplify", "smooth"]
     assert [spec.name for spec in filter_specs()] == [spec.name for spec in CHAIN]
 
 
 def test_the_knobs_a_filter_reads_are_the_ones_it_declared():
-    assert [spec.options for spec in CHAIN] == [("floaters",), ("holes",), ("triangles",),
-                                 ("smooth",)]
+    assert [spec.options for spec in CHAIN] == [("floaters",), ("triangles",), ("smooth",)]
     assert {spec.name for spec in CHAIN} == set(FILTERS)
 
 
@@ -228,9 +223,8 @@ def test_the_round_budget_costs_the_partition_nothing(monkeypatch):
 
 
 def test_the_pairs_handed_to_the_kernel_are_exactly_the_mesh_edges():
-    """One pair per face per edge, undirected, in int32. The kernel is fed the duplicates
-    because they measured faster than a deduplicated list, so the list still has to say
-    nothing more and nothing less than the surface."""
+    """One undirected pair per face per edge, duplicates kept because they measured faster than
+    a deduplicated list - so it must say nothing more and nothing less than the surface."""
     cut = sphere_cut(32)
     pairs = cleanup._pairs(cut.faces)
 
@@ -244,9 +238,8 @@ def test_the_pairs_handed_to_the_kernel_are_exactly_the_mesh_edges():
 
 
 def test_the_kernel_is_handed_the_graph_the_rounds_read(monkeypatch):
-    """The accelerator answers through a kernel no test host can run, so a union-find stands
-    in over the very pairs we would send: the pieces it finds have to be the pieces the
-    rounds find, compared per vertex on the smallest vertex its piece reaches."""
+    """A union-find stands in for a kernel no test host can run, over the very pairs we would
+    send: its pieces must match the rounds', read as the smallest vertex each piece reaches."""
     shape, junk = sphere_cut(48), tetra()
     with_piece = beside_the_shape(shape, junk)
     nodes = len(with_piece.vertices)
@@ -497,19 +490,16 @@ def test_a_number_the_field_cannot_hold_is_refused_before_anything_loads():
 def test_the_knobs_read_off_anything_that_carries_them():
     class Holder:
         floaters = 0.02
-        holes = 0.0
         triangles = 0.4
         smooth = 0.5
 
-    assert flat_options(Holder()) == {"floaters": 0.02, "holes": 0.0, "triangles": 0.4,
-                                      "smooth": 0.5}
-    assert set(FINISH_NAMES) == {"floaters", "holes", "triangles", "smooth"}
+    assert flat_options(Holder()) == {"floaters": 0.02, "triangles": 0.4, "smooth": 0.5}
+    assert set(FINISH_NAMES) == {"floaters", "triangles", "smooth"}
 
 
 def test_every_filter_knob_lands_where_a_slider_can_put_it():
-    """The pane counts whole ticks of the step, so both edges of a knob's range have to sit on
-    that grid: a min of 0.001 with step 0.01 would tick to a tenth of a step, and a rounded min
-    is a slider offering a value the server rejects."""
+    """The pane counts whole ticks of the step, so both edges of a range must sit on that grid:
+    a rounded min is a slider offering a value the server rejects."""
     for holder in (MeshFinishOptions, PostprocessOptions):
         for entry in options_schema(holder):
             if entry["type"] != "number":
@@ -549,6 +539,18 @@ def test_a_big_chain_gives_the_same_answer_from_the_other_process():
     assert observer.stages == ["finish"] * 3
 
 
+def test_what_a_filter_said_in_the_child_is_said_here_too(caplog):
+    """The finish of a big cut runs in another process, where the server's log handlers do not
+    reach, so a filter that closed an opening would be silent about it."""
+    cut = punched(sphere_cut(), ((0.0, 0.0, 0.4), 0.05))
+
+    with caplog.at_level(logging.INFO):
+        apart = finish_apart(cut, MeshFinishOptions(), lambda: None, lambda *a: None)
+
+    assert "holes: bridged 1 openings" in caplog.text
+    assert (edge_multiplicity(apart.faces) == 2).all()
+
+
 def test_a_canceled_run_does_not_wait_for_the_child():
     from thenoise.jobs import Cancellation, JobCancelled
 
@@ -563,17 +565,32 @@ def test_a_canceled_run_does_not_wait_for_the_child():
 
 
 def punched(shape: Mesh, *windows) -> Mesh:
-    """The cut without the faces whose centre falls in a window: openings to close.
-
-    A window is where the decoder predicted no crossing on any axis, which is how the real
-    holes arrive: flat-sided, and with rim positions the surface already has.
-    """
+    """The cut without the faces whose centre falls in a window, which is how the decoder
+    leaves an opening: its rim is made of positions the surface already has."""
     corner = shape.corners().mean(dim=1)
     gone = torch.zeros(corner.shape[0], dtype=torch.bool)
     for centre, across in windows:
         gone |= ((corner - torch.tensor(centre, dtype=corner.dtype)).abs()
                  < across / 2).all(dim=1)
     return Mesh(shape.vertices, shape.faces[~gone], shape.colors)
+
+
+def cone(around: int = 8) -> Mesh:
+    """A cone with its base left open: one rim, and every position on it in one plane."""
+    ring = [(math.cos(2.0 * math.pi * index / around),
+             math.sin(2.0 * math.pi * index / around), 0.0) for index in range(around)]
+    vertices = torch.tensor(ring + [(0.0, 0.0, 1.0)])
+    faces = torch.tensor([[index, (index + 1) % around, around] for index in range(around)])
+    return Mesh(vertices, faces)
+
+
+def winds_alike(mesh: Mesh) -> bool:
+    """Whether any two faces run an edge the same way: what an inverted bridge breaks."""
+    count = mesh.vertices.shape[0]
+    run = torch.cat([mesh.faces[:, [0, 1]], mesh.faces[:, [1, 2]], mesh.faces[:, [2, 0]]])
+    run = run[run[:, 0] != run[:, 1]]
+    _, times = torch.unique(run[:, 0] * count + run[:, 1], return_counts=True)
+    return bool((times == 1).all())
 
 
 def volume(mesh: Mesh) -> float:
@@ -588,49 +605,90 @@ def test_an_opening_is_walked_as_one_rim():
 
     assert not (edge_multiplicity(hole.faces) == 2).all()
     rims = open_rims(hole)
+
     assert len(rims) == 1 and len(rims[0]) > 3
     assert set(rims[0]) <= set(hole.faces.flatten().tolist())
 
 
-def test_a_bridge_closes_the_surface_it_spans():
-    whole = sphere_cut()
-    hole = punched(whole, ((0.0, 0.0, 0.4), 0.25))
+def test_a_needle_that_holds_the_surface_shut_is_written():
+    """A tetrahedron with one edge pinched shut: two needles, each the only face over an edge
+    of a surface that is otherwise shut."""
+    pinched = Mesh(torch.tensor([[0.0, 0.0, 0.0], [1e-4, 0.0, 0.0], [0.0, 1.0, 0.0],
+                                 [0.0, 0.0, 1.0]]),
+                   torch.tensor([[0, 2, 1], [1, 2, 3], [2, 0, 3], [3, 1, 0]]))
+    thin = int((pinched.face_quality() <= SLIVER_QUALITY).sum())
 
-    closed = fill_holes(hole, 1.0)
+    written = pinched.without_degenerate()
+
+    assert thin == 2, "the fixture is a needle fixture only if it holds needles"
+    assert written.faces.shape[0] == pinched.faces.shape[0]
+    assert (edge_multiplicity(written.faces) == 2).all()
+
+
+def test_a_bridge_closes_the_surface_it_spans():
+    open_cone = cone()
+    rim = open_cone.vertices.shape[0] - 1
+
+    closed = close_artefacts(open_cone)
 
     assert (edge_multiplicity(closed.faces) == 2).all()
-    assert closed.faces.shape[0] == hole.faces.shape[0] + len(open_rims(hole)[0]) - 2
-    assert torch.equal(closed.vertices, whole.vertices), "a bridge borrows its rim's positions"
+    assert closed.faces.shape[0] == open_cone.faces.shape[0] + rim - 2
+    assert winds_alike(closed)
 
 
-def test_a_bridge_is_wound_the_way_the_surface_it_closes_is():
+def test_a_bridge_borrows_its_rims_positions():
     whole = sphere_cut()
-    hole = punched(whole, ((0.0, 0.0, 0.4), 0.25))
+    hole = punched(whole, ((0.0, 0.0, 0.4), 0.05))
 
-    closed = fill_holes(hole, 1.0)
+    closed = close_artefacts(hole)
 
+    assert torch.equal(closed.vertices, whole.vertices)
     assert volume(hole) < volume(closed)
     assert volume(closed) == pytest.approx(volume(whole), rel=0.02)
 
 
+def test_no_bridge_triangle_is_wound_the_way_the_surface_runs():
+    """A rim walked over a voxel grid is clipped in a plane it does not lie in, which is where
+    an inside-out triangle comes from."""
+    hole = punched(sphere_cut(), ((0.0, 0.0, 0.4), 0.05))
+
+    closed = close_artefacts(hole)
+
+    assert closed.faces.shape[0] > hole.faces.shape[0]
+    assert winds_alike(closed.without_degenerate())
+
+
+def test_a_bridge_that_would_run_with_the_surface_leaves_the_opening_alone(monkeypatch):
+    """Half a bridge is worse than none: the triangles dropped from it open the bridge itself,
+    and the step would report an opening it had not closed."""
+    hole = punched(sphere_cut(), ((0.0, 0.0, 0.4), 0.05))
+    rim = open_rims(hole)[0]
+    monkeypatch.setattr(fill, "_bridge", lambda mesh, one: [tuple(one[:3])])
+
+    untouched = close_artefacts(hole)
+
+    assert untouched.faces.shape == hole.faces.shape
+
+
 @cuda_only
 def test_a_bridge_is_cut_on_the_device_the_cut_is_on():
-    cut = punched(sphere_cut(), ((0.0, 0.0, 0.4), 0.25))
-    on_gpu = Mesh(cut.vertices.cuda(), cut.faces.cuda())
+    open_cone = cone()
+    on_gpu = Mesh(open_cone.vertices.cuda(), open_cone.faces.cuda())
 
-    closed = fill_holes(on_gpu, 1.0)
+    closed = close_artefacts(on_gpu)
 
     assert closed.faces.device == on_gpu.faces.device
     assert (edge_multiplicity(closed.faces) == 2).all()
 
 
-def test_the_knob_is_the_widest_opening_worth_closing():
-    shape = sphere_cut()
-    both = punched(shape, ((0.0, 0.0, 0.4), 0.05), ((0.3, 0.0, 0.28), 0.3))
+def test_an_opening_wider_than_the_cut_is_left_as_it_was_cut():
+    """What separates an artefact from open geometry is the cut's own triangles: legs sawn off
+    at the floor, or the mouth of a hollow, are closed by nothing but a decision."""
+    both = punched(sphere_cut(), ((0.0, 0.0, 0.4), 0.05), ((0.3, 0.0, 0.28), 0.3))
     assert len(open_rims(both)) == 2
 
-    only_small = fill_holes(both, 0.1)
-    assert (edge_multiplicity(only_small.faces) != 2).any(), "the wide opening stays open"
-    assert len(open_rims(only_small)) == 1
+    closed = close_artefacts(both)
 
-    assert fill_holes(both, 0.0).faces.shape == both.faces.shape
+    assert closed.faces.shape[0] > both.faces.shape[0]
+    assert len(open_rims(closed)) == 1, "only the narrow one was bridged"
+    assert (edge_multiplicity(closed.faces) != 2).any(), "the wide opening stays open"

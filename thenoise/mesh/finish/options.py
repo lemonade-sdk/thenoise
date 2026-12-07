@@ -16,12 +16,6 @@ class MeshFinishOptions:
              "0 keeps everything",
         filter="floaters", stage=FINISH)
 
-    holes: float = option(
-        0.0, label="Close holes", ge=0.0, le=1.0, step=0.01,
-        help="bridge an opening up to this fraction of the shape's widest span; 0 leaves "
-             "every one as it was cut",
-        filter="holes", stage=FINISH)
-
     triangles: float = option(
         1.0, label="Level of detail", ge=0.001, le=1.0, step=0.01, ui_min=0.01,
         help="keep this fraction of the surface detail; less gives a smaller file and a "

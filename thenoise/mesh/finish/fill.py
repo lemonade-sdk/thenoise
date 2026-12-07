@@ -1,11 +1,10 @@
-"""Bridging the openings a cut leaves, up to the size a request names: a voxel where the
-decoder predicted no crossing simply has no face, so nothing upstream fills them."""
 from __future__ import annotations
 
 import logging
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import torch
+from torch import Tensor
 
 from ..extract import Mesh
 
@@ -14,66 +13,54 @@ logger = logging.getLogger(__name__)
 #: A rim needs three positions to bound anything.
 MINIMUM_RIM = 3
 
+ARTEFACT_EDGES = 8.0
 
-def fill_holes(mesh: Mesh, limit: float) -> Mesh:
-    """``mesh`` with every opening narrower than ``limit`` times its widest span bridged.
 
-    A bridge reuses its rim's positions, so it takes the rim's colours and writes no new
-    vertex; a rim that will not lie flat without crossing itself is left open.
-    """
-    if limit <= 0.0 or mesh.is_empty:
-        return mesh
+def close_artefacts(mesh: Mesh) -> Mesh:
+    """``mesh`` with the openings the cut left bridged, and nothing else decided about it."""
     rims = open_rims(mesh)
     if not rims:
         return mesh
-    widest = _span(mesh.vertices)
+    drawn = mesh.faces[mesh.drawable_faces()]
+    count = mesh.vertices.shape[0]
+    run = torch.unique(_run(drawn, count), return_counts=True)
+    limit = ARTEFACT_EDGES * _mean_edge(drawn, mesh.vertices)
     added: List[Sequence[int]] = []
     closed = 0
     for rim in rims:
-        if _span(mesh.vertices[list(rim)]) > limit * widest:
+        if _span(mesh.vertices[list(rim)]) > limit:
             continue
         bridge = _bridge(mesh, rim)
-        if bridge:
-            closed += 1
-            added.extend(bridge)
+        if not bridge or bool(_running_with(run, mesh.faces.new_tensor(bridge), count).any()):
+            continue
+        added.extend(bridge)
+        closed += 1
     if not added:
         return mesh
-    caps = mesh.faces.new_tensor(added)
-    logger.info("closed %d of %d openings with %d triangles", closed, len(rims), len(added))
-    return Mesh(mesh.vertices, torch.cat([mesh.faces, caps]), mesh.colors)
+    logger.info("holes: bridged %d openings the cut left with %d triangles", closed, len(added))
+    return Mesh(mesh.vertices,
+                torch.cat([mesh.faces, mesh.faces.new_tensor(added)]), mesh.colors)
 
 
 def open_rims(mesh: Mesh) -> List[List[int]]:
-    """Every opening as its rim, walked the way the faces around it run.
-
-    An edge is counted for each face running it one way and against each running it the
-    other, and what is left over bounds an opening. A lattice mesh puts three or four faces
-    on one edge often, and counting without the direction reads those as interior, tearing
-    the rim into paths with open ends.
-    """
+    """Each opening as its rim, walked over the faces the writer keeps. Directions are counted
+    apart, because an edge run three times reads as interior and would tear a rim in two."""
     count = mesh.vertices.shape[0]
-    faces = mesh.faces
-    directed = torch.cat([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-    values, times = torch.unique(directed[:, 0] * count + directed[:, 1], return_counts=True)
-    one, two = values // count, values % count
-    reverse = two * count + one
-    back = torch.searchsorted(values, reverse)
-    within = back < values.shape[0]
-    answered = torch.zeros(values.shape[0], dtype=torch.bool, device=values.device)
-    answered[within] = values[back[within]] == reverse[within]
-    held = torch.zeros_like(times)
-    held[answered] = times[back[answered]]
-    left = times - held
+    values, times = torch.unique(_run(mesh.faces[mesh.drawable_faces()], count),
+                                 return_counts=True)
+    reverse = values % count * count + values // count
+    back = torch.searchsorted(values, reverse).clamp(max=values.shape[0] - 1)
+    left = times - torch.where(values[back] == reverse, times[back], torch.zeros_like(times))
     if not bool((left > 0).any()):
         return []
-    rim_edges = torch.stack([one, two], dim=1)[left > 0]
-    rim_edges = rim_edges.repeat_interleave(left[left > 0], dim=0)
+    ends = torch.stack([values // count, values % count], dim=1)[left > 0]
+    ends = ends.repeat_interleave(left[left > 0], dim=0)
 
     following: Dict[int, List[int]] = {}
-    for one, two in rim_edges.tolist():
+    for one, two in ends.tolist():
         following.setdefault(one, []).append(two)
 
-    rims = []
+    rims: List[List[int]] = []
     for start in list(following):
         while following.get(start):
             rims.extend(_walk(start, following))
@@ -81,11 +68,8 @@ def open_rims(mesh: Mesh) -> List[List[int]]:
 
 
 def _walk(start: int, following: Dict[int, List[int]]) -> List[List[int]]:
-    """The closed walks out of ``start``, consuming the rim edges as it takes them.
-
-    Coming back to a position the walk already stood on closes the loop from there and lets
-    the part before it carry on, so two openings meeting at one position are capped as two.
-    """
+    """The closed walks out of ``start``, consuming the rim edges as it goes. Coming back onto
+    a position already on the path closes a loop there, so a pinch caps as two openings."""
     rims, path, where, seen = [], [start], start, {start: 0}
     while True:
         onward = following.get(where)
@@ -107,22 +91,44 @@ def _walk(start: int, following: Dict[int, List[int]]) -> List[List[int]]:
         where = nxt
 
 
-def _span(points: torch.Tensor) -> float:
-    """How far apart the two furthest of ``points`` are, off the box they sit in: the same
-    yardstick ``floaters`` measures a piece by."""
+def _pairs(faces: Tensor) -> Tensor:
+    """Each face's three edges, in the order the face runs them."""
+    return torch.cat([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+
+
+def _run(faces: Tensor, count: int) -> Tensor:
+    """Each edge as one number, one per direction the faces run it in."""
+    pairs = _pairs(faces)
+    return pairs[:, 0] * count + pairs[:, 1]
+
+
+def _mean_edge(faces: Tensor, points: Tensor) -> float:
+    """How far apart the cut's own positions are, which is the only scale an artefact has."""
+    pairs = _pairs(faces)
+    return float((points[pairs[:, 0]] - points[pairs[:, 1]]).norm(dim=1).mean())
+
+
+def _span(points: Tensor) -> float:
+    """Corner to corner of the box ``points`` sit in."""
     if points.shape[0] < 2:
         return 0.0
     return float((points.amax(dim=0) - points.amin(dim=0)).norm())
 
 
-def _bridge(mesh: Mesh, rim: Sequence[int]) -> List[Tuple[int, int, int]]:
-    """Triangles across one rim, wound against the surface they close: the rim is flattened
-    onto its own plane and ear-clipped, so a concave opening gets its shape rather than a
-    disc.
+def _running_with(run: Tuple[Tensor, Tensor], caps: Tensor, count: int) -> Tensor:
+    """Which of ``caps`` run an edge more than once between them and the surface: such a cap is
+    wound inside out, so its whole opening is left rather than half filled."""
+    edges, times = run
+    key = _run(caps, count)
+    one, own = torch.unique(key, return_counts=True)
+    at = torch.searchsorted(edges, one).clamp(max=edges.shape[0] - 1)
+    twice = own + torch.where(edges[at] == one, times[at], torch.zeros_like(own))
+    return torch.isin(key.reshape(caps.shape[0], 3), one[twice > 1]).any(dim=1)
 
-    Which way to wind needs no geometry: a neighbour walks a shared edge back, so a bridge
-    running the rim as the surface ran it is wound the wrong way round.
-    """
+
+def _bridge(mesh: Mesh, rim: Sequence[int]) -> List[Tuple[int, int, int]]:
+    """Triangles across one rim, ear-clipped in the rim's own plane so a concave opening keeps
+    its shape rather than getting a disc, wound against the neighbour walking the edge back."""
     points = mesh.vertices[list(rim)].double()
     centre = points.mean(dim=0)
     basis = torch.linalg.svd(points - centre, full_matrices=False)[2][:2]
@@ -131,8 +137,7 @@ def _bridge(mesh: Mesh, rim: Sequence[int]) -> List[Tuple[int, int, int]]:
     with_surface = _area(flat, order) >= 0.0
     if not with_surface:
         order.reverse()
-    # a least-squares fit makes a position straight only to within it, so the clip decides
-    # in units of the squared span it was fitted over
+    # the clip decides in areas, so its tolerance is the square of the span it works in
     span = max(max(row[0] for row in flat) - min(row[0] for row in flat),
                max(row[1] for row in flat) - min(row[1] for row in flat))
     ears = _ear_clip(flat, order, 1e-9 * span * span)
@@ -151,13 +156,8 @@ def _area(flat: List[List[float]], order: Sequence[int]) -> float:
 
 def _ear_clip(flat: List[List[float]], order: List[int],
               tol: float) -> Optional[List[Tuple[int, int, int]]]:
-    """The polygon as triangles, or ``None`` when it self-crosses and refuses to be one.
-
-    An ear is a corner whose triangle holds no other rim position and turns the way the
-    polygon does. A rim walked over a voxel grid runs straight through a quarter of its own
-    positions: a straight one is no ear, since the writer throws a face with no area away,
-    so it waits and is covered by the ears clipped around it.
-    """
+    """The polygon as triangles, or ``None`` when it crosses itself. A rim walked over a voxel
+    grid has straight corners, which enclose nothing and wait to be covered by their ears."""
     left, ears = list(order), []
     while len(left) > 3:
         for at in range(len(left)):
@@ -182,10 +182,8 @@ def _turn(flat: List[List[float]], a: int, b: int, c: int) -> float:
 
 def _inside(flat: List[List[float]], point: List[float], a: int, b: int, c: int,
             tol: float) -> bool:
-    """A rim position the ear may not cover: within it, or on the diagonal being cut — a
-    position on the diagonal leaves two pieces sharing a point, and the clip cannot notice
-    it stopped clipping one polygon.
-    """
+    """A rim position the ear may not cover: inside it, or on the diagonal being cut, which
+    would split the polygon into two pieces that share only a point."""
     corners = (flat[a], flat[b], flat[c])
     sides = []
     for i in range(3):
@@ -206,4 +204,4 @@ def _cross(one_x: float, one_y: float, other_x: float, other_y: float) -> float:
     return one_x * other_y - one_y * other_x
 
 
-__all__ = ["fill_holes", "open_rims"]
+__all__ = ["ARTEFACT_EDGES", "close_artefacts", "open_rims"]

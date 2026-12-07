@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .extract import Mesh
+from .extract import SLIVER_QUALITY, Mesh
 
 GLB_MAGIC = 0x46546C67
 _ARRAY_BUFFER = 34962
@@ -46,9 +46,13 @@ def _host(mesh: Mesh) -> Mesh:
     local = mesh.cpu().without_degenerate()
     if local.is_empty:
         raise ValueError("every triangle was faceless: there is no surface to write")
-    if local.faces.shape[0] != mesh.faces.shape[0]:
-        logger.info("write: %d of %d triangles have no shape to draw and were left out",
-                    mesh.faces.shape[0] - local.faces.shape[0], mesh.faces.shape[0])
+    quality = local.face_quality()
+    held = int(((quality > 0.0) & (quality <= SLIVER_QUALITY)).sum())
+    left_out = mesh.faces.shape[0] - local.faces.shape[0]
+    if left_out or held:
+        logger.info("write: %d of %d triangles have no shape to draw and were left out; %d "
+                    "thin ones stayed to hold an edge nothing else spans",
+                    left_out, mesh.faces.shape[0], held)
     return local
 
 

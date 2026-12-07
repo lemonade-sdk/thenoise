@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import multiprocessing
 import threading
 from typing import Callable
@@ -13,6 +14,18 @@ ACK_TIMEOUT = 30.0
 START = multiprocessing.get_context("spawn")
 
 
+class _Forward(logging.Handler):
+    """This process's log records, sent over the pipe: a spawned child has none of the
+    server's handlers, so a filter would otherwise report to nowhere."""
+
+    def __init__(self, say: Callable[[tuple], None]) -> None:
+        super().__init__()
+        self.say = say
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.say(("log", record.levelno, record.getMessage(), record.name))
+
+
 def _child(pipe, mesh: Mesh, options: MeshFinishOptions, budget: int) -> None:
     writes = threading.Lock()
 
@@ -20,6 +33,10 @@ def _child(pipe, mesh: Mesh, options: MeshFinishOptions, budget: int) -> None:
         with writes:
             pipe.send(message)
 
+    forward = _Forward(say)
+    ours = logging.getLogger("thenoise")
+    ours.addHandler(forward)
+    ours.setLevel(logging.INFO)
     quiet = threading.Event()
 
     def beat() -> None:
@@ -38,12 +55,13 @@ def _child(pipe, mesh: Mesh, options: MeshFinishOptions, budget: int) -> None:
         say(("error", f"{type(error).__name__}: {error}"))
     finally:
         quiet.set()
+        ours.removeHandler(forward)
         pipe.close()
 
 
 def finish_apart(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], None],
                  progress: Callable[..., None], budget: int = 0) -> Mesh:
-    """``finish_mesh`` one process over, with its stage reports piped back. """
+    """``finish_mesh`` one process over, with its stage reports piped back."""
     parent, child = START.Pipe()
     run = START.Process(target=_child, args=(child, mesh.cpu(), options, budget),
                         name="thenoise-finish", daemon=True)
@@ -53,7 +71,10 @@ def finish_apart(mesh: Mesh, options: MeshFinishOptions, check: Callable[[], Non
         while True:
             check()
             kind, *rest = parent.recv()
-            if kind == "stage":
+            if kind == "log":
+                level, message, name = rest
+                logging.getLogger(name).log(level, message)
+            elif kind == "stage":
                 progress(*rest)
             elif kind == "mesh":
                 mesh = rest[0]

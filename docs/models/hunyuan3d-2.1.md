@@ -83,28 +83,29 @@ Serve over HTTP with the web UI (open <http://localhost:8000/>):
 ## After the cut
 
 Nothing is trimmed on the way out: the default 384³ cut of one real subject left 4.3 million
-triangles and a 102 MB `.glb`. Four settings — clean-up, hole closing, level of detail and
-smoothing — let you change that afterwards.
+triangles and a 102 MB `.glb`. Four settings — clean-up, level of detail, smoothing and hole
+closing — let you change that afterwards.
 
 ```bash
 ./thenoise.sh mesh \
   --recipe Hunyuan3D-2.1-Shape \
-  --image chair.png --out chair.glb --floaters 0.05 --holes 0.05 --triangles 0.25 --smooth 0.4
+  --image chair.png --out chair.glb --floaters 0.05 --triangles 0.25 --smooth 0.4
 ```
 
 - `--floaters 0.05` throws away every piece spreading less than 5 % as wide as the biggest
   one: the specks and shells a cut sometimes leaves hanging on. `0` — the default — keeps
   everything, which is what you want while judging the shape itself.
-- `--holes 0.05` bridges an opening narrower than 5 % of the shape's widest span, reusing the
-  positions its rim already has. Where the field never crossed, the cut has a gap; `0` — the
-  default — leaves every gap as it was cut.
 - `--triangles 0.25` keeps a quarter of the triangles, and roughly a quarter of the file: 25 MB
   rather than 102. Enough for a preview, and usually enough for a print.
 - `--smooth 0.4` eases out the bumpiness a cut leaves. Corners are held, so a hard edge stays
   hard instead of rounding off.
 
 A face too thin to be drawn is left out of the file rather than written invisible, so what a
-viewer shows is what a slicer gets.
+viewer shows is what a slicer gets — unless it is the only face over an edge of an otherwise
+shut surface, in which case it stays and the shape stays closed. An opening the cut leaves no
+wider than a few of its own triangles is bridged on the way out, over the positions its rim
+already has; anything wider is left as it was cut, because closing legs sawn off at the floor
+is a decision about the object rather than a repair.
 
 For every flag (views, grid, level, scale, clean-up, LoRAs, containers), see the
 [CLI reference](../cli.md) and the [HTTP API reference](../api.md).

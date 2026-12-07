@@ -147,9 +147,36 @@ class Mesh:
         return (triangles[:, 0]
                 * torch.linalg.cross(triangles[:, 1], triangles[:, 2])).sum() / 6.0
 
+    def drawable_faces(self) -> Tensor:
+        """Which faces a reader is given: not the faceless, and not a needle unless it is all
+        that holds an edge of an otherwise shut surface, the opening left being no better."""
+        quality = self.face_quality()
+        drawn = quality > SLIVER_QUALITY
+        if bool(drawn.all()):
+            return drawn
+        return drawn | (self._stitching_a_shut_surface(drawn) & (quality > 0.0))
+
+    def _stitching_a_shut_surface(self, drawn: Tensor) -> Tensor:
+        """Faces that close one of their own edges: exactly one other face over every edge of
+        theirs, and one of those edges not covered twice by the faces that already draw."""
+        every = self._edge_keys(self.faces)
+        over = self._edge_keys(self.faces[drawn])
+        values, times = torch.unique(every.reshape(-1), return_counts=True)
+        kept, kept_times = torch.unique(over.reshape(-1), return_counts=True)
+        cover = torch.zeros_like(times)
+        cover[torch.searchsorted(values, kept)] = kept_times
+        about = torch.searchsorted(values, every)
+        return (times[about] == 2).all(dim=1) & (cover[about] < 2).any(dim=1)
+
+    def _edge_keys(self, faces: Tensor) -> Tensor:
+        """Each edge of ``faces`` as one number, the same however the face winds it."""
+        pairs = torch.stack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], dim=1)
+        count = self.vertices.shape[0]
+        return pairs.min(dim=-1).values * count + pairs.max(dim=-1).values
+
     def without_degenerate(self) -> "Mesh":
-        """The mesh without faces no reader can draw: the faceless and the needles, by shape."""
-        keep_faces = self.face_quality() > SLIVER_QUALITY
+        """The mesh without the faces ``drawable_faces`` says a reader is not given."""
+        keep_faces = self.drawable_faces()
         used = torch.zeros(self.vertices.shape[0], dtype=torch.bool,
                            device=self.faces.device)
         used[self.faces[keep_faces]] = True
