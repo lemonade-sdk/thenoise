@@ -67,15 +67,20 @@ _FLIP = (ORIENTATION < 0).to(torch.long)
 
 
 def edge_pairs(faces: Tensor) -> Tensor:
-    """Every edge of ``faces`` as a pair of indices, in the order the faces run them."""
-    return torch.stack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]).flatten(0, 1)
+    """Every edge of ``faces`` as a pair of indices, in the order the faces run them: one row
+    per face and edge."""
+    return torch.stack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], dim=1)
+
+
+def unwound(pairs: Tensor) -> Tensor:
+    """Each pair with its lower index first, so the two directions of an edge are one."""
+    return torch.stack((pairs.min(dim=-1).values, pairs.max(dim=-1).values), dim=-1)
 
 
 def edge_keys(pairs: Tensor, count: int, wound: bool = False) -> Tensor:
     """Each edge as one number over ``count`` positions. Wound, an edge run both ways is two
     numbers; unwound, a face cannot say which way it was run."""
-    if not wound:
-        pairs = torch.stack((pairs.min(dim=-1).values, pairs.max(dim=-1).values), dim=-1)
+    pairs = pairs if wound else unwound(pairs)
     return pairs[..., 0] * count + pairs[..., 1]
 
 
@@ -209,7 +214,7 @@ class Mesh:
 
     def _edge_keys(self, faces: Tensor) -> Tensor:
         """Each edge of ``faces`` as one number, the same however the face winds it."""
-        return edge_keys(edge_pairs(faces), self.vertices.shape[0]).reshape(faces.shape[0], 3)
+        return edge_keys(edge_pairs(faces), self.vertices.shape[0])
 
     def smooth_normals(self) -> Tensor:
         """The way every point faces: neighbours within NORMAL_CREASE_DEGREES of the widest."""
@@ -304,4 +309,4 @@ def extract_surface(volume: SdfVolume) -> Mesh:
 
 
 __all__ = ["ORIENTATION", "TETRAHEDRA", "Mesh", "counts", "edge_keys", "edge_pairs",
-           "empty_mesh", "extract_surface", "how_many"]
+           "empty_mesh", "extract_surface", "how_many", "unwound"]

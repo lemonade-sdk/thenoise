@@ -7,7 +7,7 @@ from typing import Callable
 import torch
 from torch import Tensor
 
-from ..extract import Mesh
+from ..extract import Mesh, edge_keys, edge_pairs
 
 CREASE_DEGREES = 50.0
 STEP = 0.5
@@ -46,11 +46,9 @@ def relax_surface(mesh: Mesh, strength: float, check: Callable[[], None]) -> Mes
 def _neighbours(mesh: Mesh, crease: float) -> _Neighbourhood:
     """The ends of every edge whose two faces meet within ``crease`` degrees."""
     faces, points = mesh.faces, mesh.vertices
-    pair = torch.stack((faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]))
-    pair = pair.permute(1, 0, 2).reshape(-1, 2)
     owner = torch.arange(faces.shape[0], device=faces.device).repeat_interleave(3)
     span = points.shape[0]
-    edges, at = torch.unique(pair.min(dim=1).values * span + pair.max(dim=1).values,
+    edges, at = torch.unique(edge_keys(edge_pairs(faces), span).reshape(-1),
                              return_inverse=True)
 
     order = torch.argsort(at, stable=True)

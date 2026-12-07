@@ -104,7 +104,7 @@ def _walk(start: int, following: Dict[int, List[int]]) -> List[List[int]]:
 def _mean_edge(faces: Tensor, points: Tensor) -> float:
     """How far apart the cut's own positions are, which is the only scale an artefact has."""
     pairs = edge_pairs(faces)
-    return float((points[pairs[:, 0]] - points[pairs[:, 1]]).norm(dim=1).mean())
+    return float((points[pairs[..., 0]] - points[pairs[..., 1]]).norm(dim=-1).mean())
 
 
 def _span(points: Tensor) -> float:
@@ -120,7 +120,7 @@ def _running_with(census: Tuple[Tensor, Tensor], caps: Tensor, count: int) -> Te
     key = edge_keys(edge_pairs(caps), count, wound=True)
     one, own = counts(key)
     twice = own + how_many(census, one)
-    return torch.isin(key.reshape(caps.shape[0], 3), one[twice > 1]).any(dim=1)
+    return torch.isin(key, one[twice > 1]).any(dim=1)
 
 
 def _bridge(mesh: Mesh, rim: Sequence[int]) -> List[Tuple[int, int, int]]:

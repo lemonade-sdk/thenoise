@@ -2,7 +2,7 @@ import logging
 import torch
 from torch import Tensor
 
-from ..extract import Mesh
+from ..extract import Mesh, edge_pairs, unwound
 
 logger = logging.getLogger(__name__)
 
@@ -14,8 +14,7 @@ def drop_islands(mesh: Mesh, size: float) -> Mesh:
         return mesh
 
     labels = _labels(mesh.faces, mesh.vertices.shape[0])
-    roots = torch.unique(labels)
-    where = torch.searchsorted(roots, labels)
+    roots, where = torch.unique(labels, return_inverse=True)
     piece = where[mesh.faces[:, 0]]
     corner = where[:, None].expand(-1, 3)
     low = mesh.vertices.new_full((roots.numel(), 3), float("inf"))
@@ -51,16 +50,10 @@ def _labels(faces: Tensor, vertices: int) -> Tensor:
 def _kernel_labels(faces: Tensor, vertices: int) -> Tensor:
     from comfy_kitchen import connected_components
 
-    return connected_components(_pairs(faces), vertices)
-
-
-def _pairs(faces: Tensor) -> Tensor:
-    """Every edge once per face that owns it, lowered to int32: feeding the kernel the
-    distinct edges measured slower and heavier than feeding it the duplicates."""
-    corner = torch.stack((faces[:, [0, 1]], faces[:, [1, 2]],
-                          faces[:, [2, 0]])).reshape(-1, 2)
-    return torch.stack((corner.min(dim=1).values, corner.max(dim=1).values), 1)\
-        .to(torch.int32).contiguous()
+    # Every edge once per face that owns it: feeding the kernel the distinct edges measured
+    # slower and heavier than feeding it the duplicates.
+    pairs = unwound(edge_pairs(faces)).flatten(0, 1)
+    return connected_components(pairs.to(torch.int32).contiguous(), vertices)
 
 
 #: One edge crossed per round, so a spiked cut needs the hand merge rather than more rounds.
@@ -92,7 +85,7 @@ def _settled_by_hand(label: torch.Tensor, faces: torch.Tensor) -> torch.Tensor:
     logger.info("components: %d rounds did not settle it, %d label pairs merged by hand",
                 ROUNDS, len(pairs))
 
-    roots = torch.unique(label)
+    roots, where = torch.unique(label, return_inverse=True)
     parent = {int(one): int(one) for one in roots}
 
     def find(one: int) -> int:
@@ -103,5 +96,5 @@ def _settled_by_hand(label: torch.Tensor, faces: torch.Tensor) -> torch.Tensor:
 
     for near, far in pairs.tolist():
         parent[find(near)] = find(far)
-    return torch.tensor([find(int(one)) for one in roots],
-                        device=label.device)[torch.searchsorted(roots, label)]
+    merged = torch.tensor([find(int(one)) for one in roots], device=label.device)
+    return merged[where]

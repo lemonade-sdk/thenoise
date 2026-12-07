@@ -224,12 +224,23 @@ def test_the_round_budget_costs_the_partition_nothing(monkeypatch):
     assert len(drop_islands(with_piece, share).faces) == len(shape.faces)
 
 
-def test_the_pairs_handed_to_the_kernel_are_exactly_the_mesh_edges():
+def test_the_pairs_handed_to_the_kernel_are_exactly_the_mesh_edges(monkeypatch):
     """One undirected pair per face per edge, duplicates kept because they measured faster than
     a deduplicated list - so it must say nothing more and nothing less than the surface."""
     cut = sphere_cut(32)
-    pairs = cleanup._pairs(cut.faces)
+    asked = []
 
+    def answer(edges, num_nodes):
+        asked.append(edges)
+        return torch.arange(num_nodes, device=edges.device)
+
+    kernel = types.ModuleType("comfy_kitchen")
+    kernel.connected_components = answer
+    monkeypatch.setitem(sys.modules, "comfy_kitchen", kernel)
+
+    cleanup._kernel_labels(cut.faces, len(cut.vertices))
+
+    [pairs] = asked
     assert pairs.dtype == torch.int32
     assert pairs.shape == (3 * len(cut.faces), 2)
     truth = set()
@@ -660,6 +671,23 @@ def test_no_bridge_triangle_is_wound_the_way_the_surface_runs():
 
     assert closed.faces.shape[0] > hole.faces.shape[0]
     assert winds_alike(closed.for_a_reader()[0])
+
+
+def test_the_surface_is_walked_once_while_its_openings_are_bridged(monkeypatch):
+    """The census the rims were walked from is the census the caps are checked against: asking
+    twice would walk every edge of the cut again for nothing."""
+    hole = punched(sphere_cut(), ((0.0, 0.0, 0.4), 0.25))
+    walked, quality = [], Mesh.face_quality
+
+    def counted(self):
+        walked.append(1)
+        return quality(self)
+
+    monkeypatch.setattr(Mesh, "face_quality", counted)
+
+    close_artefacts(hole)
+
+    assert len(walked) == 1
 
 
 def test_a_bridge_that_would_run_with_the_surface_leaves_the_opening_alone(monkeypatch):
