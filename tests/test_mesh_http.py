@@ -45,7 +45,7 @@ def test_the_finish_knobs_a_pane_sends_reach_the_written_file(tmp_path):
                            (lambda: None), (lambda _stage: None),
                            budget=model.triangle_budget(len(_CUT.faces), 0.5))
     assert finished.faces.shape[0] == round(len(_CUT.faces) * 0.5)
-    assert written == finished.without_degenerate().faces.shape[0]
+    assert written == finished.for_a_reader()[0].faces.shape[0]
 
 
 def test_the_wire_knows_the_finish_knobs_it_offers(tmp_path):

@@ -9,9 +9,9 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from thenoise.mesh.finish.options import MeshFinishOptions, options_from
-from thenoise.mesh.options import VolumeOptions, knob_values
+from thenoise.mesh.options import ShapeOptions, VolumeOptions, options_for
 from thenoise.utils.lora_roles import LoraSpecs, lora_specs_by_role
-from thenoise.utils.options import wire_fields
+from thenoise.utils.options import option_values, wire_fields
 
 from thenoise.utils.spec import (Picture, Positive, PositiveFinite, Seed,
                                 check_flow_shift, prefer, resolve_ladder,
@@ -40,8 +40,7 @@ class ResolvedMesh:
     attention: str
     seed: int
     output_format: str
-    #: This run's shape knobs by request name; absent where the model does not vary one.
-    knobs: dict[str, Any]
+    options: ShapeOptions
     lora_specs: dict[str, list[str]]
     finish: MeshFinishOptions
 
@@ -58,7 +57,7 @@ class ResolvedMesh:
             "guidance_scale": self.guidance_scale, "sampler": self.sampler,
             "attention": self.attention,
             "seed": self.seed, "output_format": self.output_format,
-            **self.knobs,
+            **option_values(self.options),
             "lora_specs": self.lora_specs, "finish": asdict(self.finish),
         }
 
@@ -66,7 +65,8 @@ class ResolvedMesh:
 class _MeshBody(BaseModel):
     """The picture, the ladder, the solver, the seed.
 
-    A model's own knobs arrive as extras: which ones exist is a fact about the loaded model.
+    A model's own options arrive as extras: which ones exist is a fact about the loaded
+    model.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -101,8 +101,8 @@ class _MeshBody(BaseModel):
 
     def resolve(self, defaults: Mapping[str, Any],
                 options: type = VolumeOptions) -> ResolvedMesh:
-        """Fill what the request left unset from the model's defaults, then check against
-        the declaration ``options``."""
+        """Fill what the request left unset from the model's defaults, then check it
+        against the declaration ``options``."""
         pref = prefer(self, defaults)
 
         # The ladder, and the step count that follows it: ``resolve_ladder``.
@@ -111,7 +111,7 @@ class _MeshBody(BaseModel):
         guidance_scale, sampler = pref("guidance_scale"), pref("sampler")
         attention = pref("attention")
         output_format = pref("output_format")
-        knobs = knob_values(self, options, defaults)
+        shape = options_for(self, options, defaults)
         if steps < 1:
             raise ValueError("steps must be positive")
         if not math.isfinite(guidance_scale) or guidance_scale < 0:
@@ -125,14 +125,14 @@ class _MeshBody(BaseModel):
             steps=steps, sigmas=sigmas, flow_shift=flow_shift,
             guidance_scale=guidance_scale, sampler=sampler, attention=attention,
             seed=resolve_seed(self.seed),
-            output_format=output_format, knobs=knobs,
+            output_format=output_format, options=shape,
             lora_specs=lora_specs_by_role(self.lora_specs),
             finish=options_from(self),
         )
 
 
 MeshSpec = create_model("MeshSpec", __base__=_MeshBody,
-                        **wire_fields(VolumeOptions), **wire_fields(MeshFinishOptions))
+                        **wire_fields(VolumeOptions, unset=None), **wire_fields(MeshFinishOptions))
 MeshSpec.__doc__ = "What a mesh request asks for, from cutting the surface to writing it."
 
 

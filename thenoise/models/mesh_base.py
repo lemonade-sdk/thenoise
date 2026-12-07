@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Mapping
 
-from thenoise.mesh.options import DEFAULT_MESH_SCALE, ShapeOptions
+from thenoise.mesh.options import ShapeOptions
 from thenoise.models.base import DiffusionModel
 from thenoise.models.config import MeshSamplingParams
 
@@ -20,7 +20,6 @@ class MeshModel(DiffusionModel):
         "sampler": "euler",
         "negative_prompt": "",
         "output_format": "glb",
-        "scale": DEFAULT_MESH_SCALE,
     }
 
     def mesh_sampling_params(self, spec) -> MeshSamplingParams:

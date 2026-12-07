@@ -137,7 +137,7 @@ def test_the_face_score_is_one_for_an_equilateral_and_zero_for_a_line():
     needle = Mesh(vertices=torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1e-4, 0.0]]),
                   faces=torch.tensor([[0, 1, 2]]))
     assert float(needle.face_quality()) < SLIVER_QUALITY
-    assert needle.without_degenerate().is_empty
+    assert needle.for_a_reader()[0].is_empty
 
 
 def tetra() -> Mesh:

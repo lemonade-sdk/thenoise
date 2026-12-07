@@ -11,9 +11,8 @@ logger = logging.getLogger(__name__)
 
 
 def _summary(resolved) -> str:
-    return (f"{resolved.knobs['latents']} tokens, {resolved.steps} {resolved.sampler} "
-            f"steps, volume {resolved.knobs['octree_resolution']}, "
-            f"seed {resolved.seed}")
+    return (f"{resolved.options.latents} tokens, {resolved.steps} {resolved.sampler} "
+            f"steps, volume {resolved.options.octree_resolution}, seed {resolved.seed}")
 
 
 def run_mesh(args) -> None:

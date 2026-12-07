@@ -16,7 +16,7 @@ from thenoise.utils.lora_roles import check_lora_roles
 from thenoise.utils.pipeline_cache import PipelineCache, content_digest
 
 from .finish import finish
-from .options import stage_reads
+
 from .spec import MeshSpec, ResolvedMesh
 from .write import write_mesh
 
@@ -60,7 +60,7 @@ class MeshPipelineController:
                 raise ValueError("mesh LoRAs require --lora-dir")
             params = model.mesh_sampling_params(spec)
             stages = Stages(model, self._cache)
-            work = model.mesh_work(spec.knobs)
+            work = model.mesh_work(spec)
 
             progress("conditioning")
             cond = stages.run(
@@ -81,7 +81,7 @@ class MeshPipelineController:
                     model.switch_loras(spec.lora_specs.get(role), component, role)
 
             # A sampling hit implies a prompt hit: the sampling key carries it.
-            key = self._sampling_key(spec, self._knob_key(spec, "sampling"))
+            key = self._sampling_key(spec, spec.options.for_stage("sampling"))
             x = stages.run(self._denoise, latents, model.fuse_text(cond), params, spec,
                            token, progress, resident=("dit",), pixels=work,
                            prepare=wear_loras,
@@ -91,13 +91,13 @@ class MeshPipelineController:
             progress("cutting")
             # A cut hit implies a sampling hit: the cut key carries the sampling key.
             mesh = stages.run(
-                model.decode_mesh, x, spec.knobs,
+                model.decode_mesh, x, spec.options,
                 resident=("codec",), pixels=work,
                 cache="decode",
-                key=(*key, *self._knob_key(spec, "decode")),
+                key=(*key, *spec.options.for_stage("decode")),
             )
             cut = mesh.faces.shape[0]
-            mesh = finish(mesh.scaled(spec.knobs["scale"]), spec.finish,
+            mesh = finish(mesh.scaled(spec.options.scale), spec.finish,
                           token.check, progress,
                           budget=model.triangle_budget(cut, spec.finish.triangles))
             drawn = write_mesh(mesh, output, spec.output_format)
@@ -111,16 +111,13 @@ class MeshPipelineController:
                 content_digest(load_image(io.BytesIO(one)) for one in spec.images))
 
     @classmethod
-    def _sampling_key(cls, spec: ResolvedMesh, knobs: list) -> tuple:
+    def _sampling_key(cls, spec: ResolvedMesh, options: list) -> tuple:
         """Another seed, sampler, attention method, LoRA, token count, ladder or shift is
         another shape."""
         worn = tuple(sorted((role, tuple(files))
                             for role, files in spec.lora_specs.items()))
         return (*cls._cache_key(spec), spec.seed, spec.steps, spec.sigmas,
-                spec.flow_shift, spec.sampler, spec.attention, *knobs, worn)
-
-    def _knob_key(self, spec: ResolvedMesh, stage: str) -> list:
-        return stage_reads(self.model.MESH_OPTIONS, spec.knobs, stage)
+                spec.flow_shift, spec.sampler, spec.attention, *options, worn)
 
     def _denoise(self, latents, cond, params, spec: ResolvedMesh, token: Cancellation,
                  progress):

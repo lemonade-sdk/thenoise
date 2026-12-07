@@ -106,7 +106,7 @@ def require(medium: str, runtime) -> None:
 
 
 def model_figures(medium: str, model) -> dict:
-    """What a pane scales its own shortcuts by; empty where no model resizes its numbers."""
+    """What the loaded model would answer for its shape options; empty for the rest."""
     figures = _entry(medium).figures
     return figures(model) if figures else {}
 

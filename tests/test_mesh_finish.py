@@ -618,7 +618,7 @@ def test_a_needle_that_holds_the_surface_shut_is_written():
                    torch.tensor([[0, 2, 1], [1, 2, 3], [2, 0, 3], [3, 1, 0]]))
     thin = int((pinched.face_quality() <= SLIVER_QUALITY).sum())
 
-    written = pinched.without_degenerate()
+    written = pinched.for_a_reader()[0]
 
     assert thin == 2, "the fixture is a needle fixture only if it holds needles"
     assert written.faces.shape[0] == pinched.faces.shape[0]
@@ -655,7 +655,7 @@ def test_no_bridge_triangle_is_wound_the_way_the_surface_runs():
     closed = close_artefacts(hole)
 
     assert closed.faces.shape[0] > hole.faces.shape[0]
-    assert winds_alike(closed.without_degenerate())
+    assert winds_alike(closed.for_a_reader()[0])
 
 
 def test_a_bridge_that_would_run_with_the_surface_leaves_the_opening_alone(monkeypatch):

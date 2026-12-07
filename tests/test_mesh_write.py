@@ -1,4 +1,5 @@
 import json
+import logging
 import struct
 
 import numpy as np
@@ -112,6 +113,19 @@ def test_glb_promises_the_positions_extent_because_the_format_demands_it(tmp_pat
     document = json.loads(raw[20:20 + length])
     assert document["accessors"][0]["min"] == [-1.0, 0.0, 0.0]
     assert document["accessors"][0]["max"] == [0.0, 1.0, 2.0]
+    assert all("min" not in one for one in document["accessors"][1:]), (
+        "an extent is asked of positions alone, and only ever as an array")
+
+
+def test_a_container_that_cannot_hold_paint_says_so(tmp_path, caplog):
+    with caplog.at_level(logging.INFO):
+        write_obj(painted(), tmp_path / "p.obj")
+        write_stl(painted(), tmp_path / "p.stl")
+    assert "obj carries no vertex colour" in caplog.text
+    assert "stl carries no vertex colour" in caplog.text
+    with caplog.at_level(logging.INFO, logger="thenoise.mesh.write"):
+        write_glb(painted(), tmp_path / "p.glb")
+    assert "glb carries no" not in caplog.text
 
 
 def test_the_extension_decides_when_nothing_was_said(tmp_path):

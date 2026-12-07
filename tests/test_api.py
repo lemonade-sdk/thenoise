@@ -22,7 +22,8 @@ from thenoise.api import (
     create_app,
 )
 from thenoise.controlmap.options import OPTIONS_BY_KIND
-from thenoise.mesh.options import VolumeOptions, figures
+from thenoise.utils.options import defaults_of
+from thenoise.mesh.options import ShapeOptions, VolumeOptions, figures
 from thenoise.postprocess import POSTPROCESS_NAMES, PostprocessOptions
 from thenoise.runtime import Loaded, ModelPaths, Runtime, Settings
 from thenoise.samplers import SAMPLERS
@@ -185,7 +186,7 @@ def test_health_publishes_the_numbers_a_shape_would_answer_with():
                                     "attention_methods": lambda self: self.ATTENTION_METHODS})()
     numbers = _endpoint(create_app(runtime), "/health")()["figures"]
     assert numbers == figures(VolumeOptions, second)
-    assert "scale" not in numbers
+    assert numbers["scale"]["figure"] == defaults_of(ShapeOptions)["scale"]
 
 
 def test_health_with_nothing_loaded():

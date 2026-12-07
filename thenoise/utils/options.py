@@ -18,8 +18,8 @@ metadata:
 * ``hint``/``ui_min``/``ui_max`` — what the control shows when the honest declared
   range is wider than a useful slider;
 * anything else is stored untouched for the owning surface to interpret
-  (``filter``/``stage`` for a filter chain, ``whole``/``pref``/``stage`` for a shape
-  knob).
+  (``filter``/``stage`` for a filter chain, and ``whole``/``pref``/``stage``/``rungs``
+  for a shape option).
 
 Only ``label`` is required, so a knob nobody may leave at an unusable value cannot
 forget to say what it accepts.
@@ -131,28 +131,6 @@ def declared_knobs(source: type):
     return decorate
 
 
-def wire_fields(source: type) -> Dict[str, Any]:
-    """A declaration as ``pydantic.create_model`` field specs: the same flat wire name,
-    the declared default, the bounds the request accepts and the words the API docs
-    show for it.
-    """
-    from pydantic import Field  # imported here: the CLI reads declarations, not models
-
-    hints = get_type_hints(source)
-    specs: Dict[str, Any] = {}
-    for entry in fields(source):
-        meta = entry.metadata
-        specs[entry.name] = (
-            hints[entry.name],
-            Field(
-                default=entry.default,
-                **{key: meta[key] for key in ("ge", "le") if key in meta},
-                description=meta.get("help", ""),
-            ),
-        )
-    return specs
-
-
 @dataclass(frozen=True)
 class FilterSpec:
     """One filter in a declared chain: the knobs it reads, and the stage it runs in."""
@@ -226,10 +204,15 @@ def flat_values(source: type, holder: Any, noun: str = "knob") -> Dict[str, Any]
 
 
 def validate(options) -> None:
-    """Reject a value outside ``ge``/``le``, or a choice that is not offered."""
+    """Reject a value outside ``ge``/``le``, a choice that is not offered, a count that is
+    not whole."""
     kind = getattr(options, "kind", "")
     for entry in fields(options):
         meta, value = entry.metadata, getattr(options, entry.name)
+        if value is None:
+            continue
+        if meta.get("whole") and int(value) != value:
+            raise ValueError(f"{entry.name} is a whole count, got {value}")
         low, high = meta.get("ge"), meta.get("le")
         if (low is not None and value < low) or (high is not None and value > high):
             bound = (
@@ -293,6 +276,24 @@ def _simple(hint):
         if len(rest) == 1:
             return rest[0]
     return hint
+
+
+def wire_fields(source: type, *, unset: Any = ...):
+    """A declaration as ``pydantic.create_model`` field specs.
+
+    ``unset`` replaces every declared default on the wire, for a field whose answer is the
+    loaded model's: asking for nothing must stay possible.
+    """
+    from pydantic import Field  # imported here: the CLI reads declarations, not models
+
+    hints = get_type_hints(source)
+    return {entry.name: (
+        hints[entry.name],
+        Field(default=entry.default if unset is ... else unset,
+              **{key: entry.metadata[key] for key in ("ge", "le")
+                 if key in entry.metadata},
+              description=entry.metadata.get("help", "")),
+    ) for entry in fields(source)}
 
 
 def add_flags(

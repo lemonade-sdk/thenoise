@@ -3,88 +3,13 @@ controls, while ``index.html`` only says which category goes where. These tests 
 halves together — a field the table knows but the page never mounts is a knob that silently
 stops being sent, and a control the markup writes by hand is a second description of it."""
 
-import json
 import re
-import shutil
-import subprocess
-from pathlib import Path
 
-import pytest
-
-from ui_form import categories, field_detail, fields, fields_with_rungs, holds, mounts
-from ui_form import page, page_ids, panes, rungs, scripts, table_source
-from thenoise.mesh.options import VolumeOptions
-from thenoise.utils.options import option_names
-
-node = shutil.which("node")
+from ui_form import categories, field_detail, fields, holds, mounts, page, page_ids
+from ui_form import panes, scripts, table_source
 
 # Enough of a form for the pane's arithmetic to run against: selects that remember, and a
 # fillSelect that keeps the blank, as the browser's does.
-_SHIM = """
-const SELECTS = {};
-function el(id) {
-  if (!SELECTS[id]) {
-    const sel = {id, value: '', options: [{value: '', textContent: 'ask nothing'}]};
-    Object.defineProperty(sel, 'innerHTML', {set() { this.options = []; }});
-    sel.appendChild = (opt) => { sel.options.push(opt); };
-    SELECTS[id] = sel;
-  }
-  return SELECTS[id];
-}
-const $ = el;
-const document = {createElement: () => ({value: '', textContent: ''}),
-                  getElementById: el, addEventListener: () => {},
-                  querySelectorAll: () => []};
-function fillSelect(sel, names, label) {
-  const blank = sel.options.find(one => one.value === '');
-  sel.innerHTML = '';
-  if (blank) sel.appendChild(blank);
-  for (const name of names) {
-    const opt = document.createElement('option');
-    opt.value = name;
-    opt.textContent = label ? label(name) : name;
-    sel.appendChild(opt);
-  }
-}
-
-{fields}
-
-const offered = (name) => el('mesh_' + name).options
-  .filter(one => one.value !== '').map(one => [one.value, one.textContent]);
-const answers = {};
-fillMenus({octree_resolution: {figure: 384, low: 8, high: 768},
-           latents: {figure: 4096, low: 1, high: 16384},
-           bounds: {figure: 1.01, low: 0.05, high: 8},
-           mc_level: {figure: 0.001953125, low: -0.5, high: 0.5},
-           scale: {figure: 1, low: 0.001, high: 1000}});
-answers['shaped'] = {octree_resolution: offered('octree_resolution'),
-                     latents: offered('latents'), bounds: offered('bounds'),
-                     mc_level: offered('mc_level'), scale: offered('scale')};
-fillMenus({octree_resolution: {figure: 700, low: 8, high: 768}});
-answers['near_the_edge'] = offered('octree_resolution');
-fillMenus({});
-answers['unfigured'] = offered('octree_resolution');
-fillMenus({octree_resolution: {figure: 384, low: 8, high: 768}});
-fillMenus(null);
-answers['silent_health'] = offered('octree_resolution');
-fillMenus({mc_level: {figure: 0.001953125, low: -0.5, high: 0.5}});
-answers['read_back'] = [FIELDS.mc_level.info(0.001953125), FIELDS.mc_level.info(0.1),
-                        FIELDS.mc_level.info(0.123)];
-process.stdout.write(JSON.stringify(answers));
-"""
-
-
-def menus(tmp_path: Path) -> dict:
-    """What the pane puts in its shape menus for a set of figures."""
-    if node is None:
-        pytest.skip("no node on this machine to run the pane's menus")
-    script = tmp_path / "menus.js"
-    script.write_text(_SHIM.replace("{fields}", table_source()))
-    res = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=120)
-    assert res.returncode == 0, res.stderr
-    return json.loads(res.stdout)
-
-
 def test_the_page_holds_a_place_for_every_category_the_table_names():
     """A category arrives where the page asks for it: ``data-fields`` for the knobs asked
     outright, ``data-tail`` for the ones folded away. Ask for neither and the knob leaves the
@@ -154,9 +79,8 @@ def test_every_declared_field_is_asked_for():
 
 
 def test_only_the_writer_of_a_field_names_its_choices():
-    """No `<option>` is written anywhere but for true and false: the solver names and a
-    model's attention methods come from the server, and a shape knob's choices are built
-    here from words the table pairs with the model's own figure."""
+    """No `<option>` is written anywhere but for true and false: every list a control can
+    hold — solvers, attention methods, a shape model's own steps — comes from the server."""
     named = set(re.findall(r'<option value="([a-z0-9]*)"', page() + table_source()))
     assert named <= {"", "true", "false"}, named
     for field in ("sampler", "attention", "latents", "octree_resolution", "bounds",
@@ -191,47 +115,8 @@ def test_the_table_is_loaded_before_the_scripts_that_read_it():
 
 # ------------------------------------------------------------------ the shape menus
 
-def test_a_rung_is_written_for_every_knob_the_server_answers_with():
-    """The pane owns the words; the server owns what they are ratios of."""
-    assert set(fields_with_rungs()) == set(option_names(VolumeOptions))
-    for name, own in (("octree_resolution", 4), ("latents", 3), ("bounds", 4),
-                      ("mc_level", 4), ("scale", 4)):
-        assert len(rungs(name)) == own, name
 
-
-def test_each_new_model_is_handed_to_the_table_that_builds_the_menus():
+def test_the_page_hands_the_model_s_numbers_to_the_control_that_shows_them():
     """Plain scripts have no import to lean on."""
     assert "data.figures" in scripts()["app.js"], "the figures are not read"
-    assert "fillMenus(figures)" in scripts()["app.js"], "the menus are not rebuilt at a swap"
-
-
-def test_a_word_is_the_loaded_models_own_figure_scaled(tmp_path):
-    got = menus(tmp_path)["shaped"]
-    assert got["octree_resolution"] == [["96", "draft"], ["192", "coarse"],
-                                        ["384", "standard"], ["768", "ultra"]]
-    assert got["latents"] == [["2048", "lean"], ["4096", "standard"], ["8192", "detailed"]]
-    assert got["bounds"] == [["0.909", "tight"], ["1.01", "standard"], ["1.212", "roomy"],
-                             ["1.515", "wide"]]
-    assert got["scale"] == [["0.5", "\u00d70.5"], ["1", "\u00d71"], ["2", "\u00d72"],
-                            ["4", "\u00d74"]]
-
-
-def test_a_menu_stops_where_a_request_would_be_refused(tmp_path):
-    """A step a request would be refused for is gone, and the words walk down with the
-    steps that survive."""
-    assert menus(tmp_path)["near_the_edge"] == [["175", "draft"], ["350", "coarse"],
-                                                ["700", "standard"]]
-
-
-def test_a_knob_the_model_fixes_no_figure_for_offers_nothing(tmp_path):
-    assert menus(tmp_path)["unfigured"] == []
-
-
-def test_a_health_answer_that_never_arrived_leaves_the_menus_alone(tmp_path):
-    """No answer is not a model that answered nothing."""
-    assert menus(tmp_path)["silent_health"] == [["96", "draft"], ["192", "coarse"],
-                                                ["384", "standard"], ["768", "ultra"]]
-
-
-def test_the_number_a_finished_run_shows_is_one_the_menu_had_a_word_for(tmp_path):
-    assert menus(tmp_path)["read_back"] == ["standard", "1/10", "0.123"]
+    assert "fillFigures(figures)" in scripts()["app.js"], "the steps are not offered"

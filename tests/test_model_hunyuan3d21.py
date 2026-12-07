@@ -70,6 +70,10 @@ class OneSignCodec(StubCodec):
         return torch.full((1, points.shape[1]), -3.0)
 
 
+def volume(**knobs):
+    return VolumeOptions(**{"latents": 4096, **knobs})
+
+
 def bare(dtype=torch.float32) -> Hunyuan3D21ShapeModel:
     """An adapter with stubbed components: the kernels, without a checkpoint."""
     model = object.__new__(Hunyuan3D21ShapeModel)
@@ -174,7 +178,7 @@ def test_a_picture_is_required_and_no_words_stand_in_for_one():
 def test_the_scale_factor_comes_off_before_the_codec_is_queried():
     model = bare()
     latents = torch.full((1, 4, TINY["in_channels"]), 4.0)
-    model.decode_mesh(latents, {"octree_resolution": 8, "bounds": 1.0, "mc_level": 0.0})
+    model.decode_mesh(latents, volume(octree_resolution=8, bounds=1.0, mc_level=0.0))
     assert model.codec.token_calls == 1
     assert torch.allclose(model.codec.last, torch.full((1, 4, TINY["in_channels"]), 2.0))
 
@@ -185,7 +189,7 @@ def test_the_tokens_are_refined_once_for_the_whole_volume():
     while (side + 1) ** 3 <= CHUNK:   # wide enough that the sampler has to tile it
         side += 1
     model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                      {"octree_resolution": side, "bounds": 1.0, "mc_level": 0.0})
+                      volume(octree_resolution=side, bounds=1.0, mc_level=0.0))
     assert model.codec.token_calls == 1
     assert len(model.codec.sdf_calls) > 1
 
@@ -193,7 +197,7 @@ def test_the_tokens_are_refined_once_for_the_whole_volume():
 def test_a_mesh_comes_out_of_the_decode():
     model = bare()
     mesh = model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                             {"octree_resolution": 32, "bounds": 1.0, "mc_level": 0.0})
+                             volume(octree_resolution=32, bounds=1.0, mc_level=0.0))
     assert not mesh.is_empty
     assert mesh.signed_volume() > 0
 
@@ -202,7 +206,7 @@ def test_a_bf16_codec_still_yields_a_mesh():
     model = bare()
     model.codec = LowPrecisionCodec()
     mesh = model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                             {"octree_resolution": 32, "bounds": 1.0, "mc_level": 0.0})
+                             volume(octree_resolution=32, bounds=1.0, mc_level=0.0))
     assert not mesh.is_empty
     assert mesh.vertices.dtype is torch.float32
 
@@ -212,7 +216,7 @@ def test_a_shape_that_never_surfaces_blames_the_field_it_saw():
     model.codec = OneSignCodec()
     with pytest.raises(RuntimeError) as caught:
         model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                          {"octree_resolution": 16, "bounds": 1.0, "mc_level": 0.0})
+                          volume(octree_resolution=16, bounds=1.0, mc_level=0.0))
     assert "no corner changed sign" in str(caught.value)
     assert "3.0000..3.0000" in str(caught.value)
     assert "latents mean 0.000 std 0.000" in str(caught.value)
@@ -223,8 +227,8 @@ def test_the_volume_defaults_are_a_request_the_mesh_layer_takes():
     sends it."""
     prefs = Hunyuan3D21ShapeModel.DEFAULT_PREFS
     resolved = MeshSpec().resolve(prefs, VolumeOptions)
-    assert resolved.knobs["latents"] == prefs["num_latents"]
-    assert tuple(resolved.knobs[name] for name in
+    assert resolved.options.latents == prefs["num_latents"]
+    assert tuple(getattr(resolved.options, name) for name in
                  ("octree_resolution", "bounds", "mc_level")) == (
         prefs["octree_resolution"], prefs["bounds"], prefs["mc_level"])
     assert resolved.output_format in OUTPUT_FORMATS

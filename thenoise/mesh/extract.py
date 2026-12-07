@@ -147,14 +147,29 @@ class Mesh:
         return (triangles[:, 0]
                 * torch.linalg.cross(triangles[:, 1], triangles[:, 2])).sum() / 6.0
 
-    def drawable_faces(self) -> Tensor:
-        """Which faces a reader is given: not the faceless, and not a needle unless it is all
-        that holds an edge of an otherwise shut surface, the opening left being no better."""
+    def face_draw(self) -> tuple[Tensor, Tensor]:
+        """Which faces a reader is given, and every face's quality: never the faceless, and
+        never a needle unless it alone holds an edge of an otherwise shut surface."""
         quality = self.face_quality()
         drawn = quality > SLIVER_QUALITY
         if bool(drawn.all()):
-            return drawn
-        return drawn | (self._stitching_a_shut_surface(drawn) & (quality > 0.0))
+            return drawn, quality
+        return drawn | (self._stitching_a_shut_surface(drawn) & (quality > 0.0)), quality
+
+    def drawable_faces(self) -> Tensor:
+        """Which faces a reader is given."""
+        return self.face_draw()[0]
+
+    def for_a_reader(self) -> tuple["Mesh", int]:
+        """The mesh a reader is given, and the needles that stayed to hold an edge."""
+        keep, quality = self.face_draw()
+        held = int((keep & (quality <= SLIVER_QUALITY)).sum())
+        if bool(keep.all()):
+            return self, held
+        used = torch.zeros(self.vertices.shape[0], dtype=torch.bool,
+                           device=self.faces.device)
+        used[self.faces[keep]] = True
+        return self.select(used, keep), held
 
     def _stitching_a_shut_surface(self, drawn: Tensor) -> Tensor:
         """Faces that close one of their own edges: exactly one other face over every edge of
@@ -173,16 +188,6 @@ class Mesh:
         pairs = torch.stack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], dim=1)
         count = self.vertices.shape[0]
         return pairs.min(dim=-1).values * count + pairs.max(dim=-1).values
-
-    def without_degenerate(self) -> "Mesh":
-        """The mesh without the faces ``drawable_faces`` says a reader is not given."""
-        keep_faces = self.drawable_faces()
-        used = torch.zeros(self.vertices.shape[0], dtype=torch.bool,
-                           device=self.faces.device)
-        used[self.faces[keep_faces]] = True
-        if bool(keep_faces.all()):
-            return self
-        return self.select(used, keep_faces)
 
     def smooth_normals(self) -> Tensor:
         """The way every point faces: neighbours within NORMAL_CREASE_DEGREES of the widest."""

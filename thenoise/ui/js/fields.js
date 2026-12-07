@@ -75,25 +75,18 @@ const FIELDS = {
   kv_cache: {label: 'KV cache', group: 'reference', tier: 'fine', kind: 'tri', wide: true},
 
   latents: {label: 'Detail level', group: 'shape', kind: 'int', check: WHOLE,
-            control: 'select',
-            rungs: [['lean', 0.5], ['standard', 1], ['detailed', 2]]},
+            control: 'select'},
   octree_resolution: {label: 'Voxel resolution', group: 'surface', kind: 'int',
-                      check: WHOLE, control: 'select',
-                      rungs: [['draft', 0.25], ['coarse', 0.5], ['standard', 1],
-                              ['ultra', 2]]},
+                      check: WHOLE, control: 'select'},
   bounds: {label: 'Bounding volume', group: 'surface', tier: 'fine', kind: 'real',
-           control: 'select', rungs: [['tight', 0.9], ['standard', 1], ['roomy', 1.2],
-                                      ['wide', 1.5]]},
+           control: 'select'},
   mc_level: {label: 'Surface offset', group: 'surface', tier: 'fine', kind: 'real',
-             control: 'select', info: (v) => menuWord('mc_level', v) || cutLevel(v),
-             rungs: [['sharp', 0.5], ['standard', 1], ['fatten', 2],
-                     ['extra fatten', 4]]},
+             control: 'select', info: cutLevel},
 
   output_format: {label: 'Output', group: 'output', kind: 'select',
                   options: {video_: ['webm', 'mp4'], mesh_: ['glb', 'obj', 'stl']}},
   scale: {label: 'Export scale', group: 'output', tier: 'fine', kind: 'real',
-          control: 'select',
-          rungs: [['×0.5', 0.5], ['×1', 1], ['×2', 2], ['×4', 4]]},
+          control: 'select'},
 };
 
 /* What each form asks, in the order its sidebar asks it: one category's fields together,
@@ -126,45 +119,10 @@ const FULL_WIDTH = ['textarea', 'tri', 'lora'];
 const RECORD_LABELS = {mode: 'Mode', frame_count: 'Frames', references: 'References',
                        picture: 'Reference image'};
 
-const OFFERED = {};
-
-function menuWord(name, value) {
-  const words = OFFERED[name];
-  return words && words.has(String(value)) ? words.get(String(value)) : null;
-}
-
 function cutLevel(value) {
   const over = 1 / value;
   return value > 0 && over > 1 && Math.abs(over - Math.round(over)) < 1e-6
     ? '1/' + Math.round(over) : String(value);
-}
-
-/* A rung's word stands for that multiple of the model's own figure. */
-function fillMenus(figures) {
-  if (!figures) return;
-  for (const name of PANES.mesh_) {
-    const field = FIELDS[name];
-    const sel = $('mesh_' + name);
-    if (!field.rungs || !sel) continue;
-    const own = figures[name];
-    const words = new Map();
-    if (own) {
-      const whole = (field.check || {}).whole;
-      for (const [word, ratio] of field.rungs) {
-        const scaled = own.figure * ratio;
-        const value = whole ? Math.round(scaled) : Number(scaled.toFixed(10));
-        if (value < (own.low === null ? -Infinity : own.low)
-            || value > (own.high === null ? Infinity : own.high)
-            || words.has(String(value))) continue;
-        words.set(String(value), word);
-      }
-    }
-    OFFERED[name] = words;
-    const offered = [...words.keys()];
-    const keep = sel.value;
-    fillSelect(sel, offered, value => words.get(value));
-    sel.value = offered.includes(keep) ? keep : '';
-  }
 }
 
 function fieldLabel(name) {

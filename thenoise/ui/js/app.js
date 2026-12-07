@@ -141,6 +141,18 @@ function fillSamplers(names) {
   }
 }
 
+function fillFigures(figures) {
+  for (const [name, own] of Object.entries(figures || {})) {
+    const sel = $('mesh_' + name);
+    if (!sel) continue;
+    const words = new Map(own.steps.map(one => [String(one.value), one.name]));
+    const offered = [...words.keys()];
+    const keep = sel.value;
+    fillSelect(sel, offered, value => words.get(value));
+    sel.value = offered.includes(keep) ? keep : '';
+  }
+}
+
 function fillAttention(methods) {
   const words = (methods || []).filter((m) => m !== 'auto');
   const choice = words.length >= 2;
@@ -246,7 +258,7 @@ async function applyModelState() {
   }
   fillSamplers(samplers);
   fillAttention(caps.attention_methods);
-  fillMenus(figures);
+  fillFigures(figures);
   applyRecipeDefaults();
   refreshForm();
   updateFinalRes('');

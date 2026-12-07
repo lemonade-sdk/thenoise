@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .extract import SLIVER_QUALITY, Mesh
+from .extract import Mesh
 
 GLB_MAGIC = 0x46546C67
 _ARRAY_BUFFER = 34962
@@ -43,11 +43,9 @@ def _host(mesh: Mesh) -> Mesh:
         raise ValueError("there is no mesh to write")
     if not bool(torch.isfinite(mesh.vertices).all()):
         raise ValueError("the sampled field left a position that is not a number")
-    local = mesh.cpu().without_degenerate()
+    local, held = mesh.cpu().for_a_reader()
     if local.is_empty:
         raise ValueError("every triangle was faceless: there is no surface to write")
-    quality = local.face_quality()
-    held = int(((quality > 0.0) & (quality <= SLIVER_QUALITY)).sum())
     left_out = mesh.faces.shape[0] - local.faces.shape[0]
     if left_out or held:
         logger.info("write: %d of %d triangles have no shape to draw and were left out; %d "
@@ -56,9 +54,16 @@ def _host(mesh: Mesh) -> Mesh:
     return local
 
 
+def _colour_left_out(mesh: Mesh, container: str) -> None:
+    if mesh.colors is not None:
+        logger.info("write: %s carries no vertex colour, so the paint on %d positions is "
+                    "left out", container, mesh.colors.shape[0])
+
+
 def write_obj(mesh: Mesh, path: str | Path) -> Mesh:
     """``v`` and ``vn`` lines then ``f v//vn`` lines, 1-based as OBJ counts."""
     local = _host(mesh)
+    _colour_left_out(mesh, "obj")
     normals = local.smooth_normals()
     corners = (local.faces + 1).tolist()
     with open(path, "w", encoding="utf-8") as text:
@@ -85,11 +90,11 @@ def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
                                  .to(torch.uint8).contiguous())
     indices = local.faces.to(torch.int32).contiguous().reshape(-1)
     # The body is written in this order, so the header's offsets cannot drift from the bytes.
-    blocks = [(values, _ARRAY_BUFFER) for values in attributes.values()]
-    blocks.append((indices, _ELEMENT_ARRAY_BUFFER))
+    blocks = [(name, values, _ARRAY_BUFFER) for name, values in attributes.items()]
+    blocks.append(("INDICES", indices, _ELEMENT_ARRAY_BUFFER))
 
     views, accessors, reached = [], [], 0
-    for place, (values, target) in enumerate(blocks):
+    for place, (name, values, target) in enumerate(blocks):
         reached += _padding(reached)
         code, normalized = _COMPONENT[values.dtype]
         views.append({"buffer": 0, "byteOffset": reached, "byteLength": _byte_length(values),
@@ -99,7 +104,7 @@ def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
                     else ("VEC3" if values.shape[1] == 3 else "VEC4")}
         if normalized:
             accessor["normalized"] = True
-        else:
+        elif name == "POSITION":
             accessor["min"] = values.amin(dim=0).tolist()
             accessor["max"] = values.amax(dim=0).tolist()
         accessors.append(accessor)
@@ -124,7 +129,7 @@ def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
     }
     head = json.dumps(document, separators=(",", ":")).encode("utf-8")
     # Every length the header carries is known from the mesh, so the body streams after it.
-    head_pad, body_pad = -len(head) % 4, -body % 4
+    head_pad, body_pad = _padding(len(head)), _padding(body)
     with open(path, "wb") as out:
         out.write(struct.pack("<III", GLB_MAGIC, 2,
                               12 + 8 + len(head) + head_pad + 8 + body + body_pad))
@@ -132,7 +137,7 @@ def write_glb(mesh: Mesh, path: str | Path) -> Mesh:
                   + b" " * head_pad)
         out.write(struct.pack("<II", body + body_pad, 0x004E4942))
         written = 0
-        for view, (values, _) in zip(views, blocks):
+        for view, (_, values, _) in zip(views, blocks):
             out.write(b"\0" * (view["byteOffset"] - written))
             for low, high in _spans(values.shape[0]):
                 out.write(values[low:high].numpy().tobytes())
@@ -148,6 +153,7 @@ def write_stl(mesh: Mesh, path: str | Path) -> Mesh:
     """Binary STL: independent triangles with their own normals, which is what a cut is.
     Units are whatever the model's space means to whoever opens it."""
     local = _host(mesh)
+    _colour_left_out(mesh, "stl")
     faces = local.faces.shape[0]
     positions = local.vertices.to(torch.float32)
     with open(path, "wb") as out:

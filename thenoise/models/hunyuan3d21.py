@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from typing import Callable, Mapping
+from typing import Callable
 
 import torch
 
@@ -21,7 +21,7 @@ from thenoise.dit.hunyuan3d21 import (
 )
 from thenoise.mesh.extract import Mesh, extract_surface
 from thenoise.mesh.octree import CHUNK, sample_sdf
-from thenoise.mesh.options import VolumeOptions
+from thenoise.mesh.options import ShapeOptions, VolumeOptions
 from thenoise.utils.math import time_shift
 from thenoise.models.base import (
     Conditioning,
@@ -155,10 +155,10 @@ class Hunyuan3D21ShapeModel(MeshModel):
     def mesh_sampling_params(self, spec) -> MeshSamplingParams:
         """The run, at the number of latents this request asked the model for."""
         return replace(super().mesh_sampling_params(spec),
-                       num_latents=spec.knobs["latents"])
+                       num_latents=spec.options.latents)
 
-    def mesh_work(self, knobs) -> int:
-        return knobs["latents"]
+    def mesh_work(self, spec) -> int:
+        return spec.options.latents
 
     def sdf_function(self, latents: torch.Tensor) -> Callable[[torch.Tensor], torch.Tensor]:
         """One SDF query to ``[M]``, over tokens refined once for the whole volume.
@@ -173,19 +173,19 @@ class Hunyuan3D21ShapeModel(MeshModel):
 
         return sdf
 
-    def decode_mesh(self, latents: torch.Tensor, knobs: Mapping) -> Mesh:
+    def decode_mesh(self, latents: torch.Tensor, options: ShapeOptions) -> Mesh:
         """Latents to triangles: refine once, sample the narrow band, extract its surface."""
-        volume = sample_sdf(self.sdf_function(latents), knobs["octree_resolution"],
-                            device=self.device, bounds=knobs["bounds"],
-                            level=knobs["mc_level"], chunk=CHUNK,
+        volume = sample_sdf(self.sdf_function(latents), options.octree_resolution,
+                            device=self.device, bounds=options.bounds,
+                            level=options.mc_level, chunk=CHUNK,
                             band=NEAR_BAND)
         mesh = extract_surface(volume)
         if mesh.is_empty:
             seen = latents.float()
             raise RuntimeError(
-                f"no corner changed sign across level {knobs['mc_level']}: the field "
+                f"no corner changed sign across level {options.mc_level}: the field "
                 f"spanned {volume.span()} over {volume.queries} queries of "
-                f"±{knobs['bounds']}, latents mean {seen.mean():.3f} std {seen.std():.3f}")
+                f"±{options.bounds}, latents mean {seen.mean():.3f} std {seen.std():.3f}")
         return mesh
 
 

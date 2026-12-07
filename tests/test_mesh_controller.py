@@ -11,7 +11,7 @@ from thenoise.jobs import Cancellation, JobCancelled
 from thenoise.mesh.controller import MeshPipelineController
 from thenoise.mesh.extract import Mesh
 from thenoise.mesh.finish.chain import finish_mesh
-from thenoise.mesh.options import DEFAULT_MESH_SCALE, VolumeOptions
+from thenoise.mesh.options import VolumeOptions
 from thenoise.mesh.spec import MeshSpec
 from thenoise.models.base import Conditioning, DiffusionModel
 from thenoise.models.mesh_base import MeshModel
@@ -36,7 +36,6 @@ DEFAULTS = {
     "octree_resolution": 16,
     "bounds": 1.0,
     "mc_level": 0.0,
-    "scale": DEFAULT_MESH_SCALE,
 }
 
 
@@ -97,8 +96,8 @@ class FakeShapeModel:
     mesh_sampling_params = MeshModel.mesh_sampling_params
     triangle_budget = MeshModel.triangle_budget
 
-    def mesh_work(self, knobs):
-        return knobs["latents"]
+    def mesh_work(self, spec):
+        return spec.options.latents
 
     def capability(self, medium):
         return dict(self.caps)
@@ -139,9 +138,9 @@ class FakeShapeModel:
             self.token.cancel()
         return torch.zeros_like(latents)
 
-    def decode_mesh(self, latents, knobs):
+    def decode_mesh(self, latents, options):
         self.events.append("decode")
-        self.decode_params.append(knobs)
+        self.decode_params.append(options)
         return triangle_mesh()
 
 
@@ -178,9 +177,9 @@ def test_the_three_components_are_brought_in_the_order_the_pipeline_needs_them()
 def test_a_resolved_request_reaches_the_volume_knobs():
     model = FakeShapeModel()
     render(model, octree_resolution=48, bounds=1.25, mc_level=0.01)
-    assert model.decode_params[0]["octree_resolution"] == 48
-    assert model.decode_params[0]["bounds"] == 1.25
-    assert model.decode_params[0]["mc_level"] == 0.01
+    assert model.decode_params[0].octree_resolution == 48
+    assert model.decode_params[0].bounds == 1.25
+    assert model.decode_params[0].mc_level == 0.01
 
 
 def test_a_ladder_the_request_asked_for_is_the_ladder_the_shape_walks():
@@ -297,7 +296,7 @@ def test_the_file_carries_the_finished_mesh_not_the_cut(tmp_path):
                            budget=model.triangle_budget(len(model.cut.faces), 0.5))
     assert finished.faces.shape[0] == round(len(model.cut.faces) * 0.5)
     written_vertices, written_faces = _obj_counts(out)
-    assert written_faces == finished.without_degenerate().faces.shape[0]
+    assert written_faces == finished.for_a_reader()[0].faces.shape[0]
     assert written_vertices < len(model.cut.vertices)
     assert [one for one in seen if one == "finish"] == ["finish", "finish"]
 
@@ -359,7 +358,7 @@ def test_a_finer_grid_cuts_again_from_the_latents_it_already_has():
     model = FakeShapeModel()
     events = renders(model, {}, {"octree_resolution": 32})
     assert events.count("step") == 1, "the solver's work does not depend on the grid"
-    assert [one["octree_resolution"] for one in model.decode_params] == [16, 32]
+    assert [one.octree_resolution for one in model.decode_params] == [16, 32]
 
 
 @pytest.mark.parametrize("knob", [{"bounds": 0.5}, {"mc_level": 0.1}])
