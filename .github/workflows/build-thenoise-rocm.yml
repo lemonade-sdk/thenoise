@@ -72,7 +72,7 @@ on:
         default: false
         type: boolean
       include_cuda:
-        description: 'Include Linux CUDA in the shared release'
+        description: 'Include CUDA in the shared release'
         required: false
         default: true
         type: boolean
