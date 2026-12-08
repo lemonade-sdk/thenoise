@@ -2,8 +2,12 @@
 # qualify_thenoise.sh — GPU smoke test for a portable thenoise bundle.
 #
 # Runs on a real Strix Halo / Strix Point box (gfx1151) or NVIDIA GPU. Verifies
-# the bundle imports, sees the GPU, fetches the Anima recipe, and runs one real
-# generation end-to-end. Writes a small JSON report.
+# the launcher runs, the bundle imports, the GPU is visible, the Anima recipe
+# fetches, and one real generation completes. Writes a small JSON report.
+#
+# Every step that a user would perform goes through the bundle launcher with the
+# runner's help stripped away, so a bundle that only works on a build machine
+# fails here.
 #
 # Usage: qualify_thenoise.sh --root <bundle_root> --store-dir <dir>
 #                           [--out <report.json>] [--recipe <name>]
@@ -23,29 +27,30 @@ done
 REPORT="${REPORT:-${STORE_DIR}/../qualification.json}"
 
 PY="$ROOT/bin/python3"
+LAUNCHER="$ROOT/bin/thenoise"
 SP="$(echo "$ROOT"/lib/python3.*/site-packages)"
 OUT="$(dirname "$REPORT")"
 mkdir -p "$OUT"
 PASS=0; FAIL=1
 
-env_setup() {
-  for libdir in "$SP"/_rocm_sdk_*/lib "$SP"/torch/lib; do
-    [ -d "$libdir" ] && LD_LIBRARY_PATH="${libdir}:${LD_LIBRARY_PATH:-}"
-  done
-  if [ -d "$SP/_rocm_sdk_core/lib/llvm/lib" ]; then
-    LD_LIBRARY_PATH="$SP/_rocm_sdk_core/lib/llvm/lib:${LD_LIBRARY_PATH:-}"
-  fi
-  export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
-  # upload-artifact drops the +x bit and unversioned .so symlinks; restore them.
-  chmod +x "$ROOT"/bin/* 2>/dev/null || true
-  chmod +x "$SP/_rocm_sdk_core/lib/llvm/bin/"clang* 2>/dev/null || true
-  local ROCM_LIB="$SP/_rocm_sdk_core/lib"
-  local lib link name
-  for lib in "$ROCM_LIB"/*.so.*; do
-    [ -e "$lib" ] || continue
-    name="$(basename "$lib")"; link="$ROCM_LIB/${name%%.*}.so"
-    if [ ! -e "$link" ]; then ln -sf "$name" "$link"; fi
-  done
+# The launcher sets these itself. They stay out of the ambient environment so
+# nothing can pass by inheriting them instead of proving the launcher works.
+LIBDIRS=""
+for d in "$SP"/_rocm_sdk_*/lib "$SP"/torch/lib "$SP"/_rocm_sdk_core/lib/llvm/lib; do
+  [ -d "$d" ] && LIBDIRS="$d${LIBDIRS:+:$LIBDIRS}"
+done
+
+# Checks that drive the bundled interpreter directly — the diagnostics, which a
+# user never runs — need the library paths the launcher would have exported.
+bundle_env() { env LD_LIBRARY_PATH="$LIBDIRS" "$@"; }
+
+# A cold JIT cache and no compiler from the runner: a kernel served by an earlier
+# run's cache, or assembled by a toolchain the bundle does not carry, says nothing
+# about the machine a user installs on. The launcher supplies its own CC.
+CACHE="$OUT/jit"; rm -rf "$CACHE"; mkdir -p "$CACHE/triton" "$CACHE/inductor"
+real_env() {
+  env -u LD_LIBRARY_PATH -u CC -u CXX -u CPATH -u CUDA_HOME -u CUDA_PATH \
+      TRITON_CACHE_DIR="$CACHE/triton" TORCHINDUCTOR_CACHE_DIR="$CACHE/inductor" "$@"
 }
 
 report() { # report <status> <msg>
@@ -55,34 +60,40 @@ json.dump({"status": sys.argv[2], "message": sys.argv[3]}, open(sys.argv[1], "w"
 PY
 }
 
-env_setup
-
 # The store is the caller's directory rather than the default one under $HOME, which is
 # what lets a persistent runner keep its checkpoints from run to run. Every command the
 # bundle runs below reads it from here.
 export HF_HUB_CACHE="$STORE_DIR"
 
+echo "=== launcher check ==="
+# First command a user types, with nothing added for it.
+if ! real_env "$LAUNCHER" models list > "$OUT/models.txt" 2>&1; then
+  cat "$OUT/models.txt"; report "$FAIL" "bundle launcher failed"; exit 1
+fi
+head -n1 "$OUT/models.txt"
+
 echo "=== import checks ==="
-if ! "$PY" -c "import torch; print('torch', torch.__version__)" > "$OUT/torch.txt" 2>&1; then
+if ! bundle_env "$PY" -c "import torch; print('torch', torch.__version__)" > "$OUT/torch.txt" 2>&1; then
   cat "$OUT/torch.txt"; report "$FAIL" "torch import failed"; exit 1
 fi
 cat "$OUT/torch.txt"
-"$PY" -c "import thenoise; print('thenoise import OK')" || { report "$FAIL" "thenoise import failed"; exit 1; }
+bundle_env "$PY" -c "import thenoise; print('thenoise import OK')" || { report "$FAIL" "thenoise import failed"; exit 1; }
 
 echo "=== GPU check ==="
-if ! "$PY" -c "import torch; assert torch.cuda.is_available() and torch.cuda.device_count() > 0; print('GPU', torch.cuda.get_device_name(0), torch.cuda.get_device_capability(0))" > "$OUT/gpu.txt" 2>&1; then
+if ! bundle_env "$PY" -c "import torch; assert torch.cuda.is_available() and torch.cuda.device_count() > 0; print('GPU', torch.cuda.get_device_name(0), torch.cuda.get_device_capability(0))" > "$OUT/gpu.txt" 2>&1; then
   cat "$OUT/gpu.txt"; report "$FAIL" "no usable GPU"; exit 1
 fi
 cat "$OUT/gpu.txt"
 
 echo "=== download $RECIPE ==="
 # Idempotent: what the store has is not fetched again.
-if ! "$ROOT/bin/thenoise" models download "$RECIPE"; then
+if ! real_env "$LAUNCHER" models download "$RECIPE"; then
   report "$FAIL" "model download failed"; exit 1
 fi
 
 echo "=== run one generation ==="
-if ! timeout 1800 "$ROOT/bin/thenoise" generate --recipe "$RECIPE" \
+started=$(date +%s)
+if ! real_env timeout 1800 "$LAUNCHER" generate --recipe "$RECIPE" \
     --prompt "a fox walking in the snow" --steps 8 --guidance-scale 1 \
     --width 256 --height 256 \
     --out "$OUT/qualification.png" > "$OUT/generate.log" 2>&1; then
@@ -90,14 +101,15 @@ if ! timeout 1800 "$ROOT/bin/thenoise" generate --recipe "$RECIPE" \
   report "$FAIL" "generation failed"
   exit 1
 fi
+seconds=$(( $(date +%s) - started ))
 tail -15 "$OUT/generate.log"
 if [ ! -s "$OUT/qualification.png" ]; then
   report "$FAIL" "no output PNG produced"
   exit 1
 fi
-echo "output PNG: $(du -h "$OUT/qualification.png" | cut -f1)"
+echo "output PNG: $(du -h "$OUT/qualification.png" | cut -f1) in ${seconds}s (cold caches)"
 
-TARGET=$("$PY" - <<'PY_TARGET'
+TARGET=$(bundle_env "$PY" - <<'PY_TARGET'
 import torch
 if torch.version.hip:
     print(getattr(torch.cuda.get_device_properties(0), 'gcnArchName', 'ROCm').split(':')[0])
@@ -107,5 +119,5 @@ else:
     raise RuntimeError('Neither ROCm nor CUDA PyTorch')
 PY_TARGET
 )
-report "$PASS" "bundle qualified on $TARGET (imports + GPU + $RECIPE generation OK)"
+report "$PASS" "bundle qualified on $TARGET (launcher + imports + GPU + $RECIPE generation in ${seconds}s)"
 echo "=== qualification PASS ==="

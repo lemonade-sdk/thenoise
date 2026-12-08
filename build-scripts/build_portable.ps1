@@ -169,10 +169,6 @@ Set-Location $Root
 Get-ChildItem $SPDir -Directory -ErrorAction SilentlyContinue |
   Where-Object { $_.Name -match '^(pip|wheel)[-.].*$' } |
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-Get-ChildItem $Root -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
-  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-Get-ChildItem $Root -Recurse -Filter "*.pyc" -ErrorAction SilentlyContinue |
-  Remove-Item -Force -ErrorAction SilentlyContinue
 
 # torch test/benchmark (NOT torch.testing - imported at runtime)
 Remove-Item -Recurse -Force "$SPDir\torch\test", "$SPDir\torch\benchmarks" -ErrorAction SilentlyContinue
@@ -192,6 +188,22 @@ foreach ($p in @("pyarrow", "opencv", "cv2", "onnx", "pandas", "plotly",
 foreach ($d in @("test", "tkinter", "idlelib", "turtledemo", "ensurepip")) {
   Remove-Item -Recurse -Force "$Root\Lib\$d" -ErrorAction SilentlyContinue
 }
+
+# rocprofiler-sdk ships its Python bindings for every CPython it was built
+# against; only the bundle's own ABI is ever on sys.path. No-op where the wheel
+# does not lay the bindings out per interpreter.
+Get-ChildItem "$SPDir\_rocm_sdk_core\lib" -Directory -ErrorAction SilentlyContinue |
+  Where-Object { $_.Name -like "python3.*" -and $_.Name -ne "python$PyVer" } |
+  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+# Vendored SDK self-tests.
+Get-ChildItem "$SPDir\_rocm_sdk_core\share\rocprofiler-sdk", "$SPDir\_rocm_sdk_core\share\amd_smi" `
+  -Directory -Filter "tests" -ErrorAction SilentlyContinue |
+  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+# The Linux build also drops librpp and Triton's CUDA toolchain. Neither is
+# touched here: the Windows bundle installs triton-windows, and which backend a
+# ROCm GPU resolves to there is not something this script establishes.
 
 # Do NOT strip DLLs/PYDs - AMD ROCm wheels rely on their exact layout.
 
@@ -227,6 +239,14 @@ if ($Found.ToLower() -ne $Want.ToLower()) {
 $Pools = & $Py -m thenoise models pools
 if ($LASTEXITCODE -ne 0) { say "models pools failed"; exit $LASTEXITCODE }
 $Pools | Select-Object -First 1
+
+# The verify imports above write bytecode, so this sweep cannot live with the
+# other trims.
+Get-ChildItem $Root -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
+  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem $Root -Recurse -Filter "*.pyc" -ErrorAction SilentlyContinue |
+  Remove-Item -Force -ErrorAction SilentlyContinue
+
 say "=== Bundle size ==="
 $Size = (Get-ChildItem $Root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
 say ("{0:N0} MB total" -f ($Size / 1MB))
