@@ -135,7 +135,6 @@ class _ClipResizer(LatentUpscaler):
         return streams.join(grown.float(), audio)
 
 
-# Not in ``upscale.spec``, which cannot import an adapter.
 STRATEGIES["h3:resizer2d"] = Strategy(_ClipResizer.scale,
                                       lambda model, spec: _ClipResizer(model),
                                       roles=(UPSCALER_ROLE,))
@@ -160,9 +159,6 @@ class H3VideoModel(VideoModel):
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
                                   "ref2v": True}}
 
-    #: A checkpoint the request names, so the pass is offered only when that file was
-    #: loaded. The cleaning is the recipe the weights ship with: four Euler steps from a
-    #: fifth of noise on the run's own seed, because the resizer adds no detail of its own.
     LATENT_UPSCALE = UpscalerSpec("h3:resizer2d", scale=2,
                                   refine=Refine(ladder=(0.20, 0.0), steps=4,
                                                 sampler="euler"))
