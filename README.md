@@ -2,9 +2,9 @@
   <img src="thenoise/ui/logo.png" alt="TheNoise" width="280" />
 </div>
 
-TheNoise is an open-source image generation / editing engine made specifically to run well on Strix Halo (gfx1151) and other ROCm-capable AMD iGPUs and dGPUs. It is tuned to perform extremely well on the machine it runs on.  
+TheNoise is an open-source image, video, 3d mesh generation / editing engine made specifically to run well on Strix Halo (gfx1151) and other ROCm-capable AMD iGPUs and dGPUs, but can also run on NVIDIA GPUs.
 
-TheNoise loads one model at a time and generates images from text prompts. Editing-capable models - like Qwen-Image 2.1, Qwen-Image-Edit, FLUX.2 Klein, Mage-Flow, Flux.3 and Fibo 2.0 - can also edit an existing image from a text instruction (image + prompt → edited image).
+TheNoise loads one model at a time and supports generation from prompts (text-to-image, text-to-video) and from references (image-to-image, image-to-video, image-to-3d) as well as video-to-video with models that support that.
 
 TheNoise can be used standalone, from the command line or through a webui or through an OpenAI-compatible server like [Lemonade](https://lemonade-server.ai/docs/dev/backends-reference/#backends), with which it is already integrated.
 
@@ -33,9 +33,11 @@ TheNoise can be used standalone, from the command line or through a webui or thr
 
 TheNoise ships: 
 
-- image generation / editing support for major open-weights models,
+- image video and 3d mesh generation / editing support for major open-weights models,
 - [Lemonade Server](https://lemonade-server.ai) integration - TheNoise ships as its `thenoise` backend, see [Using TheNoise with Lemonade Server](docs/lemonade.md),
 - a ROCm container image and Compose example, for lifecycle management and for handing the GPU to other services - see [Docker / Compose](docs/docker.md),
+- built-in model downloader based on recipe file, in the same format Lemonade uses,
+- hot-swapping of models,
 - a built-in 2× refiner-based (SesquiLSR) upscaler - fast and high-quality upscaling without loading extra model files,
 - pixel-space upscalers (Real-ESRGAN) up to 4× - standard ESRGAN-based models,
 - post-processing in the decode tail - colour grading (saturation, vibrance and a
@@ -45,7 +47,7 @@ TheNoise ships:
 - control-map extraction for conditioning workflows - canny edges, line-art and soft-edge maps, depth maps and openpose-style pose skeletons,
 - LoRA support - one or more LoRAs per image, each with its own weight.
 
-## Supported models
+## Image models
 
 | Model | Generate | Edit | Details |
 |---|---|---|---|
@@ -99,10 +101,8 @@ it is a good fit when:
 
 ## Performance
 
-TheNoise is tuned for Strix Halo, and its performance is quite similar to 
-ComfyUI's - and sometimes even better. The numbers below are seconds per 
-image - per 33-frame clip in the video table - on a Strix Halo (128 GB unified), 
-running Linux with kernel params `amd_iommu=off ttm.pages_limit=32505856` 
+TheNoise is tuned for Strix Halo, and its performance is quite similar to  ComfyUI's - and sometimes even better. The numbers below are seconds per 
+image - per 33-frame clip in the video table - on a Strix Halo (128 GB unified), running Linux with kernel params `amd_iommu=off ttm.pages_limit=32505856` 
 measured after a warmup run at each size.
 
 *Text to image (generation):*
@@ -144,8 +144,6 @@ measured after a warmup run at each size.
 | Wan 2.2 I2V-A14B (two experts) · BF16 · 4 steps | 161.7s | 731.4s |
 | LTX 2.5 Distilled · INT8-ConvRot · 8 steps + 3 refine steps | 42.3s | 120.2s |
 | MiniMax-H3 Video · BF16 + [6-steps Pika LoRA](https://huggingface.co/Kijai/MiniMax-H3_comfy/tree/main/loras/Pika) · 6 steps | 194.5s | 565.8s |
-
-<small>TheNoise 0.11.0, Strix Halo (gfx1151, 128 GB unified)</small>
 
 ## Quick start
 

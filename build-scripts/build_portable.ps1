@@ -143,7 +143,7 @@ say "Bundling recipes"
 Copy-Item -Recurse (Join-Path $RepoRoot "recipes") (Join-Path $Root "recipes")
 
 # The pool manifests, for the same reason: `thenoise models download controlmaps` and
-# `models extras` read pools/, which pools_dir() finds beside the bundle root.
+# `models pools` read pools/, which pools_dir() finds beside the bundle root.
 say "Bundling pool manifests"
 Copy-Item -Recurse (Join-Path $RepoRoot "pools") (Join-Path $Root "pools")
 
@@ -215,7 +215,7 @@ if ($Found.ToLower() -ne $Want.ToLower()) {
   say "bundled pools\ not found by pools_dir() (found: $Found)"
   exit 1
 }
-& $Py -m thenoise models extras | Select-Object -First 1
+& $Py -m thenoise models pools | Select-Object -First 1
 say "=== Bundle size ==="
 $Size = (Get-ChildItem $Root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
 say ("{0:N0} MB total" -f ($Size / 1MB))

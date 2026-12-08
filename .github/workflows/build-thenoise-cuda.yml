@@ -145,7 +145,7 @@ jobs:
           export TORCHINDUCTOR_CACHE_DIR="$(mktemp -d)"
           bash "$GITHUB_WORKSPACE/build-scripts/qualify_thenoise.sh" \
             --root "$ROOT" \
-            --model-dir "${{ runner.temp }}/anima" \
+            --store-dir "${{ runner.temp }}/anima" \
             --out "${{ runner.temp }}/qualification.json"
 
       - name: Upload qualification report

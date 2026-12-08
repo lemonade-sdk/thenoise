@@ -88,11 +88,11 @@ services:
       # The files the recipe names are read from /models, and only a fetch writes
       # there: `--recipe` is the whole configuration a model needs.
       #
-      # Optional extras, each needing its own files first: `run --rm download
-      # --model esrgan --out /models/esrgan`, `... --model controlmaps --out
-      # /models/controlmaps`, and LoRAs you copy into /models/loras yourself.
-      # --controlmap-dir is the one that must already exist (the others just
-      # come up empty), so create the directory before uncommenting it.
+      # Optional extras, each needing its own files first: `--profile tools run
+      # --rm download upscalers`, `... download controlmaps`, `... download lora
+      # <org>/<repo>`. They land in the pools under /models/thenoise, which every
+      # command reads with no flag, so these three are only for a pool kept
+      # somewhere else.
       # - --upscaler-dir
       # - /models/esrgan
       # - --controlmap-dir

@@ -233,7 +233,7 @@ docker run --rm -it --entrypoint bash thenoise:local
 | `libgomp.so.1: cannot open shared object file` | A base-image change dropped the library; the runtime stage installs `libgomp1` and `libatomic1` on purpose. [Open an issue](https://github.com/lemonade-sdk/thenoise/issues). |
 | Container reports `unhealthy` but generates images | The healthcheck assumes port 8000 and starts counting during the model load. Pass the URL to it (`test: ["CMD", "healthcheck.sh", "http://127.0.0.1:8123/health"]`) and raise `start_period`. |
 | Every start takes minutes before the first image | `/cache` is not a volume (or is empty): see [volumes](#volumes). |
-| `docker compose run … download` writes nothing where you look | `--out` is required: the download helper's default is a path relative to the working directory, which here is `/output`. And the service has a profile, so `run` needs `--profile tools`. |
+| `docker compose … run --profile tools download <recipe>` writes nothing where you look | It writes to the mounted store at `/models`, never to the working directory — check where `THENOISE_MODELS_DIR` points. |
 | `no space left on device` during the build | The bundle is ~10 GB and the image that contains it another ~10 GB; `docker builder prune` frees the previous attempts. |
 | Files the container wrote are root-owned on the host | The container runs as root. Set `user: "1000:1000"` on the service (keeping `group_add`) and make `/models`, `/output` and the cache volume writable by that uid — `/cache` is written during every first run. |
 

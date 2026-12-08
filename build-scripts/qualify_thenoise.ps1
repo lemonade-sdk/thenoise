@@ -3,24 +3,24 @@
 # Windows counterpart of build-scripts/qualify_thenoise.sh.
 #
 # Runs on a real Strix Halo / Strix Point Windows box (gfx1151). Verifies the
-# bundle imports, sees the GPU, downloads the Anima model, and runs the same
+# bundle imports, sees the GPU, fetches the Anima recipe, and runs the same
 # small generation twice: once the way the launcher runs it, which has to pass,
 # and once with compilation turned on, which only reports. Writes a small JSON
 # report.
 #
-# Usage: qualify_thenoise.ps1 -Root <bundle_root> -ModelDir <dir>
-#                            [-Out <report.json>] [-Variant <anima-variant>]
+# Usage: qualify_thenoise.ps1 -Root <bundle_root> -StoreDir <dir>
+#                            [-Out <report.json>] [-Recipe <name>]
 # ===========================================================================
 param(
   [Parameter(Mandatory = $true)][string]$Root,
-  [Parameter(Mandatory = $true)][string]$ModelDir,
+  [Parameter(Mandatory = $true)][string]$StoreDir,
   [string]$Out,
-  [string]$Variant = "turbo-v1.0"
+  [string]$Recipe = "Anima-Turbo-1.2"
 )
 
 $ErrorActionPreference = "Stop"
 
-if (-not $Out) { $Out = Join-Path (Split-Path $ModelDir -Parent) "qualification.json" }
+if (-not $Out) { $Out = Join-Path (Split-Path $StoreDir -Parent) "qualification.json" }
 $SPDir = Join-Path $Root "Lib\site-packages"
 $Py = Join-Path $Root "python.exe"
 $Launcher = Join-Path $Root "thenoise.bat"
@@ -52,6 +52,10 @@ $env:PATH = "$SPDir\_rocm_sdk_core\bin;$SPDir\_rocm_sdk_core\lib;$SPDir\_rocm_sd
 $env:TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL = "1"
 $env:MIOPEN_FIND_MODE = "FAST"
 $env:TRITON_DEFAULT_FP_FUSION = "1"
+# The store is the caller's directory rather than the default one under the user's
+# profile, which is what lets a persistent runner keep its checkpoints from run to
+# run. Every command the bundle runs below reads it from here.
+$env:HF_HUB_CACHE = $StoreDir
 
 Write-Host "=== import checks ==="
 try {
@@ -76,20 +80,10 @@ try {
   Fail-Report "no usable GPU: $($_.Exception.Message)"
 }
 
-Write-Host "=== download Anima model ($Variant) ==="
-# Cache the model on the persistent self-hosted runner across runs.
-$Dit = Join-Path $ModelDir "split_files\diffusion_models\anima-$Variant.safetensors"
-if (Test-Path $Dit) {
-  Write-Host "model already present; using cache"
-} else {
-  & $Py (Join-Path (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) "scripts\download.py") --model anima --out $ModelDir --variant $Variant
-  if ($LASTEXITCODE -ne 0) { Fail-Report "model download failed" }
-}
-$Vae = Join-Path $ModelDir "split_files\vae\qwen_image_vae.safetensors"
-$Te = Join-Path $ModelDir "split_files\text_encoders\qwen_3_06b_base.safetensors"
-foreach ($f in @($Dit, $Vae, $Te)) {
-  if (-not (Test-Path $f)) { Fail-Report "missing checkpoint $f" }
-}
+Write-Host "=== download $Recipe ==="
+# Idempotent: what the store has is not fetched again.
+& $Py -m thenoise models download $Recipe
+if ($LASTEXITCODE -ne 0) { Fail-Report "model download failed" }
 
 function Invoke-Generation {
   param([string]$Label, [string]$DynamoDisable)
@@ -101,7 +95,7 @@ function Invoke-Generation {
   if ($DynamoDisable) { $env:TORCHDYNAMO_DISABLE = $DynamoDisable }
   else { Remove-Item Env:TORCHDYNAMO_DISABLE -ErrorAction SilentlyContinue }
   Write-Host "=== run one generation ($Label; TORCHDYNAMO_DISABLE='${env:TORCHDYNAMO_DISABLE}') ==="
-  $cmdLine = "`"$Launcher`" generate --dit `"$Dit`" --vae `"$Vae`" --text-encoder `"$Te`" " +
+  $cmdLine = "`"$Launcher`" generate --recipe `"$Recipe`" " +
     "--prompt `"a fox walking in the snow`" --steps 8 --guidance-scale 1 " +
     "--width 256 --height 256 --out `"$png`""
   # Run the bundle launcher via cmd so $LASTEXITCODE reliably reflects the .bat
@@ -129,7 +123,7 @@ if ($compiled.exit -ne 0 -or $compiled.png_bytes -eq 0) {
   Write-Host "WARNING: the compiled generation failed (exit $($compiled.exit)); it gates nothing, and needs the C++ build tools on this machine" -ForegroundColor Yellow
 }
 
-Report $Pass "bundle qualified on gfx1151 (imports + GPU + Anima generation OK)" @{
+Report $Pass "bundle qualified on gfx1151 (imports + GPU + $Recipe generation OK)" @{
   eager_seconds    = $eager.seconds
   compiled_seconds = $compiled.seconds
   compiled_ok      = ($compiled.exit -eq 0 -and $compiled.png_bytes -gt 0)

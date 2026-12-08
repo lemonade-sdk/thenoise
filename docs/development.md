@@ -140,14 +140,14 @@ bundles](setup.md#get-thenoise) per GPU target. Locally:
 ```bash
 bash build-scripts/build_portable.sh gfx1151          # assemble the bundle
 bash build-scripts/create_portable_archive.sh         # package it as release tar.gz(es)
-bash build-scripts/qualify_thenoise.sh --root <bundle> --model-dir <dir>   # GPU smoke test
+bash build-scripts/qualify_thenoise.sh --root <bundle> --store-dir <dir>   # GPU smoke test
 ```
 
 `build_portable.sh` produces a relocatable directory (standalone CPython, ROCm
-PyTorch, all deps, bundled `clang`, `bin/thenoise` launcher, the `recipes/` set
-`--recipe` reads, the `pools/` manifests `models download controlmaps` reads, and
-`scripts/download.py` + `huggingface-hub` for the files neither of them names). `create_portable_archive.sh`
-splits it into ≤1.9 GB parts when needed (GitHub's asset limit).
+PyTorch, all deps, bundled `clang`, `bin/thenoise` launcher, the `recipes/` and 
+the `pools/` manifests).
+`create_portable_archive.sh` splits it into ≤1.9 GB parts when needed (GitHub's asset
+limit).
 `qualify_thenoise.sh` runs on a real GPU: import checks, model download, one
 end-to-end generation including the first-run `torch.compile`.
 

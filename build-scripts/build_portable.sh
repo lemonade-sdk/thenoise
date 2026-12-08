@@ -134,20 +134,13 @@ torchvision==$TORCHVISION_VER
 EOF
 pip_deep install --constraint /tmp/thenoise-constraints.txt "$REPO_ROOT"
 
-# Model downloads for end users: bundle the download script (so no checkout is
-# needed next to the archive) and its only dependency, huggingface-hub.
-say "Bundling model download helper (scripts/download.py + huggingface-hub)"
-mkdir -p "$ROOT/scripts"
-cp "$REPO_ROOT/scripts/download.py" "$ROOT/scripts/download.py"
-pip_deep install --constraint /tmp/thenoise-constraints.txt huggingface-hub
-
 # The recipe set, so `--recipe NAME` and `thenoise models list` work with no checkout
 # next to the bundle (built_in_dir() looks for recipes/ beside the bundle root).
 say "Bundling recipes"
 cp -a "$REPO_ROOT/recipes" "$ROOT/recipes"
 
 # The pool manifests, for the same reason: `thenoise models download controlmaps` and
-# `models extras` read pools/, which pools_dir() finds beside the bundle root.
+# `models pools` read pools/, which pools_dir() finds beside the bundle root.
 say "Bundling pool manifests"
 cp -a "$REPO_ROOT/pools" "$ROOT/pools"
 
@@ -267,17 +260,15 @@ verify_env
 "$PY" -c "import thenoise; print('thenoise import OK')"
 "$PY" -c "import huggingface_hub; print('huggingface_hub', huggingface_hub.__version__)"
 "$PY" -c "import av; print('av', av.__version__)"
-"$PY" "$ROOT/scripts/download.py" --model anima --dry-run | head -n1
 "$PY" -m thenoise --help >/dev/null 2>&1 || true
 bash -n "$ROOT/bin/thenoise"
-[ -f "$ROOT/scripts/download.py" ] || { echo "missing scripts/download.py"; exit 1; }
 # The recipe set has to be found by the bundled interpreter, not by this checkout.
 [ "$("$PY" -c 'import thenoise.store.recipes as r; print(r.built_in_dir())')" = "$ROOT/recipes" ] \
   || { echo "bundled recipes/ not found by built_in_dir()"; exit 1; }
 "$PY" -m thenoise models list | head -n1
 [ "$("$PY" -c 'import thenoise.store.pools as p; print(p.pools_dir())')" = "$ROOT/pools" ] \
   || { echo "bundled pools/ not found by pools_dir()"; exit 1; }
-"$PY" -m thenoise models extras | head -n1
+"$PY" -m thenoise models pools | head -n1
 echo "=== Bundle size ==="
 du -sh "$ROOT"
 du -sh "$SP_DIR"/torch "$SP_DIR"/_rocm_sdk_core "$SP_DIR"/triton 2>/dev/null || true
