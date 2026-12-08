@@ -12,12 +12,10 @@
   "recipe": "thenoise",
   "recipe_options": {
     "cfg_scale": 5.0,
-    "flow_shift": 5.0,
     "fps": 24,
     "height": 704,
     "sampler": "unipc",
     "steps": 12,
-    "video_frames": 33,
     "width": 1280
   },
   "registry_source": "huggingface",

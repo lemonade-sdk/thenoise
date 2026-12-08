@@ -180,15 +180,18 @@ let defaultsApplied = null;   /* the recipe whose option values are in the panes
 
 /* A recipe's own option values, written over the panes when it is resident: a model whose
    recipe asks for 2048 should not be handed the 1024 the previous one left in the box. Keyed
-   to the recipe, so loading the page onto a model that is already loaded fills the empty
-   fields, while a refresh that changes nothing leaves what was typed alone. */
+   to the recipe, so a page loading onto a model that is already loaded fills the fields once,
+   while a refresh that changes nothing leaves what was typed alone. `fillFields` knows this
+   source, which is what lets a recipe state a ladder shift a history entry may not echo. */
 function applyRecipeDefaults() {
   const recipe = (modelHealth && modelHealth.recipe) || null;
   const was = defaultsApplied;
   defaultsApplied = recipe;
   if (!recipe || recipe === was) return;
   const defaults = modelHealth.defaults || {};
-  for (const [prefix, names] of Object.entries(PANES)) fillFields(prefix, names, defaults, true);
+  for (const [prefix, names] of Object.entries(PANES)) {
+    fillFields(prefix, names, defaults, 'recipe');
+  }
 }
 
 async function applyModelState() {

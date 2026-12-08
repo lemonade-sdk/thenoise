@@ -9,14 +9,16 @@ two frames a clip runs between.
 | Transformer | 22 B distilled, video and audio in one pack | the same |
 | Codec | 128-channel video at 32× spatial / 8× temporal, plus an audio codec and vocoder | the same |
 | Text encoder | Gemma 3 12B, connector weights separate | Gemma 4 12B, projections inside |
-| Defaults | 768×512 sampled → 1536×1024 written, 33 frames, 24 FPS, 8 steps + a 3-step refine, CFG 1.0, Euler, WebM | the same |
+| Defaults | 768×512, 33 frames, 24 FPS, 8 steps, CFG 1.0, Euler, WebM — and 1536×1024 in the file once `--upscale` runs the release's 2× pass | the same |
 
 Output is MP4/H.264 or WebM/VP9 on an **`8n+1`** frame grid; sound is AAC in `mp4` and
 Opus in `webm`. `--width`/`--height` is where the DiT samples, rounded down to multiples of
-**32 px**; the release's spatial upscaler doubles it before the decode, so a 768×512 request
-writes 1536×1024. The pass is the `--spatial-upscaler` checkpoint, so leaving it out (or
-loading a transformer that carries no upsampler) is the same draft as `--no-upscale`, and
-there is nothing to ask for: `/health` answers `upscale: false`. The knobs are the ordinary
+**32 px**; the release's own recipe then doubles that canvas with its spatial upscaler and
+cleans the result in three steps, so a 768×512 request asked to upscale writes 1536×1024.
+The pass is the `--spatial-upscaler` checkpoint, so leaving it out (or loading a transformer
+that carries no upsampler) leaves nothing to ask for: `/health` answers `upscale: false`.
+Nothing runs it unprompted either way, and the run that skips it is upstream's single-stage
+draft — the whole schedule at the canvas you named. The knobs are the ordinary
 [`--upscale` / `--refine-*`](../cli.md#upscaling) ones.
 
 > Commands below assume a dev checkout (`./thenoise.sh`, `.venv/bin/python`). On a
@@ -32,7 +34,8 @@ recipes for these models - each pins the checkpoints and the generation defaults
 - [LTX-2.5-22B-Distilled-INT8.json](../../recipes/ltx2.5/LTX-2.5-22B-Distilled-INT8.json) - INT8-ConvRot DiT and Gemma 4, 8 steps
 - [LTX-2.5-22B-Distilled.json](../../recipes/ltx2.5/LTX-2.5-22B-Distilled.json) - BF16 DiT and Gemma 4, 8 steps
 
-The size a recipe pins is where the DiT samples, before its spatial upscaler.
+The size a recipe pins is where the DiT samples; the pass, when a run asks for it, works
+from there.
 
 ## Performance (Strix Halo)
 
@@ -90,10 +93,11 @@ Generate one clip:
 ./thenoise.sh video \
   --recipe LTX-2.3-22B-Distilled-INT8 \
   --prompt "A fox moving through snow with footsteps" \
-  --width 768 --height 512 --frames 33 --fps 24 --steps 8 --out fox.mp4
+  --width 768 --height 512 --frames 33 --fps 24 --steps 8 --upscale --out fox.mp4
 ```
 
-This writes a 1536×1024 clip, because by default a 2x spatial upscaler is active.
+This writes a 1536×1024 clip: the canvas above doubled by the release's spatial net, and
+cleaned on the way to the codec. Without `--upscale` the same command writes 768×512.
 
 `--image start.png` starts the clip on a picture — with no `--width`/`--height`, its aspect
 ratio sizes the clip — and `--end-image end.png` pins the far end too, the prompt then being

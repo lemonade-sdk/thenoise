@@ -585,7 +585,7 @@ weight is staged, and the list is what every later stage reads: the job's `resol
 echo, the PNG's `upscale` record, and the size of the file.
 
 The gains are not asked for, because they cannot be negotiated. A latent pass multiplies
-by what its weights were trained for — 2× for every image release today — and a pixel net
+by what its weights were trained for — 2× for every pass in the tree today — and a pixel net
 by the scale read off its own file. So a request cannot name a total that the passes
 cannot deliver, and what a caller gets back is what ran:
 
