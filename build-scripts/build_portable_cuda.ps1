@@ -166,9 +166,12 @@ foreach ($pair in @(@("recipes", "import thenoise.store.recipes as r; print(r.bu
     exit 1
   }
 }
-& $Py -m thenoise models list | Select-Object -First 1
-& $Py -m thenoise models pools | Select-Object -First 1
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$Listed = & $Py -m thenoise models list
+if ($LASTEXITCODE -ne 0) { say "models list failed"; exit $LASTEXITCODE }
+$Listed | Select-Object -First 1
+$Pools = & $Py -m thenoise models pools
+if ($LASTEXITCODE -ne 0) { say "models pools failed"; exit $LASTEXITCODE }
+$Pools | Select-Object -First 1
 
 say "=== Bundle size ==="
 $Size = (Get-ChildItem $Root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum

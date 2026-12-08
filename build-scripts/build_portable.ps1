@@ -215,14 +215,18 @@ if ($Found.ToLower() -ne $Want.ToLower()) {
   say "bundled recipes\ not found by built_in_dir() (found: $Found)"
   exit 1
 }
-& $Py -m thenoise models list | Select-Object -First 1
+$Listed = & $Py -m thenoise models list
+if ($LASTEXITCODE -ne 0) { say "models list failed"; exit $LASTEXITCODE }
+$Listed | Select-Object -First 1
 $Found = & $Py -c "import thenoise.store.pools as p; print(p.pools_dir())"
 $Want = (Resolve-Path (Join-Path $Root "pools")).Path
 if ($Found.ToLower() -ne $Want.ToLower()) {
   say "bundled pools\ not found by pools_dir() (found: $Found)"
   exit 1
 }
-& $Py -m thenoise models pools | Select-Object -First 1
+$Pools = & $Py -m thenoise models pools
+if ($LASTEXITCODE -ne 0) { say "models pools failed"; exit $LASTEXITCODE }
+$Pools | Select-Object -First 1
 say "=== Bundle size ==="
 $Size = (Get-ChildItem $Root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
 say ("{0:N0} MB total" -f ($Size / 1MB))

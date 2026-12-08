@@ -83,18 +83,7 @@ try {
 Write-Host "=== download $Recipe ==="
 # Idempotent: what the store has is not fetched again.
 & $Py -m thenoise models download $Recipe
-if ($LASTEXITCODE -ne 0) {
-  # "not in the store" is several states with different fixes - entry absent, entry
-  # dangling, marked known-absent, bytes here with only the snapshot entry missing -
-  # and this store goes with the workdir, so write down which it was. --repair is the
-  # one call that relinks a blob that is already here, since `models download` skips a
-  # component the hub's preview calls cached; the retry decides what to report.
-  & $Py (Join-Path $PSScriptRoot "probe_store.py") --store-dir $StoreDir --recipe $Recipe --repair 2>&1 `
-    | Tee-Object -FilePath (Join-Path $OutDir "store-probe.log") | Out-Host
-  & $Py -m thenoise models download $Recipe
-  if ($LASTEXITCODE -ne 0) { Fail-Report "model download failed" }
-  Write-Host "download OK after the probe"
-}
+if ($LASTEXITCODE -ne 0) { Fail-Report "model download failed" }
 
 function Invoke-Generation {
   param([string]$Label, [string]$DynamoDisable)

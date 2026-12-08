@@ -8,7 +8,6 @@
 # Usage: qualify_thenoise.sh --root <bundle_root> --store-dir <dir>
 #                           [--out <report.json>] [--recipe <name>]
 set -euo pipefail
-HERE="$(cd "$(dirname "$0")" && pwd)"
 
 ROOT="" STORE_DIR="" REPORT="" RECIPE="Anima-Turbo-1.2-INT8"
 while [ $# -gt 0 ]; do
@@ -79,17 +78,7 @@ cat "$OUT/gpu.txt"
 echo "=== download $RECIPE ==="
 # Idempotent: what the store has is not fetched again.
 if ! "$ROOT/bin/thenoise" models download "$RECIPE"; then
-  # "not in the store" is several states with different fixes — entry absent, entry
-  # dangling, marked known-absent, bytes here with only the snapshot entry missing —
-  # and this store goes with the workdir, so write down which it was. --repair is the
-  # one call that relinks a blob that is already here, since `models download` skips a
-  # component the hub's preview calls cached; the retry then decides what to report.
-  "$PY" "$HERE/probe_store.py" --store-dir "$STORE_DIR" --recipe "$RECIPE" --repair 2>&1 \
-    | tee "$(dirname "$REPORT")/store-probe.log" || true
-  if ! "$ROOT/bin/thenoise" models download "$RECIPE"; then
-    report "$FAIL" "model download failed"; exit 1
-  fi
-  echo "=== download OK after the probe ==="
+  report "$FAIL" "model download failed"; exit 1
 fi
 
 echo "=== run one generation ==="
