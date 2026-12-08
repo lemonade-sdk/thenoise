@@ -88,12 +88,16 @@ def test_the_recipe_defaults_are_written_by_the_boot_that_shapes_the_page():
     assert "applyRecipeDefaults" not in MODEL_JS
 
 
-def test_a_recipe_writes_only_the_options_it_carries():
-    # `fillFields` is built for a run's record, where an absent text box means the run had none
-    # and the box should be emptied; a recipe has no opinion about an option it omits.
-    assert "function fillFields(prefix, names, meta, sparse = false)" in FIELDS_JS
-    assert "if (value == null && sparse) continue;" in FIELDS_JS
-    assert "fillFields(prefix, names, defaults, true)" in APP_JS
+def test_a_recipe_writes_what_it_carries_and_a_record_only_what_it_did():
+    # Two sources fill the same panes and mean different things by an absent key: a run's
+    # record says the run had none and empties the box, a recipe has no opinion about an
+    # option it omits. A `resolved` field splits them the other way -- echoing a run's
+    # answer back would be an explicit ask for what the caller left to the model, while a
+    # recipe's is the only way a checkpoint can be told a ladder shift its shapes hide.
+    assert "function fillFields(prefix, names, meta, from = 'run')" in FIELDS_JS
+    assert "if (value == null && from === 'recipe') continue;" in FIELDS_JS
+    assert "if (field.resolved && from !== 'recipe') continue;" in FIELDS_JS
+    assert "fillFields(prefix, names, defaults, 'recipe')" in APP_JS
     # A history entry still fills whole, prompt included.
     whole = "".join(JS.values())
     for site in ("fillFields(prefix, PANES[prefix], meta)",

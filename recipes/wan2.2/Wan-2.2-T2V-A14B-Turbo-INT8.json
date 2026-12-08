@@ -17,7 +17,6 @@
     "height": 480,
     "sampler": "euler",
     "steps": 4,
-    "video_frames": 33,
     "width": 832
   },
   "registry_source": "huggingface",

@@ -14,14 +14,12 @@
   "recipe": "thenoise",
   "recipe_options": {
     "cfg_scale": 1,
-    "flow_shift": 1.0,
     "fps": 24,
     "height": 512,
     "sampler": "euler",
     "steps": 8,
-    "video_frames": 33,
-    "width": 768,
-    "upscale": true
+    "upscale": true,
+    "width": 768
   },
   "registry_source": "huggingface",
   "size": 56.07,

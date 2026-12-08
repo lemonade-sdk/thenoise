@@ -13,7 +13,7 @@
     "cfg_scale": 1,
     "height": 1024,
     "steps": 8,
-    "width": 768
+    "width": 1024
   },
   "registry_source": "huggingface",
   "size": 3.81,

@@ -107,10 +107,9 @@ and short, a disk with no room: refused **before** anything is written, naming t
 the store. `Ctrl-C` mid-transfer leaves the store usable and the rest as a `.incomplete`
 scratch file, which is not a checkpoint.
 
-A recipe's `recipe_options` (`steps`, `cfg_scale`, `flow_shift`, …) are reported by
-`GET /health` for a client to prefill a form with, and are **never** applied to a
-request: an unset field is answered by the loaded model, which knows its checkpoint
-better than a file does. So a recipe changes which files load, and nothing else.
+A recipe's `recipe_options` (`steps`, `cfg_scale`, `fps`, …) are reported by
+`GET /health` for a client to prefill a form with, and are  not applied to a
+request.
 
 The store is the Hugging Face hub cache that `hf download` and
 [Lemonade Server](lemonade.md) write: a model either tool fetched is the other's, with
