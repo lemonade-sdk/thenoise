@@ -50,8 +50,8 @@ $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $PbsTag = if ($env:PBS_TAG) { $env:PBS_TAG } else { "20260901" }
 $PbsPy = if ($env:PBS_PY) { $env:PBS_PY } else { "3.14.7" }
 $PyVer = if ($env:PYVER) { $env:PYVER } else { "3.14" }
-$TorchVer = if ($env:TORCH_VER) { $env:TORCH_VER } else { "2.14.0+rocm10.1.0rc2" }
-$TorchVisionVer = if ($env:TORCHVISION_VER) { $env:TORCHVISION_VER } else { "0.29.0a0+rocm10.1.0rc2" }
+$TorchVer = if ($env:TORCH_VER) { $env:TORCH_VER } else { "2.14.0+rocm10.3.0rc0" }
+$TorchVisionVer = if ($env:TORCHVISION_VER) { $env:TORCHVISION_VER } else { "0.29.0+rocm10.3.0rc0" }
 $TorchIndex = if ($env:TORCH_INDEX) { $env:TORCH_INDEX } else { "https://rc.repo.amd.com/rocm/whl-next/" }
 
 $SP = "Lib\site-packages"
@@ -127,7 +127,14 @@ pip-deep install --index-url $TorchIndex `
 pip-deep install --index-url $TorchIndex `
   --extra-index-url https://pypi.org/simple/ `
   "torchvision[${GfxDevices}]==${TorchVisionVer}"
-pip-deep install "triton-windows<3.9"
+# Upstream triton ships no Windows wheels, and torch declares its Triton pin only
+# for Linux, so this is the one place Triton enters a Windows bundle. The minor
+# version has to be the one this torch was built against: the ROCm wheels carry
+# Triton 3.9 (the index's triton-3.9.0+…rocm10.3.0rc0 answers the same ROCm stamp
+# as TORCH_VER), where the CUDA wheels declare triton~=3.8.0. The pin allows that
+# minor and stops a later one being pulled under the installed torch, so it moves
+# together with TORCH_VER.
+pip-deep install "triton-windows<3.10"
 
 say "Installing thenoise + dependencies (from $RepoRoot)"
 # torch is intentionally absent from pyproject.toml. A constraints file is
@@ -143,7 +150,7 @@ say "Bundling recipes"
 Copy-Item -Recurse (Join-Path $RepoRoot "recipes") (Join-Path $Root "recipes")
 
 # The pool manifests, for the same reason: `thenoise models download controlmaps` and
-# `models extras` read pools/, which pools_dir() finds beside the bundle root.
+# `models pools` read pools/, which pools_dir() finds beside the bundle root.
 say "Bundling pool manifests"
 Copy-Item -Recurse (Join-Path $RepoRoot "pools") (Join-Path $Root "pools")
 
@@ -208,14 +215,18 @@ if ($Found.ToLower() -ne $Want.ToLower()) {
   say "bundled recipes\ not found by built_in_dir() (found: $Found)"
   exit 1
 }
-& $Py -m thenoise models list | Select-Object -First 1
+$Listed = & $Py -m thenoise models list
+if ($LASTEXITCODE -ne 0) { say "models list failed"; exit $LASTEXITCODE }
+$Listed | Select-Object -First 1
 $Found = & $Py -c "import thenoise.store.pools as p; print(p.pools_dir())"
 $Want = (Resolve-Path (Join-Path $Root "pools")).Path
 if ($Found.ToLower() -ne $Want.ToLower()) {
   say "bundled pools\ not found by pools_dir() (found: $Found)"
   exit 1
 }
-& $Py -m thenoise models extras | Select-Object -First 1
+$Pools = & $Py -m thenoise models pools
+if ($LASTEXITCODE -ne 0) { say "models pools failed"; exit $LASTEXITCODE }
+$Pools | Select-Object -First 1
 say "=== Bundle size ==="
 $Size = (Get-ChildItem $Root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
 say ("{0:N0} MB total" -f ($Size / 1MB))

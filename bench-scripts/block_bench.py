@@ -125,7 +125,7 @@ CONVROT_GROUP = 256            # the ConvRot group the int8 exports are quantize
 # snapshots that disagree can still be told apart from a real change.
 BENCH_VARS = ("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "MIOPEN_FIND_MODE",
               "TORCH_BLAS_PREFER_HIPBLASLT", "HSA_OVERRIDE_GFX_VERSION",
-              "TORCH_COMPILE_DISABLE", "TORCHDYNAMO_DISABLE")
+              "TORCH_COMPILE_DISABLE", "TORCHDYNAMO_DISABLE", "TRITON_DEFAULT_FP_FUSION")
 PLAIN = ("plain",)
 
 

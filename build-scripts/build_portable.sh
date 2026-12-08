@@ -12,9 +12,10 @@
 #
 # Usage: build_portable.sh <gfx_target>
 #
-# <gfx_target> is either an exact device (gfx1151) or a family name that
-# expands to every device variant of that family (gfx103X, gfx110X, gfx120X)
-# — see the device-extras mapping below.
+# <gfx_target> is an exact device (gfx1151), a family name that expands to every
+# device variant of that family (gfx103X, gfx110X, gfx115X, gfx120X), or `all`
+# for every device the wheel index carries — see the device-extras mapping
+# below. The container image takes `all`; a release bundle takes one target.
 #
 # Environment overrides (all optional):
 #   THENOISE_ROOT   output bundle root  (default: $RUNNER_TEMP/thenoise-build/thenoise)
@@ -33,8 +34,8 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PBS_TAG="${PBS_TAG:-20260901}"
 PBS_PY="${PBS_PY:-3.14.7}"
 PYVER="${PYVER:-3.14}"
-TORCH_VER="${TORCH_VER:-2.14.0+rocm10.1.0rc2}"
-TORCHVISION_VER="${TORCHVISION_VER:-0.29.0a0+rocm10.1.0rc2}"
+TORCH_VER="${TORCH_VER:-2.14.0+rocm10.3.0rc0}"
+TORCHVISION_VER="${TORCHVISION_VER:-0.29.0+rocm10.3.0rc0}"
 TORCH_INDEX="${TORCH_INDEX:-https://rc.repo.amd.com/rocm/whl-next/}"
 
 SP="lib/python${PYVER}/site-packages"
@@ -49,12 +50,19 @@ warn() { printf '\033[1;33m[build:warning] %s\033[0m\n' "$*"; }
 # (device-gfx1030 ... device-gfx1036, device-gfx1100 ... device-gfx1103,
 # device-gfx1200/1201/1250, ...); there is no device-gfx103X / gfx110X /
 # gfx120X extra. So the "family" targets used by CI must expand to every
-# variant in the family.
+# variant in the family, and the image's `all` is those lists concatenated.
+
+gfx103_devices="device-gfx1030,device-gfx1031,device-gfx1032,device-gfx1033,device-gfx1034,device-gfx1035,device-gfx1036"
+gfx110_devices="device-gfx1100,device-gfx1101,device-gfx1102,device-gfx1103"
+gfx115_devices="device-gfx1150,device-gfx1151,device-gfx1152"
+gfx120_devices="device-gfx1200,device-gfx1201,device-gfx1250"
 
 case "$GFX_TARGET" in
-  gfx103X) GFX_DEVICES="device-gfx1030,device-gfx1031,device-gfx1032,device-gfx1033,device-gfx1034,device-gfx1035,device-gfx1036" ;;
-  gfx110X) GFX_DEVICES="device-gfx1100,device-gfx1101,device-gfx1102,device-gfx1103" ;;
-  gfx120X) GFX_DEVICES="device-gfx1200,device-gfx1201,device-gfx1250" ;;
+  gfx103X) GFX_DEVICES="$gfx103_devices" ;;
+  gfx110X) GFX_DEVICES="$gfx110_devices" ;;
+  gfx115X) GFX_DEVICES="$gfx115_devices" ;;
+  gfx120X) GFX_DEVICES="$gfx120_devices" ;;
+  all)     GFX_DEVICES="$gfx103_devices,$gfx110_devices,$gfx115_devices,$gfx120_devices" ;;
   *X)
     warn "no device list for family target '$GFX_TARGET'; falling back to X->0 (${GFX_TARGET//X/0}). Add a case above if this family has more than one SKU."
     GFX_DEVICES="device-${GFX_TARGET//X/0}" ;;
@@ -134,20 +142,13 @@ torchvision==$TORCHVISION_VER
 EOF
 pip_deep install --constraint /tmp/thenoise-constraints.txt "$REPO_ROOT"
 
-# Model downloads for end users: bundle the download script (so no checkout is
-# needed next to the archive) and its only dependency, huggingface-hub.
-say "Bundling model download helper (scripts/download.py + huggingface-hub)"
-mkdir -p "$ROOT/scripts"
-cp "$REPO_ROOT/scripts/download.py" "$ROOT/scripts/download.py"
-pip_deep install --constraint /tmp/thenoise-constraints.txt huggingface-hub
-
 # The recipe set, so `--recipe NAME` and `thenoise models list` work with no checkout
 # next to the bundle (built_in_dir() looks for recipes/ beside the bundle root).
 say "Bundling recipes"
 cp -a "$REPO_ROOT/recipes" "$ROOT/recipes"
 
 # The pool manifests, for the same reason: `thenoise models download controlmaps` and
-# `models extras` read pools/, which pools_dir() finds beside the bundle root.
+# `models pools` read pools/, which pools_dir() finds beside the bundle root.
 say "Bundling pool manifests"
 cp -a "$REPO_ROOT/pools" "$ROOT/pools"
 
@@ -267,17 +268,15 @@ verify_env
 "$PY" -c "import thenoise; print('thenoise import OK')"
 "$PY" -c "import huggingface_hub; print('huggingface_hub', huggingface_hub.__version__)"
 "$PY" -c "import av; print('av', av.__version__)"
-"$PY" "$ROOT/scripts/download.py" --model anima --dry-run | head -n1
 "$PY" -m thenoise --help >/dev/null 2>&1 || true
 bash -n "$ROOT/bin/thenoise"
-[ -f "$ROOT/scripts/download.py" ] || { echo "missing scripts/download.py"; exit 1; }
 # The recipe set has to be found by the bundled interpreter, not by this checkout.
 [ "$("$PY" -c 'import thenoise.store.recipes as r; print(r.built_in_dir())')" = "$ROOT/recipes" ] \
   || { echo "bundled recipes/ not found by built_in_dir()"; exit 1; }
 "$PY" -m thenoise models list | head -n1
 [ "$("$PY" -c 'import thenoise.store.pools as p; print(p.pools_dir())')" = "$ROOT/pools" ] \
   || { echo "bundled pools/ not found by pools_dir()"; exit 1; }
-"$PY" -m thenoise models extras | head -n1
+"$PY" -m thenoise models pools | head -n1
 echo "=== Bundle size ==="
 du -sh "$ROOT"
 du -sh "$SP_DIR"/torch "$SP_DIR"/_rocm_sdk_core "$SP_DIR"/triton 2>/dev/null || true

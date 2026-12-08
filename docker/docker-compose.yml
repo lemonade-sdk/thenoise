@@ -13,8 +13,8 @@
 #   # web UI at http://localhost:8000/, API at http://localhost:8000/docs
 #
 # To use the published image instead of building, delete the `build:` block and
-# set `image: ghcr.io/lemonade-sdk/thenoise:gfx1151` (gfx1151 is the only
-# target CI publishes; build any other target yourself with --build-arg).
+# set `image: ghcr.io/lemonade-sdk/thenoise:rocm` (the ROCm image carries every
+# supported AMD target; `:cuda` is the NVIDIA one).
 
 x-thenoise: &thenoise
   image: thenoise:local
@@ -22,8 +22,10 @@ x-thenoise: &thenoise
     context: ..
     dockerfile: docker/Dockerfile
     args:
-      # Must match the GPU. Exact targets only (gfx1151, gfx1150, gfx1152, ...).
-      GFX_ARCH: gfx1151
+      # The ROCm image defaults to the code objects of every supported AMD target.
+      # Narrow it to the machine you run on — GFX_ARCH: gfx1151 — for a smaller
+      # download; FLAVOR: cuda is the NVIDIA image, which has no gfx target.
+      GFX_ARCH: all
   devices:
     - /dev/kfd
     - /dev/dri
@@ -88,11 +90,11 @@ services:
       # The files the recipe names are read from /models, and only a fetch writes
       # there: `--recipe` is the whole configuration a model needs.
       #
-      # Optional extras, each needing its own files first: `run --rm download
-      # --model esrgan --out /models/esrgan`, `... --model controlmaps --out
-      # /models/controlmaps`, and LoRAs you copy into /models/loras yourself.
-      # --controlmap-dir is the one that must already exist (the others just
-      # come up empty), so create the directory before uncommenting it.
+      # Optional extras, each needing its own files first: `--profile tools run
+      # --rm download upscalers`, `... download controlmaps`, `... download lora
+      # <org>/<repo>`. They land in the pools under /models/thenoise, which every
+      # command reads with no flag, so these three are only for a pool kept
+      # somewhere else.
       # - --upscaler-dir
       # - /models/esrgan
       # - --controlmap-dir

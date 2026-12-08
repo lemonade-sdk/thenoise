@@ -140,14 +140,14 @@ bundles](setup.md#get-thenoise) per GPU target. Locally:
 ```bash
 bash build-scripts/build_portable.sh gfx1151          # assemble the bundle
 bash build-scripts/create_portable_archive.sh         # package it as release tar.gz(es)
-bash build-scripts/qualify_thenoise.sh --root <bundle> --model-dir <dir>   # GPU smoke test
+bash build-scripts/qualify_thenoise.sh --root <bundle> --store-dir <dir>   # GPU smoke test
 ```
 
 `build_portable.sh` produces a relocatable directory (standalone CPython, ROCm
-PyTorch, all deps, bundled `clang`, `bin/thenoise` launcher, the `recipes/` set
-`--recipe` reads, the `pools/` manifests `models download controlmaps` reads, and
-`scripts/download.py` + `huggingface-hub` for the files neither of them names). `create_portable_archive.sh`
-splits it into ≤1.9 GB parts when needed (GitHub's asset limit).
+PyTorch, all deps, bundled `clang`, `bin/thenoise` launcher, the `recipes/` and 
+the `pools/` manifests).
+`create_portable_archive.sh` splits it into ≤1.9 GB parts when needed (GitHub's asset
+limit).
 `qualify_thenoise.sh` runs on a real GPU: import checks, model download, one
 end-to-end generation including the first-run `torch.compile`.
 
@@ -155,17 +155,21 @@ end-to-end generation including the first-run `torch.compile`.
 
 [`docker/Dockerfile`](../docker/Dockerfile) builds the bundle with the same
 `build_portable.sh` and copies it onto a bare Ubuntu, so the image and the
-portable bundle cannot drift apart. Locally:
+portable bundle cannot drift apart. `FLAVOR` picks the backend (`rocm`, `cuda`),
+and `GFX_ARCH` — ROCm only — narrows the image to one target where it defaults to
+every supported one. Locally:
 
 ```bash
-docker build -f docker/Dockerfile --build-arg GFX_ARCH=gfx1151 -t thenoise:local .
+docker build -f docker/Dockerfile -t thenoise:local .
+docker build -f docker/Dockerfile --build-arg FLAVOR=cuda -t thenoise-cuda:local .
 docker compose -f docker/docker-compose.yml up -d anima
 ```
 
 [`build-docker-image.yml`](../.github/workflows/build-docker-image.yml)
-publishes one image per GPU target to GHCR on every `v*` tag — a release is the
-only thing that moves the rolling `gfx<target>` tag the docs point at, while a
-manual run publishes as `edge-gfx<target>` beside it. A pull request builds
+publishes one image per backend to GHCR on every `v*` tag — a release is the only
+thing that moves the rolling `rocm` / `cuda` tags (and `gfx1151`, the alias of
+`rocm` that predates one image carrying every target) the docs point at, while a
+manual run publishes as `edge-rocm` / `edge-cuda` beside them. A pull request builds
 nothing until a reviewer applies the `docker-build` label: that is how you get a
 change to the image, the bundle scripts or the package checked before merging.
 What CI can check without a GPU is the launcher coming up and `import torch`

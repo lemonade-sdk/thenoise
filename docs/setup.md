@@ -109,19 +109,19 @@ Three things are not a recipe:
   ```bash
   ./bin/thenoise models download upscalers
   ./bin/thenoise models download controlmaps
+  ./bin/thenoise models pools
+  ```
 
   A running server fills them itself too: `POST /upscalers/download` and
   `POST /controlmaps/download`, in [api.md](api.md).
-  ./bin/thenoise models pools
-  ```
 
   Canny, line-art and soft-edge maps need no download at all — they are pure `torch`.
   Depth and pose are the two kinds that pull checkpoints. A LoRA is fetched one file at a
   time, by repository and path
   ([`models download lora`](cli.md#a-lora)).
-- **A file a recipe swaps for the one it names** — Flux.2 Klein's small-decoder AE — is
-  fetched by `scripts/download.py`, and the model page that offers it says which flag puts
-  it in place of the recipe's file.
+- **A file a recipe swaps for the one it names** — Flux.2 Klein's small-decoder AE — has
+  no recipe of its own, so it is fetched from its own repository: the model page that
+  offers it gives the file and the flag that puts it in place of the recipe's.
 
 A gated repository — one whose licence you accept on the Hugging Face site first —
 needs `HF_TOKEN` in the environment of whichever command fetches, and the refusal names
@@ -156,17 +156,6 @@ the console); every generation after that runs at full speed with the cached
 compiled code. No configuration needed.
 
 That's it. `fox.png` is in your current directory.
-
-**On Windows the bundle runs eagerly unless you ask for more.** Triton compiles
-its first kernel with a C compiler that reads Microsoft C++ and Windows SDK
-headers, which a portable bundle cannot carry, so `thenoise.bat` turns
-`torch.compile` off. If you have the Visual Studio 2022 "Desktop development
-with C++" workload installed, ask for the compiled - faster - path explicitly:
-
-```bat
-set TORCHDYNAMO_DISABLE=0
-thenoise.bat generate ...
-```
 
 ## Serve it instead
 
