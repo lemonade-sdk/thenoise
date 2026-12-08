@@ -18,7 +18,6 @@
     "height": 480,
     "sampler": "euler",
     "steps": 20,
-    "upscale": true,
     "width": 832
   },
   "registry_source": "huggingface",
