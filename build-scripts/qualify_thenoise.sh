@@ -10,7 +10,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
-ROOT="" STORE_DIR="" REPORT="" RECIPE="Anima-Turbo-1.2"
+ROOT="" STORE_DIR="" REPORT="" RECIPE="Anima-Turbo-1.2-INT8"
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) ROOT="$2"; shift 2 ;;

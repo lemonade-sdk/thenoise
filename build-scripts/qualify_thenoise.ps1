@@ -15,7 +15,7 @@ param(
   [Parameter(Mandatory = $true)][string]$Root,
   [Parameter(Mandatory = $true)][string]$StoreDir,
   [string]$Out,
-  [string]$Recipe = "Anima-Turbo-1.2"
+  [string]$Recipe = "Anima-Turbo-1.2-INT8"
 )
 
 $ErrorActionPreference = "Stop"

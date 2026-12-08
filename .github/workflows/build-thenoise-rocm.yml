@@ -309,7 +309,7 @@ jobs:
           # The release tar.gz was untarred into $WORK/bundle above, so the
           # bundle root (bin/, lib/, include/) is $WORK/bundle directly.
           ROOT="$WORK/bundle"
-          STORE_DIR="$WORK/anima"
+          STORE_DIR="$WORK/anima-int8"
           mkdir -p "$STORE_DIR"
           bash build-scripts/qualify_thenoise.sh \
             --root "$ROOT" --store-dir "$STORE_DIR" \
@@ -375,7 +375,7 @@ jobs:
         run: |
           $work = Join-Path $env:RUNNER_TEMP "thenoise-qual-win"
           $root = Join-Path $work "bundle"
-          $storeDir = Join-Path $work "anima"
+          $storeDir = Join-Path $work "anima-int8"
           New-Item -ItemType Directory -Force $storeDir | Out-Null
           powershell -NoProfile -ExecutionPolicy Bypass -File build-scripts/qualify_thenoise.ps1 `
             -Root $root -StoreDir $storeDir -Out (Join-Path $work "qualification-report.json")
