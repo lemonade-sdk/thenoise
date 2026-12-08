@@ -162,12 +162,16 @@ class PixelModel(DiffusionModel):
             self._upscaler = built
         return self._upscaler
 
-    def renoise(self, latents: torch.Tensor, sigma: float, generator) -> torch.Tensor:
+    def renoise(self, latents: torch.Tensor, sigma: float, generator,
+                params) -> torch.Tensor:
         """A clean latent, put back to the level a cleaning starts from.
 
-        One affine over the whole latent is what a model whose latent is one thing wants.
-        One that carries streams with different schedules overrides this: re-noising a
-        stream the pass means to hold still asks the trunk to rebuild it.
+        ``params`` is the canvas ``latents`` sits on, which is the pass's rather than the one
+        the run sampled — the state the model steps on has not crossed over yet. One affine
+        over the whole latent is what a model whose latent is one thing wants; one that
+        carries streams with different schedules needs that canvas to know which rows are
+        which, and re-noising a stream the pass means to hold still asks the trunk to
+        rebuild it.
         """
         return (sigma * torch.randn_like(latents, generator=generator)
                 + (1.0 - sigma) * latents)

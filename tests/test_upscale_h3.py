@@ -8,6 +8,7 @@ a real clip is a measurement on the box, not a test.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -214,20 +215,28 @@ def test_the_pass_grows_the_picture_and_leaves_the_sound_alone():
                            pack[:, :streams.video_rows])
 
 
-def test_the_cleaning_re_noises_the_picture_and_holds_the_sound():
-    """The affine is the whole pack at once in the default, and H3 cannot use it: the
-    sound is already at the end of its own ladder and no step is coming to fix it.
+def test_the_cleaning_re_noises_the_grown_pack_on_the_canvas_it_landed_on():
+    """The pass hands the cleaning a latent of the canvas it grew to while the run's own
+    state still describes the one pass one sampled — and the pack's split is a count, so a
+    cleaning that reads the geometry from the run counts a quarter of the picture and the
+    rows stop adding up. The sound is already at the end of its own ladder, and no step is
+    coming to fix it, so it is held rather than re-noised.
     """
     model = _adapter(_net())
-    params = _params()
-    streams = _standing_on(model, params)
-    clean = model.init_latents(params)
+    sampled = _params()
+    pack = model.init_latents(sampled)
+    small = _standing_on(model, sampled)
+    grown = STRATEGIES["h3:resizer2d"].build(model, model.LATENT_UPSCALE)(pack)
+    canvas = replace(sampled, height=2 * SIDE, width=2 * SIDE)
 
-    noised = model.renoise(clean, 0.2, torch.Generator(device="cpu").manual_seed(11))
+    noised = model.renoise(grown, 0.2, torch.Generator(device="cpu").manual_seed(11),
+                           canvas)
 
-    assert noised.shape == clean.shape
-    assert torch.equal(noised[:, streams.video_rows:], clean[:, streams.video_rows:])
-    assert not torch.equal(noised[:, :streams.video_rows], clean[:, :streams.video_rows])
+    rows = model._streams(canvas).video_rows
+    assert rows == 4 * small.video_rows
+    assert noised.shape == grown.shape
+    assert torch.equal(noised[:, rows:], grown[:, rows:])
+    assert not torch.equal(noised[:, :rows], grown[:, :rows])
 
 
 class _Trunk:

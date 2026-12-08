@@ -486,15 +486,20 @@ class H3VideoModel(VideoModel):
             self.dit.prepare_rope(self._null_layout, self.dtype, name="uncond")
         return latents
 
-    def renoise(self, latents: torch.Tensor, sigma: float, generator) -> torch.Tensor:
+    def renoise(self, latents: torch.Tensor, sigma: float, generator,
+                params) -> torch.Tensor:
         """The picture only: the sound arrives at the cleaning clean and stays that way.
 
         The audio stream runs on the smaller of the two shifts, so where the video reaches
         σ=0 the sound is at the end of its own ladder. Re-noising those rows would hand
         the trunk a sound it is not being told to rebuild, and the released recipe keeps
         pass one's audio exactly.
+
+        The split is a count, so it comes from ``params`` — the canvas this latent was just
+        grown to — rather than from the run state, which is still the canvas pass one
+        sampled and would count a quarter of the picture.
         """
-        streams = self._streams(self.step_params)
+        streams = self._streams(params)
         video, audio = streams.split(latents)
         noised = (sigma * torch.randn_like(video, generator=generator)
                   + (1.0 - sigma) * video)
