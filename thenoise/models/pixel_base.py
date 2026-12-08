@@ -164,14 +164,9 @@ class PixelModel(DiffusionModel):
 
     def renoise(self, latents: torch.Tensor, sigma: float, generator,
                 params) -> torch.Tensor:
-        """A clean latent, put back to the level a cleaning starts from.
-
-        ``params`` is the canvas ``latents`` sits on, which is the pass's rather than the one
-        the run sampled — the state the model steps on has not crossed over yet. One affine
-        over the whole latent is what a model whose latent is one thing wants; one that
-        carries streams with different schedules needs that canvas to know which rows are
-        which, and re-noising a stream the pass means to hold still asks the trunk to
-        rebuild it.
+        """A clean latent back at the level a cleaning starts from, one affine over the whole
+        thing. ``params`` is the canvas it sits on, which the run's state reaches only later;
+        a model carrying streams with different schedules overrides this.
         """
         return (sigma * torch.randn_like(latents, generator=generator)
                 + (1.0 - sigma) * latents)

@@ -115,11 +115,8 @@ class _Streams:
 
 
 class _ClipResizer(LatentUpscaler):
-    """The picture half of the pack at the pass's canvas; its sound rides through.
-
-    The pack is flat and the split is a count, so the geometry comes from the canvas the
-    run is standing on — which during a pass is still the one the DiT sampled, because the
-    canvas grows on the way out of here.
+    """The picture half of the pack at the canvas the run stands on — during a pass, still
+    the sampled one, since it grows on the way out — with its sound riding through.
     """
 
     scale = 2
@@ -163,14 +160,9 @@ class H3VideoModel(VideoModel):
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
                                   "ref2v": True}}
 
-    #: The latent pass is a checkpoint the request names, so it is offered only when that
-    #: file was loaded, and it runs only when asked: 364 MB of weights and a second canvas
-    #: are not something a run discovers on its own.
-    #:
-    #: The cleaning after it is the recipe the pass ships with — four steps down from a
-    #: fifth of noise, on the run's own seed, walked by Euler rather than by whatever the
-    #: run chose. It is what makes the upscale look like a shot rather than a zoom: the
-    #: resizer is a regressor onto latents and adds no detail of its own.
+    #: A checkpoint the request names, so the pass is offered only when that file was
+    #: loaded. The cleaning is the recipe the weights ship with: four Euler steps from a
+    #: fifth of noise on the run's own seed, because the resizer adds no detail of its own.
     LATENT_UPSCALE = UpscalerSpec("h3:resizer2d", scale=2,
                                   refine=Refine(ladder=(0.20, 0.0), steps=4,
                                                 sampler="euler"))
@@ -355,10 +347,7 @@ class H3VideoModel(VideoModel):
 
     # ------------------------------------------------------------ latent pass
     def latent_pass(self):
-        """The pass belongs to the resizer checkpoint, so it is offered only when that
-        checkpoint was loaded: without it every run samples at the canvas the request
-        names, with nothing to ask for and nothing to decline.
-        """
+        """The pass is the resizer checkpoint, so there is none until one is loaded."""
         return self.LATENT_UPSCALE if self.upscaler is not None else None
 
     # ------------------------------------------------------------ the run
@@ -488,16 +477,10 @@ class H3VideoModel(VideoModel):
 
     def renoise(self, latents: torch.Tensor, sigma: float, generator,
                 params) -> torch.Tensor:
-        """The picture only: the sound arrives at the cleaning clean and stays that way.
-
-        The audio stream runs on the smaller of the two shifts, so where the video reaches
-        σ=0 the sound is at the end of its own ladder. Re-noising those rows would hand
-        the trunk a sound it is not being told to rebuild, and the released recipe keeps
-        pass one's audio exactly.
-
-        The split is a count, so it comes from ``params`` — the canvas this latent was just
-        grown to — rather than from the run state, which is still the canvas pass one
-        sampled and would count a quarter of the picture.
+        """The picture rows only: re-noising the sound's would hand the trunk audio it is
+        not being told to rebuild, and the recipe keeps pass one's exactly. The pack's split
+        is a count, so it comes from ``params`` — the canvas this latent was just grown to —
+        and not from the run state, which still holds pass one's.
         """
         streams = self._streams(params)
         video, audio = streams.split(latents)
@@ -507,14 +490,12 @@ class H3VideoModel(VideoModel):
 
     def enter_refine(self, latents: torch.Tensor, cond, params,
                      frames: Sequence[torch.Tensor] = ()) -> torch.Tensor:
-        """Re-pack at the canvas the cleaning walks. The trunk reads its geometry from run
+        """Re-pack at the canvas the cleaning walks: the trunk reads its geometry from run
         state, so the layout and the rope tables are rebuilt rather than stretched.
 
-        A keyframe is a frame *of the clip*, so it is encoded again at the new canvas —
-        from the pixels the request pinned, because a resample of an encode is not the
-        picture at a new size. A reference is a picture the model looks at whatever its
-        size, so it rides through on its own grid, and a sound has no spatial axis to
-        re-express.
+        A keyframe is a frame *of the clip*, so it is encoded again at the new canvas from
+        the pixels the request pinned. A reference is looked at whatever its size, so it
+        rides through on its own grid.
         """
         super().enter_refine(latents, cond, params, frames)
         keyframes = [self._encode_pinned(one, params) for one in frames]
@@ -569,8 +550,7 @@ class H3VideoModel(VideoModel):
             raise RuntimeError("H3 video denoise_step outside a prepared run")
         video, carried = streams.split(latents)
         # A cleaning holds the sound still: the trunk is told it is already clean and the
-        # answer for those rows is dropped, which leaves them where pass one put them
-        # without a copy to restore them with.
+        # answer for those rows is dropped, so nothing has to be restored afterwards.
         refining = self._refining is not None
         own = h3_sampling.carry(carried, 0.0 if refining else sigma, shift=self._shift)
         device = torch.device(self.device)

@@ -54,12 +54,7 @@ def run_pass(model, latents: torch.Tensor, cond: Any, params: Any, passed: Pass,
 
 def _refine(model, z: torch.Tensor, cond: Any, params: Any, refine: Refine,
             step_hook: Optional[Callable], frames: Sequence[torch.Tensor]) -> torch.Tensor:
-    """Re-noise a clean latent to the recipe's level and walk it back down to zero.
-
-    How much of the latent wants re-noising, and which of its rows, is the model's:
-    ``params`` is the canvas the transform grew it to, which the run's own state does not
-    know yet — it crosses over in ``enter_refine``, after the noise is on.
-    """
+    """Re-noise a clean latent to the recipe's level and walk it back down to zero."""
     generator = torch.Generator(device=model.device).manual_seed(
         params.seed + refine.seed_offset)
     noised = model.renoise(z, refine.sigma, generator, params)

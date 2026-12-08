@@ -1,10 +1,8 @@
 """The H3 latent pass: the resizer's geometry, and what the adapter does around it.
 
-The net here is the released module tree at a fraction of its width and with random
-weights, so what these tests hold is the wiring — the sound riding through a pack whose
-split is a count, the sigmas a cleaning tells each stream, the frame chunking that claims
-to be exact, and the refusal of a backbone nobody built. What the trained resizer makes of
-a real clip is a measurement on the box, not a test.
+The net is the released module tree at a fraction of its width with random weights, so
+what is held here is the wiring. What the trained resizer makes of a real clip is a
+measurement on the box.
 """
 from __future__ import annotations
 
@@ -27,8 +25,8 @@ from thenoise.upscale.recipe import Refine
 from thenoise.vae import AutoencoderKLH3Audio, AutoencoderKLH3Video
 from thenoise.video.spec import VideoSpec
 
-#: Small, but with the released conditioning width: fourier() of each ratio at 16
-#: frequencies plus a 32-wide sharpness code is what the geometry has to read as 96.
+#: Narrow, but with the released conditioning width: 96, which is what the geometry read
+#: has to split into frequencies and sharpness code.
 GEOMETRY = dict(in_channels=24, channels=8, blocks=2, embed_dim=16, frequencies=16,
                 tier_dim=32, temporal_kernel=5, temporal_blocks=2)
 
@@ -49,8 +47,7 @@ def _params(frames=FRAMES, height=SIDE, width=SIDE, fps=24, flow_shift=12.0, see
 
 
 def _adapter(upscaler=None):
-    """Enough adapter to run a pass: both codecs' shapes, a trunk small enough to step,
-    and no weights. The codecs are only read for their shapes, which are class values."""
+    """Enough adapter to run a pass. The codecs are only read for their class shapes."""
     torch.manual_seed(0)
     model = object.__new__(H3VideoModel)
     model.checkpoint_prefs = {}
@@ -84,8 +81,6 @@ def test_the_architecture_is_read_off_the_tensors():
 
 
 def test_a_sharpness_code_of_zero_is_read_as_no_code():
-    """The released file carries one; a resizer without it is still buildable, and the
-    conditioning width says which."""
     no_tier = _net(tier_dim=0)
     assert H3ResizerGeometry.of(no_tier.state_dict()).tier_dim == 0
 
@@ -106,16 +101,12 @@ def test_a_sharpness_code_of_zero_is_read_as_no_code():
                  "squeeze-excitation", id="squeeze-excitation"),
 ])
 def test_a_backbone_nobody_built_is_refused_by_name(state, refusal):
-    """A module the loader cannot build keeps its random initialisation and answers noise,
-    so an unsupported variant has to stop at the door rather than load halfway.
-    """
     with pytest.raises(ValueError, match=refusal):
         H3ResizerGeometry.of(state(_net().state_dict()))
 
 
 def test_a_coord_conv_input_is_read_as_a_different_network():
-    """Nothing in the key names says CoordConv; only conv_in being two channels wider
-    than conv_out is deep does, and the released resizer reads and writes 24."""
+    """Nothing in the key names says CoordConv; only conv_in being wider than conv_out."""
     state = dict(_net().state_dict())
     state["resizer.conv_in.weight"] = torch.zeros(8, 26, 3, 3)
     with pytest.raises(ValueError, match="coordinate-plane"):
@@ -141,18 +132,13 @@ def test_a_latent_of_another_codecs_width_is_refused():
 
 
 def test_the_chunk_context_is_the_whole_pass_not_one_kernel():
-    """Twelve blocks, every other one temporal, a kernel of five: a chunk boundary needs
-    the two frames each of the twelve applications would have read, which is the number
-    the reference's own chunker was measured on — not the kernel, and not the looser
-    figure its config states."""
+    """The number the reference's own chunker uses: radius times applications, not the
+    kernel alone and not the looser figure that checkpoint's config states."""
     assert chunk_overlap(temporal_blocks=2, blocks=12, every=2, kernel=5) == 24
 
 
 def test_a_chunked_clip_answers_the_whole_clip_frame_for_frame(monkeypatch):
-    """The claim chunking makes. A boundary standing where a convolution would otherwise
-    have read real neighbours fills them with zeros instead, and that is a seam a clip
-    flickers with: the truncated context at the end is the failure this guards.
-    """
+    """And the truncated context at the end is the seam this guards against."""
     latent = torch.randn(1, 24, 10, 5, 5)
     with torch.no_grad():
         whole = _net()(latent, (10, 10))
@@ -165,9 +151,6 @@ def test_a_chunked_clip_answers_the_whole_clip_frame_for_frame(monkeypatch):
 
 # ------------------------------------------------------------------ offering it
 def test_no_resizer_checkpoint_means_no_pass_to_offer_or_decline():
-    """The checkpoint is the pass. `/health` answers false, a plan holds nothing, and
-    asking for the pass says so instead of running one that doubles nothing.
-    """
     model = _adapter()
     assert model.latent_pass() is None
     assert model.upscale_capability() is False
@@ -181,9 +164,6 @@ def test_no_resizer_checkpoint_means_no_pass_to_offer_or_decline():
 
 
 def test_the_pass_is_asked_for_and_cleans_itself_on_the_way_out():
-    """Nothing runs it unprompted, and a run that does run it gets the cleaning the weights
-    ship with rather than whatever ladder the clip chose.
-    """
     model = _adapter(_net())
     assert model.upscale_capability()["default"] is False
 
@@ -199,9 +179,6 @@ def test_the_pass_is_asked_for_and_cleans_itself_on_the_way_out():
 
 # ------------------------------------------------------------------ around the pack
 def test_the_pass_grows_the_picture_and_leaves_the_sound_alone():
-    """The pack is flat and the split is a count, so a transform of "the latent" is one
-    slice of it: the sound's rows sit after the picture's and are not a picture.
-    """
     model = _adapter(_net())
     params = _params()
     pack = model.init_latents(params)
@@ -216,11 +193,9 @@ def test_the_pass_grows_the_picture_and_leaves_the_sound_alone():
 
 
 def test_the_cleaning_re_noises_the_grown_pack_on_the_canvas_it_landed_on():
-    """The pass hands the cleaning a latent of the canvas it grew to while the run's own
-    state still describes the one pass one sampled — and the pack's split is a count, so a
-    cleaning that reads the geometry from the run counts a quarter of the picture and the
-    rows stop adding up. The sound is already at the end of its own ladder, and no step is
-    coming to fix it, so it is held rather than re-noised.
+    """The transform hands over the grown canvas while the run's state still holds the
+    sampled one, and the pack's split is a count: reading the geometry off the run counts
+    a quarter of the picture.
     """
     model = _adapter(_net())
     sampled = _params()
@@ -240,8 +215,7 @@ def test_the_cleaning_re_noises_the_grown_pack_on_the_canvas_it_landed_on():
 
 
 class _Trunk:
-    """The AV trunk as a recorder: it notes what it was told about each stream and hands
-    back a velocity for both."""
+    """The AV trunk as a recorder of what it was told about each stream."""
 
     def __init__(self):
         self.read = {}
@@ -262,9 +236,6 @@ def _stepped(model, pack, params, *, refining):
 
 
 def test_a_cleaning_holds_the_sound_still_while_the_picture_descends():
-    """The trunk is told the sound is clean, and its answer for those rows is dropped so
-    the solver has nothing to move them with — no restore, no saved copy.
-    """
     model = _adapter(_net())
     params = _params()
     pack = model.init_latents(params)
@@ -280,8 +251,7 @@ def test_a_cleaning_holds_the_sound_still_while_the_picture_descends():
 
     trunk, velocity = _stepped(model, pack, params, refining=True)
     assert trunk.read["audio_sigma"] == 0.0
-    # Read as the clean latent of its own stream: the carried slice at σ=0 is the stream's
-    # own value divided by the shift ratio it travelled by.
+    # The carried slice at σ=0 is the stream's own value over the shift ratio.
     assert torch.equal(trunk.read["audio"], carried / h3_sampling.shift_ratio(shift))
     silence = velocity[:, streams.video_rows:]
     assert silence.numel() == carried.numel()
@@ -290,9 +260,8 @@ def test_a_cleaning_holds_the_sound_still_while_the_picture_descends():
 
 # ------------------------------------------------------------------ the cleaning's canvas
 def test_the_cleaning_repacks_at_the_canvas_it_walks():
-    """The trunk reads its geometry from run state, so entering the cleaning rebuilds the
-    layout rather than stretching it: a keyframe is a frame *of the clip* and is encoded
-    again at the new canvas, from the pixels the request pinned.
+    """A keyframe is a frame of the clip, so the cleaning's canvas wants it encoded again
+    from the pixels the request pinned rather than resampled from its latent.
     """
     model = _adapter(_net())
     params = _params()
@@ -317,5 +286,4 @@ def test_the_cleaning_repacks_at_the_canvas_it_walks():
     assert model.step_params.height == 2 * SIDE
     assert len(model._keyframes) == 1
     assert model._keyframes[0].shape == (1, model.vae.z_dim, 1, 4, 4)
-    # And the sound is still in the pack the cleaning steps over.
     assert model._streams_.audio_rows == small.audio_rows

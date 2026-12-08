@@ -145,9 +145,8 @@ class LTXVideo(VideoModel):
     CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
                                   "ref2v": False}}
-    #: The release's recipe is the two-span run, and the pass that makes it is asked for
-    #: rather than defaulted on: a run that never hears about it samples one canvas and
-    #: writes it, which is upstream's single-stage draft.
+    #: The release's recipe is the two-span run; the pass that makes it is asked for rather
+    #: than defaulted on, and a run that skips it is upstream's single-stage draft.
     LATENT_UPSCALE = UpscalerSpec(
         "ltx:spatial",
         refine=Refine(ladder=REFINE_GRID, share=3 / 8, seed_offset=5))

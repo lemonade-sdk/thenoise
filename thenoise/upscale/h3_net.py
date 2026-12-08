@@ -1,21 +1,11 @@
-"""The MiniMax H3 latent resizer, 2D backbone.
+"""The MiniMax H3 latent resizer, 2D backbone: ``minimax_h3_latent_upscaler_2d_conv_v1``
+(LBH-123-AI/Minimax_h3_latent_Upscaler), 24-channel clip latents in and out, and ``size`` is
+a target rather than a factor.
 
-A port of ``minimax_h3_latent_upscaler_2d_conv_v1`` (LBH-123-AI/Minimax_h3_latent_Upscaler):
-24-channel H3 video latents in and out, a per-frame 2D conv backbone conditioned on the
-scale it is asked for, and two shared temporal convolutions interleaved through it. The
-resizer takes a target latent size rather than a factor and keeps the frame count, so one
-call answers ``T`` unchanged with ``H`` and ``W`` wherever the pass wants them.
-
-Three things about these weights are not visible in a tensor shape:
-
-* The latent is normalised a *second* time here with the codec's own statistics. The
-  canonical H3 latent is already ``(z - mean) / std``; these weights were trained on top
-  of that, so skipping it is not a harmless simplification.
-* The scale conditioning is a Fourier code of the raw ratio, with no factor of π. With π,
-  ratios an even integer apart land on multiples of π, where every sine is 0 and every
-  cosine ±1 — 2x and 4x become the same code.
-* ``temporal_every`` is how the two temporal blocks are interleaved into the conv blocks.
-  The checkpoint carries no trace of it, so it is stated here.
+Two traps, neither visible in a tensor shape: the latent is normalised a *second* time here
+with the codec's own statistics, these weights having been trained on top of the canonical
+normalised latent; and the scale code is a Fourier embedding of the raw ratio with no factor
+of π, since with π a 2× and a 4× code come out identical.
 """
 from __future__ import annotations
 
@@ -34,13 +24,12 @@ from thenoise.vae.h3 import LATENTS_MEAN, LATENTS_STD
 
 logger = logging.getLogger(__name__)
 
-#: Sharpness of the pass: 1 is the most faithful to the draft, 6 the sharpest. Pinned
-#: because a latent pass has nowhere to carry a knob across the wire yet.
+#: Sharpness of the pass, 1 most faithful to 6 sharpest. Not a request knob yet: a latent
+#: pass has nowhere to carry one across the wire.
 TIER = 1
 
-#: Latent frames per chunk of a long clip. The temporal convolutions are local in time,
-#: so a chunk taken with :func:`chunk_overlap` real frames either side answers what the
-#: whole clip would have, frame for frame.
+#: Latent frames per chunk of a long clip, taken with :func:`chunk_overlap` real frames
+#: either side so a chunk answers what the whole clip would.
 CHUNK_FRAMES = 32
 
 
@@ -50,11 +39,8 @@ def normalization(channels: int) -> nn.GroupNorm:
 
 
 def chunk_overlap(temporal_blocks: int, blocks: int, every: int, kernel: int) -> int:
-    """Latent frames a chunk needs either side to be computed exactly.
-
-    A chunk boundary standing where a convolution would otherwise have had real neighbours
-    fills them with zeros instead, and that is a seam which flickers: the context is the
-    temporal receptive field of the whole pass, not of one kernel.
+    """Latent frames a chunk needs either side: the temporal receptive field of the whole
+    pass, since a boundary filling absent neighbours with zeros is a seam that flickers.
     """
     applications = temporal_blocks * -(-blocks // every)
     return max(kernel // 2, 1) * max(applications, 1)
@@ -77,11 +63,9 @@ class H3ResizerGeometry:
 
     @classmethod
     def of(cls, state_dict: dict) -> "H3ResizerGeometry":
-        """The shape of these weights, or a refusal naming what is not supported.
-
-        A backbone we cannot build has to be refused rather than built narrower: the
-        modules nobody made keep their random initialisation, and the pass then answers
-        plausible-looking noise for a checkpoint it claims to have read.
+        """The shape of these weights, or a refusal naming what is not supported. Built
+        narrower is not an option: modules nobody made keep their random initialisation, and
+        the pass then answers noise for a checkpoint it claims to have read.
         """
         if not any(key.startswith("resizer.") for key in state_dict):
             raise ValueError("no resizer.* keys: this is not the MiniMax H3 2D latent "
@@ -108,8 +92,8 @@ class H3ResizerGeometry:
                              "not built here")
 
         embed = state_dict["resizer.embed.linear.0.weight"]
-        # 4F: sin and cos of each of the two ratios. The released weights are 96 wide,
-        # which is 4*16 plus a 32-wide sharpness code; 64 is that code with no tier.
+        # 4F: sin and cos of each ratio. 96 = 4*16 plus a 32-wide sharpness code; 64 is
+        # that code with no tier.
         width = int(embed.shape[1])
         frequencies, tier_dim = (16, 32) if width == 96 else (width // 4, 0)
 
@@ -152,8 +136,7 @@ class _ScaleEmbedding(nn.Module):
 
     def forward(self, scale_h: float, scale_w: float, tier: int) -> torch.Tensor:
         device = self.linear[0].weight.device
-        # The code is a function of a ratio, so it is taken at full precision and only
-        # then brought to the weights: the high frequencies alias at fp16.
+        # A function of a ratio, taken at full precision: it aliases at fp16.
         frequencies = torch.pow(2.0, torch.arange(self.frequencies, device=device,
                                                   dtype=torch.float32))
         ratios = torch.tensor([[scale_h], [scale_w]], device=device, dtype=torch.float32)
@@ -175,8 +158,7 @@ class _ResBlock(nn.Module):
             nn.Conv2d(channels, channels, 3, padding=1))
         self.emb_layers = nn.Sequential(nn.SiLU(), nn.Linear(embed_dim, 2 * channels))
         self.out_norm = normalization(channels)
-        # The Identity is the dropout of the training graph: it holds the checkpoint's
-        # module index (the conv is `out_layers.2`) and never fires under `freeze`.
+        # The training graph's dropout, kept so the conv stays at `out_layers.2`.
         self.out_layers = nn.Sequential(nn.SiLU(), nn.Identity(),
                                         nn.Conv2d(channels, channels, 3, padding=1))
 
@@ -190,11 +172,8 @@ class _ResBlock(nn.Module):
 
 
 class _TemporalConv(nn.Module):
-    """Depthwise along frames, then pointwise, added back onto the per-frame stream.
-
-    ``forward`` is handed the ``(batch * frames)`` rows the conv blocks run on and puts the
-    frame axis back for itself. The norm is per frame, which is also what lets one chunk of
-    a clip be normalised exactly as the whole clip would be.
+    """Depthwise along frames, then pointwise, added back. The norm is per frame, which is
+    what lets one chunk normalise as the whole clip does.
     """
 
     def __init__(self, channels: int, kernel: int):
@@ -227,11 +206,8 @@ class _Resizer(nn.Module):
 
 
 class MiniMaxH3LatentResizer2D(nn.Module):
-    """H3 clip latents of one size in, the same clip at ``size`` out.
-
-    ``size`` is ``(height, width)`` in latent cells and the frame count is kept. The
-    bilinear middle is what these weights were trained with; every community variant that
-    swaps in a learned branch is a different checkpoint, and is refused above.
+    """Clip latents in, the same clip at ``size`` — ``(height, width)`` in latent cells —
+    out. The bilinear middle is what these weights were trained with.
     """
 
     def __init__(self, geometry: H3ResizerGeometry):
@@ -263,8 +239,8 @@ class MiniMaxH3LatentResizer2D(nn.Module):
         if frames <= CHUNK_FRAMES or not len(self.temporal_blocks):
             out = self._forward(x, size)
         else:
-            # Real frames either side rather than zeros: a zero frame goes through the norm
-            # and the bias as a frame that exists, which the ends of a clip are not.
+            # Real frames either side: a zero frame reads through the norm as one that
+            # exists, which the ends of a clip are not.
             out = x.new_empty((shape[0], shape[1], frames, *size))
             overlap = chunk_overlap(geometry.temporal_blocks, geometry.blocks,
                                     geometry.temporal_every, geometry.temporal_kernel)
