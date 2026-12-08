@@ -23,6 +23,7 @@ from .inference_adaptors import (
 )
 from .base import UPSCALER_ROLE, LatentUpscaler
 from .driver import run_pass
+from .h3_net import MiniMaxH3LatentResizer2D, load_h3_latent_resizer
 from .plan import LATENT, PIXEL, Pass, UpscalePlan, plan_upscale
 from .recipe import DEFAULT_REFINE, Refine
 from .sesqui import SesquiLSRUpscaler, _UPSCALER_FORMATS
@@ -49,6 +50,8 @@ __all__ = [
     "LatentUpscaler",
     "UPSCALER_ROLE",
     "run_pass",
+    "MiniMaxH3LatentResizer2D",
+    "load_h3_latent_resizer",
     "DEFAULT_REFINE",
     "Refine",
     "STRATEGIES",

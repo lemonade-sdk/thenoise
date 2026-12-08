@@ -186,7 +186,7 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 |------|---------|-------------|
 | `--dit-low` | — | Low-noise DiT of a two-expert model, e.g. Wan 2.2 A14B; `--dit` then selects the high-noise expert |
 | `--audio-vae` | — | Audio VAE and vocoder checkpoint, for a release that ships them apart from the transformer |
-| `--spatial-upscaler` | — | Spatial latent upscaler checkpoint, for a release that ships it apart. Where a model's pass is this checkpoint, leaving it out leaves the model without a pass |
+| `--spatial-upscaler` | — | Spatial latent upscaler checkpoint, for a release that ships it apart: LTX's net, H3 video's trained resizer. Where a model's pass is this checkpoint, leaving it out leaves the model without a pass |
 | `--text-projection` | — | Text projection checkpoint, for a release that packs it apart from the transformer |
 | `--host` | `127.0.0.1` | Bind host |
 | `--port` | `8000` | Bind port |
@@ -219,7 +219,7 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 | `--out` | no | `out.png` | Output file path |
 | `--lora` | no | — | LoRA to apply (repeatable, format: `file:weight`) |
 | `--upscale` | no | the model's answer | Run the model's latent upscale pass: its own transform of the latent, then the low-strength refine that cleans it (see [Upscaling](#upscaling)) |
-| `--no-upscale` | no | — | Decode what the DiT sampled, on a model that runs a latent upscale pass by default |
+| `--no-upscale` | no | — | Decode what the DiT sampled rather than a pass's product (see [Upscaling](#upscaling)) |
 | `--refine-steps` | no | the model's recipe | Solver steps the refine runs (`0` hands the grown latent to the codec undenoised). Asks for the latent pass |
 | `--refine-denoise` | no | the model's recipe | How far the refine re-noises the grown latent, `0.0`–`1.0`. Asks for the latent pass |
 | `--refine-sigmas` | no | the model's recipe | The cleaning's ladder written out, comma-separated down to an implied `0.0`: where it starts and how long it runs. Refused beside the two above. Asks for the latent pass |
@@ -291,7 +291,7 @@ bars the solver's steps and the written frames as it goes.
 | `--fps` | no | model default | Frame rate, both of the clip and of the container |
 | `--steps` | no | model default | Denoising steps |
 | `--sigmas` | no | the model's schedule | The ladder to walk instead of the model's, as for `generate`, and refused beside `--flow-shift`, which asks the same question the other way (see [Custom sigmas](api.md#custom-sigmas)) |
-| `--upscale` / `--no-upscale` | no | the model's answer | Run or decline the model's latent pass (see [Upscaling](#upscaling)). A release whose recipe is the pass answers yes; `--no-upscale` is the cheaper draft |
+| `--upscale` / `--no-upscale` | no | the model's answer | Run or decline the model's latent pass (see [Upscaling](#upscaling)). Nothing in the tree runs one unprompted, and a pass that is a checkpoint is offered only when that file was loaded |
 | `--refine-steps` | no | the model's recipe | Solver steps the cleaning runs (`0` delivers the transform's output undenoised). Asks for the pass |
 | `--refine-denoise` | no | the model's recipe | How far that cleaning re-noises the grown latent, `0.0`–`1.0`. Asks for the pass |
 | `--refine-sigmas` | no | the model's recipe | That cleaning's ladder written out, `0.0` implied; refused beside the two above. Asks for the pass |
@@ -453,7 +453,7 @@ latent pass runs in either medium; the pixel one is a still's tail for now. They
 ```
 
 The gains are not asked for because they cannot be negotiated: a latent pass multiplies by
-what its weights were trained for (2× for every image release today) and a pixel net by
+what its weights were trained for (2× for every pass in the tree today) and a pixel net by
 the scale read off its own file. What `--upscale` means is therefore the same on every
 model, and `--out` says in its own dimensions what actually ran — recorded in the PNG as
 the list of passes, the canvas the DiT sampled, and the canvas delivered.
@@ -469,9 +469,11 @@ different amount of zoom.
 implied — so it answers both of the questions the other two ask, and sending it with either is
 refused.
 
-Every image release today waits to be told; LTX runs its pass by default — when its
-`--spatial-upscaler` was loaded — and is declined with `--no-upscale`, which runs the whole
-schedule at the canvas you named.
+Nothing in the tree runs a latent pass unprompted. Two of them are a checkpoint rather than
+a weight inside the transformer — LTX's spatial net and H3 video's trained resizer — so they
+are offered only when `--spatial-upscaler` was loaded, and `/health` says `upscale: false`
+without it. A run that names neither the flag nor the file samples the canvas it asked for
+and writes that one, which is the cheaper draft on every model.
 
 `--upscale-factor` and `--upscale-type` are gone, and argparse says so rather than ignoring
 them: what the run multiplies by follows from the passes and the weights behind them, so a

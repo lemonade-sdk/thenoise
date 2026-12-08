@@ -591,24 +591,6 @@ def test_the_sound_is_read_off_the_end_of_the_clip_latent():
     assert sound.sample_rate == 24000
 
 
-def test_the_pass_answer_follows_the_loaded_upscaler():
-    """`/health` asks the adapter each time, so a pass that is a checkpoint follows it --
-    the answer cannot have been written down before the component was read.
-    """
-    from thenoise.models.ltx_video import LTX25Video
-
-    model = object.__new__(LTX25Video)
-    model.checkpoint_prefs = {}
-    model.vae = SimpleNamespace(spatial_compression_ratio=32,
-                                temporal_compression_ratio=8)
-    model.upscaler = None
-    assert model.upscale_capability() is False
-
-    model.upscaler = _DoublingNet()
-    offered = model.upscale_capability()
-    assert offered["default"] is True
-    assert offered["passes"][0]["scale"] == 2 and offered["passes"][0]["name"] == "ltx:spatial"
-
 
 def test_the_pass_grows_the_picture_and_leaves_the_sound_alone():
     """The video half doubles, the sound rides through untouched."""
@@ -1166,14 +1148,14 @@ def test_a_clip_decoded_whole_asks_for_the_pixels_it_holds():
     model.checkpoint_prefs = {}
     model.upscaler = _DoublingNet()
     model.vae = SimpleNamespace(spatial_compression_ratio=32, temporal_compression_ratio=8)
-    clip = model.resolve_video(VideoSpec(prompt="moving fox", frames=34))
+    clip = model.resolve_video(VideoSpec(prompt="moving fox", frames=34, upscale=True))
 
     assert clip.delivered == (clip.width * 2, clip.height * 2)
     assert model.decoded_pixels(clip) == (clip.delivered[0] * clip.delivered[1]
                                           * clip.frame_count)
 
-    # Decline the pass and the file is what the run sampled, headroom and all.
-    plain = model.resolve_video(VideoSpec(prompt="moving fox", frames=34, upscale=False))
+    # Ask for no pass and the file is what the run sampled, headroom and all.
+    plain = model.resolve_video(VideoSpec(prompt="moving fox", frames=34))
     assert plain.delivered == (plain.width, plain.height)
     assert model.decoded_pixels(plain) == plain.width * plain.height * plain.frame_count
 
@@ -1219,19 +1201,24 @@ def test_ltx_variants_resolve_with_shared_video_contract_and_fixed_refinement():
         spans = model.segments(params_for(resolved), schedule, 1.0)
         assert len(spans) == 1
         assert len(schedule) == resolved.steps == len(spans[0].steps)
-        # D1: the request's numbers are the sampled canvas, and the file lands on double.
+        # D1: the request's numbers are the sampled canvas, and the pass decides whether
+        # the file lands on a bigger one. Nothing runs it unprompted.
         assert (resolved.width, resolved.height) == (768, 512)
-        assert resolved.delivered == (1536, 1024)
+        assert resolved.delivered == (768, 512)
+        assert model.resolve_video(VideoSpec(prompt="moving fox",
+                                             upscale=True)).delivered == (1536, 1024)
         # The released recipe is the default, not a floor: another count resamples the
         # published grid and the cleaning keeps its share of it.
         for steps, refine in ((1, 1), (4, 2), (8, 3), (16, 6)):
-            other = model.resolve_video(VideoSpec(prompt="moving fox", steps=steps))
+            other = model.resolve_video(VideoSpec(prompt="moving fox", steps=steps,
+                                                  upscale=True))
             assert other.steps == steps
             assert [len(s.steps) for s in
                     model.segments(other, model.schedule(params_for(other)), 1.0)] == [steps]
             assert other.plan.pre_decode[0].refine.count == refine
-        # The pass is the default and it is declineable: that is the single-stage draft.
-        plain = model.resolve_video(VideoSpec(prompt="moving fox", upscale=False))
+        # Nobody asked, so there is no pass: that is upstream's single-stage draft, and it
+        # is what a run gets from an adapter whose checkpoint is a component.
+        plain = model.resolve_video(VideoSpec(prompt="moving fox"))
         assert plain.plan.passes == () and plain.plan.delivered == (768, 512)
         # Guidance and a negative prompt belong to the request, not to the adapter.
         guided = model.resolve_video(VideoSpec(prompt="moving fox",

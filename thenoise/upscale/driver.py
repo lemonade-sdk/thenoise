@@ -54,12 +54,14 @@ def run_pass(model, latents: torch.Tensor, cond: Any, params: Any, passed: Pass,
 
 def _refine(model, z: torch.Tensor, cond: Any, params: Any, refine: Refine,
             step_hook: Optional[Callable], frames: Sequence[torch.Tensor]) -> torch.Tensor:
-    """Re-noise a clean latent to the recipe's level and walk it back down to zero."""
+    """Re-noise a clean latent to the recipe's level and walk it back down to zero.
+
+    How much of the latent wants re-noising is the model's: the affine here is the whole
+    tensor at once, which is what a latent carrying one thing wants.
+    """
     generator = torch.Generator(device=model.device).manual_seed(
         params.seed + refine.seed_offset)
-    noise = torch.randn_like(z, generator=generator)
-    sigma = refine.sigma
-    noised = sigma * noise + (1.0 - sigma) * z
+    noised = model.renoise(z, refine.sigma, generator)
 
     # No ``ref`` is forwarded, so the cleaning runs unconditioned on an edit reference.
     refine_params = replace(params, steps=refine.count)

@@ -28,6 +28,8 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 - [H3-Video-Ref2V.json](../../recipes/h3video/H3-Video-Ref2V.json) - ref2va BF16 DiT
 - [H3-Video-Turbo-INT8.json](../../recipes/h3video/H3-Video-Turbo-INT8.json) - TurboH3 distill, turbo merged in, INT8-ConvRot, 4 steps
 - [H3-Video-Ref2V-Turbo-INT8.json](../../recipes/h3video/H3-Video-Ref2V-Turbo-INT8.json) - the same with the ref2va weight delta fused in, so one file also takes references, 4 steps
+- [H3-Video-Upscale-INT8.json](../../recipes/h3video/H3-Video-Upscale-INT8.json) - the INT8 DiT with the trained [latent resizer](#latent-upscale) beside it
+- [H3-Video-Upscale.json](../../recipes/h3video/H3-Video-Upscale.json) - the BF16 DiT with it
 
 ## Performance (Strix Halo)
 
@@ -53,8 +55,9 @@ The codec runs 17 pixel frames per latent group, so a clip is `17k` frames or
 `17k + 1, 5, 9, 13`: `17, 18, 22, … 34, 35, 39 … 124 …`. `--frames` rounds up to that
 ladder, `--duration` takes the nearest rung; 124 frames at 24 fps are 5.17 seconds. Width
 and height round **down** to multiples of 32, and beyond the trained 1344×768 area runs but
-logs a warning. There is no latent upscaler for these latents; the pixel-domain upscalers
-(`--upscaler-dir`) work on any model's output.
+logs a warning. The picture half of that latent can then be grown by the release's own
+resizer, [Latent upscale](#latent-upscale); the pixel-domain upscalers (`--upscaler-dir`)
+work on any model's output.
 
 ## Download
 
@@ -97,6 +100,32 @@ which is what makes a last frame possible in a checkpoint that was never an FLF2
 With no `--width`/`--height`, the first frame's aspect ratio sizes the clip. Over HTTP the
 two frames go in `image` and `end_image` as base64 of the file bytes, and a queued render
 is `POST /jobs/video`.
+
+### Latent upscale
+
+A resizer trained for these latents — Apache-2.0 weights, not part of MiniMax's own drop —
+takes the sampled latent to 2× its canvas, and the recipe it ships with then cleans the
+result: four Euler steps down from σ=0.20, drawn on the run's own seed. It is a checkpoint
+of its own (`--spatial-upscaler`), so a load that did not fetch it has no pass to offer and
+`/health` answers `upscale: false`; and it runs only when asked, since 364 MB of weights and
+a second canvas are not something a run discovers on its own.
+
+```bash
+./thenoise.sh video \
+  --recipe H3-Video-Upscale-INT8 \
+  --prompt "a lighthouse sweeping over dark water, waves breaking" \
+  --width 832 --height 480 --frames 124 --upscale --out lighthouse_2x.mp4
+```
+
+The recipe above names the file; `--upscale` runs the pass, and 832×480 becomes 1664×960 in
+the file. `--refine-steps` and `--refine-denoise` reshape the cleaning as
+[elsewhere](../cli.md#upscaling).
+
+Only the picture is resampled. The sound rides the pass untouched, and the cleaning holds it
+still: the trunk is told that stream is already clean and its answer for those rows is
+dropped. The audio runs the shorter of the two ladders, so it is at the end of its own by
+the time the video reaches zero, and re-noising it would hand the trunk a sound it was never
+told to rebuild.
 
 ### References
 

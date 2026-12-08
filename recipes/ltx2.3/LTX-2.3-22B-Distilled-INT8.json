@@ -21,7 +21,8 @@
     "sampler": "euler",
     "steps": 8,
     "video_frames": 33,
-    "width": 768
+    "width": 768,
+    "upscale": true
   },
   "registry_source": "huggingface",
   "size": 39.78,
