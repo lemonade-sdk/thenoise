@@ -101,32 +101,6 @@ With no `--width`/`--height`, the first frame's aspect ratio sizes the clip. Ove
 two frames go in `image` and `end_image` as base64 of the file bytes, and a queued render
 is `POST /jobs/video`.
 
-### Latent upscale
-
-A resizer trained for these latents — Apache-2.0 weights, not part of MiniMax's own drop —
-takes the sampled latent to 2× its canvas, and the recipe it ships with then cleans the
-result: four Euler steps down from σ=0.20, drawn on the run's own seed. It is a checkpoint
-of its own (`--spatial-upscaler`), so a load that did not fetch it has no pass to offer and
-`/health` answers `upscale: false`; and it runs only when asked, since 364 MB of weights and
-a second canvas are not something a run discovers on its own.
-
-```bash
-./thenoise.sh video \
-  --recipe H3-Video-Upscale-INT8 \
-  --prompt "a lighthouse sweeping over dark water, waves breaking" \
-  --width 832 --height 480 --frames 124 --upscale --out lighthouse_2x.mp4
-```
-
-The recipe above names the file; `--upscale` runs the pass, and 832×480 becomes 1664×960 in
-the file. `--refine-steps` and `--refine-denoise` reshape the cleaning as
-[elsewhere](../cli.md#upscaling).
-
-Only the picture is resampled. The sound rides the pass untouched, and the cleaning holds it
-still: the trunk is told that stream is already clean and its answer for those rows is
-dropped. The audio runs the shorter of the two ladders, so it is at the end of its own by
-the time the video reaches zero, and re-noising it would hand the trunk a sound it was never
-told to rebuild.
-
 ### References
 
 `ref2va` also takes pictures the clip should look like without being frames of it, so
