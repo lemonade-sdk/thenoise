@@ -219,7 +219,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: qualification-cuda-linux-x64
-          path: ${{ runner.temp }}/qualification.json
+          path: |
+            ${{ runner.temp }}/qualification.json
+            ${{ runner.temp }}/qualification.png
+            ${{ runner.temp }}/*.log
           if-no-files-found: warn
 
   publish-release:

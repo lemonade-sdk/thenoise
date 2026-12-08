@@ -389,7 +389,7 @@ jobs:
           path: |
             ${{ runner.temp }}/thenoise-qual-win/*.json
             ${{ runner.temp }}/thenoise-qual-win/qualification-*.png
-            ${{ runner.temp }}/thenoise-qual-win/generate-*.log
+            ${{ runner.temp }}/thenoise-qual-win/*.log
           if-no-files-found: warn
 
       - name: Clean up
