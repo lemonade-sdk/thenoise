@@ -127,6 +127,13 @@ pip-deep install --index-url $TorchIndex `
 pip-deep install --index-url $TorchIndex `
   --extra-index-url https://pypi.org/simple/ `
   "torchvision[${GfxDevices}]==${TorchVisionVer}"
+# Upstream triton ships no Windows wheels, and torch declares its Triton pin only
+# for Linux, so this is the one place Triton enters a Windows bundle. The minor
+# version has to be the one this torch was built against: the ROCm wheels carry
+# Triton 3.9 (the index's triton-3.9.0+…rocm10.3.0rc0 answers the same ROCm stamp
+# as TORCH_VER), where the CUDA wheels declare triton~=3.8.0. The pin allows that
+# minor and stops a later one being pulled under the installed torch, so it moves
+# together with TORCH_VER.
 pip-deep install "triton-windows<3.10"
 
 say "Installing thenoise + dependencies (from $RepoRoot)"

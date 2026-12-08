@@ -20,7 +20,9 @@ on:
       - .github/workflows/build-thenoise-cuda.yml
       - .github/workflows/build-thenoise-rocm.yml
       - build-scripts/build_portable_cuda.sh
+      - build-scripts/build_portable_cuda.ps1
       - build-scripts/thenoise-cuda-launcher
+      - build-scripts/thenoise-cuda-launcher.bat
       - build-scripts/qualify_thenoise.sh
       - pyproject.toml
   workflow_dispatch:
@@ -107,6 +109,70 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  # Windows counterpart: the CUDA torch wheels carry PTX plus the SASS of every
+  # architecture PyTorch builds for, so there is no GPU target to build per (which
+  # is why this job has no matrix where build-thenoise-rocm's does). Needs no GPU:
+  # the in-script verify imports torch, and a CUDA torch imports fine on a box
+  # with no device — unlike the HIP one.
+  #
+  # Nothing here GPU-qualifies it: there is no NVIDIA Windows runner in the pool,
+  # so the release notes say the Windows asset was not GPU-qualified.
+  build-windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      cuda: ${{ steps.tag.outputs.cuda }}
+    steps:
+      - name: Checkout TheNoise
+        uses: actions/checkout@v4
+
+      - name: Build CUDA bundle
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File build-scripts/build_portable_cuda.ps1
+
+      - name: Name the release archive
+        id: tag
+        shell: powershell
+        run: |
+          # Metadata, not import: see the ROCm workflow's equivalent step. The CUDA
+          # stamp is what the wheel's local version says (2.14.0+cu132 -> 13.2),
+          # which is the string torch.version.cuda prints on the Linux side, so the
+          # two platforms derive the same release tag.
+          $py = Join-Path $env:THENOISE_ROOT "python.exe"
+          $nv = (& $py -c "import importlib.metadata as m; print(m.version('thenoise'))").Trim()
+          $tv = (& $py -c "import importlib.metadata as m; print(m.version('torch'))").Trim()
+          $stamp = ($tv -split '\+cu')[-1]
+          if ($stamp -eq $tv) { Write-Error "torch version $tv carries no CUDA stamp"; exit 1 }
+          $cuda = $stamp.Substring(0, $stamp.Length - 1) + "." + $stamp.Substring($stamp.Length - 1)
+          $tag = "thenoise-${nv}-cuda${cuda}"
+          if ($env:GITHUB_REF -notlike 'refs/tags/v*') { $tag = "${tag}-$($env:GITHUB_SHA.Substring(0,7))" }
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, "ARCHIVE_BASE=${tag}-cuda-win-x64`r`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$nv`r`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "cuda=$cuda`r`n")
+
+      - name: Create release archive (zip)
+        shell: powershell
+        run: |
+          # -a lets bsdtar auto-detect the format from the .zip extension (without
+          # it it writes a gzip tar), and a zip is what Explorer opens. Splitting
+          # is left to the publisher, which runs on Linux and does the same for the
+          # Linux and ROCm archives.
+          $archive = Join-Path $env:RUNNER_TEMP "$env:ARCHIVE_BASE.zip"
+          tar -a -cf $archive -C $env:THENOISE_ROOT .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, "ARCHIVE=$archive`r`n")
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: thenoise-cuda-win-x64
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   qualify-nvidia:
     needs: build-linux
     if: |
@@ -157,10 +223,11 @@ jobs:
           if-no-files-found: warn
 
   publish-release:
-    needs: [build-linux, qualify-nvidia]
+    needs: [build-linux, build-windows, qualify-nvidia]
     if: |
       always() &&
       needs.build-linux.result == 'success' &&
+      needs.build-windows.result == 'success' &&
       (needs.qualify-nvidia.result == 'success' || needs.qualify-nvidia.result == 'skipped') &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ci/cuda-')) ||
        (github.event_name == 'workflow_dispatch' && inputs.create_release == true))
@@ -172,6 +239,50 @@ jobs:
         with:
           name: thenoise-cuda-linux-x64
           path: ./cuda-release
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: thenoise-cuda-win-x64
+          path: ./cuda-release
+
+      - name: Check the two platforms agree
+        env:
+          VERSION_L: ${{ needs.build-linux.outputs.version }}
+          CUDA_L: ${{ needs.build-linux.outputs.cuda }}
+          VERSION_W: ${{ needs.build-windows.outputs.version }}
+          CUDA_W: ${{ needs.build-windows.outputs.cuda }}
+        run: |
+          set -euo pipefail
+          [ "$VERSION_L" = "$VERSION_W" ] || {
+            echo "::error::Linux bundle is TheNoise $VERSION_L, Windows is $VERSION_W"; exit 1; }
+          [ "$CUDA_L" = "$CUDA_W" ] || {
+            echo "::error::Linux bundle is CUDA $CUDA_L, Windows is $CUDA_W"; exit 1; }
+
+      - name: Split the Windows archive (GitHub's asset limit is 2 GB)
+        run: |
+          set -euo pipefail
+          cd cuda-release
+          zips=( *.zip )
+          [ "${#zips[@]}" -eq 1 ] && [ -f "${zips[0]}" ] || {
+            echo "::error::expected exactly one CUDA Windows archive"; exit 1; }
+          base="${zips[0]%.zip}"
+          size_mb=$(du -m "$base.zip" | cut -f1)
+          if [ "$size_mb" -gt 1900 ]; then
+            echo "Splitting $base.zip (${size_mb} MB)..."
+            split -b 1900M --numeric-suffixes=1 -a 2 --additional-suffix=.zip \
+              "$base.zip" "$base.part"
+            rm "$base.zip"
+            parts=( "$base".part*.zip )
+            total=${#parts[@]}; padded=$(printf '%02d' "$total")
+            for p in "${parts[@]}"; do
+              nn="${p##*.part}"; nn="${nn%%.zip}"
+              mv "$p" "$base.part${nn}-of-${padded}.zip"
+            done
+            echo "$total" > "$base.partcount"
+          fi
+          sha256sum -- "$base"*.zip > "$base.sha256"
+          sha256sum -c -- "$base.sha256"
+          ls -lh
 
       - name: Publish CUDA release
         shell: bash
@@ -195,7 +306,13 @@ jobs:
             fi
             echo
             echo 'Portable Python, CUDA PyTorch and a C/C++ compiler are included.'
-            echo 'An NVIDIA driver is required. Run `./bin/thenoise` after extraction.'
+            if [ "$QUALIFIED" = success ]; then
+              echo 'The GPU qualification ran on Linux; the Windows asset is the same'
+              echo 'Python, the same wheels built for Windows, the same launcher rules.'
+            fi
+            echo
+            echo 'An NVIDIA driver is required. Linux: run `./bin/thenoise` after'
+            echo 'extraction. Windows: run `thenoise.bat`.'
             echo 'For split archives, concatenate numbered parts before extracting.'
           } > notes.md
 

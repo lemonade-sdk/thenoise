@@ -12,9 +12,10 @@
 #
 # Usage: build_portable.sh <gfx_target>
 #
-# <gfx_target> is either an exact device (gfx1151) or a family name that
-# expands to every device variant of that family (gfx103X, gfx110X, gfx120X)
-# — see the device-extras mapping below.
+# <gfx_target> is an exact device (gfx1151), a family name that expands to every
+# device variant of that family (gfx103X, gfx110X, gfx115X, gfx120X), or `all`
+# for every device the wheel index carries — see the device-extras mapping
+# below. The container image takes `all`; a release bundle takes one target.
 #
 # Environment overrides (all optional):
 #   THENOISE_ROOT   output bundle root  (default: $RUNNER_TEMP/thenoise-build/thenoise)
@@ -49,12 +50,19 @@ warn() { printf '\033[1;33m[build:warning] %s\033[0m\n' "$*"; }
 # (device-gfx1030 ... device-gfx1036, device-gfx1100 ... device-gfx1103,
 # device-gfx1200/1201/1250, ...); there is no device-gfx103X / gfx110X /
 # gfx120X extra. So the "family" targets used by CI must expand to every
-# variant in the family.
+# variant in the family, and the image's `all` is those lists concatenated.
+
+gfx103_devices="device-gfx1030,device-gfx1031,device-gfx1032,device-gfx1033,device-gfx1034,device-gfx1035,device-gfx1036"
+gfx110_devices="device-gfx1100,device-gfx1101,device-gfx1102,device-gfx1103"
+gfx115_devices="device-gfx1150,device-gfx1151,device-gfx1152"
+gfx120_devices="device-gfx1200,device-gfx1201,device-gfx1250"
 
 case "$GFX_TARGET" in
-  gfx103X) GFX_DEVICES="device-gfx1030,device-gfx1031,device-gfx1032,device-gfx1033,device-gfx1034,device-gfx1035,device-gfx1036" ;;
-  gfx110X) GFX_DEVICES="device-gfx1100,device-gfx1101,device-gfx1102,device-gfx1103" ;;
-  gfx120X) GFX_DEVICES="device-gfx1200,device-gfx1201,device-gfx1250" ;;
+  gfx103X) GFX_DEVICES="$gfx103_devices" ;;
+  gfx110X) GFX_DEVICES="$gfx110_devices" ;;
+  gfx115X) GFX_DEVICES="$gfx115_devices" ;;
+  gfx120X) GFX_DEVICES="$gfx120_devices" ;;
+  all)     GFX_DEVICES="$gfx103_devices,$gfx110_devices,$gfx115_devices,$gfx120_devices" ;;
   *X)
     warn "no device list for family target '$GFX_TARGET'; falling back to X->0 (${GFX_TARGET//X/0}). Add a case above if this family has more than one SKU."
     GFX_DEVICES="device-${GFX_TARGET//X/0}" ;;
