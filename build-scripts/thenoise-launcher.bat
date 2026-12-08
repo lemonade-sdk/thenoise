@@ -30,10 +30,5 @@ set "PATH=%SP%\_rocm_sdk_core\bin;%SP%\_rocm_sdk_core\lib;%SP%\_rocm_sdk_core\li
 set "TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1"
 set "MIOPEN_FIND_MODE=FAST"
 set "TRITON_DEFAULT_FP_FUSION=1"
-rem Triton compiles its first kernel with the clang-cl in _rocm_sdk_core, which
-rem reads MSVC and Windows SDK headers a portable bundle cannot carry, so
-rem compile is off unless the caller sets TORCHDYNAMO_DISABLE: any value other
-rem than 1 turns it back on.
-if not defined TORCHDYNAMO_DISABLE set "TORCHDYNAMO_DISABLE=1"
 "%ROOT%python.exe" -s -m thenoise %*
 exit /b %errorlevel%

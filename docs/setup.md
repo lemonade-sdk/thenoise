@@ -157,17 +157,6 @@ compiled code. No configuration needed.
 
 That's it. `fox.png` is in your current directory.
 
-**On Windows the bundle runs eagerly unless you ask for more.** Triton compiles
-its first kernel with a C compiler that reads Microsoft C++ and Windows SDK
-headers, which a portable bundle cannot carry, so `thenoise.bat` turns
-`torch.compile` off. If you have the Visual Studio 2022 "Desktop development
-with C++" workload installed, ask for the compiled - faster - path explicitly:
-
-```bat
-set TORCHDYNAMO_DISABLE=0
-thenoise.bat generate ...
-```
-
 ## Serve it instead
 
 To get the web UI (and the HTTP API other software can call) instead of one-shot

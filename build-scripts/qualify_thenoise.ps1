@@ -4,9 +4,9 @@
 #
 # Runs on a real Strix Halo / Strix Point Windows box (gfx1151). Verifies the
 # bundle imports, sees the GPU, fetches the Anima recipe, and runs the same small
-# generation three times: once the way the launcher runs it, which has to pass; once
-# with compilation turned on; and once with compilation on and nothing but the bundle
-# on PATH. The last two only report. Writes a small JSON report.
+# generation once eagerly and once with torch.compile, both with nothing but the
+# bundle and the system on PATH: the machine being qualified is one with no C
+# toolchain. Both generations have to pass. Writes a small JSON report.
 #
 # Usage: qualify_thenoise.ps1 -Root <bundle_root> -StoreDir <dir>
 #                            [-Out <report.json>] [-Recipe <name>]
@@ -94,41 +94,31 @@ function New-EmptyDir {
 }
 
 function Invoke-Generation {
-  param([string]$Label, [string]$DynamoDisable, [switch]$SelfContained)
+  param([string]$Label, [Parameter(Mandatory = $true)][string]$DynamoDisable)
   $png = Join-Path $OutDir "qualification-$Label.png"
   $log = Join-Path $OutDir "generate-$Label.log"
   Remove-Item $png -ErrorAction SilentlyContinue
-  # An empty $DynamoDisable keeps the variable out of the environment, which is
-  # how thenoise.bat decides for itself - the path an installed bundle takes.
-  if ($DynamoDisable) { $env:TORCHDYNAMO_DISABLE = $DynamoDisable }
-  else { Remove-Item Env:TORCHDYNAMO_DISABLE -ErrorAction SilentlyContinue }
-  # Every pass gets its own empty compile caches. thenoise.bat pins neither triton's nor
-  # inductor's, so by default they live under the user profile and outlive the job: a
-  # pass that found kernels somebody else's compiler had already built would neither
-  # exercise the toolchain nor show the cost of compiling in its timing. -SelfContained
-  # additionally leaves PATH with the bundle and the system only, and drops what a Visual
-  # Studio prompt sets, so a pass that works like this works on a machine with no
-  # toolchain - the launcher adds its own runtime directories, but not the clang under
-  # _rocm_sdk_core\lib\llvm\bin, so a failure names what the bundle does not ship.
-  $touch = @("TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR")
-  if ($SelfContained) {
-    $touch = $touch + @("PATH", "CC", "CXX", "CUDACXX", "INCLUDE", "LIB")
-  }
+  # PATH is left with the bundle and the system only and what a Visual Studio prompt
+  # sets is dropped, so a pass that works here works on a machine with no toolchain;
+  # thenoise.bat prepends its own runtime directories to this. The compile caches are
+  # per pass and empty, because the launcher pins neither triton's nor inductor's and
+  # they default to the user profile, outliving the job: a pass served kernels another
+  # run's compiler built would neither exercise the toolchain nor price compiling into
+  # its timing.
+  $touch = @("PATH", "CC", "CXX", "CUDACXX", "INCLUDE", "LIB",
+             "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR")
   $saved = @{}
   foreach ($v in $touch) {
     if (Test-Path "Env:$v") { $saved[$v] = (Get-Item "Env:$v").Value }
     else { $saved[$v] = $null }
     Remove-Item "Env:$v" -ErrorAction SilentlyContinue
   }
+  $env:PATH = @($Root, $SPDir, "$SPDir\torch\lib",
+                "$env:SystemRoot\System32", $env:SystemRoot) -join ";"
+  $env:TORCHDYNAMO_DISABLE = $DynamoDisable
   Set-Item Env:TRITON_CACHE_DIR -Value (New-EmptyDir "cache-$Label-triton")
   Set-Item Env:TORCHINDUCTOR_CACHE_DIR -Value (New-EmptyDir "cache-$Label-inductor")
-  if ($SelfContained) {
-    $env:PATH = @($Root, $SPDir, "$SPDir\torch\lib",
-                  "$env:SystemRoot\System32", $env:SystemRoot) -join ";"
-  }
-  $scope = ""
-  if ($SelfContained) { $scope = "; bundle PATH only" }
-  Write-Host "=== run one generation ($Label; TORCHDYNAMO_DISABLE='${env:TORCHDYNAMO_DISABLE}'$scope) ==="
+  Write-Host "=== run one generation ($Label; TORCHDYNAMO_DISABLE=$DynamoDisable, bundle PATH only) ==="
   $cmdLine = "`"$Launcher`" generate --recipe `"$Recipe`" " +
     "--prompt `"a fox walking in the snow`" --steps 8 --guidance-scale 1 " +
     "--width 256 --height 256 --out `"$png`""
@@ -152,37 +142,21 @@ function Invoke-Generation {
   return @{ seconds = $secs; exit = $exit; png_bytes = $bytes }
 }
 
-# The launcher leaves compilation off, so the first generation asks for nothing and it
-# has to pass. The second turns compilation on (any value of TORCHDYNAMO_DISABLE other
-# than 1 does) and only reports.
-#
-# Who supplies the compiler gets written down first: the POSIX launcher points CC at the
-# clang the bundle ships and the Windows one cannot, so a compiled run here may be
-# borrowing the runner's. The third generation asks for compilation with nothing but the
-# bundle and the system on PATH, which is the question that matters for a downloaded
-# bundle. Neither of the last two gates anything yet.
-$report = Join-Path $PSScriptRoot "toolchain_report.py"
-$toolchainLog = Join-Path $OutDir "toolchain.log"
-cmd /c "`"$Py`" `"$report`" --root `"$Root`" > `"$toolchainLog`" 2>&1"
-Get-Content $toolchainLog -ErrorAction SilentlyContinue | Out-Host
-$eager = Invoke-Generation -Label "eager"
+# Both generations have to pass. The launcher leaves TORCHDYNAMO_DISABLE to thenoise,
+# which turns compilation off only for GPUs it cannot compile for, so each pass states
+# what it wants; the compiled one failing with a missing compiler means the bundle no
+# longer carries everything it needs to build, which is a release-blocking regression.
+$eager = Invoke-Generation -Label "eager" -DynamoDisable "1"
 if ($eager.exit -ne 0 -or $eager.png_bytes -eq 0) {
-  Fail-Report "generation failed (exit $($eager.exit)); see generate-eager.log"
+  Fail-Report "eager generation failed (exit $($eager.exit)); see generate-eager.log"
 }
 $compiled = Invoke-Generation -Label "compiled" -DynamoDisable "0"
 if ($compiled.exit -ne 0 -or $compiled.png_bytes -eq 0) {
-  Write-Host "WARNING: the compiled generation failed (exit $($compiled.exit)); it gates nothing, and needs the C++ build tools on this machine" -ForegroundColor Yellow
-}
-$bundled = Invoke-Generation -Label "selfcontained" -DynamoDisable "0" -SelfContained
-if ($bundled.exit -ne 0 -or $bundled.png_bytes -eq 0) {
-  Write-Host "WARNING: compilation needs a toolchain outside the bundle (exit $($bundled.exit)); see generate-selfcontained.log" -ForegroundColor Yellow
+  Fail-Report "compiled generation failed (exit $($compiled.exit)): the bundle does not compile on its own; see generate-compiled.log"
 }
 
-Report $Pass "bundle qualified on gfx1151 (imports + GPU + $Recipe generation OK)" @{
-  eager_seconds       = $eager.seconds
-  compiled_seconds    = $compiled.seconds
-  compiled_ok         = ($compiled.exit -eq 0 -and $compiled.png_bytes -gt 0)
-  selfcontained_seconds = $bundled.seconds
-  selfcontained_ok    = ($bundled.exit -eq 0 -and $bundled.png_bytes -gt 0)
+Report $Pass "bundle qualified on gfx1151 (imports + GPU + $Recipe eager and compiled)" @{
+  eager_seconds    = $eager.seconds
+  compiled_seconds = $compiled.seconds
 }
 Write-Host "=== qualification PASS ==="
