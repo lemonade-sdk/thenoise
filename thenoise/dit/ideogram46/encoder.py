@@ -1,11 +1,12 @@
 """Ideogram 4.6 text encoder — Qwen3-VL-8B read at thirteen layers, one user turn.
 
 The conditioning is not the last hidden state. It is the hidden states of layers
-``0, 3, 6 … 33`` and ``35``, concatenated per token in ascending order into one
-``13 × 4096 = 53248``-wide feature, and the thirteenth of them is the last layer's
-output *before* the model's final RMSNorm — so every tap is taken with a
-forward-pre-hook rather than from ``output_hidden_states``, whose last entry is already
-normalised and whose indexing is a transformers-version detail.
+``0, 3, 6 … 33`` and ``35``, and the thirteenth of them is the last layer's output
+*before* the model's final RMSNorm — so every tap is taken with a forward-pre-hook rather
+than from ``output_hidden_states``, whose last entry is already normalised and whose
+indexing is a transformers-version detail. The 13 of them are then interleaved per hidden
+dimension, ascending layer index fastest, into one ``13 × 4096 = 53248``-wide feature; see
+:meth:`Ideogram46TextEncoder.encode`.
 
 The chat wrap is a single user turn. The assistant marker that follows it is always
 emitted, an edit included, because the DiT is what removes it when references arrive:
@@ -127,7 +128,12 @@ class Ideogram46TextEncoder(nn.Module):
             mm_token_type_ids=torch.zeros_like(input_ids),
             use_cache=False,
         )
-        return torch.cat(self._collect(), dim=-1)
+        # The 13 taps are interleaved, not concatenated: ``llm_cond_proj``'s weights read
+        # the taps adjacent for each hidden dimension, layer index fastest, which is how
+        # both reference implementations build it (``permute`` to ``[B, L, H, taps]`` then
+        # ``reshape``). A block-major ``cat`` holds the same numbers in another order, and
+        # that reads to the DiT as a prompt being ignored.
+        return torch.stack(self._collect(), dim=-1).flatten(2)
 
     def forward(self, prompt: str) -> Tensor:
         return self.encode(prompt)

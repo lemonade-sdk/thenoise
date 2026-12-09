@@ -557,21 +557,28 @@ def test_the_conditioning_is_the_taps_end_to_end(tiny_encoder):
     assert torch.isfinite(out).all()
 
 
-def test_the_taps_are_concatenated_in_ascending_layer_order(tiny_qwen):
-    """The order is part of the contract with ``llm_cond_proj``, whose weights are laid
-    out against it: the first ``hidden`` channels are the lowest layer's.
+def test_the_taps_are_interleaved_with_the_lowest_layer_first(tiny_qwen):
+    """The layout ``llm_cond_proj``'s weights are laid out against: for each hidden
+    dimension the 13 taps adjacent, ascending — ``[tap0[0], tap1[0], tap2[0], tap0[1], …]``.
+
+    Both reference implementations build it by permuting to ``[B, L, H, taps]`` and
+    reshaping, so it is *not* ``cat``. A block-major concatenation holds the same numbers
+    in another order: the run still samples a picture, and the prompt arrives at the DiT
+    as noise.
     """
     qwen, tokenizer = tiny_qwen
     hidden = tiny_qwen_config().text_config.hidden_size
-    first = Ideogram46TextEncoder(qwen, tokenizer, taps=(0,)).eval()
-    every = Ideogram46TextEncoder(qwen, tokenizer, taps=TINY_TAPS).eval()
+    whole = Ideogram46TextEncoder(qwen, tokenizer, taps=TINY_TAPS).eval()
+    singles = [Ideogram46TextEncoder(qwen, tokenizer, taps=(layer,)).eval()
+               for layer in TINY_TAPS]
 
     with torch.no_grad():
-        one = first.encode("a red fox")
-        all_three = every.encode("a red fox")
+        interleaved = whole.encode("a red fox")
+        each = [one.encode("a red fox") for one in singles]
 
-    assert all_three.shape == (*one.shape[:2], len(TINY_TAPS) * hidden)
-    assert torch.allclose(all_three[..., :hidden], one)
+    assert interleaved.shape == (*each[0].shape[:2], len(TINY_TAPS) * hidden)
+    for index, tap in enumerate(each):
+        assert torch.allclose(interleaved[..., index::len(each)], tap)
 
 
 def test_the_last_tap_is_taken_before_the_final_norm(tiny_qwen):
@@ -579,7 +586,6 @@ def test_the_last_tap_is_taken_before_the_final_norm(tiny_qwen):
     why the taps are hooks rather than ``output_hidden_states``.
     """
     qwen, tokenizer = tiny_qwen
-    hidden = tiny_qwen_config().text_config.hidden_size
     encoder = Ideogram46TextEncoder(qwen, tokenizer, taps=TINY_TAPS).eval()
     norm = qwen.model.language_model.norm
     seen = {}
@@ -589,7 +595,8 @@ def test_the_last_tap_is_taken_before_the_final_norm(tiny_qwen):
     with torch.no_grad():
         taps = encoder.encode("a red fox")
 
-    last = taps[..., -hidden:]
+    # The last tap is the last of each hidden dimension's group, not the last block.
+    last = taps[..., len(TINY_TAPS) - 1::len(TINY_TAPS)]
     assert torch.equal(last, seen["in"])
     assert not torch.equal(last, seen["out"])
 
