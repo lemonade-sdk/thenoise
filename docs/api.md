@@ -20,11 +20,17 @@ Start the server with [`serve`](cli.md#serve-a-model-over-http) and TheNoise exp
 | `GET` | `/` | Web UI |
 | `GET` | `/health` | Server status, what the loaded model produces and its capabilities (see below) |
 | `GET` | `/lora` | List available LoRA names, and the roles they can be given to |
-| `GET` | `/upscalers` | List available pixel upscaler names (works even with no model loaded) |
+| `GET` | `/upscalers` | List available pixel upscaler names, and what could be fetched (works even with no model loaded) |
+| `POST` | `/upscalers/download` | Queue fetching the pixel upscaler nets (202) |
 | `GET` | `/postprocess` | Describe the loaded medium's post-processing knobs, in the order their filters run: colour, sharpening and grain, or a shape's finish (works even with no model loaded) |
 | `POST` | `/upscale` | Pixel-upscale an input image (works even with no model loaded) |
-| `GET` | `/controlmaps` | List the extractable control-map types (works even with no model loaded) |
+| `GET` | `/controlmaps` | List the extractable control-map types, the ones a checkpoint is missing, and what could be fetched (works even with no model loaded) |
+| `POST` | `/controlmaps/download` | Queue fetching the control-map checkpoints (202) |
 | `POST` | `/controlmap` | Extract a control map from an input image (works even with no model loaded) |
+| `GET` | `/models` | The recipes this server can load, which of their checkpoints the store holds, and which is resident (works even with no model loaded) |
+| `GET` | `/models/{name}` | One recipe: its files, its size, its defaults (works even with no model loaded) |
+| `POST` | `/models/load` | Queue a model swap (202): fetch what the store lacks, then make it the resident model |
+| `POST` | `/models/unload` | Queue putting the resident model down (202) |
 | `POST` | `/text2image` | Generate an image |
 | `POST` | `/edit` | Edit an image from an instruction (image + prompt → edited image); requires an editing-capable model |
 | `POST` | `/video` | Generate a video synchronously, returning MP4 or WebM bytes |
@@ -35,7 +41,7 @@ Start the server with [`serve`](cli.md#serve-a-model-over-http) and TheNoise exp
 | `POST` | `/jobs/mesh` | Queue a shape generation (202) |
 | `GET` | `/jobs` | List the jobs the queue still remembers |
 | `GET` | `/jobs/{id}` | Job status, progress, and what the request resolved to |
-| `GET` | `/jobs/{id}/content` | Download a finished job's image or clip |
+| `GET` | `/jobs/{id}/content` | Download a finished job's image or clip (409 for a job that writes no file) |
 | `POST` | `/jobs/{id}/cancel` | Cancel a queued or running job |
 
 ## Asynchronous jobs
@@ -49,7 +55,9 @@ is answered straight away with **HTTP 202** and the job that now owns it:
  "created_at": "2026-01-08T09:12:44.019236+00:00"}
 ```
 
-`kind` is the medium the job produces (`image` or `video`) and `status` runs
+`kind` is the medium the job produces (`image`, `video` or `mesh`), or `model` for a swap from
+`POST /models/load` and `pool` for a fill from `POST /<pool>/download`, neither of which has a
+file to hand back. `status` runs
 `queued → running → completed`, or ends `failed` — with `error` saying why — or
 `canceled`. `GET /jobs/{id}` adds progress and the resolved request:
 
@@ -163,8 +171,7 @@ defaults when optional fields are omitted.
 
 | Field | Type | Description |
 |---|---|---|
-| `prompt` | string | Required text prompt |
-| `model` | string | Optional loaded model name, checked if provided |
+| `prompt` | string | Text prompt |
 | `image` | string | Optional base64-encoded first frame (I2V; omit for T2V) |
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
@@ -250,7 +257,6 @@ one refuses the second picture.
 | Field | Type | Description |
 |---|---|---|
 | `image` | string \| string[] | Required base64-encoded picture, or an array of views of one object |
-| `model` | string | Optional loaded model name, checked if provided |
 | `latents` | integer | Latent tokens to denoise |
 | `steps`, `guidance_scale`, `seed` | number | Sampling parameters |
 | `sigmas` | float[] | A ladder to walk instead of the model's schedule; it settles the step count too, and `flow_shift` is refused beside it (see [Custom sigmas](#custom-sigmas)) |
@@ -278,10 +284,145 @@ curl -fS http://127.0.0.1:8000/mesh -H 'content-type: application/json' \
   -o chair.glb
 ```
 
+## Loading and unloading a model
+
+`GET /models` lists the recipes the server was started with (`--recipe-dir`, then the ones
+shipped with TheNoise), whether the store has every checkpoint each one names, and which
+is resident. It reads the recipe files and the disk and asks the registry nothing, so it
+answers offline, whatever is loaded:
+
+```json
+{"loaded": "user.Anima-Turbo",
+ "models": [{"name": "Anima-Turbo", "full_name": "user.Anima-Turbo",
+             "family": "anima", "registry": "huggingface", "labels": ["custom", "image"],
+             "medium": "image", "size_gb": 5.24, "downloaded": true,
+             "defaults": {"steps": 8, "guidance_scale": 1.0}, "loaded": false,
+             "components": {"main": {
+                 "source": "circlestone-labs/Anima:anima/dit.safetensors",
+                 "path": "anima/dit.safetensors",
+                 "repo": "circlestone-labs/Anima", "local": false,
+                 "present": true}}},
+            {"name": "LTX-2.3-10B-Text2Video-RML", "medium": "video",
+             "downloaded": false, "loaded": true, …}]}
+```
+
+`medium` is a hint for a picker, read off `labels`; what a loaded model produces is
+`/health.medium`. `defaults` is the recipe's own option values, in the names a request
+sends them, exactly as `/health` reports them for the resident model.
+
+Nothing here names a place on the server. A component's `path` is a path *inside* a
+repository, the store's own directory appears in no answer and in no failure — `thenoise
+models list` prints it, because there you are the one who could act on it. A `local` component is a path the recipe itself names instead of a
+repository's file, and `present` for one is whether that file exists.
+
+Swapping the resident model is a job, because fetching a checkpoint takes minutes:
+
+```bash
+curl -X POST localhost:8000/models/load -H 'content-type: application/json' \
+  -d '{"name": "Anima-Turbo"}'
+# 202 {"id": "job_…", "kind": "model", "status": "queued", "model": "Anima-Turbo", …}
+```
+
+Then poll `GET /jobs/{id}`. Its `progress` counts **bytes** while `stage` is
+`downloading` — `step` of `of`, over the whole recipe rather than one file at a time —
+and `stage` becomes `loading` while the weights go into RAM, which no caller can
+interrupt. A swap queues behind whatever the server is doing, so a load started during a
+generation begins when that generation ends; `/health.model_state` says which of the two
+is happening now.
+
+| Body | Default | Meaning |
+|------|---------|---------|
+| `name` | *(required)* | The recipe, by any name it answers to: `user.Anima-Turbo`, `Anima-Turbo`, or the recipe file's own name |
+| `download` | `true` | With `false`, load only if the store already holds every checkpoint |
+
+What a swap answers before it is accepted:
+
+| Status | When |
+|--------|------|
+| `400` | No recipe answers to `name`; the body lists the names that were close. A name is looked up in the recipe index and nowhere else — it cannot be a path |
+| `409` | `download: false` and the store lacks files; the body lists each one with the repository and path it would come from |
+| `429` | The job queue is full |
+
+Anything past the 202 is in the job record. A recipe this engine refuses — a component
+role the adapter has no use for, a checkpoint whose header it cannot read — fails the job
+and **leaves the resident model loaded**: those refusals run before the previous model is
+put down. A fetch that does not finish leaves what `huggingface_hub` leaves, an
+`.incomplete` scratch file, and never a half-written checkpoint.
+
+`POST /models/unload` queues the teardown of the resident model, and answers 503 when
+there is nothing to put down. The model-free pools — the pixel upscalers and the
+control-map checkpoints — are server configuration and stay up, so `/upscale` and
+`/controlmap` carry on; the generators answer 503 until something is loaded again.
+
+## Filling a pool
+
+The control-map checkpoints and the pixel upscaler nets belong to no model: they are read by
+the server itself, they live in the store beside the recipes, and a client of a running
+server can fetch them.
+
+| Route | Body | Fetches |
+|-------|------|---------|
+| `POST /controlmaps/download` | `{"variant": ""}` | the control-map checkpoints |
+| `POST /upscalers/download` | `{"variant": ""}` | the pixel upscaler nets |
+
+Both answer **202** with a job (`kind: "pool"`) to poll on `/jobs/{id}`, and neither needs a
+model loaded. The job's progress is the clock a model load reports: `stage: "downloading"`,
+`step` and `of` in bytes.
+
+`variant` chooses from the pool's manifest — `pools/controlmaps.json`, `pools/upscalers.json`.
+Left empty it takes the defaults (the small depth model and the pose pair; both official
+Real-ESRGAN nets), `"all"` takes every entry, and anything else is one `id`. An id the
+manifest does not have is a **400** naming the ones it has. A pool that already has
+everything completes without moving a byte, so asking twice is harmless.
+
+What a client may ask for is bounded by the manifest: known repositories, known files, known
+sizes — which is what makes these two routes safe on a server with no authentication. Fetching
+**one LoRA** out of a repository a client names is not offered, because that leaves a stranger
+choosing what this machine downloads; a LoRA arrives with
+`thenoise models download lora <org>/<repo>` ([cli.md](cli.md)) and `GET /lora` then lists it
+by its file's stem.
+
+The bytes are written where the server reads, so an arrival is usable without a restart: the
+two listings walk their directory again when its contents change. With the store mounted
+`:ro` the request is refused **409** naming the directory, and nothing is queued — a read-only
+store still lists, extracts and upscales.
+
+`writable` says whether a fill into that directory would be accepted, so a client can grey its
+button out instead of letting someone press it to find out. It is a courtesy — an ACL or an
+idmapped mount answers wrong either way — so the fill re-checks and the **409** stands alone.
+The web UI has a **Fetch** button per pool, showing the size the click will bring and the
+job's byte clock, and the refusal in the same line when there is one. It disappears once the
+defaults are here: entries outside them are fetched by name on the server.
+
+### `fetchable` on the two listings
+
+`GET /controlmaps` and `GET /upscalers` each answer `fetchable`, the manifest's entries in the
+manifest's own order:
+
+```json
+{"id": "4x-remacri", "name": "esrgan/4x-remacri", "note": "An interpolation of IRL nets…",
+ "size_gb": 0.06, "present": false}
+```
+
+`id` is what `variant` takes; `name` is what a request takes once it has arrived — a net's
+place in the pool, or a control map's directory, which is the implementation name
+`/controlmaps` lists for it. An entry of two checkpoints, `pose`, has no single name and says
+so with `""`.
+
+`fetchable` is a menu, not a limit: `upscalers` and `controlmaps` say what can be applied,
+including whatever was put in those directories by hand — a net dropped in is listed there and
+nowhere here.
+
+`GET /controlmaps` also answers `missing`: each kind the engine knows that cannot run yet,
+with the reason and what would complete it. It is what an empty control-map pane says instead
+of silence.
+
 ## `GET /health`
 
 ```json
 {"status": "ok", "models": ["qwen_image"], "medium": "image",
+  "engine": "qwen_image", "recipe": "user.Anima-Turbo", "model_state": "ready",
+  "defaults": {"steps": 8, "guidance_scale": 1.0, "width": 768, "height": 1024},
   "samplers": ["er_sde", "euler", "unipc"],
   "capabilities": {"image": {"t2i": true, "i2i": true}, "kv_cache": true,
                    "upscale": {"default": false,
@@ -311,10 +452,22 @@ With a mesh model:
                    "attention_methods": ["auto", "full"]}}
 ```
 
-`models` is empty until a DiT is loaded, `medium` says what the loaded model produces
-(`image` when none is loaded, so every route stays listed), and `capabilities` is that
+`models` is empty until a DiT is loaded, `medium` says what the loaded model produces and
+is `null` with nothing loaded (a refusal then blames the image route, so a caller posting
+to `/video` still learns where it landed), and `capabilities` is that
 adapter's own `CAPABILITIES` dict plus the two lists a request chooses from:
 `ref_methods` and `attention_methods` (`{}` with nothing loaded).
+
+`engine`, `recipe`, `defaults` and `model_state` say what is resident and what it was
+loaded *as*. `engine` is the adapter — the same word `models` holds — and `null` with
+nothing loaded. `recipe` is the recipe a load came from, and `null` for a load whose
+files were named by path (`--dit`), which is the only difference a client can see between
+the two ways to serve. `defaults` is that recipe's `recipe_options` in the names a
+request sends them (`cfg_scale` → `guidance_scale`, `video_frames` → `frames`, anything
+else under its own name): prefill a form with it and nothing else follows, because the
+engine never reads it — an omitted field still resolves request → checkpoint marker →
+model default. `model_state` is `ready` or `empty` at rest, and `downloading` or
+`loading` while a swap from `POST /models/load` works.
 
 The request modes sit under their medium: `t2i` and `i2i` under `image`, `t2v`, `i2v`,
 `flf2v` and `ref2v` under `video`. A model answers the other medium with `null`.
@@ -371,17 +524,13 @@ model cannot do is refused with HTTP 400, not quietly downgraded. `i2v` and
 `flf2v` come from the variant you loaded, not from the model name.
 ## `POST /text2image`
 
-All fields except `prompt` are optional. An omitted field resolves as
-**request → checkpoint marker → model default**: whatever you send always wins,
-otherwise a marker in the loaded checkpoint may imply a value, and failing that
-the model's own default applies (see
-[`DiffusionModel.pref`](../thenoise/models/base.py)). Today the only marker
-read is `__index_timestep_zero__`, which implies `ref_method:
-index_timestep_zero` (see [`/edit`](#post-edit)).
+An omitted field resolves as **request → checkpoint marker → model default**: 
+whatever you send always wins, otherwise a marker in the loaded checkpoint 
+may imply a value, and failing that the model's own default applies.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `prompt` | `string` | *(required)* | Text prompt |
+| `prompt` | `string` | `""` | Text prompt |
 | `negative_prompt` | `string` | `""` | Negative prompt |
 | `width` | `int` | model default | Output width in pixels |
 | `height` | `int` | model default | Output height in pixels |
@@ -436,14 +585,14 @@ weight is staged, and the list is what every later stage reads: the job's `resol
 echo, the PNG's `upscale` record, and the size of the file.
 
 The gains are not asked for, because they cannot be negotiated. A latent pass multiplies
-by what its weights were trained for — 2× for every image release today — and a pixel net
+by what its weights were trained for — 2× for every pass in the tree today — and a pixel net
 by the scale read off its own file. So a request cannot name a total that the passes
 cannot deliver, and what a caller gets back is what ran:
 
 ```json
 {"upscale": {"passes": [{"domain": "latent", "name": "sesqui:wan21", "scale": 2,
                          "refine": {"steps": 1, "denoise": 0.25}},
-                        {"domain": "pixel", "name": "RealESRGAN_x4plus", "scale": 4}],
+                        {"domain": "pixel", "name": "esrgan/4x-remacri", "scale": 4}],
              "sampled": [1024, 1024], "delivered": [8192, 8192]}}
 ```
 
@@ -529,7 +678,8 @@ Returns a PNG image directly (`Content-Type: image/png`).
 ```bash
 curl -s localhost:8000/upscale \
   -H 'content-type: application/json' \
-  -d '{"image_b64":"<base64 png>","pixel_upscaler":"RealESRGAN_x4plus","upscale_factor":4}' \
+  -d '{"image_b64":"<base64 png>","pixel_upscaler":"esrgan/2x-real-esrgan-plus",
+      "upscale_factor":2}' \
   --output /tmp/fox_4x.png
 ```
 
@@ -599,6 +749,11 @@ with, by name. `pose` appears in `controlmaps` only once both its checkpoints - 
 keypoint model *and* a detector - are in the directory: an estimator with nothing to
 crop with measures nothing.
 
+`missing` names each kind the engine knows that cannot run yet, with what would complete
+it, and `fetchable` the pool entries that could be fetched — see
+[Filling a pool](#filling-a-pool). Both are read from the directory as it is now, so a
+checkpoint that arrived after the server started is listed without a restart.
+
 ## `POST /controlmap`
 
 Extracts a conditioning map - Canny or line-art edges, a soft edge field, a
@@ -620,9 +775,10 @@ needs no diffusion model loaded.
 The map comes back the size of the image it was extracted from, so it can be paired
 with that same image later - whoever conditions on it does its own resizing.
 
-A `depth` request needs its checkpoint on disk (``scripts/download.py --model
-controlmap``) and a `pose` request needs both of its own (``scripts/download.py --model
-controlmap --variant pose``); when either is missing the endpoint answers **HTTP 400**
+A `depth` request needs its checkpoint on disk (``thenoise models download
+controlmaps``, or `POST /controlmaps/download` on a running server) and a `pose` request
+needs both of its own (``thenoise models download controlmaps --variant pose``); when
+either is missing the endpoint answers **HTTP 400**
 naming the command that fetches it. A type the engine does not implement, an unknown `model` or an
 invalid option value is also **HTTP 400**; a `type` outside the implemented set is a
 schema error (**HTTP 422**).
@@ -692,9 +848,9 @@ A route answers a refusal in the format it speaks.
 
 | Status | Meaning |
 |--------|---------|
-| `400` | A value the loaded model refuses: a capability it lacks (e.g. `/edit` without an editing model, `kv_cache` with `ref_method: index`), a `ref_method` it does not offer, a sampler it does not implement, an `image` it cannot decode. A job's `400` arrives at submit, never in its status |
+| `400` | A value the loaded model refuses: a capability it lacks (e.g. `/edit` without an editing model, `kv_cache` with `ref_method: index`), a `ref_method` it does not offer, a sampler it does not implement, an `image` it cannot decode. Or a `variant` no pool entry answers to. A job's `400` arrives at submit, never in its status |
 | `404` | No such job, or its content has already been handed out |
-| `409` | A job is not in the state the request needs: content before completion, cancel after it settled |
+| `409` | A job is not in the state the request needs: content before completion, cancel after it settled. Or the request asked the resident model for another medium's work. Or this machine disagrees with the write: a store mounted read-only, no room for what was asked, a pool with no entries to fetch |
 | `429` | The job queue is full |
 | `500` | Unexpected failure, logged with a traceback |
 | `503` | No model loaded for `/text2image` / `/edit`, or a job the queue cannot take because nothing is loaded or the server is shutting down |

@@ -112,11 +112,27 @@ function showCmOptions() {
   buildCmOptions(type);
 }
 
+function showCmMissing(missing) {
+  /* One line per kind the server cannot extract for, in the server's own words: it knows
+     whether a checkpoint or only a detector is what is absent, and where it looks. */
+  const box = $('cm_missing');
+  const kinds = Object.keys(missing || {});
+  box.classList.toggle('hidden', !kinds.length);
+  box.textContent = '';
+  for (const kind of kinds) {
+    const line = document.createElement('div');
+    line.textContent = `${kindLabel(kind)}: ${missing[kind]}`;
+    box.appendChild(line);
+  }
+}
+
 async function loadControlmaps() {
   const data = await fetchJSON('/controlmaps');
   cmAvailable = (data && data.controlmaps) || {};
   cmOptions = (data && data.options) || {};
   cmDetectors = (data && data.detectors) || [];
+  showCmMissing(data && data.missing);
+  paintFill('controlmaps', data || {});
   fillSelect($('cm_type'), Object.keys(cmAvailable), kindLabel);
   fillCmModels();
   showCmOptions();

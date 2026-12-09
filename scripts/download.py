@@ -7,6 +7,10 @@ extra: ``uv pip install -e ".[scripts]"``) and kept in the same directory layout
 as before, so existing ``--dit`` / ``--vae`` / ``--text-encoder`` paths keep
 working.
 
+Superseded by ``recipes/``: ``thenoise models download NAME`` fetches what a recipe names
+into a shared store, and the recipe wins where the two disagree about a coordinate. This
+file stays for ``--include-raw``, ``--image-only`` / ``--edit-only``, and a flat ``--out``.
+
 Models:
   anima           Anima (Cosmos-Predict2 2B) text-to-image
                   https://huggingface.co/circlestone-labs/Anima
@@ -63,7 +67,7 @@ Usage:
     python scripts/download.py --model ming-image
     python scripts/download.py --model ming-image --int8-convrot
     python scripts/download.py --model moss-image
-    python scripts/download.py --model moss-image --variant base --small-decoder
+    python scripts/download.py --model moss-image --variant base
     python scripts/download.py --model moss-image --variant 8steps --int8-convrot
     python scripts/download.py --model qwen-image --edit-only
     python scripts/download.py --model qwen-image-2.1
@@ -91,6 +95,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -263,10 +268,16 @@ _MOSS_VARIANTS: dict[str, tuple[str, str, str]] = {
 
 def _moss_image_jobs(args: argparse.Namespace) -> list[Artifact]:
     """MOSS-Image: SFT (default) or base DiT, either with the 8-step LoRA baked
-    (``8steps`` / ``base-8steps``) + Qwen3.5-9B TE + Flux.2 AE.
+    (``8steps`` / ``base-8steps``) + Qwen3.5-9B TE + the small-decoder Flux.2 AE.
 
-    The text encoder ships only int8-convrot, so ``--int8-convrot`` selects the DiT
-    alone.
+    That AE is what every MOSS recipe names, so ``models download`` and this script
+    fetch the same file. ``--vae`` still takes the full-decoder
+    ``vae/flux2-vae.safetensors``: the loader reads the decoder width off the weights
+    and takes either key layout.
+
+    Every recipe names the int8-convrot encoder — a bf16 one sits beside it in the
+    repository, for a ``--text-encoder`` override — so ``--int8-convrot`` selects the
+    DiT alone.
     """
     repo, bf16, int8 = _MOSS_VARIANTS[args.variant]
     dit = int8 if args.int8_convrot else bf16
@@ -276,10 +287,8 @@ def _moss_image_jobs(args: argparse.Namespace) -> list[Artifact]:
     jobs = [
         (dit_label, repo, dit),
         ("text_encoder", _MOSS_REPO, "text_encoders/qwen3.5_9b_int8_convrot.safetensors"),
-        ("vae", _MOSS_REPO, "vae/flux2-vae.safetensors"),
+        ("vae", _MOSS_REPO, "vae/flux2-vae_small.safetensors"),
     ]
-    if args.small_decoder:
-        jobs.append(("vae (small decoder)", *_SMALL_DECODER_VAE))
     return jobs
 
 
@@ -427,8 +436,9 @@ def _h3_image_jobs(args: argparse.Namespace) -> list[Artifact]:
 def _h3_video_jobs(args: argparse.Namespace) -> list[Artifact]:
     """MiniMax-H3 video: the pruned fl2va DiT, the Qwen3-VL-32B encoder, and both codecs.
 
-    ``fl2va`` only — ``ref2va`` conditions on reference images through a path this engine
-    does not have yet, so its files would load and not work. The clip codec stays at the
+    ``fl2va`` only: reference-conditioned clips have recipes of their own
+    (``H3-Video-Ref2V*``), and the engine loads them through the same ``video`` command.
+    The clip codec stays at the
     published FP16: a quantized codec file needs a load path no codec here has, unlike a
     quantized DiT. The text encoder is the same file the image release ships, so an
     existing ``models/h3-image`` copy can be passed to ``--text-encoder`` instead.
@@ -780,7 +790,7 @@ def _epilog() -> str:
         "  python scripts/download.py --model ming-image",
         "  python scripts/download.py --model ming-image --int8-convrot",
         "  python scripts/download.py --model moss-image",
-        "  python scripts/download.py --model moss-image --variant base --small-decoder",
+        "  python scripts/download.py --model moss-image --variant base",
     "  python scripts/download.py --model moss-image --variant 8steps --int8-convrot",
         "  python scripts/download.py --model qwen-image --edit-only",
         "  python scripts/download.py --model qwen-image-2.1 --variant base --int8-convrot",
@@ -855,8 +865,9 @@ def main() -> None:
     ap.add_argument(
         "--small-decoder", action="store_true",
         help=(
-            "klein / moss-image: also download BFL's small-decoder Flux.2 VAE, a drop-in "
-            "--vae that decodes ~1.4x faster and needs less room at decode time"
+            "klein: also download BFL's small-decoder Flux.2 VAE, a drop-in --vae that "
+            "decodes ~1.4x faster and needs less room at decode time. MOSS-Image's "
+            "recipes name that AE already"
         ),
     )
     ap.add_argument(
@@ -872,6 +883,13 @@ def main() -> None:
         help="print the download plan without downloading",
     )
     args = ap.parse_args()
+
+    # Every run is told which command replaced this one.
+    print(
+        "note: `thenoise models download NAME` is the supported way to fetch these; "
+        "this script is the compatibility path",
+        file=sys.stderr,
+    )
 
     spec = MODELS[args.model]
 
@@ -890,8 +908,8 @@ def main() -> None:
         ap.error("--include-raw is only supported by --model krea2")
     if args.include_turbo and args.model != "h3-video":
         ap.error("--include-turbo is only supported by --model h3-video")
-    if args.small_decoder and args.model not in ("klein", "moss-image"):
-        ap.error("--small-decoder is only supported by --model klein, moss-image")
+    if args.small_decoder and args.model != "klein":
+        ap.error("--small-decoder is only supported by --model klein")
     if (args.image_only or args.edit_only) and args.model not in ("qwen-image", "mage-flow"):
         ap.error("--image-only / --edit-only are only supported by --model mage-flow, qwen-image")
     if args.image_only and args.edit_only:

@@ -64,6 +64,7 @@ def model():
                        ).eval().requires_grad_(False)
     m.audio_vae = fill_audio(AutoencoderKLH3Audio(**AUDIO_GEOMETRY)
                              ).eval().requires_grad_(False)
+    m.upscaler = None
     m._reset_run()
     return m
 
@@ -161,7 +162,9 @@ def test_a_canvas_bigger_than_the_trained_area_runs_with_a_warning(caplog):
 
 def _canvas():
     """Just enough adapter to call the two request hooks, which need no weights."""
-    return object.__new__(H3VideoModel)
+    model = object.__new__(H3VideoModel)
+    model.upscaler = None
+    return model
 
 
 @pytest.mark.parametrize(("frames", "clip"), [

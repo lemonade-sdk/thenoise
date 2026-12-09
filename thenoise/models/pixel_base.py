@@ -162,6 +162,15 @@ class PixelModel(DiffusionModel):
             self._upscaler = built
         return self._upscaler
 
+    def renoise(self, latents: torch.Tensor, sigma: float, generator,
+                params) -> torch.Tensor:
+        """A clean latent back at the level a cleaning starts from, one affine over the whole
+        thing. ``params`` is the canvas it sits on, which the run's state reaches only later;
+        a model carrying streams with different schedules overrides this.
+        """
+        return (sigma * torch.randn_like(latents, generator=generator)
+                + (1.0 - sigma) * latents)
+
     def enter_refine(self, latents: torch.Tensor, cond, params,
                      frames: Sequence[torch.Tensor] = ()) -> torch.Tensor:
         """Cross into the cleaning pass: the canonical latent becomes whatever this model

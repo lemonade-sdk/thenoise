@@ -28,6 +28,8 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 - [H3-Video-Ref2V.json](../../recipes/h3video/H3-Video-Ref2V.json) - ref2va BF16 DiT
 - [H3-Video-Turbo-INT8.json](../../recipes/h3video/H3-Video-Turbo-INT8.json) - TurboH3 distill, turbo merged in, INT8-ConvRot, 4 steps
 - [H3-Video-Ref2V-Turbo-INT8.json](../../recipes/h3video/H3-Video-Ref2V-Turbo-INT8.json) - the same with the ref2va weight delta fused in, so one file also takes references, 4 steps
+- [H3-Video-Upscale-INT8.json](../../recipes/h3video/H3-Video-Upscale-INT8.json) - the INT8 DiT with the trained [latent resizer](#latent-upscale) beside it
+- [H3-Video-Upscale.json](../../recipes/h3video/H3-Video-Upscale.json) - the BF16 DiT with it
 
 ## Performance (Strix Halo)
 
@@ -53,18 +55,25 @@ The codec runs 17 pixel frames per latent group, so a clip is `17k` frames or
 `17k + 1, 5, 9, 13`: `17, 18, 22, … 34, 35, 39 … 124 …`. `--frames` rounds up to that
 ladder, `--duration` takes the nearest rung; 124 frames at 24 fps are 5.17 seconds. Width
 and height round **down** to multiples of 32, and beyond the trained 1344×768 area runs but
-logs a warning. There is no latent upscaler for these latents; the pixel-domain upscalers
-(`--upscaler-dir`) work on any model's output.
+logs a warning. The picture half of that latent can then be grown by the release's own
+resizer, [Latent upscale](#latent-upscale); the pixel-domain upscalers (`--upscaler-dir`)
+work on any model's output.
 
 ## Download
 
 ```bash
-.venv/bin/python scripts/download.py --model h3-video --int8-convrot   # 54 GB, 73 GB BF16
+./thenoise.sh models download H3-Video-INT8      # 54 GB, 73 GB in bf16
 ```
 
-`--include-turbo` adds the two 768p turbo LoRAs. The Qwen3-VL-32B encoder — 25 GB,
-published quantized only — is the one H3-Image ships, so an existing `models/h3-image`
-copy can be passed to `--text-encoder` instead of downloading it twice.
+The 768p turbo LoRAs are not a recipe — a LoRA is one more file laid on top of a
+checkpoint, not one it resolves. They are fetched by name, and
+[Turbo LoRAs](#turbo-loras) says what to put them on:
+
+```bash
+TURBO=lightx2v/Minimax-h3-Turbo
+./thenoise.sh models download lora $TURBO:minimax_h3_fl2v_turbo_4step_v1.3_768p_comfyui_bf16.safetensors --as h3-turbo-4step
+./thenoise.sh models download lora $TURBO:minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors  --as h3-turbo-8step
+```
 
 ## Usage
 
@@ -72,10 +81,7 @@ Serve over HTTP with the web UI (open <http://localhost:8000/>). Both codecs are
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/h3/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors \
-  --vae ./models/h3/vae/minimax_h3_video_vae_fp16.safetensors \
-  --audio-vae ./models/h3/vae/minimax_h3_audio_vae_fp32.safetensors \
-  --text-encoder ./models/h3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --recipe H3-Video-INT8 \
   --port 8000
 ```
 
@@ -83,10 +89,7 @@ Generate one clip:
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/h3/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors \
-  --vae ./models/h3/vae/minimax_h3_video_vae_fp16.safetensors \
-  --audio-vae ./models/h3/vae/minimax_h3_audio_vae_fp32.safetensors \
-  --text-encoder ./models/h3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --recipe H3-Video-INT8 \
   --prompt "a lighthouse sweeping over dark water, waves breaking, the beam humming" \
   --width 1344 --height 768 --frames 124 --fps 24 --steps 20 --out lighthouse.mp4
 ```
@@ -108,10 +111,7 @@ you fetched yourself; its name is the fl2va one with `fl2va` swapped.
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/h3/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors \
-  --vae ./models/h3/vae/minimax_h3_video_vae_fp16.safetensors \
-  --audio-vae ./models/h3/vae/minimax_h3_audio_vae_fp32.safetensors \
-  --text-encoder ./models/h3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --recipe H3-Video-Ref2V-INT8 \
   --prompt "<Picture 1> trotting through a garden, late afternoon" \
   --reference dog.png --width 1344 --height 768 --frames 124 --out dog.mp4
 ```
@@ -128,16 +128,13 @@ reference's aspect sizes the run. Every other video model refuses references out
 
 ### Turbo LoRAs
 
-Both 768p turbos `--include-turbo` fetches — 4-step v1.3 and 8-step v1.1 — are distilled at
+Both 768p turbos fetched above — 4-step v1.3 and 8-step v1.1 — are distilled at
 **flow shift 6**, not the release's 12, and say so nowhere in the file:
 
 ```bash
 ./thenoise.sh video \
-  --dit ./models/h3/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors \
-  --vae ./models/h3/vae/minimax_h3_video_vae_fp16.safetensors \
-  --audio-vae ./models/h3/vae/minimax_h3_audio_vae_fp32.safetensors \
-  --text-encoder ./models/h3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
-  --lora ./models/h3/loras/minimax_h3_fl2v_turbo_4step_v1.3_768p_comfyui_bf16.safetensors \
+  --recipe H3-Video-INT8 \
+  --lora h3-turbo-4step \
   --prompt "a courier bike cutting through wet neon streets, tyres hissing" \
   --width 1344 --height 768 --frames 124 --steps 4 --flow-shift 6
 ```

@@ -456,15 +456,13 @@ function refreshForm() {
   }
 }
 
-/* A run's record back into the form, so a history entry is a starting point. A `resolved`
-   field is left alone outright: the record holds what the release made of it, and putting
-   that back would be an explicit ask for what the caller left to the model. */
-function fillFields(prefix, names, meta) {
+function fillFields(prefix, names, meta, from = 'run') {
   for (const name of names) {
     const field = FIELDS[name];
-    if (field.resolved) continue;
+    if (field.resolved && from !== 'recipe') continue;
     const el = $(prefix + name);
     const value = meta[field.metaKey || name];
+    if (value == null && from === 'recipe') continue;
     if (field.restore) field.restore(el, meta);
     else if (field.kind === 'text') el.value = value ?? '';
     else if (value != null) {

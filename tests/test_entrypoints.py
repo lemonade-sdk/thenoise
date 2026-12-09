@@ -3,6 +3,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 
 import pytest
@@ -16,6 +17,7 @@ from thenoise.controlmap.manager import ControlMapManager
 from thenoise.controlmap_cli import run_controlmap
 from thenoise.jobs import Uncancellable
 from thenoise.runtime import ModelPaths, Settings
+from thenoise.store.manager import Store
 from thenoise.upscale_cli import run_upscale
 from thenoise.utils.paths import ensure_png_extension
 from thenoise.mesh_cli import run_mesh
@@ -131,6 +133,9 @@ class _FakeRuntime:
         self.device = settings.device
         self.loaded = None
         self.medium = None
+        # The real store, built the way the server builds it: which recipe a name answers
+        # to, and which of its files are here, stay the code under test.
+        self.store = Store(settings.recipe_dir, settings.store_dir)
         self.pipeline = _FakePipeline()
         self.upscaler = _FakeUpscaler()
         # Weight-free and I/O-free, so options/availability stay the real ones.
@@ -138,8 +143,9 @@ class _FakeRuntime:
         self.controlmap = _FakeControlMap()
         self.model_name = "stub"
 
-    def load(self, paths):
+    def load(self, paths, recipe=None):
         self.loaded = paths
+        self.recipe = recipe
         if self.medium_on_load:
             self.medium = self.medium_on_load
             self.pipeline = (_FakeVideo() if self.medium_on_load == "video"
@@ -175,7 +181,7 @@ def _parse(argv):
 # ---------------------------------------------------------------- serve
 
 
-def test_successful_job_reads_are_the_only_lines_dropped():
+def test_polling_the_queue_and_the_model_is_what_gets_dropped():
     def access_line(method, path, status):
         record = logging.LogRecord(
             "uvicorn.access", logging.INFO, __file__, 1,
@@ -188,7 +194,9 @@ def test_successful_job_reads_are_the_only_lines_dropped():
     assert access_line("GET", "/jobs/3f9a/content", 200)
     assert not access_line("GET", "/jobs/3f9a", 404)
     assert not access_line("POST", "/jobs/video", 202)
-    assert not access_line("GET", "/health", 200)
+    assert access_line("GET", "/health", 200)
+    assert not access_line("GET", "/health", 500)
+    assert not access_line("POST", "/models/load", 202)
 
 
 def test_serve_builds_settings_and_loads_model(monkeypatch, fake_runtime):
@@ -220,12 +228,12 @@ def test_serve_builds_settings_and_loads_model(monkeypatch, fake_runtime):
         host="0.0.0.0",
         port=9000,
         upscaler_dir="ups",
+        lora_dir="loras",   # the server's, so a later load has it too
     )
     assert rt.loaded == ModelPaths(
         dit_path="d.safetensors",
         vae_path="v.safetensors",
         text_encoder_path="t.safetensors",
-        lora_dir="loras",
         dit_low_path="low.safetensors",
     )
 
@@ -420,9 +428,9 @@ def test_video_wires_paths_frames_and_lora_roles(video_runtime, tmp_path):
     ]))
     rt = video_runtime[0]
     assert rt.settings.device == "hip"
+    assert rt.settings.lora_dir == "loras"
     assert rt.loaded == ModelPaths(dit_path="high", vae_path="v",
-                                   text_encoder_path="t", lora_dir="loras",
-                                   dit_low_path="low")
+                                   text_encoder_path="t", dit_low_path="low")
 
     spec = rt.pipeline.spec
     assert (spec.image, spec.end_image) == (b"first bytes", b"last bytes")
@@ -500,9 +508,9 @@ def test_mesh_wires_the_picture_the_tokens_and_the_volume(mesh_runtime, tmp_path
     ]))
     rt = mesh_runtime[0]
     assert rt.settings.device == "hip"
+    assert rt.settings.lora_dir == "loras"
     assert rt.loaded == ModelPaths(dit_path="shape.safetensors", vae_path="",
-                                   text_encoder_path="", lora_dir="loras",
-                                   dit_low_path="")
+                                   text_encoder_path="", dit_low_path="")
     rendered = rt.pipeline.rendered
     spec = rendered["spec"]
     assert spec.images == (b"png bytes",)
@@ -683,7 +691,7 @@ def test_controlmap_list_says_what_is_missing(fake_runtime, caplog):
     with caplog.at_level(logging.INFO):
         run_controlmap(_parse(["controlmap", "--list"]))
     assert "pose: unavailable, has no checkpoint" in caplog.text
-    assert "scripts/download.py --model controlmaps --variant pose" in caplog.text
+    assert "thenoise models download controlmaps --variant pose" in caplog.text
 
 
 def test_controlmap_without_input_or_type_explains_itself(fake_runtime):
@@ -719,3 +727,117 @@ def test_main_dispatches_to_the_correct_handler(monkeypatch):
     main(["controlmap", "--input", "i.png", "--type", "canny"])
     main(["serve"])
     assert calls == ["generate", "edit", "video", "upscale", "controlmap", "serve"]
+
+
+# ---------------------------------------------------------------- recipes as the model
+
+
+@pytest.fixture
+def no_server(monkeypatch):
+    """``_serve`` otherwise runs uvicorn for ever; these want the wiring, not a socket."""
+    monkeypatch.setattr("thenoise.api.create_app",
+                        lambda runtime, *, jobs=None: object())
+    monkeypatch.setattr("uvicorn.run", lambda app, host, port: None)
+
+
+def _recipe_here(tmp_path, name: str = "user.Test"):
+    """A recipe whose files are plain files here, so no store is involved."""
+    files = {role: tmp_path / f"{role}.safetensors"
+             for role in ("main", "vae", "text_encoder")}
+    for one in files.values():
+        one.write_bytes(b"x")
+    (tmp_path / "Test.json").write_text(json.dumps(
+        {"model_name": name, "recipe": "thenoise",
+         "checkpoints": {role: str(one) for role, one in files.items()}}))
+    return files
+
+
+def test_serve_loads_the_model_a_recipe_names(no_server, fake_runtime, tmp_path):
+    files = _recipe_here(tmp_path)
+    _serve(_parse(["serve", "--recipe", "user.Test", "--recipe-dir", str(tmp_path)]))
+    loaded = fake_runtime[0].loaded
+    assert loaded == ModelPaths(dit_path=str(files["main"]), vae_path=str(files["vae"]),
+                                text_encoder_path=str(files["text_encoder"]))
+    assert fake_runtime[0].recipe.short == "Test"      # the load keeps the name it came from
+
+
+def test_serve_refuses_a_recipe_it_cannot_find_before_loading(fake_runtime):
+    with pytest.raises(SystemExit) as refused:
+        _serve(_parse(["serve", "--recipe", "user.Nope"]))
+    assert "user.Nope" in str(refused.value)
+    assert [one.loaded for one in fake_runtime] == [None]
+
+
+def test_serve_refuses_a_recipe_whose_files_are_absent_and_says_where(
+        fake_runtime, tmp_path):
+    (tmp_path / "Test.json").write_text(json.dumps(
+        {"model_name": "user.Test", "recipe": "thenoise",
+         "checkpoints": {"main": "org/repo:dit/main.safetensors"}}))
+    with pytest.raises(SystemExit) as refused:
+        _serve(_parse(["serve", "--recipe", "user.Test", "--recipe-dir", str(tmp_path),
+                       "--store-dir", str(tmp_path / "empty")]))
+    message = str(refused.value)
+    assert "org/repo:dit/main.safetensors" in message and "--dit" in message
+    assert [one.loaded for one in fake_runtime] == [None]
+
+
+def test_a_one_shot_command_refuses_having_neither_checkpoint_nor_recipe(fake_runtime,
+                                                                          tmp_path):
+    image = tmp_path / "i.png"
+    Image.new("RGB", (8, 8)).save(image)
+    for run, argv in ((run_generate, ["generate", "--prompt", "x", "--out", "o"]),
+                      (run_edit, ["edit", "--prompt", "x", "--image", str(image),
+                                  "--out", "o"]),
+                      (run_video, ["video", "--prompt", "x", "--out", "o.mp4"]),
+                      (run_mesh, ["mesh", "--image", str(image), "--out", "o.glb"])):
+        with pytest.raises(SystemExit) as refused:
+            run(_parse(argv))
+        assert argv[0] in str(refused.value) and "--dit" in str(refused.value), argv
+    assert fake_runtime == []
+
+
+def test_a_recipe_reaches_a_one_shot_command_the_same_way(fake_runtime, tmp_path):
+    files = _recipe_here(tmp_path)
+    run_generate(_parse(["generate", "--prompt", "x", "--out", str(tmp_path / "o"),
+                         "--recipe", "user.Test", "--recipe-dir", str(tmp_path)]))
+    assert fake_runtime[0].loaded.dit_path == str(files["main"])
+
+
+# ------------------------------------------------- the pools follow the store
+
+def test_serve_without_a_single_directory_flag_still_knows_where_the_pools_are(
+        monkeypatch, fake_runtime, tmp_path):
+    """No directory flag is passed: the store answers for all three pools."""
+    monkeypatch.setattr("thenoise.api.create_app", lambda runtime, *, jobs=None: object())
+    monkeypatch.setattr("uvicorn.run", lambda app, host, port: None)
+    _serve(_parse(["serve", "--dit", "d", "--store-dir", str(tmp_path)]))
+    settings = fake_runtime[0].settings
+    assert settings.controlmap_dir == str(tmp_path / "thenoise" / "controlmaps")
+    assert settings.upscaler_dir == str(tmp_path / "thenoise" / "upscalers")
+    assert settings.lora_dir == str(tmp_path / "thenoise" / "loras")
+
+
+def test_a_directory_somebody_named_is_not_replaced_by_the_stores(monkeypatch,
+                                                                  fake_runtime, tmp_path):
+    monkeypatch.setattr("thenoise.api.create_app", lambda runtime, *, jobs=None: object())
+    monkeypatch.setattr("uvicorn.run", lambda app, host, port: None)
+    _serve(_parse(["serve", "--dit", "d", "--store-dir", str(tmp_path),
+                   "--lora-dir", "/data/loras"]))
+    settings = fake_runtime[0].settings
+    assert settings.lora_dir == "/data/loras"
+    assert settings.controlmap_dir == str(tmp_path / "thenoise" / "controlmaps")
+
+
+@pytest.mark.parametrize("run,argv,medium,field,pool", [
+    (run_generate, ["generate", "--prompt", "x"], None, "controlmap_dir", "controlmaps"),
+    (run_video, ["video", "--prompt", "x"], "video", "lora_dir", "loras"),
+])
+def test_a_one_shot_command_reads_its_pools_from_the_store_too(
+        fake_runtime, tmp_path, monkeypatch, run, argv, medium, field, pool):
+    """Each one-shot command builds its own ``Settings``, so each must be told the store.
+    Otherwise ``--store-dir`` moves the recipe's checkpoints and leaves the pools
+    somewhere else."""
+    monkeypatch.setattr(_FakeRuntime, "medium_on_load", medium)
+    run(_parse([*argv, "--dit", "d", "--store-dir", str(tmp_path),
+                "--out", str(tmp_path / "out")]))
+    assert getattr(fake_runtime[0].settings, field) == str(tmp_path / "thenoise" / pool)

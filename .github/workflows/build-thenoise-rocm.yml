@@ -72,7 +72,7 @@ on:
         default: false
         type: boolean
       include_cuda:
-        description: 'Include Linux CUDA in the shared release'
+        description: 'Include CUDA in the shared release'
         required: false
         default: true
         type: boolean
@@ -309,10 +309,10 @@ jobs:
           # The release tar.gz was untarred into $WORK/bundle above, so the
           # bundle root (bin/, lib/, include/) is $WORK/bundle directly.
           ROOT="$WORK/bundle"
-          MODEL_DIR="$WORK/anima"
-          mkdir -p "$MODEL_DIR"
+          STORE_DIR="$WORK/anima-int8"
+          mkdir -p "$STORE_DIR"
           bash build-scripts/qualify_thenoise.sh \
-            --root "$ROOT" --model-dir "$MODEL_DIR" \
+            --root "$ROOT" --store-dir "$STORE_DIR" \
             --out "$WORK/qualification-report.json"
 
       - name: Upload qualification report and image
@@ -375,10 +375,10 @@ jobs:
         run: |
           $work = Join-Path $env:RUNNER_TEMP "thenoise-qual-win"
           $root = Join-Path $work "bundle"
-          $modelDir = Join-Path $work "anima"
-          New-Item -ItemType Directory -Force $modelDir | Out-Null
+          $storeDir = Join-Path $work "anima-int8"
+          New-Item -ItemType Directory -Force $storeDir | Out-Null
           powershell -NoProfile -ExecutionPolicy Bypass -File build-scripts/qualify_thenoise.ps1 `
-            -Root $root -ModelDir $modelDir -Out (Join-Path $work "qualification-report.json")
+            -Root $root -StoreDir $storeDir -Out (Join-Path $work "qualification-report.json")
 
       - name: Upload qualification report and image
         if: always()
@@ -389,7 +389,7 @@ jobs:
           path: |
             ${{ runner.temp }}/thenoise-qual-win/*.json
             ${{ runner.temp }}/thenoise-qual-win/qualification-*.png
-            ${{ runner.temp }}/thenoise-qual-win/generate-*.log
+            ${{ runner.temp }}/thenoise-qual-win/*.log
           if-no-files-found: warn
 
       - name: Clean up
@@ -580,6 +580,19 @@ jobs:
             sha256sum -c -- "${new_base}.sha256"
             upload_files="${upload_files} ${new_base}".*
             rm -rf "$cdir"
+            # The CUDA Windows bundle: one zip, named like its Linux sibling and
+            # split the way the ROCm Windows archives are.
+            wdir="./artifacts/thenoise-cuda-win-x64"
+            [ -d "$wdir" ] || { echo "::error::CUDA Windows build artifact missing"; exit 1; }
+            src=$(find "$wdir" -name '*.zip' | head -n1)
+            [ -n "$src" ] || { echo "::error::no CUDA Windows archive"; exit 1; }
+            base="${TAG}-cuda-win-x64"
+            mv "$src" "${base}.zip"
+            split_if_large "$base" zip
+            sha256sum -- "${base}"*.zip > "${base}.sha256"
+            sha256sum -c -- "${base}.sha256"
+            upload_files="${upload_files} ${base}".*
+            rm -rf "$wdir"
           fi
           ls -la ${upload_files} 2>/dev/null || true
           echo "UPLOAD_FILES=$upload_files" >> "$GITHUB_ENV"
@@ -624,14 +637,14 @@ jobs:
           platforms=""
           [ "$LINUX_RESULT" = success ] && platforms="Linux (x64)"
           [ "$WINDOWS_RESULT" = success ] && platforms="${platforms:+$platforms + }Windows (x64)"
-          [ "$CUDA_RESULT" = success ] && platforms="${platforms:+$platforms + }CUDA Linux (x64)"
+          [ "$CUDA_RESULT" = success ] && platforms="${platforms:+$platforms + }CUDA Linux (x64) + CUDA Windows (x64)"
           [ -n "$platforms" ] || platforms="none"
           {
             echo "**GPU Targets**: $GFX_TARGETS"
             echo "**TheNoise Version**: $VERSION"
             echo "**PyTorch Version (ROCm)**: $TV"
             if [ "$CUDA_RESULT" = success ]; then
-              echo "**CUDA runtime**: $CUDA_VERSION (Linux x86_64; GPU qualification not run)"
+              echo "**CUDA runtime**: $CUDA_VERSION (Linux and Windows x86_64; GPU qualification not run)"
             fi
             echo "**Platforms**: $platforms"
             echo "**Build Date**: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
@@ -643,7 +656,7 @@ jobs:
             echo
             echo 'ROCm bundles contain Python, PyTorch ROCm and the ROCm runtime.'
             if [ "$CUDA_RESULT" = success ]; then
-              echo 'CUDA Linux contains Python, CUDA PyTorch and a C/C++ compiler; an NVIDIA driver is required.'
+              echo 'CUDA bundles contain Python, CUDA PyTorch and (on Linux) a C/C++ compiler; an NVIDIA driver is required. On Windows the compiler Triton needs is inside the triton-windows wheel.'
             fi
             echo '* Linux: run `./bin/thenoise`.'
             echo '* Windows: run `thenoise.bat`.'

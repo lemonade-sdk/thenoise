@@ -1,5 +1,6 @@
-"""CLI subcommands: serve, generate, edit, video, mesh, upscale, controlmap — all but the
-last two take model paths. No config file: everything is a flag.
+"""CLI subcommands: serve, generate, edit, video, mesh, models, upscale, controlmap —
+every command that loads a model says either by path or by recipe. No config file:
+everything is a flag.
 """
 from __future__ import annotations
 
@@ -21,16 +22,55 @@ def _add_model_paths(p: argparse.ArgumentParser, required: bool = True) -> None:
                    help="text encoder checkpoint (.safetensors)")
     p.add_argument("--lora-dir", default="", metavar="PATH",
                    help="directory containing LoRA .safetensors files "
-                        "(subdirectories allowed)")
+                        "(subdirectories allowed; default: thenoise/loras under "
+                        "--store-dir or $HF_HUB_CACHE)")
+
+
+def _add_store_dir(p: argparse.ArgumentParser) -> None:
+    """The store. Control maps, pixel upscalers and LoRAs live under it too, so a command
+    that loads no model needs this flag as well."""
+    p.add_argument("--store-dir", default="", metavar="DIR",
+                   help="the checkpoint store: a Hugging Face hub cache, the layout "
+                        "Lemonade shares, where a recipe's files are looked for "
+                        "(default: $HF_HUB_CACHE, else $HF_HOME/hub).")
+
+
+def _add_store_args(p: argparse.ArgumentParser) -> None:
+    """Where recipes are looked for, and where the files they name are."""
+    p.add_argument("--recipe-dir", action="append", default=[], metavar="DIR",
+                   help="directory to search for recipes, repeatable; searched in the "
+                        "order given, before the recipes shipped with TheNoise")
+    _add_store_dir(p)
+
+
+def _add_recipe_args(p: argparse.ArgumentParser) -> None:
+    """Named checkpoints: one recipe, and where to look for it."""
+    p.add_argument("--recipe", default="", metavar="NAME",
+                   help="load the model a recipe names, by the name `models list` shows "
+                        "it under (a leading user., builtin. or extra. may be left off) "
+                        "or by the recipe file's own name; the path flags override the "
+                        "role each names, so one file of a recipe can be replaced")
+    _add_store_args(p)
 
 
 def _add_mesh_paths(p: argparse.ArgumentParser) -> None:
     """A shape release ships transformer, picture encoder and codec in one file."""
-    p.add_argument("--dit", required=True, default="", metavar="PATH",
+    p.add_argument("--dit", default="", metavar="PATH",
                    help="shape model checkpoint (.safetensors)")
     p.add_argument("--lora-dir", default="", metavar="PATH",
                    help="directory containing LoRA .safetensors files "
-                        "(subdirectories allowed)")
+                        "(subdirectories allowed; default: thenoise/loras under "
+                        "--store-dir or $HF_HUB_CACHE)")
+
+
+def require_model(args, command: str) -> None:
+    """Refuse a command given neither a checkpoint nor a recipe's name.
+
+    Either says them, so argparse cannot hold the rule: ``--dit`` is optional precisely
+    because ``--recipe`` may be what names it.
+    """
+    if not (args.dit or getattr(args, "recipe", "")):
+        raise SystemExit(f"{command}: needs --dit, or --recipe with a name")
 
 
 def _add_dit_low(p: argparse.ArgumentParser) -> None:
@@ -38,11 +78,6 @@ def _add_dit_low(p: argparse.ArgumentParser) -> None:
     p.add_argument("--dit-low", default="", metavar="PATH",
                    help="low-noise DiT checkpoint of a two-expert model "
                         "(--dit selects the high-noise expert)")
-
-
-#: The sound-making component flags, and the role each one fills.
-COMPONENT_FLAGS = {"audio_vae": "audio_vae", "spatial_upscaler": "upscaler",
-                   "text_projection": "text_projection"}
 
 
 def _add_av_components(p: argparse.ArgumentParser) -> None:
@@ -56,19 +91,14 @@ def _add_av_components(p: argparse.ArgumentParser) -> None:
                         "from the transformer rather than with it")
 
 
-def component_paths(args) -> dict[str, str]:
-    """The component checkpoints the flags name, by role."""
-    return {role: getattr(args, flag)
-            for flag, role in COMPONENT_FLAGS.items() if getattr(args, flag, "")}
-
-
 def _add_upscaler_args(p: argparse.ArgumentParser) -> None:
     """Pixel-upscaler flags for a subcommand: ``serve`` takes ``--upscaler-dir``, the
     upscaler itself being selected per request through the ``pixel_upscaler`` API field."""
     p.add_argument("--upscaler-dir", default="", metavar="PATH",
                    help="directory containing pixel upscaler .safetensors files "
                         "(e.g. Real-ESRGAN); selected per-request via the "
-                        "'pixel_upscaler' API field")
+                        "'pixel_upscaler' API field (default: thenoise/upscalers "
+                        "under --store-dir or $HF_HUB_CACHE)")
 
 
 def _add_controlmap_args(p: argparse.ArgumentParser) -> None:
@@ -77,7 +107,8 @@ def _add_controlmap_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--controlmap-dir", default="", metavar="PATH",
                    help="directory containing control-map checkpoints "
                         "(e.g. Depth-Anything-V2); each subdirectory's config.json "
-                        "declares the kind it implements")
+                        "declares the kind it implements (default: "
+                        "thenoise/controlmaps under --store-dir or $HF_HUB_CACHE)")
 
 
 def _add_controlmap_option_args(p: argparse.ArgumentParser) -> None:
@@ -274,6 +305,7 @@ def build_parser() -> argparse.ArgumentParser:
     # and only the pixel-upscale tab is usable.
     serve = sub.add_parser("serve", help="run the FastAPI HTTP server")
     _add_model_paths(serve, required=False)
+    _add_recipe_args(serve)
     _add_dit_low(serve)
     _add_av_components(serve)
     _add_upscaler_args(serve)
@@ -294,13 +326,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     # generate
     gen = sub.add_parser("generate", help="run one generation and save a PNG")
-    _add_model_paths(gen)
+    _add_model_paths(gen, required=False)
+    _add_recipe_args(gen)
     _add_generation_args(gen)
 
     # edit
     edit = sub.add_parser("edit", help="edit an image from an instruction "
                                         "(image + prompt -> edited image)")
-    _add_model_paths(edit)
+    _add_model_paths(edit, required=False)
+    _add_recipe_args(edit)
     _add_generation_args(edit, out_default="out_edit.png")
     edit.add_argument("--image", action="append", required=True, metavar="PATH",
                       help="input image(s) to edit; repeatable for multiple "
@@ -308,7 +342,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     # video
     video = sub.add_parser("video", help="run one generation and save a clip")
-    _add_model_paths(video)
+    _add_model_paths(video, required=False)
+    _add_recipe_args(video)
     _add_dit_low(video)
     _add_av_components(video)
     _add_video_args(video)
@@ -316,6 +351,7 @@ def build_parser() -> argparse.ArgumentParser:
     # mesh
     mesh = sub.add_parser("mesh", help="run one shape generation and save a mesh")
     _add_mesh_paths(mesh)
+    _add_recipe_args(mesh)
     _add_mesh_args(mesh)
 
     # upscale
@@ -344,6 +380,7 @@ def build_parser() -> argparse.ArgumentParser:
                      help="implementation to use for the chosen type "
                           "(default: the type's own)")
     _add_controlmap_args(pre)
+    _add_store_dir(pre)   # its control-map pool is under the store
     pre.add_argument("--list", action="store_true",
                      help="list the available control-map types and exit")
     _add_controlmap_option_args(pre)
@@ -352,5 +389,46 @@ def build_parser() -> argparse.ArgumentParser:
                           "extra --type values add a _<type> suffix "
                           "(default: out_control.png)")
     _add_device_arg(pre)
+
+    # models: the recipes and the pools, and which of their files are here
+    models = sub.add_parser("models",
+                            help="list the recipes, say which of their checkpoints are "
+                                 "in the store, fetch one, or put its files back "
+                                 "(needs no model)")
+    models.add_argument("action",
+                        choices=["list", "show", "download", "rm", "pools"],
+                        help="list every recipe, show one of them or one pool, fetch the "
+                             "files one of them names, delete those files and keep the "
+                             "recipe, or list the pools of shared checkpoints")
+    models.add_argument("name", nargs="?", default="",
+                       help="for show, download and rm: a recipe by the name the listing "
+                            "shows it under (or its file's own name), a pool: controlmaps, "
+                            "upscalers, loras, or `lora` to reach one LoRA by repository")
+    models.add_argument("extra", nargs="?", default="", metavar="SPEC",
+                       help="with download or rm `lora`: the LoRA. For download "
+                            "<org>/<repo>, <org>/<repo>:<path> or a huggingface.co URL of "
+                            "one file; for rm the name it is listed under")
+    models.add_argument("--as", dest="as_name", default="", metavar="NAME",
+                        help="with download lora: land the file under this name rather than "
+                            "the one the repository gives it (.safetensors is added)")
+    models.add_argument("--into", default="", metavar="DIR",
+                        help="with download lora: a subdirectory of the pool, to keep "
+                            "several LoRAs of one model apart")
+    _add_store_args(models)
+    models.add_argument("--dry-run", action="store_true",
+                        help="with download: what would be fetched, its size and the room "
+                            "available; with rm: which files would go. Writes nothing")
+    models.add_argument("--keep", action="append", default=[], metavar="ROLE",
+                        help="with rm, repeatable: leave this checkpoint alone, named as "
+                             "the recipe writes it (vae, text_encoder, dit_low) or as the "
+                             "flag that reaches it (dit). A role the recipe has not got "
+                             "is refused")
+    models.add_argument("--variant", default="", metavar="ID",
+                        help="with a pool, for download and rm: which entry of it, as "
+                             "`models pools` shows the ids, or `all` for the whole pool. "
+                             "Every default entry otherwise — the small depth model and "
+                             "both of pose's checkpoints, and the x2 upscaler")
+    models.add_argument("--json", action="store_true",
+                        help="answer as JSON: the same listing, for a script to read")
 
     return parser

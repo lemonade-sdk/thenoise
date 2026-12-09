@@ -13,12 +13,8 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
-from .api_errors import guarded, json_error
+from .api_errors import REFUSALS, guarded, json_error
 from .jobs import JobPlan, JobQueue, mime_type
-
-#: A full queue and a model that cannot take the job are neither the caller's fault nor
-#: a fault worth a traceback.
-_REFUSALS = {OverflowError: 429, RuntimeError: 503}
 
 
 def content_response(path: Path) -> FileResponse:
@@ -34,10 +30,11 @@ def accepted(snapshot: dict) -> dict:
             for key in ("id", "kind", "status", "model", "created_at")}
 
 
-def submit_job(queue: JobQueue, failure: str, plan: Callable[[], JobPlan]):
+def submit_job(queue: JobQueue, failure: str, plan: Callable[[], JobPlan], *,
+               statuses: dict[type[Exception], int] = REFUSALS):
     """Resolve and queue one request, answering 202 with the accepted job."""
     return guarded(failure, lambda: queue.submit(plan()), accepted,
-                   envelope=json_error, statuses=_REFUSALS)
+                   envelope=json_error, statuses=statuses)
 
 
 def install_job_routes(app: FastAPI, queue: JobQueue) -> None:
@@ -59,6 +56,8 @@ def install_job_routes(app: FastAPI, queue: JobQueue) -> None:
         status, path = queue.content(job_id)
         if status == "not_found":
             return json_error(404, "unknown job")
+        if status == "no_content":
+            return json_error(409, "job has no content")
         if status != "completed":
             return json_error(409, f"job is {status}")
         if not path.is_file():

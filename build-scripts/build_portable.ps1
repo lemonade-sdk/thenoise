@@ -50,8 +50,8 @@ $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $PbsTag = if ($env:PBS_TAG) { $env:PBS_TAG } else { "20260901" }
 $PbsPy = if ($env:PBS_PY) { $env:PBS_PY } else { "3.14.7" }
 $PyVer = if ($env:PYVER) { $env:PYVER } else { "3.14" }
-$TorchVer = if ($env:TORCH_VER) { $env:TORCH_VER } else { "2.14.0+rocm10.1.0rc2" }
-$TorchVisionVer = if ($env:TORCHVISION_VER) { $env:TORCHVISION_VER } else { "0.29.0a0+rocm10.1.0rc2" }
+$TorchVer = if ($env:TORCH_VER) { $env:TORCH_VER } else { "2.14.0+rocm10.3.0rc0" }
+$TorchVisionVer = if ($env:TORCHVISION_VER) { $env:TORCHVISION_VER } else { "0.29.0+rocm10.3.0rc0" }
 $TorchIndex = if ($env:TORCH_INDEX) { $env:TORCH_INDEX } else { "https://rc.repo.amd.com/rocm/whl-next/" }
 
 $SP = "Lib\site-packages"
@@ -127,7 +127,14 @@ pip-deep install --index-url $TorchIndex `
 pip-deep install --index-url $TorchIndex `
   --extra-index-url https://pypi.org/simple/ `
   "torchvision[${GfxDevices}]==${TorchVisionVer}"
-pip-deep install "triton-windows<3.9"
+# Upstream triton ships no Windows wheels, and torch declares its Triton pin only
+# for Linux, so this is the one place Triton enters a Windows bundle. The minor
+# version has to be the one this torch was built against: the ROCm wheels carry
+# Triton 3.9 (the index's triton-3.9.0+…rocm10.3.0rc0 answers the same ROCm stamp
+# as TORCH_VER), where the CUDA wheels declare triton~=3.8.0. The pin allows that
+# minor and stops a later one being pulled under the installed torch, so it moves
+# together with TORCH_VER.
+pip-deep install "triton-windows<3.10"
 
 say "Installing thenoise + dependencies (from $RepoRoot)"
 # torch is intentionally absent from pyproject.toml. A constraints file is
@@ -135,6 +142,17 @@ say "Installing thenoise + dependencies (from $RepoRoot)"
 $Constraints = Join-Path $env:TEMP "thenoise-constraints.txt"
 Set-Content -Path $Constraints -Value "torch==${TorchVer}`ntorchvision==${TorchVisionVer}"
 pip-deep install --constraint $Constraints $RepoRoot
+
+# The recipe set, so `--recipe NAME` and `thenoise models list` work with no checkout
+# next to the bundle (built_in_dir() looks for recipes/ beside the bundle root, which is
+# where python.exe lives in this layout).
+say "Bundling recipes"
+Copy-Item -Recurse (Join-Path $RepoRoot "recipes") (Join-Path $Root "recipes")
+
+# The pool manifests, for the same reason: `thenoise models download controlmaps` and
+# `models pools` read pools/, which pools_dir() finds beside the bundle root.
+say "Bundling pool manifests"
+Copy-Item -Recurse (Join-Path $RepoRoot "pools") (Join-Path $Root "pools")
 
 
 # -------------------------------------------------------------- 3. launcher --
@@ -151,10 +169,6 @@ Set-Location $Root
 Get-ChildItem $SPDir -Directory -ErrorAction SilentlyContinue |
   Where-Object { $_.Name -match '^(pip|wheel)[-.].*$' } |
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-Get-ChildItem $Root -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
-  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-Get-ChildItem $Root -Recurse -Filter "*.pyc" -ErrorAction SilentlyContinue |
-  Remove-Item -Force -ErrorAction SilentlyContinue
 
 # torch test/benchmark (NOT torch.testing - imported at runtime)
 Remove-Item -Recurse -Force "$SPDir\torch\test", "$SPDir\torch\benchmarks" -ErrorAction SilentlyContinue
@@ -175,6 +189,22 @@ foreach ($d in @("test", "tkinter", "idlelib", "turtledemo", "ensurepip")) {
   Remove-Item -Recurse -Force "$Root\Lib\$d" -ErrorAction SilentlyContinue
 }
 
+# rocprofiler-sdk ships its Python bindings for every CPython it was built
+# against; only the bundle's own ABI is ever on sys.path. No-op where the wheel
+# does not lay the bindings out per interpreter.
+Get-ChildItem "$SPDir\_rocm_sdk_core\lib" -Directory -ErrorAction SilentlyContinue |
+  Where-Object { $_.Name -like "python3.*" -and $_.Name -ne "python$PyVer" } |
+  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+# Vendored SDK self-tests.
+Get-ChildItem "$SPDir\_rocm_sdk_core\share\rocprofiler-sdk", "$SPDir\_rocm_sdk_core\share\amd_smi" `
+  -Directory -Filter "tests" -ErrorAction SilentlyContinue |
+  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+# The Linux build also drops librpp and Triton's CUDA toolchain. Neither is
+# touched here: the Windows bundle installs triton-windows, and which backend a
+# ROCm GPU resolves to there is not something this script establishes.
+
 # Do NOT strip DLLs/PYDs - AMD ROCm wheels rely on their exact layout.
 
 # ------------------------------------------------------------- 5. verify ----
@@ -190,6 +220,33 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $Py -c "import av; print('av', av.__version__)"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $Py -m thenoise --help 2>$null
+# The recipe set has to be found by the bundled interpreter, not by this checkout.
+$Found = & $Py -c "import thenoise.store.recipes as r; print(r.built_in_dir())"
+$Want = (Resolve-Path (Join-Path $Root "recipes")).Path
+if ($Found.ToLower() -ne $Want.ToLower()) {
+  say "bundled recipes\ not found by built_in_dir() (found: $Found)"
+  exit 1
+}
+$Listed = & $Py -m thenoise models list
+if ($LASTEXITCODE -ne 0) { say "models list failed"; exit $LASTEXITCODE }
+$Listed | Select-Object -First 1
+$Found = & $Py -c "import thenoise.store.pools as p; print(p.pools_dir())"
+$Want = (Resolve-Path (Join-Path $Root "pools")).Path
+if ($Found.ToLower() -ne $Want.ToLower()) {
+  say "bundled pools\ not found by pools_dir() (found: $Found)"
+  exit 1
+}
+$Pools = & $Py -m thenoise models pools
+if ($LASTEXITCODE -ne 0) { say "models pools failed"; exit $LASTEXITCODE }
+$Pools | Select-Object -First 1
+
+# The verify imports above write bytecode, so this sweep cannot live with the
+# other trims.
+Get-ChildItem $Root -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
+  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem $Root -Recurse -Filter "*.pyc" -ErrorAction SilentlyContinue |
+  Remove-Item -Force -ErrorAction SilentlyContinue
+
 say "=== Bundle size ==="
 $Size = (Get-ChildItem $Root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
 say ("{0:N0} MB total" -f ($Size / 1MB))

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "thenoise"
-version = "0.18.0"
+version = "0.19.1"
 description = "Diffusion inference engine targeting ROCm"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -26,12 +26,11 @@ dependencies = [
     "tqdm",
     "av>=14",
     "sentencepiece>=0.2",
+    "huggingface-hub>=1.0",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest"]
-# Download helpers in scripts/ (not needed at runtime).
-scripts = ["huggingface-hub>=0.34.3"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -62,6 +61,7 @@ packages = [
     "thenoise.postprocess",
     "thenoise.controlmap",
     "thenoise.samplers",
+    "thenoise.store",
     "thenoise.text_encoders",
     "thenoise.ui",
     "thenoise.upscale",

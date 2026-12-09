@@ -12,6 +12,8 @@ solver carry both streams. See :func:`carry_ratio`.
 """
 from __future__ import annotations
 
+from typing import Sequence, Tuple
+
 import torch
 
 from thenoise.utils.math import time_shift
@@ -28,6 +30,32 @@ def get_sigmas(steps: int, *, shift: float) -> list[float]:
     puts the model's working range.
     """
     return [time_shift(1.0 - i / steps, shift) for i in range(steps)] + [0.0]
+
+
+def shifted_grid(grid: Sequence[float], shift: float) -> Tuple[float, ...]:
+    """A released sigma grid with a flow shift applied to its points. Both ends are fixed
+    points of the shift, so a run on the result still opens on pure noise and closes on
+    zero.
+    """
+    return tuple(time_shift(float(sigma), shift) for sigma in grid)
+
+
+def lie_sigma(index: int, ratios: Sequence[float], ladder: Sequence[float]) -> float:
+    """The timestep step ``index`` of ``ladder`` is told instead of the one it stands at.
+
+    A ratio is a fraction of the gap to a neighbour: ``+`` walks toward the noisier step
+    ahead, ``-`` toward the cleaner one behind, and ``0.0`` — or a step past the end of
+    ``ratios`` — leaves it alone. The answer stays inside the ladder's own span.
+    """
+    own = float(ladder[index])
+    if index >= len(ratios) or ratios[index] == 0.0:
+        return own
+    ratio = ratios[index]
+    if ratio > 0.0:
+        neighbour = float(ladder[index - 1]) if index else own
+        return min(max(own + ratio * (neighbour - own), 0.0), 1.0)
+    neighbour = float(ladder[index + 1]) if index + 1 < len(ladder) else own
+    return min(max(own + ratio * (own - neighbour), 0.0), 1.0)
 
 
 def reshift(sigma: float, *, from_shift: float, to_shift: float) -> float:
@@ -91,7 +119,9 @@ __all__ = [
     "carry",
     "carry_ratio",
     "get_sigmas",
+    "lie_sigma",
     "reshift",
     "shift_ratio",
+    "shifted_grid",
     "time_shift",
 ]

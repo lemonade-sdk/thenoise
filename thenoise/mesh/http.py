@@ -21,9 +21,8 @@ class MeshRequest(MediaRequest, MeshSpec):
 
 
 def install_mesh_routes(app: FastAPI, queue: JobQueue,
-                        planner: Callable[[MeshSpec], JobPlan],
-                        model_name: str) -> None:
-    install_media_routes(app, queue, planner, model_name, "mesh", MeshRequest)
+                        planner: Callable[[MeshSpec], JobPlan]) -> None:
+    install_media_routes(app, queue, planner, "mesh", MeshRequest)
 
 
 __all__ = ["MeshRequest", "install_mesh_routes"]

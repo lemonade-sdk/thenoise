@@ -9,7 +9,7 @@ they are passed.
 
 - Text-to-image **and editing** (one or more reference images + instruction)
 - Reference-latent **KV cache** — automatic for edits
-- Built-in defaults: **2048×2048, 4 steps, guidance 1.0, euler** — guidance is distilled
+- Built-in defaults: **2048×2048, 6 steps, guidance 1.0, euler** — guidance is distilled
   in, so a negative prompt buys nothing
 - 21 GB int8-convrot DiT, 40 GB bf16; roughly 48 GB resident with the int8 pair
 - Tokenizer and image preprocessor are vendored in this repository; nothing is fetched
@@ -29,7 +29,7 @@ they are passed.
 | Text encoder | Qwen3-VL 32B |
 | Editing | ✓ |
 | KV cache | ✓ (references, automatic for edits) |
-| Default settings | 2048×2048, 4 steps, guidance 1.0, euler |
+| Default settings | 2048×2048, 6 steps, guidance 1.0, euler |
 
 ## Lemonade recipes
 
@@ -43,7 +43,7 @@ recipes, each pinning the three checkpoints and the defaults:
 
 INT8-ConvRot, 768x1024:
 
-- Generate @ 4 steps: **~4.1 s**
+- Generate @ 6 steps: **~6.7 s**
 
 ## Examples
 
@@ -64,15 +64,8 @@ INT8-ConvRot, 768x1024:
 ## Download
 
 ```bash
-# bf16 DiT (40 GB) + the int8-convrot Qwen3-VL-32B text encoder + the VAE
-.venv/bin/python scripts/download.py --model h3-image
-
-# int8-convrot DiT (21 GB instead of 40)
-.venv/bin/python scripts/download.py --model h3-image --int8-convrot
+./thenoise.sh models download H3-Image
 ```
-
-The three files land under `./models/h3-image/` in `diffusion_models/`, `text_encoders/`
-and `vae/`. Plan the download without fetching with `--dry-run`.
 
 ## Usage
 
@@ -80,9 +73,7 @@ Generate:
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/h3-image/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors \
-  --vae ./models/h3-image/vae/minimax_h3_image_vae_fp16.safetensors \
-  --text-encoder ./models/h3-image/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --recipe H3-Image-INT8 \
   --prompt "a half-eaten croissant on a ceramic plate, window light" \
   --out croissant.png
 ```
@@ -91,17 +82,10 @@ Edit:
 
 ```bash
 ./thenoise.sh edit \
-  --dit ./models/h3-image/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors \
-  --vae ./models/h3-image/vae/minimax_h3_image_vae_fp16.safetensors \
-  --text-encoder ./models/h3-image/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --recipe H3-Image-INT8 \
   --image /tmp/fox.png \
   --prompt "put the fox in snow, keep its pose" --out /tmp/fox_snow.png
 ```
-
-4 steps is the default and the fast end of the quality curve; the model was distilled on
-a 6-step schedule, so `--steps 6` is the other setting worth trying on a subject you
-care about. Guidance above 1.0 costs a second pass per step, and the reference images are
-kept in both passes — they are the edit's subject, not something to negate.
 
 `--upscale` here is a codec round trip (decode, resize, re-encode): there is no
 upscaler trained for this model's latents.

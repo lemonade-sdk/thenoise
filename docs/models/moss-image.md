@@ -27,9 +27,9 @@ packed 128-channel one at 16 pixels per cell.
 | Spec | Data |
 |---|---|
 | Architecture | joint-stream DiT (flow matching), 42 blocks, dim 3072, 24 heads |
-| Download size | ~14 GB int8-convrot (5.0 GB DiT + 9.1 GB text encoder + 0.3 GB VAE); ~19 GB with the bf16 DiT |
-| VAE | Flux.2 AE, 128-ch packed latent at 16× (the file Flux.2 Klein uses) |
-| Text encoder | Qwen3.5-9B, int8-convrot (the only release); its vision tower reads a reference |
+| Download size | 14.4 GB int8-convrot (5.0 GB DiT + 9.1 GB text encoder + 0.25 GB VAE); 18.9 GB with the bf16 DiT |
+| VAE | Flux.2 AE with the **small decoder** — 96-ch decode stages, ~1.4× faster and lighter at decode, same latents. `--vae` takes the full 0.34 GB decoder if you want it |
+| Text encoder | Qwen3.5-9B, int8-convrot in every recipe; its vision tower reads a reference |
 | Reference | `vision` only — it reaches the DiT as conditioner tokens, never as a latent |
 | KV cache | — |
 | Default settings | 1024×1024, 25 steps, guidance 3.0, er_sde |
@@ -76,38 +76,20 @@ INT8-ConvRot, [8 step DMD LoRA](https://huggingface.co/lodestones/MOSS-Image-SFT
 ## Download
 
 ```bash
-# bf16 DiT (default)
-.venv/bin/python scripts/download.py --model moss-image
-
-# int8-convrot DiT (the text encoder is int8-convrot either way)
-.venv/bin/python scripts/download.py --model moss-image --int8-convrot
-
-# the 8-step distilled DiT of either checkpoint (--variant 8steps | base-8steps)
-.venv/bin/python scripts/download.py --model moss-image --variant 8steps
-
-# ... and BFL's small-decoder AE, which decodes ~1.4x faster into the same latents
-.venv/bin/python scripts/download.py --model moss-image --small-decoder
+./thenoise.sh models download MOSS-Image-SFT
 ```
-
-The VAE is the Flux.2 AE, so if you already have Flux.2 Klein's files, point
-`--vae` at that `flux2-vae.safetensors` instead of downloading it again.
 
 ## Usage
 
 Generate:
 
 ```bash
-./thenoise.sh serve \
-  --dit ./models/moss-image/diffusion_models/moss_image_sft_int8_convrot.safetensors \
-  --text-encoder ./models/moss-image/text_encoders/qwen3.5_9b_int8_convrot.safetensors \
-  --vae ./models/moss-image/vae/flux2-vae.safetensors
+./thenoise.sh serve --recipe MOSS-Image-SFT-INT8
 ```
 
 ```bash
 ./thenoise.sh generate "a half-eaten croissant on a ceramic plate, window light" \
-  --dit ./models/moss-image/diffusion_models/moss_image_sft_int8_convrot.safetensors \
-  --text-encoder ./models/moss-image/text_encoders/qwen3.5_9b_int8_convrot.safetensors \
-  --vae ./models/moss-image/vae/flux2-vae.safetensors
+  --recipe MOSS-Image-SFT-INT8
 ```
 
 ## Reading a reference (`vision`) — experimental
@@ -121,9 +103,7 @@ of over it.
 
 ```bash
 ./thenoise.sh edit \
-  --dit ./models/moss-image/diffusion_models/moss_image_sft_int8_convrot.safetensors \
-  --text-encoder ./models/moss-image/text_encoders/qwen3.5_9b_int8_convrot.safetensors \
-  --vae ./models/moss-image/vae/flux2-vae.safetensors \
+  --recipe MOSS-Image-SFT-INT8 \
   --image /tmp/fox.png --prompt "the same fox asleep on a red scarf"
 ```
 

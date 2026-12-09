@@ -23,7 +23,7 @@ from thenoise.api import (
 )
 from thenoise.controlmap.options import OPTIONS_BY_KIND
 from thenoise.postprocess import POSTPROCESS_NAMES, PostprocessOptions
-from thenoise.runtime import Runtime, Settings
+from thenoise.runtime import Loaded, ModelPaths, Runtime, Settings
 from thenoise.samplers import SAMPLERS
 from thenoise.utils.attention import ATTENTION_METHODS
 from ui_form import fields, menu_names, page_ids, pane_html, panes, read, scripts
@@ -67,7 +67,7 @@ def _runtime(tmp_path=None, pipeline=None):
     runtime = Runtime(Settings())
     runtime._pipeline = pipeline if pipeline is not None else FakePipeline()
     runtime._model = type("Model", (), {"MEDIUM": "image"})()
-    runtime._model_name = "fake"
+    runtime._loaded = Loaded(engine="fake", paths=ModelPaths("dit"))
     if tmp_path is not None:
         (tmp_path / "RealESRGAN_x4.safetensors").write_text("x")
         (tmp_path / "sub").mkdir()
@@ -546,7 +546,7 @@ def test_edit_decodes_a_single_image():
     from PIL import Image
 
     req = EditRequest(prompt="make it sunny", image=_png_b64())
-    request = req.to_edit_request()
+    request = req.to_spec()
 
     assert isinstance(request.image, Image.Image)
     assert request.image.size == (2, 2)
@@ -555,7 +555,7 @@ def test_edit_decodes_a_single_image():
 
 def test_edit_decodes_a_list_of_images():
     req = EditRequest(prompt="blend", image=[_png_b64((2, 2)), _png_b64((4, 4))])
-    images = req.to_edit_request().image
+    images = req.to_spec().image
     assert [img.size for img in images] == [(2, 2), (4, 4)]
 
 
@@ -564,7 +564,7 @@ def test_edit_input_keeps_its_alpha():
     from PIL import Image
 
     req = EditRequest(prompt="cut it out", image=_rgba_png_b64())
-    image = req.to_edit_request().image
+    image = req.to_spec().image
 
     assert image.mode == "RGBA"
     assert image.getpixel((0, 0))[3] == 0
@@ -572,7 +572,7 @@ def test_edit_input_keeps_its_alpha():
 
 def test_edit_input_of_an_opaque_image_stays_rgb():
     """No alpha in the request -> no alpha handed to the pipeline."""
-    assert EditRequest(prompt="x", image=_png_b64()).to_edit_request().image.mode == "RGB"
+    assert EditRequest(prompt="x", image=_png_b64()).to_spec().image.mode == "RGB"
 
 
 def test_edit_returns_png(client):
@@ -686,25 +686,26 @@ def test_upscale_works_without_a_model(client, monkeypatch):
 # ---------------------------------------------------------------- /controlmaps
 
 
-def test_controlmaps_lists_kinds_and_defaults():
+def test_controlmaps_lists_kinds_and_defaults(no_shipped_pools):
     """Extraction needs no diffusion model, so the UI can always fill its dropdowns."""
     res = _endpoint(create_app(_empty_runtime()), "/controlmaps")()
     # The option schemas are the fields each kind takes; asserted on their own below.
     assert set(res["options"]) == set(OPTIONS_BY_KIND)
-    del res["options"]
-    assert res == {
-        "controlmaps": {
-            "canny": ["canny"],
-            "lineart": ["lineart"],
-            "softedge": ["softedge"],
-        },
-        "defaults": {
-            "canny": "canny",
-            "lineart": "lineart",
-            "softedge": "softedge",
-        },
-        "detectors": [],
+    assert res["controlmaps"] == {
+        "canny": ["canny"],
+        "lineart": ["lineart"],
+        "softedge": ["softedge"],
     }
+    assert res["defaults"] == {
+        "canny": "canny",
+        "lineart": "lineart",
+        "softedge": "softedge",
+    }
+    assert res["detectors"] == []
+    # The kinds whose checkpoints are absent are said with the command that brings them.
+    assert set(res["missing"]) == {"depth", "pose"}
+    assert all("models download controlmaps" in one for one in res["missing"].values())
+    assert res["fetchable"] == []
 
 
 def test_controlmaps_describe_the_options_of_every_kind():
@@ -719,29 +720,28 @@ def test_controlmaps_describe_the_options_of_every_kind():
     assert res["options"]["pose"][0]["pool"] == "detectors"
 
 
-def test_controlmaps_list_discovered_depth_checkpoints(tmp_path):
-    """A controlmap dir on disk widens what the dropdowns offer."""
+def test_controlmaps_list_discovered_depth_checkpoints(tmp_path, no_shipped_pools):
+    """A controlmap dir on disk widens what the dropdowns offer, and stops depth being
+    reported as a gap."""
     directory = tmp_path / "depth_anything_v2_small"
     directory.mkdir()
     (directory / "config.json").write_text('{"model_type": "depth_anything"}')
     runtime = Runtime(Settings(controlmap_dir=str(tmp_path)))
     res = _endpoint(create_app(runtime), "/controlmaps")()
-    del res["options"]
-    assert res == {
-        "controlmaps": {
-            "canny": ["canny"],
-            "lineart": ["lineart"],
-            "softedge": ["softedge"],
-            "depth": ["depth_anything_v2_small"],
-        },
-        "defaults": {
-            "canny": "canny",
-            "lineart": "lineart",
-            "softedge": "softedge",
-            "depth": "depth_anything_v2_small",
-        },
-        "detectors": [],
+    assert res["controlmaps"] == {
+        "canny": ["canny"],
+        "lineart": ["lineart"],
+        "softedge": ["softedge"],
+        "depth": ["depth_anything_v2_small"],
     }
+    assert res["defaults"] == {
+        "canny": "canny",
+        "lineart": "lineart",
+        "softedge": "softedge",
+        "depth": "depth_anything_v2_small",
+    }
+    assert res["detectors"] == []
+    assert set(res["missing"]) == {"pose"}
 
 
 def test_controlmaps_list_the_pose_checkpoints(tmp_path):
@@ -860,18 +860,18 @@ def test_controlmap_missing_depth_weights_names_the_download(client, tmp_path):
         "/controlmap", json={"image_b64": _edged_png_b64(), "type": "depth"}
     )
     assert res.status_code == 400
-    assert "scripts/download.py --model controlmaps" in res.text
+    assert "thenoise models download controlmaps" in res.text
 
 
 def test_controlmap_a_pose_request_without_checkpoints_names_the_pose_download(client, tmp_path):
     """The remedy has to be the one that fetches *this* kind, pose being two checkpoints
     of its own rather than the depth model the default variant downloads."""
-    runtime = Runtime(Settings(controlmap_dir=str(tmp_path)))
+    runtime = Runtime(Settings(store_dir=str(tmp_path)))
     res = client(runtime).post(
         "/controlmap", json={"image_b64": _edged_png_b64(), "type": "pose"}
     )
     assert res.status_code == 400
-    assert "--model controlmaps --variant pose" in res.text
+    assert "thenoise models download controlmaps --variant pose" in res.text
 
 
 def test_a_pose_request_becomes_the_pose_options():
@@ -925,8 +925,6 @@ def test_controlmap_backend_failure_is_500(client, monkeypatch):
     [
         # ``out`` is a Literal["png", "json"].
         ("/text2image", {"prompt": "x", "out": "webp"}),
-        # ``prompt`` is required.
-        ("/text2image", {"width": 64}),
         # ``pixel_upscaler`` is required on /upscale.
         ("/upscale", {"image_b64": "abc"}),
         # ``image`` is required on /edit.
@@ -939,11 +937,29 @@ def test_controlmap_backend_failure_is_500(client, monkeypatch):
         # ``type`` only accepts the implemented control-map kinds.
         ("/controlmap", {"image_b64": "abc", "type": "normals"}),
     ],
-    ids=["bad-out", "missing-prompt", "missing-upscaler", "missing-image",
+    ids=["bad-out", "missing-upscaler", "missing-image",
          "sigmas-string", "sigmas-not-numbers", "missing-map-image", "unknown-map-type"],
 )
 def test_invalid_payload_is_rejected_by_pydantic(client, path, payload):
     assert client(_runtime()).post(path, json=payload).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "path,payload,field",
+    [
+        ("/text2image", {}, "requests"),
+        ("/text2image", {"prompt": ""}, "requests"),
+        ("/text2image", {"prompt": "", "negative_prompt": ""}, "requests"),
+        # An instruction is the thing an edit is usually asked for; without one it is a
+        # rebuild of the picture, which the model can be told to do in words.
+        ("/edit", {"image": _png_b64()}, "edit_requests"),
+    ],
+    ids=["omitted", "empty", "both-empty", "edit-without-instruction"],
+)
+def test_a_run_conditioned_on_nothing_reaches_the_model_that_way(client, path, payload, field):
+    pipeline = FakePipeline()
+    assert client(_runtime(pipeline=pipeline)).post(path, json=payload).status_code == 200
+    assert [one.prompt for one in getattr(pipeline, field)] == [""]
 
 
 # ----------------------------------------------------------------------- static

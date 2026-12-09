@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Iterator, List, Optional, Sequence, Tuple
 
 import torch
+import torch.nn.functional as F
 
 from thenoise.dit.h3 import (
     H3_AV_SIGNATURE,
@@ -45,6 +46,9 @@ from thenoise.models.config import (
 )
 from thenoise.models.video_base import Condition, VideoModel, Waveform
 from thenoise.samplers import Step
+from thenoise.upscale import (UPSCALER_ROLE, STRATEGIES, LatentUpscaler, Refine,
+                              Strategy, UpscalerSpec)
+from thenoise.upscale.h3_net import load_h3_latent_resizer
 from thenoise.utils.sol_attention import routing_unavailable
 from thenoise.utils.image_tensor import (
     ReferenceSizing, cover_crop, resize_to_short_edge)
@@ -110,13 +114,39 @@ class _Streams:
         return torch.cat((video.reshape(1, -1), audio.reshape(1, -1)), dim=1)
 
 
+class _ClipResizer(LatentUpscaler):
+    """The picture half of the pack at the canvas the run stands on — during a pass, still
+    the sampled one, since it grows on the way out — with its sound riding through.
+    """
+
+    scale = 2
+
+    def __init__(self, model):
+        self.model = model
+        self.components = {UPSCALER_ROLE: model.upscaler}
+
+    def __call__(self, latents: torch.Tensor) -> torch.Tensor:
+        model = self.model
+        streams = model._streams(model.step_params)
+        video, audio = streams.split(latents)
+        grown = model.upscaler(
+            video.to(model.device, model.dtype),
+            (self.scale * video.shape[-2], self.scale * video.shape[-1]))
+        return streams.join(grown.float(), audio)
+
+
+STRATEGIES["h3:resizer2d"] = Strategy(_ClipResizer.scale,
+                                      lambda model, spec: _ClipResizer(model),
+                                      roles=(UPSCALER_ROLE,))
+
+
 class H3VideoModel(VideoModel):
     """MiniMax H3: video with audio, keyed on frames or conditioned on references."""
 
     name = "h3_video"
 
     REQUIRED_COMPONENTS = ("vae", "text_encoder")
-    COMPONENT_ROLES = ("audio_vae",)
+    COMPONENT_ROLES = ("audio_vae", UPSCALER_ROLE)
 
     DEFAULT_PREFS = {
         **VideoModel.DEFAULT_PREFS,
@@ -129,7 +159,9 @@ class H3VideoModel(VideoModel):
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
                                   "ref2v": True}}
 
-    LATENT_UPSCALE = None
+    LATENT_UPSCALE = UpscalerSpec("h3:resizer2d", scale=2,
+                                  refine=Refine(ladder=(0.20, 0.0), steps=4,
+                                                sampler="euler"))
 
     #: What the canvas means to a reference: an area to fit into, never a frame to crop
     #: to. ``guide_fit`` restates the cap as the run's own canvas.
@@ -181,6 +213,16 @@ class H3VideoModel(VideoModel):
                 "pair"
             )
 
+        resizer_path = config.extra_paths.get(UPSCALER_ROLE, "")
+        self.upscaler = (load_h3_latent_resizer(
+            resizer_path, device=self._load_target(resizer_path), dtype=config.dtype)
+            if resizer_path else None)
+        if self.upscaler is not None and self.upscaler.latent_channels != self.vae.z_dim:
+            raise ValueError(
+                f"{resizer_path} resizes a {self.upscaler.latent_channels}-channel latent "
+                f"while this codec writes {self.vae.z_dim}; that is not this model's "
+                "latent space")
+
         logger.info("Loading H3 text encoder from %s", config.text_encoder_path)
         self.text_encoder = load_h3_text_encoder(
             config.text_encoder_path,
@@ -194,6 +236,8 @@ class H3VideoModel(VideoModel):
         self.memory.register("vae", self.vae)
         self.memory.register("audio_vae", self.audio_vae)
         self.memory.register("text_encoder", self.text_encoder)
+        if self.upscaler is not None:
+            self.memory.register(UPSCALER_ROLE, self.upscaler)
 
         self._reset_run()
         logger.info("H3 video model ready on %s (%s)", config.device, config.dtype)
@@ -296,6 +340,11 @@ class H3VideoModel(VideoModel):
             tags=getattr(cond, "tags", None),
             null_tags=getattr(cond, "null_tags", None),
         )
+
+    # ------------------------------------------------------------ latent pass
+    def latent_pass(self):
+        """The pass is the resizer checkpoint, so there is none until one is loaded."""
+        return self.LATENT_UPSCALE if self.upscaler is not None else None
 
     # ------------------------------------------------------------ the run
     def _guide_sound(self, latent: torch.Tensor, frame: Optional[int],
@@ -405,6 +454,7 @@ class H3VideoModel(VideoModel):
         self._streams_ = streams
         self._shift = float(self.ladder_shift(params))
         self._seed = params.seed
+        self._conditions = conditions
         self._keyframes = [one.to(dev, self.dtype) for one in [*video_rows, *ahead_video]]
         self._condition_audio = [one.to(dev, self.dtype)
                                  for one in [*sound_rows, *ahead_sound]]
@@ -420,6 +470,42 @@ class H3VideoModel(VideoModel):
         if self._null_layout is not None:
             self.dit.prepare_rope(self._null_layout, self.dtype, name="uncond")
         return latents
+
+    def renoise(self, latents: torch.Tensor, sigma: float, generator,
+                params) -> torch.Tensor:
+        """The picture rows only: re-noising the sound's would hand the trunk audio it is
+        not being told to rebuild, and the recipe keeps pass one's exactly. The pack's split
+        is a count, so it comes from ``params`` — the canvas this latent was just grown to —
+        and not from the run state, which still holds pass one's.
+        """
+        streams = self._streams(params)
+        video, audio = streams.split(latents)
+        noised = (sigma * torch.randn_like(video, generator=generator)
+                  + (1.0 - sigma) * video)
+        return streams.join(noised, audio)
+
+    def enter_refine(self, latents: torch.Tensor, cond, params,
+                     frames: Sequence[torch.Tensor] = ()) -> torch.Tensor:
+        """Re-pack at the canvas the cleaning walks: the trunk reads its geometry from run
+        state, so the layout and the rope tables are rebuilt rather than stretched.
+
+        A keyframe is a frame *of the clip*, so it is encoded again at the new canvas from
+        the pixels the request pinned. A reference is looked at whatever its size, so it
+        rides through on its own grid.
+        """
+        super().enter_refine(latents, cond, params, frames)
+        keyframes = [self._encode_pinned(one, params) for one in frames]
+        return self.prepare_latent(latents, cond, params, ref=keyframes or None,
+                                   ref_method="index_timestep_zero",
+                                   conditions=self._conditions)
+
+    def _encode_pinned(self, pixels: torch.Tensor, params) -> torch.Tensor:
+        """One pinned frame resampled in pixels, then encoded at the pass's canvas."""
+        grown = F.interpolate(pixels[None].to(self.device),
+                              size=(params.height, params.width),
+                              mode="bilinear", align_corners=False)
+        with torch.no_grad():
+            return self.vae.encode_pixels_to_latents(grown[:, :, None])
 
     def begin_sampling(self, schedule: List[Step]) -> None:
         """This run's sigmas, which a PDD head bank averages over."""
@@ -459,15 +545,20 @@ class H3VideoModel(VideoModel):
         if streams is None:
             raise RuntimeError("H3 video denoise_step outside a prepared run")
         video, carried = streams.split(latents)
-        own = h3_sampling.carry(carried, sigma, shift=self._shift)
+        # A cleaning holds the sound still: the trunk is told it is already clean and the
+        # answer for those rows is dropped, so nothing has to be restored afterwards.
+        refining = self._refining is not None
+        own = h3_sampling.carry(carried, 0.0 if refining else sigma, shift=self._shift)
         device = torch.device(self.device)
         video_velocity, audio_velocity = self.dit(
             video.to(device, self.dtype), own.to(device, self.dtype),
-            sigma, h3_sampling.audio_sigma(sigma, shift=self._shift),
+            sigma, 0.0 if refining else h3_sampling.audio_sigma(sigma, shift=self._shift),
             context, layout, self._keyframes, audio_conditions=self._condition_audio,
             tags=tags, seed=self._seed,
             sample_sigmas=self._sample_sigmas, rope=rope, attention=self._attention,
         )
+        if refining:
+            return streams.join(video_velocity.float(), torch.zeros_like(carried))
         # The audio's velocity comes back in its own variable; the pack carries a scaled
         # version of it, and the carry's own slope belongs to the answer.
         return streams.join(video_velocity.float(),
@@ -520,6 +611,7 @@ class H3VideoModel(VideoModel):
         self._streams_ = None
         self._shift = float(self.DEFAULT_PREFS["flow_shift"])
         self._seed = 0
+        self._conditions: Sequence[Condition] = ()
         self._keyframes: List[torch.Tensor] = []
         self._condition_audio: List[torch.Tensor] = []
         self._layout: Optional[Layout] = None
@@ -531,6 +623,7 @@ class H3VideoModel(VideoModel):
 
     def _clear_weights(self) -> None:
         self.dit = self.vae = self.audio_vae = self.text_encoder = None
+        self.upscaler = None
 
 
 def presented(images, guides) -> List[GuideMedia]:

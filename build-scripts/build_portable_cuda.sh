@@ -65,12 +65,15 @@ with open(sys.argv[1], 'w', encoding='utf-8') as f:
 print('CUDA PyTorch:', torch.__version__, 'CUDA runtime:', torch.version.cuda)
 PY
 
-echo "[cuda] Installing TheNoise and the model download helper"
-"$PY" -m pip install --no-cache-dir -c "$ROOT/cuda-constraints.txt" \
-  "$REPO_ROOT" 'huggingface-hub>=0.34.3'
-mkdir -p "$ROOT/scripts"
-cp "$REPO_ROOT/scripts/download.py" "$ROOT/scripts/download.py"
+echo "[cuda] Installing TheNoise and its dependencies"
+"$PY" -m pip install --no-cache-dir -c "$ROOT/cuda-constraints.txt" "$REPO_ROOT"
 "$PY" -m pip freeze > "$ROOT/requirements-frozen.txt"
+
+# `--recipe NAME` and `thenoise models download` read these with no checkout next to
+# the bundle: built_in_dir() looks for them beside the bundle root.
+echo "[cuda] Bundling recipes and pool manifests"
+cp -a "$REPO_ROOT/recipes" "$ROOT/recipes"
+cp -a "$REPO_ROOT/pools" "$ROOT/pools"
 
 echo "[cuda] Bundling C/C++ compiler for Triton and torch.compile"
 ZIG_TARBALL="$TMP/zig.tar.xz"
@@ -129,7 +132,8 @@ print('huggingface-hub:', huggingface_hub.__version__)
 print('av:', av.__version__)
 PY
   "$ROOT/bin/thenoise" --help >/dev/null
-  "$PY" "$ROOT/scripts/download.py" --model anima --dry-run >/dev/null
+  "$PY" -m thenoise models list | head -n1
+  "$PY" -m thenoise models pools | head -n1
 )
 
 {

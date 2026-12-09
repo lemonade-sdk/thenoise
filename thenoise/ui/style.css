@@ -183,7 +183,7 @@ body {
   display: flex;
   align-items: center;
   gap: .5rem;
-  margin-left: auto;
+  margin-left: .5rem;
   padding-left: 1rem;
 }
 
@@ -1305,4 +1305,227 @@ body.rgba_out .stage img {
     width: 80px;
     height: 80px;
   }
+}
+
+/* ---------------------------------------------------------------- the model chip */
+
+.model-chip {
+  align-self: center;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .45rem .85rem;
+  font-size: .8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.model-chip:hover {
+  border-color: var(--faint);
+}
+
+.model-chip .model-dot {
+  flex: none;
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.model-chip.state-empty .model-dot {
+  background: var(--faint);
+}
+
+.model-chip.state-busy .model-dot {
+  background: var(--accent);
+  animation: pulse 1.3s ease-in-out infinite;
+}
+
+.model-chip.state-busy #model_chip_name {
+  color: var(--dim);
+}
+
+.model-chip-state {
+  color: var(--dim);
+  font-weight: 500;
+}
+
+.model-caret {
+  color: var(--faint);
+  font-size: .68rem;
+}
+
+body.swapping #generate,
+body.swapping #edit_btn,
+body.swapping #video_generate,
+body.swapping #mesh_generate {
+  opacity: .45;
+  cursor: progress;
+}
+
+/* -------------------------------------------------------------- the model chooser */
+
+.model-box {
+  width: min(640px, calc(100vw - 2rem));
+}
+
+.model-resident {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.model-resident-main {
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+  min-width: 0;
+}
+
+.model-resident-name {
+  font-weight: 700;
+}
+
+.model-resident-sub {
+  font-size: .78rem;
+  color: var(--dim);
+}
+
+.model-resident-actions {
+  display: flex;
+  flex: none;
+  gap: .4rem;
+}
+
+.model-actions {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  margin-top: .7rem;
+  min-height: 1.4em;
+}
+
+.pool-fill {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  margin-top: .45rem;
+}
+
+.pool-fill .btn {
+  align-self: flex-start;
+}
+
+.pool-fill .job-progress {
+  margin-top: 0;
+}
+
+.pool-fill .hint.fill-error {
+  color: var(--err);
+}
+
+.model-search {
+  margin-top: .7rem;
+}
+
+.model-search input {
+  width: 100%;
+  background: var(--input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: .5rem .65rem;
+  font-size: .82rem;
+}
+
+.model-search input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.model-list {
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .8rem;
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: .5rem .6rem;
+  cursor: pointer;
+}
+
+.model-row:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: var(--border);
+}
+
+.model-row.resident {
+  border-color: var(--accent);
+}
+
+.model-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: .1rem;
+  min-width: 0;
+}
+
+.model-row-name {
+  font-size: .86rem;
+  font-weight: 600;
+}
+
+.model-row-sub {
+  font-size: .74rem;
+  color: var(--dim);
+}
+
+.model-row-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: .1rem;
+}
+
+.model-row-size {
+  font-size: .74rem;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.model-row-state {
+  font-size: .72rem;
+  color: var(--dim);
+}
+
+.model-row-state.complete {
+  color: var(--ok);
+}
+
+.model-note {
+  margin-top: .9rem;
+  font-size: .74rem;
+  color: var(--faint);
+}
+
+.btn.small {
+  padding: .4rem .7rem;
+  font-size: .78rem;
 }

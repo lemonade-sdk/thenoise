@@ -24,7 +24,14 @@ thenoise/                  the package
   multigpu.py              `--devices` / `--place`: split or place one model over several GPUs
   mediums.py               per-medium controllers and routes (`image`, `video`, …)
   api.py / cli.py          HTTP API and CLI entry points
-scripts/                   download.py — the unified model download helper
+  store/                   the checkpoint store: hub cache layout, recipes, pools.
+                           `acquire.py` is what any front end calls — fetch, remove, facts;
+                           `models_cli.py` is the lines `models` prints and nothing more
+scripts/                   check_recipes.py — is every recipe and pool still fetchable
+                           download.py — the helper for what neither of them names
+recipes/                   one JSON per model: its checkpoints and its defaults
+pools/                     one JSON per pool of shared checkpoints: which files, from
+                           where, under the name `models download` answers to
 build-scripts/             portable bundle build, archive, GPU qualification
 docker/                    container image, entrypoint, Compose example
 tests/                     test suite (runs without real weights)
@@ -77,25 +84,22 @@ GFX_ARCH=gfx1151 ./thenoise.sh --help
 
 ### 4. Download a model
 
-Model downloads use `huggingface_hub`, which lives in the `scripts` extra
+Model downloads use `huggingface_hub`, a dependency of the package
 (`thenoise.sh` only installs runtime deps). Install it once, then use the
 venv's Python (a bare system `python` will not work):
 
 ```bash
-uv pip install -e ".[scripts]"
-.venv/bin/python scripts/download.py --model anima
+uv pip install -e .
+./thenoise.sh models download Anima-Turbo-1.2
 ```
 
-All models and options: see the [model pages](models/anima.md) or
-`scripts/download.py --help`.
+Every recipe, with its size and whether this store has it: `models list`. The
+[model pages](models/anima.md) say what each family's recipes are for.
 
 ### 5. Generate an image
 
 ```bash
-./thenoise.sh generate \
-  --dit ./models/anima/split_files/diffusion_models/anima-turbo-v1.0.safetensors \
-  --vae ./models/anima/split_files/vae/qwen_image_vae.safetensors \
-  --text-encoder ./models/anima/split_files/text_encoders/qwen_3_06b_base.safetensors \
+./thenoise.sh generate --recipe Anima-Turbo-1.2 \
   --prompt "a fox walking in the snow" \
   --out fox.png
 ```
@@ -112,12 +116,6 @@ install the dev extras:
 uv pip install -e ".[dev]"
 ```
 
-To use the model download helper, install the `scripts` extra (or in
-addition):
-
-```bash
-uv pip install -e ".[scripts]"
-```
 
 > **Never run `uv sync`.** It would replace/break the ROCm `torch` build that
 > `thenoise.sh` installs directly into the venv. `torch` is intentionally *not*
@@ -142,13 +140,14 @@ bundles](setup.md#get-thenoise) per GPU target. Locally:
 ```bash
 bash build-scripts/build_portable.sh gfx1151          # assemble the bundle
 bash build-scripts/create_portable_archive.sh         # package it as release tar.gz(es)
-bash build-scripts/qualify_thenoise.sh --root <bundle> --model-dir <dir>   # GPU smoke test
+bash build-scripts/qualify_thenoise.sh --root <bundle> --store-dir <dir>   # GPU smoke test
 ```
 
 `build_portable.sh` produces a relocatable directory (standalone CPython, ROCm
-PyTorch, all deps, bundled `clang`, `bin/thenoise` launcher, plus
-`scripts/download.py` + `huggingface-hub` for model downloads). `create_portable_archive.sh`
-splits it into ≤1.9 GB parts when needed (GitHub's asset limit).
+PyTorch, all deps, bundled `clang`, `bin/thenoise` launcher, the `recipes/` and 
+the `pools/` manifests).
+`create_portable_archive.sh` splits it into ≤1.9 GB parts when needed (GitHub's asset
+limit).
 `qualify_thenoise.sh` runs on a real GPU: import checks, model download, one
 end-to-end generation including the first-run `torch.compile`.
 
@@ -156,17 +155,21 @@ end-to-end generation including the first-run `torch.compile`.
 
 [`docker/Dockerfile`](../docker/Dockerfile) builds the bundle with the same
 `build_portable.sh` and copies it onto a bare Ubuntu, so the image and the
-portable bundle cannot drift apart. Locally:
+portable bundle cannot drift apart. `FLAVOR` picks the backend (`rocm`, `cuda`),
+and `GFX_ARCH` — ROCm only — narrows the image to one target where it defaults to
+every supported one. Locally:
 
 ```bash
-docker build -f docker/Dockerfile --build-arg GFX_ARCH=gfx1151 -t thenoise:local .
+docker build -f docker/Dockerfile -t thenoise:local .
+docker build -f docker/Dockerfile --build-arg FLAVOR=cuda -t thenoise-cuda:local .
 docker compose -f docker/docker-compose.yml up -d anima
 ```
 
 [`build-docker-image.yml`](../.github/workflows/build-docker-image.yml)
-publishes one image per GPU target to GHCR on every `v*` tag — a release is the
-only thing that moves the rolling `gfx<target>` tag the docs point at, while a
-manual run publishes as `edge-gfx<target>` beside it. A pull request builds
+publishes one image per backend to GHCR on every `v*` tag — a release is the only
+thing that moves the rolling `rocm` / `cuda` tags (and `gfx1151`, the alias of
+`rocm` that predates one image carrying every target) the docs point at, while a
+manual run publishes as `edge-rocm` / `edge-cuda` beside them. A pull request builds
 nothing until a reviewer applies the `docker-build` label: that is how you get a
 change to the image, the bundle scripts or the package checked before merging.
 What CI can check without a GPU is the launcher coming up and `import torch`
@@ -198,12 +201,17 @@ touches:
    `Header`, parsed once per checkpoint for the whole load (`read_header` is the
    only place a file is opened), and renames it with `relabel` when the module
    tree spells a leaf differently.
-3. **`scripts/download.py`** — a `ModelSpec` entry + artifact registry for the
-   Hugging Face files
-4. **`docs/models/<name>.md`** — presentation, specs, examples, download and
-   usage instructions
-5. **`tests/`** — detection/loading tests that run without real weights
-6. **`pyproject.toml`** — the new `thenoise.dit.<name>` package (if any)
+3. **`recipes/<family>/<Name>.json`** — the checkpoints, by `repo:path`, and the
+   defaults that fit them. That is what `--recipe`, `models download` and the UI's
+   picker read; a model with no recipe is a model nobody can fetch.
+4. **`pools/<pool>.json`** — a checkpoint more than one model uses: a control map, a
+   pixel upscaler. `models download <pool> --variant <entry>` fetches what it names into
+   `<store>/thenoise/<pool>`. A swap for a file a recipe already names still goes through
+   `scripts/download.py`.
+5. **`docs/models/<name>.md`** — presentation, specs, examples, and the recipes to
+   fetch
+6. **`tests/`** — detection/loading tests that run without real weights
+7. **`pyproject.toml`** — the new `thenoise.dit.<name>` package (if any)
 
 
 General rules:

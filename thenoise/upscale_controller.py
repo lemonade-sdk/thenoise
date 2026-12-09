@@ -38,7 +38,7 @@ class PixelUpscaleController:
         if scale == 0:
             raise ValueError(
                 "no pixel upscaler configured; pass --upscaler-dir "
-                "(or run scripts/download.py --model esrgan)"
+                "(or run 'thenoise models download upscalers')"
             )
         if upscale_factor <= 0:
             upscale_factor = float(scale)

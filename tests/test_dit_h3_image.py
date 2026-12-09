@@ -17,6 +17,7 @@ from thenoise.dit.h3.encoder import (
     layer_count,
     vision_token_tags,
 )
+from thenoise.dit.h3 import sampling as h3_sampling
 from thenoise.dit.h3.checkpoint import H3_IMAGE_SIGNATURE, detect_params, load_h3_image_dit
 from thenoise.dit.h3.image import H3ImageDiT
 from thenoise.dit.h3.layout import COND_TIMESTEP, Layout, frame_grid, pad_to_patch
@@ -185,6 +186,41 @@ def test_head_bank_demands_the_schedule_it_is_stepping_through():
     dit = _tiny_dit()
     with pytest.raises(ValueError, match="needs the sigma schedule"):
         dit.final_layer._bank(dit.final_layer.video_out, 1.0, None)
+
+
+def test_a_ladder_bent_off_its_grid_still_takes_one_head_per_interval():
+    """A head answers an interval of the grid, not a sigma: a run that walks a ladder of
+    the bank's own length takes head i at step i, where matching its sigmas back to the
+    distilled grid would hand every step the interval behind it.
+    """
+    dit = _tiny_dit()
+    final = dit.final_layer
+    rows = final.video_out.weight.reshape(2, -1, final.video_out.weight.shape[1])
+    bent = torch.tensor((1.0, 0.75, 0.0))
+
+    assert torch.equal(final._bank(final.video_out, 1.0, bent)[0], rows[0])
+    assert torch.allclose(final._bank(final.video_out, 0.75, bent)[0], rows[0] + rows[1])
+
+
+def test_a_step_told_another_timestep_still_answers_with_its_own_head(monkeypatch):
+    """The trunk reads the timestep it is handed; the head bank keeps the sigma the solver
+    stands at, because a head answers the interval it was distilled for.
+    """
+    dit = _tiny_dit()
+    seen = {}
+    real = dit.final_layer.forward
+
+    def spy(x, t_emb, video, sigma, sample_sigmas, audio=None):
+        seen["sigma"], seen["t_emb"] = sigma, t_emb
+        return real(x, t_emb, video, sigma, sample_sigmas, audio)
+
+    monkeypatch.setattr(dit.final_layer, "forward", spy)
+    latent = torch.randn(1, 4, 4, 4)
+    _forward(dit, latent, 0.5, torch.randn(1, 3, 48), Layout.image(3, 4, 4),
+             sample_sigmas=torch.tensor(TINY_SIGMAS), trunk_sigma=0.9)
+
+    assert seen["sigma"] == 0.5
+    assert torch.allclose(seen["t_emb"], dit.time_embedding([0.1], latent.device))
 
 
 def test_forward_needs_no_schedule_for_a_single_head():
@@ -493,6 +529,27 @@ def test_a_coarser_schedule_walks_the_grid_index_not_the_sigma_axis():
     assert ladder[2] == pytest.approx(0.7)
     assert ladder[-1] == 0.0
     assert all(a > b for a, b in zip(ladder, ladder[1:]))
+
+
+def test_a_shift_bends_a_grid_between_its_own_ends():
+    bent = h3_sampling.shifted_grid((1.0, 0.9, 0.5, 0.0), 2.0)
+
+    assert bent[0] == pytest.approx(1.0)
+    assert bent[-1] == 0.0
+    assert bent[1:-1] == pytest.approx([0.9473684, 0.6666667])
+
+
+def test_a_lie_ratio_walks_toward_the_neighbour_it_names():
+    ladder = (1.0, 0.6, 0.2, 0.0)
+    ratios = (0.0, 0.5, -0.5, 1.0)
+
+    assert h3_sampling.lie_sigma(0, ratios, ladder) == pytest.approx(1.0)
+    assert h3_sampling.lie_sigma(1, ratios, ladder) == pytest.approx(0.8)
+    assert h3_sampling.lie_sigma(2, ratios, ladder) == pytest.approx(0.1)
+    assert h3_sampling.lie_sigma(3, ratios, ladder) == pytest.approx(0.2)
+    assert h3_sampling.lie_sigma(1, (0.0, 9.0), ladder) == pytest.approx(1.0)
+    assert h3_sampling.lie_sigma(2, (0.0,), ladder) == pytest.approx(0.2)
+    assert h3_sampling.lie_sigma(0, (-1.0,), ladder) == pytest.approx(0.6)
 
 
 # --------------------------------------------------------------- presentation

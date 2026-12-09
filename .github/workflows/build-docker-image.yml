@@ -1,15 +1,16 @@
-name: Build TheNoise Docker image (ROCm)
+name: Build TheNoise Docker images
 
-# Builds the ROCm container image (docker/Dockerfile) and publishes it to GHCR,
-# one image per GPU target because the ROCm wheels carry device-specific code
-# objects: ghcr.io/<owner>/thenoise:gfx1151, :<version>-gfx1151, and :latest for
-# the primary target.
+# Builds the container images (docker/Dockerfile) and publishes them to GHCR, one
+# image per backend: ghcr.io/<owner>/thenoise:rocm and :cuda, each also tagged
+# <version>-<backend>. The ROCm image carries the code objects of every supported
+# AMD target, so one image runs on Strix Halo, Strix Point and the RDNA dGPUs
+# alike — there is no per-target image any more.
 #
 # Triggers:
 #   * git tag matching v*        -> build + smoke test + push. A release is the
-#     only thing that moves the rolling :gfx<target> / :latest tags.
+#     only thing that moves the rolling :rocm / :cuda / :latest / :gfx1151 tags.
 #   * workflow_dispatch          -> build + smoke test. With the push_image
-#     toggle on it publishes as :edge-gfx<target>, never as :gfx<target>, so a
+#     toggle on it publishes as :edge-<backend>, never as :<backend>, so a
 #     test build cannot repoint what the docs tell people to pull.
 #   * pull_request + the `docker-build` label -> build + smoke test, no push (a
 #     fork's token is read-only for packages, and PR images are not worth
@@ -17,18 +18,17 @@ name: Build TheNoise Docker image (ROCm)
 #     wheels, and `pull_request` would otherwise fire on every push to the
 #     branch — including the ones nobody asked about.
 #
-# Only gfx1151 is published by default. Every image is ~10 GB and every build
-# downloads several GB of ROCm wheels, so widening the matrix is a deliberate
-# act — the workflow_dispatch `gfx_target` input takes a comma-separated list,
-# and anyone on another target can build it locally in one command:
+# Both images are built by default. Each is ~10 GB and each downloads several GB
+# of wheels, so the workflow_dispatch `flavor` input takes a comma-separated list
+# and anyone can build one locally in a command:
 #   docker build -f docker/Dockerfile --build-arg GFX_ARCH=gfx1150 .
 #
-# The smoke test runs without a GPU. It checks the two things that can silently
+# The smoke test runs without a GPU. It checks the three things that can silently
 # break the container while the portable bundle keeps working: the launcher
-# coming up behind the entrypoint, and the image carrying the system libraries
-# the ROCm wheels expect but do not vendor (import torch is what pulls them in).
-# A real generation inside a container still has to happen on a ROCm box — see
-# docs/docker.md.
+# coming up behind the entrypoint, the image carrying the system libraries the
+# wheels expect but do not vendor (import torch is what pulls them in), and the
+# image carrying the backend its tag names. A real generation inside a container
+# still has to happen on a GPU box — see docs/docker.md.
 
 on:
   push:
@@ -36,10 +36,10 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
-      gfx_target:
-        description: 'AMD GPU targets (comma-separated)'
+      flavor:
+        description: 'Backends to build (rocm, cuda — comma-separated)'
         required: false
-        default: 'gfx1151'
+        default: 'rocm,cuda'
       push_image:
         description: 'Push the built image to GHCR'
         required: false
@@ -83,13 +83,13 @@ jobs:
       - name: Set inputs
         id: set
         env:
-          GFX_IN: ${{ github.event.inputs.gfx_target }}
+          FLAVOR_IN: ${{ github.event.inputs.flavor }}
           PUSH_IN: ${{ github.event.inputs.push_image }}
         run: |
           set -euo pipefail
-          targets="${GFX_IN:-gfx1151}"
-          matrix=$(echo "$targets" | tr ',' '\n' | sed 's/^ *//;s/ *$//' \
-            | jq -R . | jq -s '{gfx_target:.}' | jq -c)
+          flavors="${FLAVOR_IN:-rocm,cuda}"
+          matrix=$(echo "$flavors" | tr ',' '\n' | sed 's/^ *//;s/ *$//' \
+            | jq -R . | jq -s '{flavor:.}' | jq -c)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           # A tag is a release, so it publishes. A manual run publishes only if
           # asked. A pull request never can (fork tokens are read-only).
@@ -98,8 +98,8 @@ jobs:
           else push=false; fi
           echo "push=$push" >> "$GITHUB_OUTPUT"
           # The rolling tag is a pointer, so only a release may move it: a
-          # manual build publishes beside it as edge-gfx<target>. The target
-          # already spells the gfx, so a release adds no prefix at all.
+          # manual build publishes beside it as edge-<backend>. The backend
+          # already spells itself, so a release adds no prefix at all.
           if [ "${{ github.event_name }}" = push ]; then prefix=
           else prefix=edge-; fi
           echo "tag_prefix=$prefix" >> "$GITHUB_OUTPUT"
@@ -148,13 +148,18 @@ jobs:
         with:
           images: ${{ steps.image.outputs.name }}
           tags: |
-            # v0.12.1 -> 0.12.1-gfx1151
-            type=semver,pattern={{version}},suffix=-${{ matrix.gfx_target }}
-            # the rolling per-target tag the docs point at; edge-gfx<target>
+            # v0.12.1 -> 0.12.1-rocm / 0.12.1-cuda
+            type=semver,pattern={{version}},suffix=-${{ matrix.flavor }}
+            # the rolling per-backend tag the docs point at; edge-<backend>
             # for anything that is not a release (see prepare)
-            type=raw,value=${{ needs.prepare.outputs.tag_prefix }}${{ matrix.gfx_target }}
-            # and :latest for the primary target, releases only
-            type=raw,value=latest,enable=${{ matrix.gfx_target == 'gfx1151' && github.event_name == 'push' }}
+            type=raw,value=${{ needs.prepare.outputs.tag_prefix }}${{ matrix.flavor }}
+            # :latest is the ROCm image, and releases only
+            type=raw,value=latest,enable=${{ matrix.flavor == 'rocm' && github.event_name == 'push' }}
+            # :gfx1151 was the only image there was. It is an alias of :rocm now —
+            # that image carries every device, this one among them — so the pull
+            # strings already in the field keep resolving. Releases only, like the
+            # pointer it stands beside.
+            type=raw,value=gfx1151,enable=${{ matrix.flavor == 'rocm' && github.event_name == 'push' }}
 
       - name: Build image
         uses: docker/build-push-action@v6
@@ -162,7 +167,7 @@ jobs:
           context: .
           file: docker/Dockerfile
           build-args: |
-            GFX_ARCH=${{ matrix.gfx_target }}
+            FLAVOR=${{ matrix.flavor }}
           # Comments belong above the key: the toolkit parses this value as CSV
           # with its comment character disabled, so a # line in here becomes a
           # tag. And the smoke tag must stay out of the push path entirely — an
@@ -170,7 +175,7 @@ jobs:
           # token has no scope for.
           tags: |
             ${{ steps.meta.outputs.tags }}
-            ${{ needs.prepare.outputs.push != 'true' && format('thenoise-smoke:{0}', matrix.gfx_target) || '' }}
+            ${{ needs.prepare.outputs.push != 'true' && format('thenoise-smoke:{0}', matrix.flavor) || '' }}
           labels: ${{ steps.meta.outputs.labels }}
           push: ${{ needs.prepare.outputs.push == 'true' }}
           # When nothing was pushed, load the build into the daemon so the
@@ -188,17 +193,26 @@ jobs:
           if [ '${{ needs.prepare.outputs.push }}' = true ]; then
             # Publish first, then test what the registry handed back — naming the
             # tag outright means this fails if the tag is not there.
-            ref="${{ steps.image.outputs.name }}:${{ needs.prepare.outputs.tag_prefix }}${{ matrix.gfx_target }}"
+            ref="${{ steps.image.outputs.name }}:${{ needs.prepare.outputs.tag_prefix }}${{ matrix.flavor }}"
             docker pull --quiet "$ref"
           else
-            ref="thenoise-smoke:${{ matrix.gfx_target }}"
+            ref="thenoise-smoke:${{ matrix.flavor }}"
           fi
           # entrypoint -> launcher -> argparse
           docker run --rm "$ref" --help >/dev/null
-          # torch import is the load-bearing check: it pulls in libgomp,
-          # libatomic and the bundled ROCm libraries.
-          docker run --rm --entrypoint python3 "$ref" \
-            -c 'import torch, torchvision, thenoise, fastapi; print("torch", torch.__version__)'
+          # torch import is the load-bearing check: it pulls in libgomp, libatomic
+          # and the bundled GPU libraries. And the version strings are the only
+          # way to see a FLAVOR mix-up from the outside: an image built with the
+          # wrong backend otherwise passes every check here.
+          docker run --rm -i --entrypoint python3 "$ref" - <<'PY'
+          import torch, torchvision, thenoise, fastapi
+          print('torch', torch.__version__)
+          want = '${{ matrix.flavor }}'
+          hip, cuda = torch.version.hip, torch.version.cuda
+          assert (want == 'rocm') == (hip is not None), f'{want}: hip={hip} cuda={cuda}'
+          if want == 'cuda':
+              assert cuda is not None, 'cuda image with no CUDA build of torch'
+          PY
           echo "image=${ref}" >> "$GITHUB_STEP_SUMMARY"
           docker image inspect --format 'size={{.Size}} bytes' "$ref" \
             | tee -a "$GITHUB_STEP_SUMMARY"

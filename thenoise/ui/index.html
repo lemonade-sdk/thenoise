@@ -16,6 +16,12 @@
   <button class="tab ctrl" id="edit_tab" data-tab="edit">Edit</button>
   <button class="tab ctrl" data-tab="upscale">Upscale</button>
   <button class="tab ctrl" data-tab="controlmap">Control Maps</button>
+  <button class="model-chip" id="model_chip" title="Which model is loaded, and the one to load instead">
+    <span class="model-dot" aria-hidden="true"></span>
+    <span id="model_chip_name">no model</span>
+    <span class="model-chip-state" id="model_chip_state"></span>
+    <span class="model-caret" aria-hidden="true">&#9662;</span>
+  </button>
   <div class="tabs-prefs">
     <button class="pref-btn ctrl" id="sidebar_toggle" title="Move the sidebar to the other side"
       aria-label="Move the sidebar to the other side">
@@ -34,9 +40,11 @@
 <div class="view" id="view-generate">
 <div class="no-model hidden" id="no_model">
   <div class="no-model-title">Image generation is not available</div>
-  <div class="no-model-sub">No model loaded. Start the server with
+  <div class="no-model-sub">No model loaded. Pick one with the model chooser above, or
+    start the server with <span class="kbd">--recipe NAME</span> — or
     <span class="kbd">--dit</span>, <span class="kbd">--vae</span> and
-    <span class="kbd">--text-encoder</span> to enable it.</div>
+    <span class="kbd">--text-encoder</span>.</div>
+  <button class="btn small" data-open-models>Choose a model</button>
 </div>
 <aside class="sidebar" data-pane="">
   <div class="group" data-fields="prompt" data-tail="prompt"></div>
@@ -94,9 +102,9 @@
 <div class="view hidden" id="view-edit">
 <div class="no-model hidden" id="edit_no_model">
   <div class="no-model-title">Edit is not available</div>
-  <div class="no-model-sub">No model loaded. Start the server with
-    <span class="kbd">--dit</span>, <span class="kbd">--vae</span> and
-    <span class="kbd">--text-encoder</span> to enable it.</div>
+  <div class="no-model-sub">No model loaded. Pick one with the model chooser above, or
+    start the server with <span class="kbd">--recipe NAME</span>.</div>
+  <button class="btn small" data-open-models>Choose a model</button>
 </div>
 <div class="no-model hidden" id="edit_no_support">
   <div class="no-model-title">Edit is not available</div>
@@ -327,9 +335,10 @@
 <div class="view hidden" id="view-upscale">
 <div class="no-model hidden" id="no_upscaler">
   <div class="no-model-title">Upscaling is not available</div>
-  <div class="no-model-sub">No upscaler models found. Start the server with
-    <span class="kbd">--upscaler-dir</span> pointing to a directory containing
-    pixel upscaler <span class="kbd">.safetensors</span> files to enable it.</div>
+  <div class="no-model-sub">No nets in the upscaler pool. Fetch them with
+    <span class="kbd">thenoise models download upscalers</span>, or put
+    <span class="kbd">.safetensors</span> files in that directory — the server reads it
+    again, so nothing needs restarting.</div>
 </div>
 <aside class="sidebar">
   <div class="field">
@@ -346,6 +355,15 @@
     <label class="label" for="upscaler_model">Upscaler model</label>
     <select id="upscaler_model"></select>
   </div>
+  <div class="pool-fill" id="upscaler_fill_row">
+    <button class="btn small" id="upscaler_fill" type="button">Fetch nets</button>
+    <div class="job-progress hidden" id="upscaler_fill_progress">
+      <span class="job-progress-label" id="upscaler_fill_label"></span>
+      <div class="job-track"><div class="job-bar" id="upscaler_fill_bar"></div></div>
+    </div>
+    <div class="hint" id="upscaler_fill_note"></div>
+  </div>
+
 
   <div class="range">
     <div class="range-head">
@@ -393,7 +411,17 @@
   <div class="field">
     <label class="label" for="cm_type">Detect</label>
     <select id="cm_type"></select>
+    <div class="hint hidden" id="cm_missing"></div>
   </div>
+  <div class="pool-fill" id="cm_fill_row">
+    <button class="btn small" id="cm_fill" type="button">Fetch checkpoints</button>
+    <div class="job-progress hidden" id="cm_fill_progress">
+      <span class="job-progress-label" id="cm_fill_label"></span>
+      <div class="job-track"><div class="job-bar" id="cm_fill_bar"></div></div>
+    </div>
+    <div class="hint" id="cm_fill_note"></div>
+  </div>
+
 
   <div class="field" id="cm_model_field">
     <label class="label" for="cm_model">Method</label>
@@ -428,6 +456,44 @@
 </div>
 </div>
 
+<div class="modal hidden" id="model_modal">
+  <div class="backdrop" id="model_backdrop"></div>
+  <div class="modal-box model-box">
+    <div class="modal-head">
+      <span class="modal-title">Model</span>
+      <button class="modal-close" id="model_close" title="Close" aria-label="Close">&#10005;</button>
+    </div>
+
+    <div class="model-resident">
+      <div class="model-resident-main">
+        <span class="model-resident-name" id="model_resident_name">no model loaded</span>
+        <span class="model-resident-sub" id="model_resident_sub"></span>
+      </div>
+      <div class="model-resident-actions">
+        <button class="btn small" id="model_reload">Reload</button>
+        <button class="btn small" id="model_unload">Unload</button>
+      </div>
+    </div>
+
+    <div class="job-progress hidden" id="model_progress">
+      <span class="job-progress-label" id="model_progress_label"></span>
+      <div class="job-track"><div class="job-bar" id="model_bar"></div></div>
+    </div>
+    <div class="model-actions">
+      <button class="btn small" id="model_cancel" disabled>Cancel</button>
+      <span class="timer" id="model_timer"><span class="dot"></span><span id="model_timer_text"></span></span>
+    </div>
+
+    <div class="model-search">
+      <input type="search" id="model_search" autocomplete="off" spellcheck="false"
+             placeholder="name, family or kind" aria-label="Filter the recipes">
+    </div>
+
+    <div class="model-list" id="model_list"></div>
+    <div class="model-note" id="model_note"></div>
+  </div>
+</div>
+
 <div class="modal hidden" id="info_modal">
   <div class="backdrop" id="info_backdrop"></div>
   <div class="modal-box">
@@ -442,6 +508,8 @@
 <script src="static/js/fields.js"></script>
 <script src="static/js/helpers.js"></script>
 <script src="static/js/app.js"></script>
+<script src="static/js/model.js"></script>
+<script src="static/js/pools.js"></script>
 <script src="static/js/controlmap.js"></script>
 <script src="static/js/video.js"></script>
 <script src="static/js/viewer.js"></script>

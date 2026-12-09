@@ -125,7 +125,8 @@ DTYPE_SLUG = {v: k for k, v in DTYPES.items() if v is not None}
 BENCH_VARS = ("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "MIOPEN_FIND_MODE",
               "MIOPEN_FIND_MAX_FINDS_PER_SEARCH", "TORCH_BLAS_PREFER_HIPBLASLT",
               "HSA_OVERRIDE_GFX_VERSION", "TORCH_COMPILE_DISABLE",
-              "TORCH_CUDNN_V8_API_DISABLED", "PYTORCH_CUDA_ALLOC_CONF")
+              "TORCH_CUDNN_V8_API_DISABLED", "PYTORCH_CUDA_ALLOC_CONF",
+              "TRITON_DEFAULT_FP_FUSION")
 
 
 # ------------------------------------------------------------------------ cases

@@ -4,17 +4,17 @@
 #   # once: ~10 GB, tens of minutes (or use the prebuilt ghcr.io image below)
 #   docker compose -f docker/docker-compose.yml build
 #
-#   # get a model into the mounted models directory (--profile because the
-#   # download service is not part of `up`)
+#   # get a model into the mounted store (--profile because the fetch service is
+#   # not part of `up`); it lands in /models as a Hugging Face cache
 #   docker compose -f docker/docker-compose.yml --profile tools run --rm download \
-#     --model anima --out /models/anima
+#     Anima-Turbo-1.2
 #
 #   docker compose -f docker/docker-compose.yml up -d anima
 #   # web UI at http://localhost:8000/, API at http://localhost:8000/docs
 #
 # To use the published image instead of building, delete the `build:` block and
-# set `image: ghcr.io/lemonade-sdk/thenoise:gfx1151` (gfx1151 is the only
-# target CI publishes; build any other target yourself with --build-arg).
+# set `image: ghcr.io/lemonade-sdk/thenoise:rocm` (the ROCm image carries every
+# supported AMD target; `:cuda` is the NVIDIA one).
 
 x-thenoise: &thenoise
   image: thenoise:local
@@ -22,8 +22,10 @@ x-thenoise: &thenoise
     context: ..
     dockerfile: docker/Dockerfile
     args:
-      # Must match the GPU. Exact targets only (gfx1151, gfx1150, gfx1152, ...).
-      GFX_ARCH: gfx1151
+      # The ROCm image defaults to the code objects of every supported AMD target.
+      # Narrow it to the machine you run on — GFX_ARCH: gfx1151 — for a smaller
+      # download; FLAVOR: cuda is the NVIDIA image, which has no gfx target.
+      GFX_ARCH: all
   devices:
     - /dev/kfd
     - /dev/dri
@@ -46,9 +48,13 @@ x-thenoise: &thenoise
   # Reaped zombies matter when a swap tool keeps restarting this service.
   init: true
   volumes:
-    # Checkpoints. Defaults to the repo's own ./models, the directory
-    # scripts/download.py fills on the host, so host and container share one
-    # copy. Add `:/models:ro` once the downloads are done.
+    # The checkpoint store, in the layout `huggingface_hub` writes — the same
+    # directory `thenoise models download` fills on the host, and what Lemonade
+    # reads. The image points the store here with HF_HUB_CACHE.
+    #
+    # `:ro` is a supported way to run it: loading, listing and GET /models all
+    # read only. What a read-only store refuses is a fetch and a removal, with
+    # the store named — drop `:ro` for those.
     - ${THENOISE_MODELS_DIR:-../models}:/models
     # Where one-shot `generate --out name.png` writes.
     - ${THENOISE_OUTPUT_DIR:-../output}:/output
@@ -79,17 +85,16 @@ services:
       - "8000:8000"
     command:
       - serve
-      - --dit
-      - /models/anima/split_files/diffusion_models/anima-turbo-v1.0.safetensors
-      - --vae
-      - /models/anima/split_files/vae/qwen_image_vae.safetensors
-      - --text-encoder
-      - /models/anima/split_files/text_encoders/qwen_3_06b_base.safetensors
-      # Optional extras, each needing its own files first: `run --rm download
-      # --model esrgan --out /models/esrgan`, `... --model controlmaps --out
-      # /models/controlmaps`, and LoRAs you copy into /models/loras yourself.
-      # --controlmap-dir is the one that must already exist (the others just
-      # come up empty), so create the directory before uncommenting it.
+      - --recipe
+      - Anima-Turbo-1.2
+      # The files the recipe names are read from /models, and only a fetch writes
+      # there: `--recipe` is the whole configuration a model needs.
+      #
+      # Optional extras, each needing its own files first: `--profile tools run
+      # --rm download upscalers`, `... download controlmaps`, `... download lora
+      # <org>/<repo>`. They land in the pools under /models/thenoise, which every
+      # command reads with no flag, so these three are only for a pool kept
+      # somewhere else.
       # - --upscaler-dir
       # - /models/esrgan
       # - --controlmap-dir
@@ -106,21 +111,20 @@ services:
       - "8001:8000"
     command:
       - serve
-      - --dit
-      - /models/krea2/diffusion_models/krea2_turbo_bf16.safetensors
-      - --vae
-      - /models/krea2/vae/qwen_image_vae.safetensors
-      - --text-encoder
-      - /models/krea2/text_encoders/qwen3vl_4b_bf16.safetensors
+      - --recipe
+      - Krea-2-Turbo
 
-  # Not a server: `docker compose --profile tools run --rm download
-  # --model <name> --out /models/<name>` fills the mounted models directory with
-  # the bundled download helper. Needs no GPU, so devices are taken back off.
+  # Not a server: `docker compose --profile tools run --rm download <recipe>`
+  # fetches into the mounted store, and `run --rm download --help` lists what
+  # there is. A gated repository needs HF_TOKEN passed through. Needs no GPU, so
+  # devices are taken back off.
   download:
     <<: *thenoise
     profiles: ["tools"]
     devices: []
-    entrypoint: ["/opt/thenoise/bin/python3", "/opt/thenoise/scripts/download.py"]
+    entrypoint: ["/opt/thenoise/bin/thenoise", "models", "download"]
+    environment:
+      - HF_TOKEN=${HF_TOKEN:-}
     healthcheck:
       disable: true
 
