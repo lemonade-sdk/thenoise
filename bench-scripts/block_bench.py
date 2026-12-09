@@ -1177,12 +1177,10 @@ def fibo2_perceiver(ctx: Ctx, tokens: int, scenario: str) -> Case:
 
 @fixture("ideogram46", "joint", ("plain", "edit"))
 def ideogram46_joint(ctx: Ctx, tokens: int, scenario: str) -> Case:
-    """Ideogram 4.6's block, which is the whole model: prompt, references and target in
-    one attention, under the one AdaLN row the timestep answers.
+    """The whole model in one attention: prompt, references and target under one AdaLN row.
 
     A reference token is a 2x2 block of latent cells, so an edit adds a quarter of the
-    target's token count per reference. The target sits at its own rope offset, well past
-    the text, exactly where ``build_sequence`` puts it.
+    target's tokens per reference.
     """
     from thenoise.dit.ideogram46.models import (
         IMAGE_POSITION_OFFSET,

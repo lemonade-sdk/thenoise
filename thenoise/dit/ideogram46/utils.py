@@ -1,16 +1,8 @@
 """Ideogram 4.6 DiT loading: geometry out of the safetensors header.
 
-Reading the knobs off the file lets an export of a different size load without touching
-this package, and turns a wrong checkpoint into a clear message rather than a shape error
-halfway through the load. :data:`IDEOGRAM46_SIGNATURE` is what the catalog and this read
-agree makes a file Ideogram 4.6 — and the one name in it that Ideogram 4 does not have is
-what keeps a 4 file out of a loader that would build it with a reference path and no
-weights to fill it.
-
-The released exports store the block projections **fused** (``layers.<i>.attention.qkv``),
-which is also this module's layout, and their INT8 pair carries the per-layer
-``comfy_quant`` marker the shared loader reads for itself. The only naming difference to
-bridge is the attention's QK norms, which the checkpoint calls ``norm_q``/``norm_k``.
+The released exports store the block projections fused (``layers.<i>.attention.qkv``),
+which is this module's layout too; the one naming difference is the attention's QK norms,
+which the checkpoint calls ``norm_q``/``norm_k``.
 """
 from __future__ import annotations
 
@@ -36,8 +28,7 @@ RELAY_STORES = True
 IDEOGRAM46_SIGNATURE = Signature(
     "Ideogram 4.6 DiT",
     keys=(
-        #: The reference projection. Ideogram 4 conditions on latents through no such
-        #: module, so its files carry no key here and this loader refuses them.
+        #: Ideogram 4 has no reference projection, so its files carry no key here.
         "ref_latent_proj.weight",
         "input_proj.weight",
         "llm_cond_norm.weight",
@@ -61,8 +52,7 @@ def detect_params(checkpoint: Union[str, Header]) -> Ideogram46Params:
     head_dim = header.shape("layers.0.attention.norm_q.weight")[0]
     require_divisible(emb_dim, head_dim, "embedding width", "head dim")
 
-    # The scalar embedder sinusoids into, and then reshapes within, one width: a file
-    # whose `mlp_in` reads anything else needs two widths this module cannot name.
+    # One width, not two: the sinusoid embeds into `mlp_in` and is reshaped within it.
     sinusoid = header.shape("t_embedding.mlp_in.weight")
     if sinusoid[1] != emb_dim:
         raise ValueError(

@@ -1,10 +1,8 @@
-"""Ideogram 4.6 DiT: the geometry off the header, the two token layouts, the
-interleaved MRoPE, and the sequence layout the positions encode — plus the adapter's own
-kernels, where the latent frame, the two guidance branches and CFG live.
+"""Ideogram 4.6: the geometry off the header, the two token layouts, interleaved MRoPE,
+the positions the sequence encodes, the latent frame, the ladder and the conditioner.
 
-The catalog-wide contracts (detection matrix, schedule shape, defaults, capabilities,
-size alignment) arrive with the adapter and live in ``test_detect.py`` /
-``test_schedules.py`` / ``test_catalog.py``.
+Catalog-wide contracts (detection matrix, schedule shape, defaults, capabilities) live
+in ``test_detect.py`` / ``test_schedules.py`` / ``test_catalog.py``.
 """
 from __future__ import annotations
 
@@ -108,9 +106,8 @@ def _table(dit: Ideogram46, seq, name: str = "joint"):
 def _checkpoint_state(dit: Ideogram46) -> dict:
     """The tiny DiT's state in the released file's own spelling.
 
-    The one difference is the attention's QK norms, which the checkpoint calls
-    ``norm_q``/``norm_k``; the runtime-only attention config the ComfyUI exports carry is
-    added too, since the load has to drop it.
+    Spelled as the released file spells it, ``norm_q``/``norm_k`` included, plus the
+    runtime-only attention key the ComfyUI exports carry and the load has to drop.
     """
     state = {key: value.detach().clone() for key, value in dit.state_dict().items()}
     state = {
@@ -424,9 +421,9 @@ def test_the_timestep_reaches_the_embedder_as_its_complement():
 def _release_ladder(steps: int, mu: float) -> list[tuple[float, float]]:
     """The release's own loop, answered in the flow timestep.
 
-    Upstream schedules the x0 weight — ``1 - sigmoid(mu + std * ndtri(u))`` over a
-    uniform ``u``, clamped — and walks it backwards, calling the model at the far end of
-    each interval and stepping the difference.
+    Upstream schedules the x0 weight, ``1 - sigmoid(mu + std * ndtri(u))`` over a uniform
+    ``u``, clamped, walked backwards with the model called at the far end of each
+    interval.
     """
     u = torch.linspace(0.0, 1.0, steps + 1, dtype=torch.float64)
     weight = 1.0 - torch.sigmoid(mu + STD * torch.special.ndtri(u))
@@ -458,12 +455,10 @@ def test_the_ladder_walks_the_release_preset(steps, canvas):
 
 
 def test_the_ladder_keeps_the_clamped_start_and_ends_clean():
-    """The first rung is the noisiest level the checkpoint has training density inside —
-    the released clamp, kept exactly as both the maker's scheduler and ComfyUI's
-    ``Ideogram4Scheduler`` compute it, since the state a run starts from is unit-variance
-    noise wherever the ladder's first rung sits. The last rung is not kept: the release
-    stops 5.5e-4 above clean and hands that to its decoder, while ComfyUI overwrites it
-    with 0 to finish the denoise, which is what this engine's own contract wants too.
+    """The clamp at the top is the level the checkpoint has training density inside, kept as
+    both the maker's scheduler and ComfyUI's compute it. The clamp at the bottom is not:
+    the release stops 5.5e-4 above clean and hands that to its decoder, while ComfyUI
+    overwrites it with 0 to finish the denoise — the contract this engine shares.
     """
     ladder = get_schedule(12, 1024, 1024)
 
@@ -558,13 +553,11 @@ def test_the_conditioning_is_the_taps_end_to_end(tiny_encoder):
 
 
 def test_the_taps_are_interleaved_with_the_lowest_layer_first(tiny_qwen):
-    """The layout ``llm_cond_proj``'s weights are laid out against: for each hidden
-    dimension the 13 taps adjacent, ascending — ``[tap0[0], tap1[0], tap2[0], tap0[1], …]``.
-
-    Both reference implementations build it by permuting to ``[B, L, H, taps]`` and
-    reshaping, so it is *not* ``cat``. A block-major concatenation holds the same numbers
-    in another order: the run still samples a picture, and the prompt arrives at the DiT
-    as noise.
+    """``llm_cond_proj`` reads the taps adjacent for each hidden dimension, ascending:
+    ``[tap0[0], tap1[0], tap2[0], tap0[1], …]``. Both references build it by permuting to
+    ``[B, L, H, taps]`` and reshaping, so it is *not* ``cat``: a block-major concatenation
+    holds the same numbers reordered, samples a picture, and arrives at the DiT as a
+    prompt being ignored.
     """
     qwen, tokenizer = tiny_qwen
     hidden = tiny_qwen_config().text_config.hidden_size
@@ -659,9 +652,8 @@ def test_the_tokens_the_dit_drops_are_the_generation_marker(tiny_qwen):
 def _adapter(dit: Optional[Ideogram46] = None) -> Ideogram46Model:
     """The adapter without ``__init__``: a tiny DiT, a stub VAE, nothing else.
 
-    The kernels the pipeline calls on a run — the frame crossing, the per-branch
-    sequences, the forward, the two budgets — read no weights and no device, so they are
-    all testable against this.
+    Its kernels — the frame crossing, the per-branch sequences, the forward, the two
+    budgets — read no weights and no device.
     """
     model = object.__new__(Ideogram46Model)
     model.device = "cpu"

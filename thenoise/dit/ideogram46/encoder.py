@@ -1,17 +1,13 @@
 """Ideogram 4.6 text encoder — Qwen3-VL-8B read at thirteen layers, one user turn.
 
-The conditioning is not the last hidden state. It is the hidden states of layers
-``0, 3, 6 … 33`` and ``35``, and the thirteenth of them is the last layer's output
-*before* the model's final RMSNorm — so every tap is taken with a forward-pre-hook rather
-than from ``output_hidden_states``, whose last entry is already normalised and whose
-indexing is a transformers-version detail. The 13 of them are then interleaved per hidden
-dimension, ascending layer index fastest, into one ``13 × 4096 = 53248``-wide feature; see
-:meth:`Ideogram46TextEncoder.encode`.
+The conditioning is not the last hidden state: it is the hidden states of layers
+``0, 3, 6 … 33`` and ``35``, interleaved per hidden dimension into one 53248-wide feature
+(:meth:`Ideogram46TextEncoder.encode`). The thirteenth is the last layer's output *before*
+the final RMSNorm, so every tap comes from a forward-pre-hook rather than
+``output_hidden_states``, whose last entry is already normalised.
 
-The chat wrap is a single user turn. The assistant marker that follows it is always
-emitted, an edit included, because the DiT is what removes it when references arrive:
-that removal is a slice off the end of the sequence, so a prompt encoded without the
-marker would lose three of its own tokens instead.
+The assistant marker after the user turn is always emitted, an edit included: the DiT is
+what removes it, by slicing the end of the sequence, when references arrive.
 """
 
 from __future__ import annotations
@@ -36,8 +32,7 @@ from thenoise.utils.text_encoder import (
 logger = logging.getLogger(__name__)
 
 #: The layers whose hidden states condition the DiT, ascending, named by the layer that
-#: produces them: every third one, and the last layer of the model — the tap taken just
-#: before the final norm. See :func:`attach_taps`.
+#: produces them: every third one, plus the last. See :func:`attach_taps`.
 TAP_LAYERS: Tuple[int, ...] = (*range(0, 34, 3), 35)
 
 #: Width of the conditioning the DiT's ``context_in_dim`` expects.
@@ -54,15 +49,12 @@ def prompt_template(prompt: str) -> str:
 def attach_taps(language_model: nn.Module, layers: Sequence[int]) -> Callable[[], List[Tensor]]:
     """Read the named hidden states off ``language_model``; answer their collector.
 
-    ``layers`` are named by the layer that *produces* each state, ascending. A
-    forward-pre-hook on layer ``k`` sees layer ``k-1``'s output, which is how a state is
-    read without ``output_hidden_states``; the highest layer there is has no hook above
-    it, so its state — the one the model's final norm is about to normalise — comes from
-    a hook on the norm itself.
+    ``layers`` are named by the layer that *produces* each state, ascending: a
+    forward-pre-hook on layer ``k`` sees layer ``k-1``'s output, and the highest layer's
+    state — what the final norm is about to normalise — comes from a hook on the norm.
 
-    The collector answers the states in the order named and clears them, and refuses if a
-    pass missed one: a layer that never ran would otherwise hand back a shorter
-    conditioning, or the previous pass's stale one, and neither breaks anything loudly.
+    The collector answers in the order named, clears what it handed out, and refuses if a
+    pass missed a layer.
     """
     final = len(language_model.layers) - 1
     captured: List[Optional[Tensor]] = [None] * len(layers)
@@ -109,30 +101,25 @@ class Ideogram46TextEncoder(nn.Module):
         return next(self.qwen.parameters()).device
 
     def encode(self, prompt: str) -> Tensor:
-        """Encode one prompt, every token of it conditioning.
-
-        One prompt at a time needs no padding, and the DiT masks nothing: the reference
-        implementation's mask exists to wall off the padding a batch of prompts would
-        bring, and there is none here.
+        """Encode one prompt, every token of it conditioning. One prompt at a time brings
+        no padding, so there is nothing for the DiT's mask to wall off.
         """
         encoded = self.tokenizer(prompt_template(prompt), add_special_tokens=False)
         input_ids = torch.as_tensor(
             encoded["input_ids"], dtype=torch.long, device=self.device
         ).view(1, -1)
 
-        # ``.model`` is the bare Qwen3-VL model, LM head left out of the graph. The
-        # modality map is all text: references reach this model as VAE latents, never
-        # as vision tokens.
+        # ``.model`` is the bare Qwen3-VL, LM head out of the graph. References reach this
+        # model as VAE latents, never as vision tokens, so the modality map is all text.
         self.qwen.model(
             input_ids=input_ids,
             mm_token_type_ids=torch.zeros_like(input_ids),
             use_cache=False,
         )
-        # The 13 taps are interleaved, not concatenated: ``llm_cond_proj``'s weights read
-        # the taps adjacent for each hidden dimension, layer index fastest, which is how
-        # both reference implementations build it (``permute`` to ``[B, L, H, taps]`` then
-        # ``reshape``). A block-major ``cat`` holds the same numbers in another order, and
-        # that reads to the DiT as a prompt being ignored.
+        # Interleaved, not concatenated: ``llm_cond_proj`` reads the taps adjacent for each
+        # hidden dimension, layer index fastest, which is how both references build it
+        # (permute to [B, L, H, taps] then reshape). A block-major cat is the same numbers
+        # reordered, and reads to the DiT as a prompt being ignored.
         return torch.stack(self._collect(), dim=-1).flatten(2)
 
     def forward(self, prompt: str) -> Tensor:
@@ -148,11 +135,10 @@ def load_ideogram46_text_encoder(
 ) -> Ideogram46TextEncoder:
     """Load the Qwen3-VL-8B conditioner for Ideogram 4.6.
 
-    ``path`` is a single safetensors file (official HF or ComfyUI layout, bf16 or
-    int8-convrot) — the same file Qwen-Image 2.1 loads, at the same 36 layers and 5e6
-    rope base, read here at thirteen of them instead of one. The tokenizer defaults to
-    the vendored Qwen config directory, or to a ``tokenizer/`` directory next to the
-    checkpoint.
+    ``path`` is the same single-file checkpoint Qwen-Image 2.1 loads — official HF or
+    ComfyUI layout, bf16 or int8-convrot — read here at thirteen layers instead of one.
+    The tokenizer defaults to the vendored Qwen config directory, or to a ``tokenizer/``
+    directory next to the checkpoint.
     """
     qwen = load_qwen3_vl_model(
         path, dtype=dtype, device=device, config=QWEN3_VL_8B_INSTRUCT_CONFIG

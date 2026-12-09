@@ -1,21 +1,14 @@
 """The latent this transformer denoises, and the way in and out of it.
 
 Both frames are the packed 128-channel latent at 1/16 of the pixel size, but the
-checkpoint was trained on the Ideogram autoencoder's, which shares the Flux.2 VAE's
-architecture and not its batch-norm statistics. Per channel the two are one affine
-apart — ``dit = canonical * scale + shift`` — where ``canonical`` is what
+checkpoint was trained on the Ideogram autoencoder's: the Flux.2 VAE's architecture with
+its own batch-norm statistics, so per channel the two are one affine apart —
+``dit = canonical * scale + shift``, where ``canonical`` is what
 :class:`thenoise.vae.flux2.AutoencoderKLFlux2` answers with and expects.
 
-Both directions therefore run: an edit's canvas and its reference latents cross in
-through :func:`to_dit`, and the finished sample crosses back out through
-:func:`from_dit` for that same VAE's decoder. The reference implementation applies the
-forward map only, leaving its own decode to read a latent in the frame it was not
-trained on; :func:`from_dit` is what that decode needs.
-
-The numbers are ComfyUI's, composed from the Flux.2 BN stats and the release's own
-per-slot normalization (``ideogram4/latent_norm.py``) — and re-indexed to this repo's
-``(channel, row, col)`` packing, since the release publishes its pair in
-``(row, col, channel)``.
+The release ships only the forward map. These numbers are ComfyUI's, composed from the
+Flux.2 BN stats and ``ideogram4/latent_norm.py``, re-indexed from its published
+``(row, col, channel)`` to this repo's ``(channel, row, col)`` packing.
 """
 
 from __future__ import annotations

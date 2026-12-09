@@ -1,4 +1,4 @@
-"""Ideogram 4.6 — a NextDiT-family single-stream DiT conditioned by Qwen3-VL-8B taps."""
+"""Ideogram 4.6 — a single-stream DiT conditioned by thirteen Qwen3-VL-8B taps."""
 from .models import (
     Ideogram46,
     Ideogram46Params,
