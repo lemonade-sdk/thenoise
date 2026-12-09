@@ -368,15 +368,19 @@ class Ideogram46(nn.Module):
     def forward(self, x: Tensor, t: Tensor, seq: Ideogram46Sequence, pe: Tuple[Tensor, Tensor]) -> Tensor:
         """The velocity of the whole latent, in ``x``'s own packed layout.
 
-        ``t`` is the flow timestep, 1 at pure noise and 0 at the clean image, which is
-        what the scalar embedder reads directly: its own range is that unit interval.
+        ``t`` is the flow timestep, 1 at pure noise and 0 at the clean image. The
+        checkpoint was trained on the complement of that — upstream integrates in the x0
+        weight, starting at 0 with pure noise — so the scalar embedder is fed ``1 - t``,
+        and the head's answer arrives in that axis as well, which is what the negation
+        below trades for this one.
+
         ``pe`` is this branch's rotary table for ``seq.positions``.
         """
         tokens = self.input_proj(img_tokens(x)) + seq.target_offset
         if seq.prefix is not None:
             tokens = torch.cat((seq.prefix.to(tokens.dtype), tokens), dim=1)
 
-        adaln = F.silu(self.adaln_proj(self.t_embedding(t)))
+        adaln = F.silu(self.adaln_proj(self.t_embedding(1.0 - t)))
         if adaln.dim() == 2:
             # One row per run, broadcast over the sequence: this model has no per-token
             # modulation, so a batch of scalars is still one row per branch.

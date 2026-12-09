@@ -7,10 +7,18 @@ size alignment) arrive with the adapter and live in ``test_detect.py`` /
 """
 from __future__ import annotations
 
+import math
+
 import pytest
 import torch
 
 from conftest import header_of, write_safetensors
+from thenoise.dit.ideogram46.latent import (
+    LATENT_SCALE,
+    LATENT_SHIFT,
+    from_dit,
+    to_dit,
+)
 from thenoise.dit.ideogram46.models import (
     ASSISTANT_PROMPT_TOKENS,
     IMAGE_POSITION_OFFSET,
@@ -22,10 +30,20 @@ from thenoise.dit.ideogram46.models import (
     pad_to_patch_size,
     tokens_to_img,
 )
+from thenoise.dit.ideogram46.sampling import (
+    ALPHA,
+    KNOWN_SIDE,
+    LOGSNR_MAX,
+    LOGSNR_MIN,
+    MU,
+    STD,
+    get_schedule,
+)
 from thenoise.dit.ideogram46.utils import IDEOGRAM46_SIGNATURE, detect_params, load_ideogram46_dit
 from thenoise.utils.positions import grid_positions
 from thenoise.utils.rope import apply_rope_split_half
 from thenoise.utils.safetensors import read_header
+from thenoise.vae.flux2 import AutoencoderKLFlux2
 
 # head_dim 8 is the smallest worth building: the split-half rotation needs an even
 # head, and 4 slots are enough to see which axis each one took.
@@ -348,3 +366,114 @@ def test_the_answer_comes_back_negated():
     out = dit(latents, torch.tensor([0.4]), seq, _table(dit, seq))
 
     assert torch.allclose(out, -tokens_to_img(head_out["out"], 4, 6))
+
+
+def test_the_timestep_reaches_the_embedder_as_its_complement():
+    """The scalar embedder reads the x0 weight, which is the axis upstream integrates
+    in — from 0 with pure noise. The DiT is handed the flow timestep, so the embedder
+    sees the complement of what it is called with.
+    """
+    dit = _tiny_dit()
+    latents = torch.randn(1, Z, 2, 2)
+    seq = dit.build_sequence(torch.randn(1, 5, TINY["context_in_dim"]), (2, 2))
+    seen = {}
+    dit.t_embedding.register_forward_pre_hook(
+        lambda _module, args: seen.__setitem__("t", args[0])
+    )
+
+    dit(latents, torch.tensor([0.25]), seq, _table(dit, seq))
+
+    assert torch.allclose(seen["t"], torch.tensor([0.75]))
+
+
+# --------------------------------------------------------------- the denoising ladder
+
+
+def _release_ladder(steps: int, mu: float) -> list[tuple[float, float]]:
+    """The release's own loop, answered in the flow timestep.
+
+    Upstream schedules the x0 weight — ``1 - sigmoid(mu + std * ndtri(u))`` over a
+    uniform ``u``, clamped — and walks it backwards, calling the model at the far end of
+    each interval and stepping the difference.
+    """
+    u = torch.linspace(0.0, 1.0, steps + 1, dtype=torch.float64)
+    weight = 1.0 - torch.sigmoid(mu + STD * torch.special.ndtri(u))
+    weight = weight.clamp(
+        1.0 / (1.0 + math.exp(0.5 * LOGSNR_MAX)),
+        1.0 / (1.0 + math.exp(0.5 * LOGSNR_MIN)),
+    )
+    return [
+        (1.0 - float(weight[i + 1]), float(weight[i]) - float(weight[i + 1]))
+        for i in range(steps - 1, -1, -1)
+    ]
+
+
+@pytest.mark.parametrize("canvas", [(512, 512), (1024, 1024), (1920, 1088)])
+@pytest.mark.parametrize("steps", [12, 20])
+def test_the_ladder_walks_the_release_preset(steps, canvas):
+    width, height = canvas
+    mu = MU + ALPHA * math.log((width * height) / (KNOWN_SIDE * KNOWN_SIDE))
+    laddered = get_schedule(steps, width, height)
+    released = _release_ladder(steps, mu)
+
+    assert len(laddered) == steps + 1
+    for k, (t, delta) in enumerate(released):
+        assert float(laddered[k]) == pytest.approx(t, abs=1e-12)
+        assert float(laddered[k] - laddered[k + 1]) == pytest.approx(delta, abs=1e-12)
+
+
+def test_the_ladder_starts_and_stops_where_the_release_clamps():
+    """Neither end of ``[1, 0]`` is reached. The x0 weight is clamped inside those logSNR
+    bounds, and the release hands the sample to its decoder where the clamp leaves it —
+    which is a schedule that stops above clean.
+    """
+    ladder = get_schedule(12, 1024, 1024)
+
+    assert ladder[0] == pytest.approx(1.0 / (1.0 + math.exp(-LOGSNR_MAX / 2)))
+    assert ladder[-1] == pytest.approx(1.0 / (1.0 + math.exp(-LOGSNR_MIN / 2)))
+    assert all(a > b for a, b in zip(ladder, ladder[1:]))
+
+
+def test_mu_is_stated_at_the_canvas_the_ladder_is_scaled_against():
+    steps = 20
+    middle = steps // 2
+    home = get_schedule(steps, KNOWN_SIDE, KNOWN_SIDE)
+    larger = get_schedule(steps, KNOWN_SIDE * 2, KNOWN_SIDE * 2)
+
+    # ndtri(1/2) is 0, so the middle rung is the resolution-shifted mu itself.
+    assert home[middle] == pytest.approx(1.0 / (1.0 + math.exp(-MU)))
+    assert larger[middle] > home[middle]
+
+
+# ------------------------------------------------------------------ the latent frame
+
+
+def test_the_affine_is_stated_against_the_normalized_latent():
+    """Both frames are the Flux.2 VAE's latent through a set of BN statistics, so the map
+    between them is a nudge: the release's own pair, which is stated against the VAE's
+    raw latent, sits near 1.6 and would show up here at a glance.
+    """
+    assert len(LATENT_SCALE) == len(LATENT_SHIFT) == AutoencoderKLFlux2.z_dim
+    assert len(LATENT_SCALE) == Ideogram46Params().in_channels
+    assert 0.9 < min(LATENT_SCALE) < max(LATENT_SCALE) < 1.2
+    assert -0.5 < min(LATENT_SHIFT) < max(LATENT_SHIFT) < 0.5
+
+
+def test_the_latent_affine_round_trips():
+    canonical = torch.randn(2, len(LATENT_SCALE), 3, 5)
+
+    assert torch.allclose(from_dit(to_dit(canonical)), canonical, atol=1e-6)
+
+
+def test_the_affine_is_one_affine_per_channel():
+    channels = len(LATENT_SCALE)
+    zeros = torch.zeros(1, channels, 4, 3)
+
+    shift = to_dit(zeros)
+    scale = to_dit(torch.ones_like(zeros)) - shift
+
+    assert torch.equal(shift, shift[0, :, 0, 0].view(1, -1, 1, 1).expand_as(shift))
+    assert torch.equal(scale, scale[0, :, 0, 0].view(1, -1, 1, 1).expand_as(scale))
+    # Both tables land on the channel axis, in its own order.
+    assert torch.allclose(shift[0, :, 0, 0], torch.tensor(LATENT_SHIFT), atol=1e-6)
+    assert torch.allclose(scale[0, :, 0, 0], torch.tensor(LATENT_SCALE), atol=1e-6)
