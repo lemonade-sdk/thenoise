@@ -8,9 +8,8 @@ walks the flow timestep ``t = 1 - a`` downwards and the shared solver integrates
     t_k = sigmoid(mu_res - std * ndtri(k / steps)),  k = 0 .. steps
 
 with ``mu_res`` the released ``mu`` moved by ``alpha * log(pixels / KNOWN_SIDE**2)``, as
-upstream's resolution-aware schedule does. The ends are clamped: the first timestep stays
-just under 1 and the last stops just above 0 rather than reaching it, which is where the
-release leaves the sample it hands to the decoder.
+upstream's resolution-aware schedule does. Every rung is theirs, except the last: see
+:func:`get_schedule`.
 """
 
 from __future__ import annotations
@@ -49,7 +48,7 @@ def get_schedule(
     std: float = STD,
     alpha: float = ALPHA,
 ) -> list[float]:
-    """``steps + 1`` flow timesteps, descending from just under 1 to just above 0.
+    """``steps + 1`` flow timesteps, from the noisiest rung the checkpoint knows to clean.
 
     ``mu`` is read the way the release reads its own: as the value stated at
     :data:`KNOWN_SIDE`, to which this canvas's pixels then contribute the resolution
@@ -58,10 +57,18 @@ def get_schedule(
     """
     centre = mu + alpha * math.log((width * height) / (KNOWN_SIDE * KNOWN_SIDE))
     u = torch.linspace(0.0, 1.0, steps + 1, dtype=torch.float64)
-    # ndtri at the two ends is ±inf, and sigmoid maps those to 1 and 0, which the clamp
-    # below is what turns into the release's endpoints.
-    timesteps = torch.sigmoid(centre - std * torch.special.ndtri(u))
-    return timesteps.clamp(_flow_end(LOGSNR_MIN), _flow_end(LOGSNR_MAX)).tolist()
+    # ndtri at the two ends is ±inf, and sigmoid maps those to 1 and 0.
+    rungs = torch.sigmoid(centre - std * torch.special.ndtri(u))
+    rungs = rungs.clamp(_flow_end(LOGSNR_MIN), _flow_end(LOGSNR_MAX)).tolist()
+    # The first rung stays where the clamp put it (0.999877 at the released preset): it
+    # is the logSNR bound the checkpoint has training density inside, ComfyUI's
+    # ``Ideogram4Scheduler`` keeps it exactly, and the state a run starts from is
+    # unit-variance noise either way. The last rung is not kept — ComfyUI's own scheduler
+    # overwrites it for the same reason ("clamp leaves ~6e-4; force full denoise"), the
+    # alternative being a sample with that much noise still in it when the decoder is
+    # handed it. The step that would have ended there takes it home instead.
+    rungs[-1] = 0.0
+    return rungs
 
 
 __all__ = [

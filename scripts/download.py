@@ -39,6 +39,8 @@ Models:
                   https://huggingface.co/Comfy-Org/Mage-Flow
   fibo2           Bria Fibo 2.0 edit-turbo / dev (t2i + edit in one DiT)
                   https://huggingface.co/Comfy-Org/Fibo-2.0
+  ideogram46      Ideogram 4.6 (t2i + edit in one DiT; gated, non-commercial)
+                  https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy
   h3-image        MiniMax H3-Image (t2i + edit in one DiT)
                   https://huggingface.co/Comfy-Org/MiniMax-H3-Image
   h3-video        MiniMax H3 video (fl2va: t2v, i2v, first/last frame, with sound)
@@ -79,6 +81,8 @@ Usage:
     python scripts/download.py --model fibo2
     python scripts/download.py --model fibo2 --variant dev
     python scripts/download.py --model fibo2 --variant dev --int8-convrot
+    python scripts/download.py --model ideogram46
+    python scripts/download.py --model ideogram46 --int8-convrot
     python scripts/download.py --model h3-image
     python scripts/download.py --model h3-video --int8-convrot
     python scripts/download.py --model h3-video --int8-convrot --include-turbo
@@ -406,6 +410,27 @@ def _fibo2_jobs(args: argparse.Namespace) -> list[Artifact]:
     ]
 
 
+#: Gated under `ideogram-4-6-non-commercial`: it answers 401 until the terms are accepted
+#: on the model page, and only the transformer is behind it.
+_IDEOGRAM46_REPO = "ideogram-ai/Ideogram-4.6-dev-Comfy"
+#: The encoder and the codec are byte-identical to files other families ship ungated, so
+#: they are fetched from there and their own licence is what a user reads.
+_IDEOGRAM46_TE_REPO = "Comfy-Org/Qwen-Image-2.1"
+_IDEOGRAM46_VAE_REPO = "Comfy-Org/Fibo-2.0"
+
+
+def _ideogram46_jobs(args: argparse.Namespace) -> list[Artifact]:
+    """Ideogram 4.6: the gated DiT + the shared Qwen3-VL-8B TE + the Flux.2 AE."""
+    suffix = "int8_convrot" if args.int8_convrot else "bf16"
+    return [
+        ("dit", _IDEOGRAM46_REPO,
+         f"diffusion_models/ideogram_4.6_{suffix}.safetensors"),
+        ("text_encoder", _IDEOGRAM46_TE_REPO,
+         f"text_encoders/qwen3vl_8b_{suffix}.safetensors"),
+        ("vae", _IDEOGRAM46_VAE_REPO, "vae/flux2-vae.safetensors"),
+    ]
+
+
 _H3_REPO = "Comfy-Org/MiniMax-H3-Image"
 _H3_VIDEO_REPO = "Comfy-Org/MiniMax-H3"
 #: lightx2v's turbos, which trail the Comfy-Org repackaging by a few versions.
@@ -709,6 +734,11 @@ MODELS: dict[str, ModelSpec] = {
         "h3-image", "./models/h3-image",
         "MiniMax H3-Image (t2i + edit in one DiT)",
         _h3_image_jobs,
+    ),
+    "ideogram46": ModelSpec(
+        "ideogram46", "./models/ideogram46",
+        "Ideogram 4.6 (t2i + edit in one DiT; gated, non-commercial)",
+        _ideogram46_jobs,
     ),
     "h3-video": ModelSpec(
         "h3-video", "./models/h3",

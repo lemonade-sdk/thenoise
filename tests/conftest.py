@@ -44,6 +44,7 @@ from thenoise.models import (  # noqa: E402
     FluxKleinModel,
     H3ImageModel,
     Hunyuan3D21ShapeModel,
+    Ideogram46Model,
     Krea2Model,
     MageFlowModel,
     MingImageModel,
@@ -953,6 +954,55 @@ MODEL_KEYSETS: dict[str, tuple[Optional[type[DiffusionModel]], list[str]]] = {
             "layers.0.feed_forward.w3.weight",
             "perceiver.layers.0.cross_attention.to_kv.weight",
             "t_embedder.mlp.0.weight",
+            "final_layer.linear.weight",
+        ],
+    ),
+    # Ideogram 4.6: the fused qkv and bare head are the Lumina family's, but the
+    # reference projection and the two indicator tables are its own — the whole
+    # separator from the Ideogram 4 key-set below.
+    "ideogram46": (
+        Ideogram46Model,
+        [
+            "ref_latent_proj.weight",
+            "input_proj.weight",
+            "llm_cond_norm.weight",
+            "adaln_proj.weight",
+            "embed_image_indicator.weight",
+            "reference_latent_indicator.weight",
+            "t_embedding.mlp_in.weight",
+            "layers.0.attention.qkv.weight",
+            "layers.0.attention.norm_q.weight",
+            "final_layer.linear.weight",
+        ],
+    ),
+    "ideogram46_wrapped": (
+        Ideogram46Model,
+        [
+            "model.diffusion_model.ref_latent_proj.weight",
+            "model.diffusion_model.input_proj.weight",
+            "model.diffusion_model.llm_cond_norm.weight",
+            "model.diffusion_model.adaln_proj.weight",
+            "model.diffusion_model.embed_image_indicator.weight",
+            "model.diffusion_model.reference_latent_indicator.weight",
+            "model.diffusion_model.t_embedding.mlp_in.weight",
+            "model.diffusion_model.layers.0.attention.qkv.weight",
+            "model.diffusion_model.layers.0.attention.norm_q.weight",
+            "model.diffusion_model.final_layer.linear.weight",
+        ],
+    ),
+    # Ideogram 4 — the same family one release back, conditioning on references through
+    # no such projection. This engine does not serve it, and 4.6's loader refuses its
+    # files rather than build a DiT with a reference path and no weights to fill it.
+    "ideogram4": (
+        None,
+        [
+            "input_proj.weight",
+            "llm_cond_norm.weight",
+            "adaln_proj.weight",
+            "embed_image_indicator.weight",
+            "t_embedding.mlp_in.weight",
+            "layers.0.attention.qkv.weight",
+            "layers.0.attention.norm_q.weight",
             "final_layer.linear.weight",
         ],
     ),

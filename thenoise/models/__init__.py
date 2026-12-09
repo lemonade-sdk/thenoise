@@ -14,6 +14,7 @@ from .flux3 import Flux3Model
 from .h3_image import H3ImageModel
 from .h3_video import H3VideoModel
 from .hunyuan3d21 import Hunyuan3D21ShapeModel
+from .ideogram46 import Ideogram46Model
 from .krea2 import Krea2Model
 from .mage_flow import MageFlowModel
 from .ming_image import MingImageModel
@@ -31,6 +32,7 @@ MODEL_CATALOG: list[type] = [
     MingImageModel,
     FluxKleinModel,
     Flux3Model,
+    Ideogram46Model,
     H3ImageModel,
     H3VideoModel,
     MageFlowModel,

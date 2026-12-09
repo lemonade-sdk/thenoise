@@ -1,0 +1,23 @@
+{
+  "checkpoints": {
+    "main": "ideogram-ai/Ideogram-4.6-dev-Comfy:diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+    "text_encoder": "Comfy-Org/Qwen-Image-2.1:text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+    "vae": "Comfy-Org/Fibo-2.0:vae/flux2-vae.safetensors"
+  },
+  "labels": [
+    "custom",
+    "image",
+    "edit"
+  ],
+  "recipe": "thenoise",
+  "recipe_options": {
+    "cfg_scale": 1,
+    "height": 1024,
+    "steps": 12,
+    "width": 1024
+  },
+  "registry_source": "huggingface",
+  "size": 17.95,
+  "source": "huggingface",
+  "model_name": "user.Ideogram-4.6-INT8"
+}

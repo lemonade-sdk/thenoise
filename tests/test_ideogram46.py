@@ -1,5 +1,6 @@
 """Ideogram 4.6 DiT: the geometry off the header, the two token layouts, the
-interleaved MRoPE, and the sequence layout the positions encode.
+interleaved MRoPE, and the sequence layout the positions encode — plus the adapter's own
+kernels, where the latent frame, the two guidance branches and CFG live.
 
 The catalog-wide contracts (detection matrix, schedule shape, defaults, capabilities,
 size alignment) arrive with the adapter and live in ``test_detect.py`` /
@@ -7,12 +8,21 @@ size alignment) arrive with the adapter and live in ``test_detect.py`` /
 """
 from __future__ import annotations
 
+import logging
 import math
+from types import SimpleNamespace
 
 import pytest
 import torch
 
-from conftest import header_of, write_safetensors
+from conftest import header_of, tiny_qwen_config, write_safetensors
+from thenoise.dit.ideogram46.encoder import (
+    CONTEXT_DIM,
+    TAP_LAYERS,
+    Ideogram46TextEncoder,
+    attach_taps,
+    prompt_template,
+)
 from thenoise.dit.ideogram46.latent import (
     LATENT_SCALE,
     LATENT_SHIFT,
@@ -40,6 +50,16 @@ from thenoise.dit.ideogram46.sampling import (
     get_schedule,
 )
 from thenoise.dit.ideogram46.utils import IDEOGRAM46_SIGNATURE, detect_params, load_ideogram46_dit
+from thenoise.memory import MemoryManager
+from thenoise.models.base import Conditioning
+from thenoise.models.config import EncodePromptArgs, SamplingParams
+from thenoise.models.ideogram46 import (
+    MAX_REF_TOKENS,
+    MAX_TEXT_TOKENS,
+    Ideogram46Model,
+)
+from thenoise.utils.qwen_configs import QWEN3_VL_8B_INSTRUCT_CONFIG
+from thenoise.utils.text_encoder import IM_END, IM_START
 from thenoise.utils.positions import grid_positions
 from thenoise.utils.rope import apply_rope_split_half
 from thenoise.utils.safetensors import read_header
@@ -59,7 +79,19 @@ TINY = dict(
 )
 Z = TINY["in_channels"]
 AE = Z // (PATCH_SIZE * PATCH_SIZE)
-REF_Z = Z * PATCH_SIZE * PATCH_SIZE
+REF_Z = Z * PATCH_SIZE ** 2
+
+#: The adapter's own kernels move real latents, and the latent affine is stated against
+#: the released channel count — so they run the released 128 channels through a trunk of
+#: TINY's width, which costs nothing the channels are not in.
+ADAPTER = dict(TINY, in_channels=AutoencoderKLFlux2.z_dim,
+               ref_in_channels=AutoencoderKLFlux2.z_dim * PATCH_SIZE ** 2)
+ADAPTER_Z = ADAPTER["in_channels"]
+
+
+def _tiny_adapter_dit() -> Ideogram46:
+    torch.manual_seed(0)
+    return Ideogram46(Ideogram46Params(**ADAPTER)).to(torch.float32).eval().requires_grad_(False)
 
 
 def _tiny_dit(dtype: torch.dtype = torch.float32) -> Ideogram46:
@@ -419,18 +451,24 @@ def test_the_ladder_walks_the_release_preset(steps, canvas):
     assert len(laddered) == steps + 1
     for k, (t, delta) in enumerate(released):
         assert float(laddered[k]) == pytest.approx(t, abs=1e-12)
-        assert float(laddered[k] - laddered[k + 1]) == pytest.approx(delta, abs=1e-12)
+        # The terminal rung is the one this engine moves, so the step that ended on it is
+        # the one step that differs.
+        if k < steps - 1:
+            assert float(laddered[k] - laddered[k + 1]) == pytest.approx(delta, abs=1e-12)
 
 
-def test_the_ladder_starts_and_stops_where_the_release_clamps():
-    """Neither end of ``[1, 0]`` is reached. The x0 weight is clamped inside those logSNR
-    bounds, and the release hands the sample to its decoder where the clamp leaves it —
-    which is a schedule that stops above clean.
+def test_the_ladder_keeps_the_clamped_start_and_ends_clean():
+    """The first rung is the noisiest level the checkpoint has training density inside —
+    the released clamp, kept exactly as both the maker's scheduler and ComfyUI's
+    ``Ideogram4Scheduler`` compute it, since the state a run starts from is unit-variance
+    noise wherever the ladder's first rung sits. The last rung is not kept: the release
+    stops 5.5e-4 above clean and hands that to its decoder, while ComfyUI overwrites it
+    with 0 to finish the denoise, which is what this engine's own contract wants too.
     """
     ladder = get_schedule(12, 1024, 1024)
 
     assert ladder[0] == pytest.approx(1.0 / (1.0 + math.exp(-LOGSNR_MAX / 2)))
-    assert ladder[-1] == pytest.approx(1.0 / (1.0 + math.exp(-LOGSNR_MIN / 2)))
+    assert ladder[-1] == 0.0
     assert all(a > b for a, b in zip(ladder, ladder[1:]))
 
 
@@ -477,3 +515,263 @@ def test_the_affine_is_one_affine_per_channel():
     # Both tables land on the channel axis, in its own order.
     assert torch.allclose(shift[0, :, 0, 0], torch.tensor(LATENT_SHIFT), atol=1e-6)
     assert torch.allclose(scale[0, :, 0, 0], torch.tensor(LATENT_SCALE), atol=1e-6)
+
+
+# --------------------------------------------------------------------- the conditioner
+
+TINY_TAPS = (0, 2, 4)  # conftest's five-layer Qwen3-VL, read like the released one
+
+
+@pytest.fixture(scope="module")
+def tiny_qwen():
+    """A Qwen3-VL shrunk to what a CPU forward costs nothing, with the real tokenizer."""
+    from transformers import Qwen3VLForConditionalGeneration
+
+    from thenoise.utils.text_encoder import (
+        QWEN25_TOKENIZER_CONFIG_DIR,
+        QWEN3_VL_TOKENIZER_OVERRIDES,
+        load_qwen3_vl_tokenizer,
+    )
+
+    qwen = Qwen3VLForConditionalGeneration(tiny_qwen_config()).eval().requires_grad_(False)
+    tokenizer, _ = load_qwen3_vl_tokenizer(
+        QWEN25_TOKENIZER_CONFIG_DIR,
+        max_length=64,
+        overrides=QWEN3_VL_TOKENIZER_OVERRIDES,
+    )
+    return qwen, tokenizer
+
+
+@pytest.fixture(scope="module")
+def tiny_encoder(tiny_qwen):
+    qwen, tokenizer = tiny_qwen
+    return Ideogram46TextEncoder(qwen, tokenizer, taps=TINY_TAPS).eval()
+
+
+def test_the_conditioning_is_the_taps_end_to_end(tiny_encoder):
+    with torch.no_grad():
+        out = tiny_encoder.encode("a red fox")
+
+    assert out.shape[0] == 1
+    assert out.shape[2] == len(TINY_TAPS) * tiny_qwen_config().text_config.hidden_size
+    assert torch.isfinite(out).all()
+
+
+def test_the_taps_are_concatenated_in_ascending_layer_order(tiny_qwen):
+    """The order is part of the contract with ``llm_cond_proj``, whose weights are laid
+    out against it: the first ``hidden`` channels are the lowest layer's.
+    """
+    qwen, tokenizer = tiny_qwen
+    hidden = tiny_qwen_config().text_config.hidden_size
+    first = Ideogram46TextEncoder(qwen, tokenizer, taps=(0,)).eval()
+    every = Ideogram46TextEncoder(qwen, tokenizer, taps=TINY_TAPS).eval()
+
+    with torch.no_grad():
+        one = first.encode("a red fox")
+        all_three = every.encode("a red fox")
+
+    assert all_three.shape == (*one.shape[:2], len(TINY_TAPS) * hidden)
+    assert torch.allclose(all_three[..., :hidden], one)
+
+
+def test_the_last_tap_is_taken_before_the_final_norm(tiny_qwen):
+    """The thirteenth tap is the last layer's output as the final norm sees it, which is
+    why the taps are hooks rather than ``output_hidden_states``.
+    """
+    qwen, tokenizer = tiny_qwen
+    hidden = tiny_qwen_config().text_config.hidden_size
+    encoder = Ideogram46TextEncoder(qwen, tokenizer, taps=TINY_TAPS).eval()
+    norm = qwen.model.language_model.norm
+    seen = {}
+    norm.register_forward_pre_hook(lambda _m, args: seen.__setitem__("in", args[0]))
+    norm.register_forward_hook(lambda _m, _i, out: seen.__setitem__("out", out))
+
+    with torch.no_grad():
+        taps = encoder.encode("a red fox")
+
+    last = taps[..., -hidden:]
+    assert torch.equal(last, seen["in"])
+    assert not torch.equal(last, seen["out"])
+
+
+def test_a_collector_refuses_a_pass_that_never_ran(tiny_qwen):
+    """A layer that never ran would otherwise answer a shorter conditioning, and the DiT
+    would read the missing taps as whatever the previous step left there.
+    """
+    qwen, _ = tiny_qwen
+    collect = attach_taps(qwen.model.language_model, TINY_TAPS)
+    input_ids = torch.zeros(1, 3, dtype=torch.long)
+
+    with torch.no_grad():
+        qwen.model(input_ids=input_ids, mm_token_type_ids=torch.zeros_like(input_ids))
+        assert len(collect()) == len(TINY_TAPS)
+        with pytest.raises(RuntimeError, match="no hidden state captured"):
+            collect()
+
+
+def test_the_taps_are_every_third_layer_up_to_the_last_one():
+    """The released tap set against the released layer count: every third layer, then the
+    model's last one — which is what makes the thirteenth tap the pre-norm one.
+    """
+    layers = QWEN3_VL_8B_INSTRUCT_CONFIG["text_config"]["num_hidden_layers"]
+
+    assert TAP_LAYERS == (*range(0, layers - 2, 3), layers - 1)
+    assert len(TAP_LAYERS) == 13
+
+
+def test_the_encoder_and_the_dit_agree_on_the_conditioning_width():
+    assert CONTEXT_DIM == Ideogram46Params().context_in_dim
+
+
+def test_the_prompt_is_a_single_user_turn():
+    wrapped = prompt_template("a cat")
+
+    assert wrapped.startswith(IM_START + "user\n")
+    assert wrapped.endswith(IM_START + "assistant\n")
+    assert wrapped.count(IM_START) == 2
+    assert wrapped.count(IM_END) == 1
+
+
+def test_the_tokens_the_dit_drops_are_the_generation_marker(tiny_qwen):
+    """An edit's sequence loses the marker's tokens, so the marker had better be what the
+    DiT's slice costs — and dropping it is only equal to never having sent it.
+    """
+    _, tokenizer = tiny_qwen
+
+    marker = tokenizer(IM_START + "assistant\n", add_special_tokens=False)["input_ids"]
+    with_marker = tokenizer(prompt_template("a cat"), add_special_tokens=False)["input_ids"]
+    user_turn = tokenizer(IM_START + "user\na cat" + IM_END + "\n", add_special_tokens=False)["input_ids"]
+
+    assert len(marker) == ASSISTANT_PROMPT_TOKENS
+    assert with_marker[:-ASSISTANT_PROMPT_TOKENS] == user_turn
+
+
+# ------------------------------------------------------------------- the adapter
+
+
+def _adapter(dit: Optional[Ideogram46] = None) -> Ideogram46Model:
+    """The adapter without ``__init__``: a tiny DiT, a stub VAE, nothing else.
+
+    The kernels the pipeline calls on a run — the frame crossing, the per-branch
+    sequences, the forward, the two budgets — read no weights and no device, so they are
+    all testable against this.
+    """
+    model = object.__new__(Ideogram46Model)
+    model.device = "cpu"
+    model.dtype = torch.float32
+    model.memory = MemoryManager("cpu", "cpu")
+    model.dit = _tiny_adapter_dit() if dit is None else dit
+    model.vae = SimpleNamespace(z_dim=ADAPTER_Z, spatial_compression=16)
+    return model
+
+
+def _ask(**kwargs) -> SamplingParams:
+    args = dict(height=64, width=96, steps=12, seed=0, guidance_scale=1.0,
+                sampler="euler")
+    args.update(kwargs)
+    return SamplingParams(**args)
+
+
+def test_the_adapter_hands_the_dit_its_own_frame_and_gives_the_canonical_one_back():
+    """``prepare_latent`` and ``finalize_latent`` are one crossing of the affine and back,
+    so a run that starts and ends canonical never sees the frame in between."""
+    model = _adapter()
+    canonical = torch.randn(1, ADAPTER_Z, 4, 6)
+
+    inside = model.prepare_latent(canonical, Conditioning(cond=torch.randn(1, 5, TINY["context_in_dim"])), _ask())
+
+    assert torch.equal(inside, to_dit(canonical))
+    assert torch.allclose(model.finalize_latent(inside, _ask()), canonical, atol=1e-6)
+
+
+def test_each_guidance_branch_gets_its_own_sequence_and_rope_table():
+    """The unconditional prompt is another length, so its positions are another set: one
+    table for both would rotate one branch's tokens through the other's positions."""
+    model = _adapter()
+    cond = Conditioning(cond=torch.randn(1, 5, TINY["context_in_dim"]),
+                        null=torch.randn(1, 9, TINY["context_in_dim"]))
+
+    model.prepare_latent(torch.randn(1, ADAPTER_Z, 4, 6), cond, _ask())
+
+    assert model._seq.prefix.shape[1] == 5
+    assert model._un_seq.prefix.shape[1] == 9
+    assert model._un_seq.positions.shape[0] == model._seq.positions.shape[0] + 4
+    tables = model.dit.pe_embedder
+    for seq, name in ((model._seq, "joint"), (model._un_seq, "joint_uncond")):
+        cos, sin = tables[name]
+        assert cos.shape[-2] == sin.shape[-2] == seq.positions.shape[0]
+
+
+def test_denoise_step_runs_one_pass_without_guidance_and_two_with():
+    """One forward per step at the preset, the unconditional pass only when it is asked
+    for, and the answer in the layout the solver handed in."""
+    model = _adapter()
+    cond = Conditioning(cond=torch.randn(1, 5, TINY["context_in_dim"]),
+                        null=torch.randn(1, 7, TINY["context_in_dim"]))
+    latents = model.prepare_latent(torch.randn(1, ADAPTER_Z, 4, 6), cond, _ask())
+    seen = []
+    model.dit.register_forward_pre_hook(lambda _m, _a: seen.append(1))
+
+    plain = model.denoise_step(latents, torch.tensor(0.6), cond, 1.0, 0)
+    assert len(seen) == 1 and plain.shape == latents.shape
+
+    guided = model.denoise_step(latents, torch.tensor(0.6), cond, 2.0, 0)
+    assert len(seen) == 3
+
+    pe = model.dit.pe_embedder
+    pos = model.dit(latents, torch.tensor([0.6]), model._seq, pe["joint"])
+    neg = model.dit(latents, torch.tensor([0.6]), model._un_seq, pe["joint_uncond"])
+    assert torch.allclose(plain, pos)
+    assert torch.allclose(guided, neg + 2.0 * (pos - neg))
+
+
+def test_a_canvas_the_release_trained_on_needs_no_words_and_one_it_did_not_gets_them(caplog):
+    model = _adapter()
+    caplog.set_level(logging.WARNING, logger="thenoise.models.ideogram46")
+
+    assert model.resolve_size(1000, 500) == (1008, 512)   # rounded up, nothing said
+    assert caplog.text == ""
+
+    assert model.resolve_size(128, 128) == (128, 128)     # still runs, still answered
+    assert "256" in caplog.text
+    caplog.clear()
+    assert model.resolve_size(4096, 512) == (4096, 512)
+    assert "aspect" in caplog.text
+
+
+def test_an_unnamed_edit_is_sampled_at_its_reference_fitted_size():
+    """Not enlarged, not cropped, and floored onto a whole reference token: one token
+    covers 32x32 pixels, so a side has to land there."""
+    model = _adapter()
+
+    assert model.default_edit_size(2000, 1000) == (1984, 992)
+    assert model.default_edit_size(512, 512) == (512, 512)
+
+
+def test_a_long_prompt_is_counted_and_kept_whole(caplog):
+    """The budget is a training bound, not a window: nothing is truncated, because a cut
+    prompt is a worse surprise than an off-distribution one."""
+    model = _adapter()
+    length = MAX_TEXT_TOKENS + 7
+    model.text_encoder = lambda prompt: torch.randn(1, length, TINY["context_in_dim"])
+    caplog.set_level(logging.WARNING, logger="thenoise.models.ideogram46")
+
+    cond = model.encode_prompt(EncodePromptArgs(prompt="a cat"))
+
+    assert cond.cond.shape[1] == length
+    assert cond.null is None
+    assert f"{length} tokens" in caplog.text
+
+
+def test_references_past_the_token_budget_are_said_once(caplog):
+    """144x144 reference tokens is one over the released budget, and every one of them is
+    attended — the warning is about time and distribution, not about a dropped picture."""
+    model = _adapter()
+    tokens = 144 * 144
+    assert tokens > MAX_REF_TOKENS >= (143 * 143)
+    ref = torch.zeros(1, ADAPTER_Z, 2 * 144, 2 * 144)
+    caplog.set_level(logging.WARNING, logger="thenoise.models.ideogram46")
+
+    model._warn_reference_budget([ref])
+
+    assert f"{tokens} reference tokens" in caplog.text

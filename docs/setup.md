@@ -94,7 +94,7 @@ The families, each with its own page for its recipes, its variants and its setti
 | H3-Video | [page](models/h3-video.md) | MOSS-Image | [page](models/moss-image.md) |
 | Hunyuan3D 2.1 *(shape)* | [page](models/hunyuan3d-2.1.md) | Wan 2.2 | [page](models/wan22.md) |
 | Krea 2 | [page](models/krea2.md) | Z-Image / Turbo | [page](models/zimage.md) |
-| LTX 2.3 and 2.5 | [page](models/ltx.md) | | |
+| LTX 2.3 and 2.5 | [page](models/ltx.md) | Ideogram 4.6 | [page](models/ideogram-4.6.md) |
 
 Three things are not a recipe:
 
