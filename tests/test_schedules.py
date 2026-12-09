@@ -92,6 +92,9 @@ BARE = {
     "ming_image": {"vae": _vae(16, 8, pixel_channels=4), "dit": SimpleNamespace(patch_size=2)},
     "flux_klein": {"vae": _vae(128, 16)},
     "flux3": {"vae": _vae(128, 16)},
+    # The ladder reads nothing but the request; the VAE is only there for the size grid,
+    # which rounds onto the 16-pixel cell one DiT token covers.
+    "ideogram46": {"vae": _vae(128, 16)},
     "fibo2": {"vae": _vae(128, 16)},
     "moss_image": {"vae": _vae(128, 16)},
     "mage_flow": {"vae": _vae(128, 16), "dit": SimpleNamespace(patch_size=1)},
@@ -121,7 +124,17 @@ BARE = {
 # The adapters whose step schedule shifts with the image token count. Krea 2 is
 # NOT one of them: it pins ``mu=DEFAULT_MU`` (the distilled checkpoint was trained
 # at a fixed shift), so its grid is resolution independent by design.
-RESOLUTION_AWARE = {"flux_klein", "qwen_image", "qwen_image21", "ming_image"}
+RESOLUTION_AWARE = {"flux_klein", "qwen_image", "qwen_image21", "ming_image", "ideogram46"}
+
+
+# A released grid can start short of pure noise, at the noisiest level its checkpoint has
+# training density inside. ``t`` is then the top rung the model is called at, not 1: the
+# state a run starts from is unit-variance noise either way, so this is a fact about the
+# ladder rather than a licence for a solver to add noise on top.
+FIRST_RUNG = {
+    # Ideogram 4.6's logSNR clamp, read in the flow timestep: sigmoid(18 / 2).
+    "ideogram46": 0.999877,
+}
 
 
 @pytest.mark.parametrize("model_cls", MODEL_CATALOG, ids=CATALOG_IDS)
@@ -132,8 +145,9 @@ def test_schedule_contract(model_cls, steps):
 
     # One Step per denoise iteration (the solvers call denoise_step once each).
     assert len(schedule) == steps
-    # The grid starts at pure noise.
-    assert float(schedule[0].t) == pytest.approx(1.0, abs=1e-6)
+    # The grid starts at pure noise, or at the rung the release says is its noisiest.
+    assert float(schedule[0].t) == pytest.approx(
+        FIRST_RUNG.get(model_cls.name, 1.0), abs=1e-6)
     # Strictly decreasing towards zero, with every positive step recorded.
     ts = [float(s.t) for s in schedule]
     deltas = [float(s.delta) for s in schedule]
@@ -232,6 +246,9 @@ IMAGE_CAPABILITY_EXPECTATIONS = {
     "ming_image": (False, (), False),
     "flux_klein": (True, LATENT_REF_METHODS, True),
     "flux3": (True, LATENT_REF_METHODS, False),
+    # A reference latent, and only ``index``: its one AdaLN row covers the reference
+    # tokens at the sampled ``t``, so there is no step-invariant prefix to freeze.
+    "ideogram46": (True, ("index",), False),
     "h3_image": (True, ("index_timestep_zero", VISION_REF_METHOD), True),
     "mage_flow": (True, LATENT_REF_METHODS + (VISION_REF_METHOD,), False),
     "qwen_image": (True, LATENT_REF_METHODS + (VISION_REF_METHOD,), True),

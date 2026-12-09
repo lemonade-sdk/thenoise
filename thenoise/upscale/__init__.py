@@ -17,7 +17,6 @@ from .inference_adaptors import (
     LatentFormatAdaptor,
     make_flux,
     make_flux2,
-    make_ideogram4,
     make_sdxl,
     make_wan21,
 )
@@ -70,7 +69,6 @@ __all__ = [
     "LatentTranscodeNet",
     "make_flux",
     "make_flux2",
-    "make_ideogram4",
     "make_sdxl",
     "make_wan21",
     "load_esrgan",

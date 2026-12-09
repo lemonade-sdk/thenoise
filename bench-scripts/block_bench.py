@@ -1175,6 +1175,65 @@ def fibo2_perceiver(ctx: Ctx, tokens: int, scenario: str) -> Case:
     return Case(run, flops, num_gist, detail=f"gist={num_gist} txt={ctx.txt}")
 
 
+@fixture("ideogram46", "joint", ("plain", "edit"))
+def ideogram46_joint(ctx: Ctx, tokens: int, scenario: str) -> Case:
+    """The whole model in one attention: prompt, references and target under one AdaLN row.
+
+    A reference token is a 2x2 block of latent cells, so an edit adds a quarter of the
+    target's tokens per reference.
+    """
+    from thenoise.dit.ideogram46.models import (
+        IMAGE_POSITION_OFFSET,
+        Ideogram46Params,
+        TransformerBlock,
+        interleaved_mrope,
+    )
+    from thenoise.dit.ideogram46.utils import RELAY_STORES
+    from thenoise.utils.dynamo import mark_token_axis
+    from thenoise.utils.positions import broadcast_positions, grid_positions
+
+    params = Ideogram46Params()
+    name = "ideogram46/joint"
+    heads, dim, head_dim = params.num_heads, params.emb_dim, params.head_dim
+    side = grid_side(tokens)
+    tokens = side * side
+    ref_side = max(side // 2, 1)
+
+    nref = n_refs(ctx, scenario)
+    segments = [("txt", ctx.txt), ("refs", nref * ref_side * ref_side), ("img", tokens)]
+    seq = sum(length for _, length in segments)
+
+    blk = new_block(ctx, name, TransformerBlock, dim, params.mlp_dim, heads,
+                    params.adaln_dim, relay_stores=RELAY_STORES)
+    seed_inputs(name, scenario, tokens)
+    x = randn(ctx, 1, seq, dim)
+
+    # One table for the run, from the layout, as the adapter builds it before the loop.
+    positions = [broadcast_positions(ctx.txt, 3, device=ctx.tdev)]
+    start = ctx.txt
+    for _ in range(nref):
+        positions.append(
+            grid_positions([1, ref_side, ref_side], start=[start] * 3, device=ctx.tdev)
+        )
+        start += ref_side + 1
+    positions.append(
+        grid_positions([1, side, side], start=[IMAGE_POSITION_OFFSET] * 3, device=ctx.tdev)
+    )
+    build = interleaved_mrope(head_dim, params.rope_theta, params.mrope_section)
+    pe = tuple(t.to(ctx.dtype) for t in build(torch.cat(positions)))
+
+    # One row per run from the timestep, broadcast over the sequence by every block.
+    adaln = randn(ctx, 1, 1, params.adaln_dim)
+
+    def run():
+        mark_token_axis(x, *pe)
+        return blk(x, adaln, pe)
+
+    flops = gemm_flops((gemm_params(blk), seq)) + attn_flops(heads, head_dim, ((seq, seq),))
+    detail = " ".join(f"{label}={length}" for label, length in segments if length)
+    return Case(run, flops, seq, detail=detail)
+
+
 def h3_params():
     """The H3-Image geometry ``detect_params`` reads off the shipped checkpoint's header."""
     from thenoise.dit.h3.trunk import H3Params
