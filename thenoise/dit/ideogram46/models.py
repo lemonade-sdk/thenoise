@@ -1,16 +1,4 @@
-"""Ideogram 4.6 DiT — one stream, one modulation, one wide conditioning vector.
-
-Ported from ComfyUI's ``comfy/ldm/ideogram4/model.py`` with its ``ref_in_channels``
-reference path switched on; weight names are the checkpoint's. The packed sequence is
-``[text, references, target]`` and the single AdaLN row taken from ``t`` modulates all of
-it — so the only step-invariant work is the two projections
-:meth:`Ideogram46.build_sequence` caches.
-
-Two conventions are the checkpoint's rather than this engine's: the scalar embedder is fed
-``1 - t`` and the head's answer comes back negated, because upstream integrates in the x0
-weight; and rope is Qwen3-VL's interleaved MRoPE in the split-half convention
-(:func:`interleaved_mrope`).
-"""
+"""Ideogram 4.6 DiT — one stream, one modulation, one wide conditioning vector."""
 from __future__ import annotations
 
 import math
