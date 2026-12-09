@@ -31,6 +31,8 @@ from thenoise.utils.safetensors import (
 
 logger = logging.getLogger(__name__)
 
+RELAY_STORES = True
+
 IDEOGRAM46_SIGNATURE = Signature(
     "Ideogram 4.6 DiT",
     keys=(
@@ -99,7 +101,8 @@ def load_ideogram46_dit(
         device=device,
         dtype=dtype,
         key_map=lambda key: qk_norm_key_map(key, "norm_q", "norm_k"),
+        relay_stores=RELAY_STORES,
     )
 
 
-__all__ = ["IDEOGRAM46_SIGNATURE", "detect_params", "load_ideogram46_dit"]
+__all__ = ["IDEOGRAM46_SIGNATURE", "RELAY_STORES", "detect_params", "load_ideogram46_dit"]

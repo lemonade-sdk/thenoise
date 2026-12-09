@@ -43,7 +43,7 @@ from thenoise.utils.attention import attention as sdpa_attention
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.positions import broadcast_positions, grid_positions
 from thenoise.utils.qk_norm import QKNorm
-from thenoise.utils.rope import apply_rope_split_half
+from thenoise.utils.rope import RopeCache, apply_rope_split_half
 from thenoise.utils.rms_norm import RMSNorm
 
 #: Every norm inside a block, and the QK norms with it: the reference hardcodes that one
@@ -224,14 +224,16 @@ class Ideogram46Sequence(NamedTuple):
 
     ``prefix`` is the embedded text and reference tokens. ``target_offset`` is the
     constant the *target* tokens carry, added to them each step rather than stored over
-    a span whose length only the canvas knows. ``pe`` is the rotary table across prefix
-    and target together, in fp32 — the rotation is done at that width and comes back in
-    the query's own. ``grid`` is the target's latent shape.
+    a span whose length only the canvas knows. ``positions`` is the ``[L, 3]``
+    ``(time, row, column)`` coordinate of every token of the sequence, prefix and target
+    together — the adapter turns it into a rotary table through :attr:`Ideogram46.pe_embedder`
+    and hands that to each forward, which is where the branch's own dtype is chosen.
+    ``grid`` is the target's latent shape.
     """
 
     prefix: Optional[Tensor]
     target_offset: Tensor
-    pe: Tuple[Tensor, Tensor]
+    positions: Tensor
     grid: Tuple[int, int]
 
     @property
@@ -285,6 +287,9 @@ class Ideogram46(nn.Module):
             ]
         )
         self.final_layer = FinalLayer(emb_dim, params.out_channels, params.adaln_dim)
+        self.pe_embedder = RopeCache(
+            interleaved_mrope(params.head_dim, params.rope_theta, params.mrope_section)
+        )
 
     @property
     def device(self) -> torch.device:
@@ -355,21 +360,17 @@ class Ideogram46(nn.Module):
         return Ideogram46Sequence(
             prefix=None if not parts else torch.cat(parts, dim=1),
             target_offset=rows[1] + ref_rows[0],
-            pe=mrope_angles(
-                torch.cat(positions),
-                self.params.head_dim,
-                self.params.rope_theta,
-                self.params.mrope_section,
-            ),
+            positions=torch.cat(positions),
             grid=grid,
         )
 
     # ------------------------------------------------------------ denoise step
-    def forward(self, x: Tensor, t: Tensor, seq: Ideogram46Sequence) -> Tensor:
+    def forward(self, x: Tensor, t: Tensor, seq: Ideogram46Sequence, pe: Tuple[Tensor, Tensor]) -> Tensor:
         """The velocity of the whole latent, in ``x``'s own packed layout.
 
         ``t`` is the flow timestep, 1 at pure noise and 0 at the clean image, which is
         what the scalar embedder reads directly: its own range is that unit interval.
+        ``pe`` is this branch's rotary table for ``seq.positions``.
         """
         tokens = self.input_proj(img_tokens(x)) + seq.target_offset
         if seq.prefix is not None:
@@ -382,8 +383,8 @@ class Ideogram46(nn.Module):
             adaln = adaln.unsqueeze(1)
 
         for block in self.layers:
-            mark_token_axis(tokens, *seq.pe)
-            tokens = block(tokens, adaln, seq.pe)
+            mark_token_axis(tokens, *pe)
+            tokens = block(tokens, adaln, pe)
 
         out = self.final_layer(tokens[:, seq.prefix_length:], adaln)
         return -tokens_to_img(out, seq.grid[0], seq.grid[1])
@@ -449,10 +450,12 @@ def pad_to_patch_size(latents: Tensor, patch_size: Tuple[int, int]) -> Tensor:
     return F.pad(latents, [p for pad in reversed(pads) for p in (0, pad)], mode="circular")
 
 
-def mrope_angles(
-    positions: Tensor, head_dim: int, theta: float, section: Tuple[int, int, int]
-) -> Tuple[Tensor, Tensor]:
-    """``[L, 3]`` coordinates -> ``(cos, sin)``, each ``[1, 1, L, head_dim // 2]``.
+def interleaved_mrope(head_dim: int, theta: float, section: Tuple[int, int, int]):
+    """Builder for Qwen3-VL's interleaved MRoPE in the split-half convention.
+
+    Returns ``positions -> (cos, sin)``, each ``[1, 1, L, head_dim // 2]``, for ``pos`` an
+    ``[L, 3]`` ``(time, row, column)`` coordinate tensor (no batch axis, as
+    ``utils.positions`` builds them).
 
     Slot ``i`` of the ``head_dim // 2`` angles takes axis ``i % 3`` for the first
     ``3 * section[axis]`` slots and the time axis everywhere else: the released
@@ -462,19 +465,23 @@ def mrope_angles(
     :func:`~thenoise.utils.rope.apply_rope_split_half` turns the pair ``(i, i + half)``
     with slot ``i``.
     """
-    inv_freq = 1.0 / (
-        theta
-        ** (
-            torch.arange(0, head_dim, 2, dtype=torch.float32, device=positions.device)
-            / head_dim
+
+    def build(positions: Tensor) -> Tuple[Tensor, Tensor]:
+        inv_freq = 1.0 / (
+            theta
+            ** (
+                torch.arange(0, head_dim, 2, dtype=torch.float32, device=positions.device)
+                / head_dim
+            )
         )
-    )
-    per_axis = torch.einsum("la,f->alf", positions.to(torch.float32), inv_freq)
-    angles = per_axis[0].clone()
-    for axis, offset in ((1, 1), (2, 2)):
-        slots = slice(offset, section[axis] * 3, 3)
-        angles[..., slots] = per_axis[axis][..., slots]
-    return angles.cos()[None, None], angles.sin()[None, None]
+        per_axis = torch.einsum("la,f->alf", positions.to(torch.float32), inv_freq)
+        angles = per_axis[0].clone()
+        for axis, offset in ((1, 1), (2, 2)):
+            slots = slice(offset, section[axis] * 3, 3)
+            angles[..., slots] = per_axis[axis][..., slots]
+        return angles.cos()[None, None], angles.sin()[None, None]
+
+    return build
 
 
 __all__ = [
@@ -491,7 +498,7 @@ __all__ = [
     "ScalarEmbedder",
     "TransformerBlock",
     "img_tokens",
-    "mrope_angles",
+    "interleaved_mrope",
     "pad_to_patch_size",
     "sinusoidal_embedding",
     "tokens_to_img",

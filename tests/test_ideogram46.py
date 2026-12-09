@@ -18,7 +18,7 @@ from thenoise.dit.ideogram46.models import (
     Ideogram46,
     Ideogram46Params,
     img_tokens,
-    mrope_angles,
+    interleaved_mrope,
     pad_to_patch_size,
     tokens_to_img,
 )
@@ -47,6 +47,12 @@ REF_Z = Z * PATCH_SIZE * PATCH_SIZE
 def _tiny_dit(dtype: torch.dtype = torch.float32) -> Ideogram46:
     torch.manual_seed(0)
     return Ideogram46(Ideogram46Params(**TINY)).to(dtype).eval().requires_grad_(False)
+
+
+def _table(dit: Ideogram46, seq, name: str = "joint"):
+    """The rotary table a run stores for one branch, from that branch's own positions."""
+    dit.pe_embedder.clear()
+    return dit.pe_embedder.store(name, seq.positions)
 
 
 def _checkpoint_state(dit: Ideogram46) -> dict:
@@ -207,7 +213,7 @@ def test_each_rope_slot_takes_the_axis_the_section_assigns_it():
     section = (24, 20, 20)
     positions = torch.tensor([[3.0, 5.0, 7.0]])
 
-    cos, sin = mrope_angles(positions, head_dim, 5000000.0, section)
+    cos, sin = interleaved_mrope(head_dim, 5000000.0, section)(positions)
 
     inv = 1.0 / (5000000.0 ** (torch.arange(0, head_dim, 2).float() / head_dim))
     expected = torch.where(
@@ -223,7 +229,7 @@ def test_each_rope_slot_takes_the_axis_the_section_assigns_it():
 def test_a_rope_slot_turns_the_pair_it_names():
     head_dim = 8
     positions = torch.tensor([[1.0, 2.0, 3.0]])
-    cos, sin = mrope_angles(positions, head_dim, 10000.0, (24, 20, 20))
+    cos, sin = interleaved_mrope(head_dim, 10000.0, (24, 20, 20))(positions)
     query = torch.arange(head_dim, dtype=torch.float32)[None, None, None]
 
     out = apply_rope_split_half(query, cos, sin)[0, 0, 0]
@@ -267,35 +273,35 @@ def test_the_target_grid_sits_at_its_offset_and_the_reference_continues_the_text
     without = dit.build_sequence(context, (2, 3))
     with_ref = dit.build_sequence(context, (2, 3), [ref])
 
-    # The target's angles are its own grid at the offset, whatever precedes it.
-    expected = mrope_angles(
-        grid_positions([1, 2, 3], start=[IMAGE_POSITION_OFFSET] * 3), TINY["head_dim"],
-        dit.params.rope_theta, dit.params.mrope_section,
+    target = grid_positions([1, 2, 3], start=[IMAGE_POSITION_OFFSET] * 3)
+    # The target is where it always is, whatever precedes it.
+    assert torch.equal(without.positions[-6:], target)
+    assert torch.equal(with_ref.positions[-6:], target)
+    # The text runs 0..L-1 on all three axes, and a reference grid starts where the
+    # shortened text ended.
+    assert torch.equal(
+        without.positions[:6],
+        torch.arange(6, dtype=torch.float32).unsqueeze(1).expand(6, 3),
     )
-    tail = without.prefix_length
-    for got, want in zip(without.pe, expected):
-        assert torch.allclose(got[0, 0, tail:], want[0, 0], atol=1e-6)
-
-    # A reference grid starts where the shortened text ended, and the next one would
-    # start one past its longer side.
     ref_start = 9 - ASSISTANT_PROMPT_TOKENS
-    ref_angles = mrope_angles(
-        grid_positions([1, 2, 2], start=[ref_start] * 3), TINY["head_dim"],
-        dit.params.rope_theta, dit.params.mrope_section,
-    )[0]
-    assert torch.allclose(
-        with_ref.pe[0][0, 0, ref_start:ref_start + 4], ref_angles[0, 0], atol=1e-6
+    assert torch.equal(
+        with_ref.positions[ref_start : ref_start + 4],
+        grid_positions([1, 2, 2], start=[ref_start] * 3),
     )
 
 
-def test_the_rope_table_spans_the_whole_sequence(tmp_path):
+def test_the_rope_table_covers_every_token_of_the_sequence():
     dit = _tiny_dit()
     context = torch.zeros(1, 6, TINY["context_in_dim"])
     ref = torch.zeros(1, Z, 6, 4)
 
     seq = dit.build_sequence(context, (3, 3), [ref])
+    cos, sin = _table(dit, seq)
 
-    assert seq.pe[0].shape == (1, 1, seq.prefix_length + 9, TINY["head_dim"] // 2)
+    assert cos.shape == sin.shape == (
+        1, 1, seq.prefix_length + 9, TINY["head_dim"] // 2
+    )
+    assert dit.pe_embedder["joint"][0] is cos
     assert seq.grid == (3, 3)
 
 
@@ -308,7 +314,7 @@ def test_a_forward_answers_the_velocity_in_the_packed_layout():
     context = torch.randn(1, 7, TINY["context_in_dim"])
 
     seq = dit.build_sequence(context, (4, 6))
-    out = dit(latents, torch.tensor([0.7]), seq)
+    out = dit(latents, torch.tensor([0.7]), seq, _table(dit, seq))
 
     assert out.shape == latents.shape
     assert torch.isfinite(out).all()
@@ -321,7 +327,7 @@ def test_a_forward_answers_the_velocity_for_an_edit_too():
     refs = [torch.randn(1, Z, 4, 4), torch.randn(1, Z, 3, 5)]
 
     seq = dit.build_sequence(context, (4, 6), refs)
-    out = dit(latents, torch.tensor([0.7]), seq)
+    out = dit(latents, torch.tensor([0.7]), seq, _table(dit, seq))
 
     assert out.shape == latents.shape
     assert torch.isfinite(out).all()
@@ -339,6 +345,6 @@ def test_the_answer_comes_back_negated():
         lambda _module, _input, output: head_out.__setitem__("out", output)
     )
 
-    out = dit(latents, torch.tensor([0.4]), seq)
+    out = dit(latents, torch.tensor([0.4]), seq, _table(dit, seq))
 
     assert torch.allclose(out, -tokens_to_img(head_out["out"], 4, 6))

@@ -4,7 +4,7 @@ from .models import (
     Ideogram46Params,
     Ideogram46Sequence,
     img_tokens,
-    mrope_angles,
+    interleaved_mrope,
     tokens_to_img,
 )
 from .utils import IDEOGRAM46_SIGNATURE, detect_params, load_ideogram46_dit
@@ -17,6 +17,6 @@ __all__ = [
     "detect_params",
     "img_tokens",
     "load_ideogram46_dit",
-    "mrope_angles",
+    "interleaved_mrope",
     "tokens_to_img",
 ]
