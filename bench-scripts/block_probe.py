@@ -46,7 +46,8 @@ Sections
              operand pitch, since a row pitch that is a power of two is its own disease.
              ``--lt-algos`` widens the search; the tuned kernels land in the file named by
              ``--tune-out``, which is a per-machine configuration a build could carry.
-``profile``  one arm's kernel table, bucketed into attention / GEMM / copy / pointwise.
+``profile``  one arm's kernel table, bucketed into attention / GEMM / copy / pointwise,
+             and its attention calls one by one: a kernel name is not a call.
 ``buckets``  the same table for several arms, subtracted from the baseline's: which kind
              of work an arm's gain came from, and which kernels appeared or vanished. Give
              it ``--arms``, since every arm costs a trace.
@@ -55,8 +56,8 @@ Sections
              call, not just which kernel.
 
 Every run opens with a ``graph`` line saying how many of the block's attentions the
-compiled graph kept fused, how many kernels it launched and where its elementwise time
-lives. Read it first: an Inductor graph is cached under the graph, not under the backends
+compiled graph kept fused or quantized, how many kernels it launched and where its elementwise
+time lives. Read it first: an Inductor graph is cached under the graph, not under the backends
 available when it was written, so a block once compiled without
 ``TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`` keeps serving its math-path attention after
 the variable is set — and an uncompiled block prints the same table with ATen kernels in
@@ -202,6 +203,9 @@ def _cache_dir() -> str:
 
 _FUSED = ("aten::_flash_attention_forward", "aten::_efficient_attention_forward",
           "aten::_cudnn_attention_forward")
+#: The quantized kernel answers the same slot as a fused SDPA and prints no SDPA record at
+#: all, so without this a wide head is reported as an unfused attention on every run.
+_QUANTIZED = ("comfy_kitchen::int8_attention",)
 
 
 def raise_recompile_limits() -> None:
@@ -255,6 +259,7 @@ def graph_check(run: Callable[[], object], attentions: Optional[int],
             torch.cuda.synchronize()
     counts = {e.key: e.count for e in prof.key_averages()}
     fused = sum(counts.get(key, 0) for key in _FUSED)
+    quantized = sum(counts.get(key, 0) for key in _QUANTIZED)
     decomposed = sum(counts.get(key, 0) for key in ("aten::bmm", "aten::_softmax"))
     kernels = _dedupe([(e.key, e.self_device_time_total / 1000, e.count)
                        for e in prof.key_averages()
@@ -263,6 +268,8 @@ def graph_check(run: Callable[[], object], attentions: Optional[int],
     aten_ew = sum(ms for key, ms, _ in kernels if "at::native" in key)
     launches = sum(c for _, _, c in kernels)
     fused_note = f"{fused}/{attentions} fused" if attentions else f"{fused} fused"
+    if quantized:
+        fused_note += f", {quantized} quantized"
     print(f"  graph {label}: {fused_note}, {decomposed} bmm/softmax,"
           f" {launches:.0f} launches, triton {triton:.1f} ms, at:: elementwise"
           f" {aten_ew:.1f} ms   cache {_cache_dir()}"
@@ -271,7 +278,7 @@ def graph_check(run: Callable[[], object], attentions: Optional[int],
     if not kernels:
         print("    WARNING the profile captured no device kernels, so this line measures "
               "nothing: CUPTI serves one client per device and something else holds it.")
-    elif fused < attentions:
+    elif fused + quantized < attentions:
         print("    WARNING an unfused attention. With the environment set that is a stale "
               "artifact: rerun with --fresh-cache.")
     if aten_ew > 4 * triton:
@@ -916,11 +923,108 @@ def h3_arms() -> dict[str, Arm]:
     )}
 
 
+def id46_fixture(ctx: bb.Ctx, tokens: int) -> Fixture:
+    """The camera's ``ideogram46/joint`` case with its two FLOPs terms split out.
+
+    One attention spans the whole sequence here, so the block's cost is a term linear in
+    the token count and one quadratic in it, and the rate column wants the second on its
+    own: this is the only block in the camera whose total rate falls along the ladder, and
+    that is a statement about the quadratic term.
+
+    The attention kernel is resolved by the camera's own setup, as a model load resolves
+    it: a compiled block cannot probe for one.
+    """
+    from thenoise.dit.ideogram46.models import Ideogram46Params
+
+    fx = camera_fixture(ctx, "ideogram46/joint", tokens, None)
+    params = Ideogram46Params()
+    return Fixture(fx.blk, fx.run, fx.seq, fx.detail,
+                   {"attention": bb.attn_flops(params.num_heads, params.head_dim,
+                                               ((fx.seq, fx.seq),)),
+                    "projections": bb.gemm_flops((bb.gemm_params(fx.blk), fx.seq))},
+                   1)
+
+
+def id46_arms() -> dict[str, Arm]:
+    """The arms this block is worth: the kernel it refuses, and the copy in front of it.
+
+    It is the engine's only attention on a 256-wide head, and a head that wide is off the
+    fused SDPA kernel's fast path: the rate is a cliff in the head width at constant total
+    width, which is what makes this block's TFLOPs fall as the sequence grows -- the
+    quadratic term is the slow one and it is the one that grows.
+
+    So the question the camera can ask and a standalone kernel probe cannot is what the
+    exact path would cost, with the fusions around the quantized kernel in the balance.
+    """
+    from thenoise.dit.ideogram46 import models as id46
+
+    return {a.name: a for a in (
+        Arm("baseline", "the block as shipped: a head this wide quantizes"),
+        Arm("exact_attention",
+            "SDPA back in by head width, which is what shipped before the cliff was found",
+            terms=("attention",), exact=False,
+            patches=[(attention_mod, "int8_attention_kernel",
+                      lambda device, head_dim: None)]),
+        Arm("no_layout_fixup",
+            "q, k and v handed to the kernel in the order the projection left them, which "
+            "is what ``uniform_layout`` exists to prevent. Same numbers either way; the "
+            "copy is priced against the strided read, and quantizing asks for neither",
+            exact=False,
+            patches=[(attention_mod, "uniform_layout", lambda q, k, v: (q, k, v))]),
+    )}
+
+
+def eager_arms() -> dict[str, Arm]:
+    """The shipped eager-attention workaround, undone one site at a time.
+
+    ``eager_attention`` is ``attention`` behind ``torch._dynamo.disable``, so each site pays a
+    graph break around attention: what feeds it stops at the border and crosses back through
+    the eager runtime. The workaround was filed against ROCm 10.1.0rc2 for a drop seen at high
+    token counts, with no rule recorded for which shapes carry it, and the boxes are on 10.3
+    now — so the question is which of the two sites still regresses, and at which scenario.
+
+    They are separable because the scenarios reach them differently: ``plain`` and ``fill``
+    come back only to qwen_image21's own call, ``read`` also reaches the cached K/V one. A site
+    the built case never arrives at answers at zero, which is the control that the patch itself
+    costs nothing. Numerics are compared against the shipped arm on purpose: a cached buffer
+    written in place and then read whole is the one thing here that a compiler could get wrong
+    rather than slow, and a table of equal milliseconds would not show it.
+    """
+    from thenoise.dit import kvcache
+    from thenoise.dit.qwen_image21 import models as qwen21
+    from thenoise.utils.attention import attention
+
+    return {a.name: a for a in (
+        Arm("baseline", "the block as shipped: its attention runs outside the graph"),
+        Arm("compile_qwen21",
+            "qwen_image21's segment loop back inside the graph, masks and all — the site that "
+            "had a disable of its own before the workaround was written",
+            patches=[(qwen21, "eager_sdpa_attention", attention)]),
+        Arm("compile_kvcache",
+            "the cached K/V read back inside the graph, which needs --scenario read to be "
+            "reachable at all",
+            patches=[(kvcache, "eager_sdpa_attention", attention)]),
+        Arm("compile_both",
+            "neither site breaks the graph: what deleting the workaround would look like",
+            patches=[(qwen21, "eager_sdpa_attention", attention),
+                     (kvcache, "eager_sdpa_attention", attention)]),
+    )}
+
+
+#: Cases that reach one of the two sites: any with the cache scenarios, plus the block that
+#: holds its own call. Registered here so ``--block`` finds arms instead of the generic set.
+EAGER_CASES = ("qwen_image21/block", "qwen_image/block", "fibo2/block", "fibo2/injection",
+               "fibo2/noise_refiner", "h3_image/block", "flux2_klein4b/double",
+               "flux2_klein4b/single", "flux2_klein9b/double", "flux2_klein9b/single")
+
+
 ARMS: dict[str, Callable[[], dict[str, Arm]]] = ({"ltx/av": ltx_arms,
                                                    "ltx/av_i2v": ltx_arms,
-                                                   "h3/av_block": h3_arms})
+                                                   "h3/av_block": h3_arms,
+                                                   "ideogram46/joint": id46_arms,
+                                                   **{name: eager_arms for name in EAGER_CASES}})
 FIXTURES = {"ltx/av": ltx_fixture, "ltx/av_i2v": partial(ltx_fixture, i2v=True),
-            "h3/av_block": h3_fixture}
+            "h3/av_block": h3_fixture, "ideogram46/joint": id46_fixture}
 
 
 def arm_modules(arms: dict[str, Arm], blk: nn.Module, rules: LayoutRules) -> None:
@@ -1095,6 +1199,11 @@ def spawned_ladder(args, chosen: list[Arm], fixture: Fixture, total: float) -> N
                   f"baseline's {base_ops}: part of this arm ran outside the compiled "
                   f"region, so its gain measures giving up compilation as well as the "
                   f"work it removed")
+        elif got["ops"] != base_ops:
+            # The count moving is the readout for an arm whose whole subject is the graph
+            # border: equal counts and equal numbers mean the patch reached nothing.
+            print(f"      {'':{NAME_W}s} {got['ops']} aten ops per call against the "
+                  f"baseline's {base_ops}: this arm changed what the compiled region holds")
     print()
     for arm in picked:
         print(f"  {arm.name:{NAME_W}s} {arm.note}")
@@ -1270,7 +1379,13 @@ def ltx_operands(ctx: bb.Ctx, tokens: int) -> list[Operand]:
     return out
 
 
-def sdpa_section(ctx: bb.Ctx, tokens: int, iters: int, verbose: bool = False) -> None:
+#: Which blocks have their attention operands written down for ``--section sdpa``. A
+#: block with no list gets the message rather than someone else's operands.
+OPERANDS = {"ltx/av": ltx_operands, "ltx/av_i2v": ltx_operands}
+
+
+def sdpa_section(ctx: bb.Ctx, tokens: int, iters: int,
+                 operands: Callable, verbose: bool = False) -> None:
     """Every operand against every forced backend, in eager.
 
     Eager, because that is where the backend is chosen per call: a compiled graph bakes
@@ -1291,7 +1406,7 @@ def sdpa_section(ctx: bb.Ctx, tokens: int, iters: int, verbose: bool = False) ->
           f"per call\n")
     print(f"{'operand':32s} {'TFLOP':>6s}" + "".join(f"{b:>12s}" for b in BACKENDS)
           + "   TFLOP/s  which one 'default' reached for")
-    for op in ltx_operands(ctx, tokens):
+    for op in operands(ctx, tokens):
         q = torch.randn(1, op.heads, op.queries, op.head_dim, device=ctx.tdev,
                         dtype=ctx.dtype)
         k = torch.randn(1, op.heads, op.keys, op.head_dim, device=ctx.tdev,
@@ -1883,6 +1998,36 @@ def _by_bucket(rows: list[tuple[str, float, float]]) -> dict[str, float]:
     return totals
 
 
+#: A kernel name says what a fusion swallowed, not what ran. ROCm reports AOTriton's flash
+#: and mem-efficient forwards under one name, and Inductor names its fused elementwise
+#: kernels after the SDPA beside them, so the attention bucket holds calls of three sizes
+#: and some copies. The launch grid is the call's own geometry and separates them.
+def attention_launches(run: Callable[[], object]) -> list[tuple[float, str, str, str]]:
+    """One block call's attention launches, in issue order: ms, kernel, grid, kind.
+
+    ``kind`` is ``call`` for a fused attention kernel and ``fused`` for the elementwise
+    code named after one, which the aggregated table counts identically. Costs a call of
+    its own: issue order is a per-call property, and averaging it would undo the point.
+    """
+    from torch.profiler import ProfilerActivity, profile
+
+    with torch.no_grad(), tempfile.TemporaryDirectory() as tmp:
+        run()
+        torch.cuda.synchronize()
+        with profile(activities=[ProfilerActivity.CUDA]) as prof:
+            run()
+            torch.cuda.synchronize()
+        prof.export_chrome_trace(f"{tmp}/trace.json")
+        with open(f"{tmp}/trace.json") as handle:
+            trace = json.load(handle)
+    events = sorted((e for e in trace["traceEvents"] if e.get("cat") == "kernel"),
+                    key=lambda e: e["ts"])
+    return [(e["dur"] / 1000, e["name"].removesuffix(".kd"),
+             str(e.get("args", {}).get("grid", "")),
+             "fused" if e["name"].startswith("triton_") else "call")
+            for e in events if bucket(e["name"]) == "attention"]
+
+
 def buckets_section(arms: list["Arm"], runs: dict[str, Callable], iters: int) -> None:
     """Where each arm's time went, kernel against kernel, beside the baseline.
 
@@ -1896,6 +2041,10 @@ def buckets_section(arms: list["Arm"], runs: dict[str, Callable], iters: int) ->
     different graph from the baseline and its deltas describe that, not the change. And
     because this section profiles every arm in one process, where tracing one changes the
     block for the rest, the baseline is profiled a second time at the end as a control.
+
+    An arm that leaves the attention calls in place but makes each one slower moves nothing
+    here, because the rows are keyed by a name shared between the fused forwards: that
+    question is ``profile``'s, launch by launch.
     """
     tables, ops = {}, {}
     for arm in arms:
@@ -1971,6 +2120,19 @@ def profile_section(run: Callable[[], object], name: str, iters: int) -> None:
         short = key if len(key) <= 66 else key[:63] + "..."
         print(f"  {short:66s} {ms:8.2f} {count:9.1f} {1000 * ms / count:10.1f}"
               f" {100 * ms / total:6.1f}%")
+
+    launches = attention_launches(run)
+    if not launches:
+        return
+    print(f"\n  attention launch by launch, one call. The table above keys by name, which "
+          f"AOTriton\n  shares between its flash and mem-efficient forwards, so a row here "
+          f"is one call:\n  {'#':>2s} {'ms':>8s} {'grid':>13s}  kind   kernel")
+    for i, (ms, kernel, grid, kind) in enumerate(launches):
+        short = kernel if len(kernel) <= 56 else kernel[:53] + "..."
+        print(f"  {i:>2d} {ms:8.2f} {grid:>13s}  {kind:5s}  {short}")
+    calls = [ms for ms, _, _, kind in launches if kind == "call"]
+    print(f"    {len(calls)} fused attention call(s), {sum(calls):.2f} ms of the "
+          f"{sum(ms for ms, _, _, _ in launches):.2f} ms in the bucket")
 
 
 # ----------------------------------------------------------------------- main
@@ -2062,6 +2224,10 @@ def main() -> None:
     if args.device == "cuda":
         from thenoise.utils.device_patches import apply_device_patches
         apply_device_patches(args.device)
+        # A model load is what resolves the attention kernel in the engine, and a trace
+        # cannot ask for itself: without this the camera compiles the exact path and
+        # reports it as shipped.
+        attention_mod.int8_attention_for(args.device)
 
     rules = LayoutRules(min_pitch=args.pad_min_pitch, min_rows=args.pad_min_rows,
                         transpose_min_ratio=args.weight_transposed_min_ratio,
@@ -2080,8 +2246,7 @@ def main() -> None:
                         [float(t) for t in args.sol_tau.split(",") if t.strip()],
                         args.sol_packs, args.sol_sinks, args.verbose)
         return
-    known = args.block in FIXTURES
-    fixture = (FIXTURES[args.block](ctx, args.tokens) if known
+    fixture = (FIXTURES[args.block](ctx, args.tokens) if args.block in FIXTURES
                else camera_fixture(ctx, args.block, args.tokens, args.scenario))
     total = sum(fixture.terms.values())
     print(f"{args.block} {args.weights} tokens={args.tokens} txt={args.txt} "
@@ -2090,6 +2255,10 @@ def main() -> None:
         print("  terms, TFLOP: " + "  ".join(f"{k}={v / 1e12:.2f}"
                                              for k, v in fixture.terms.items())
               + f"   total={total / 1e12:.2f}")
+    # Which arms a block has is its own question from how it was built: a camera case is not
+    # a case without arms written down for it, and ignoring them here is what made a
+    # registered arm invisible.
+    known = args.block in ARMS
     wanted = ([a.strip() for a in args.arms.split(",") if a.strip()]
               or list(ARMS[args.block]() if known else generic_arms(fixture.blk, rules)))
     arms = (ARMS[args.block]() if known
@@ -2166,8 +2335,9 @@ def main() -> None:
         graph_check(fixture.run, fixture.attentions, "after")
 
     if args.section in ("sdpa", "all"):
-        if known:
-            sdpa_section(ctx, args.tokens, max(3, args.iters), args.verbose)
+        if args.block in OPERANDS:
+            sdpa_section(ctx, args.tokens, max(3, args.iters), OPERANDS[args.block],
+                         args.verbose)
         else:
             print("\nsdpa: which attention operands a block offers is part of its fixture, "
                   f"and {args.block} has none. The backends answer the same questions "

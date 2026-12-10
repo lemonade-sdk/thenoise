@@ -1,6 +1,6 @@
 {
   "checkpoints": {
-    "main": "ideogram-ai/Ideogram-4.6-dev-Comfy:diffusion_models/ideogram_4.6_bf16.safetensors",
+    "main": "AcademiaSD/Ideogram4.6_weights:Ideogram-4.6-dev_transformer_bf16.safetensors",
     "text_encoder": "Comfy-Org/Qwen-Image-2.1:text_encoders/qwen3vl_8b_int8_convrot.safetensors",
     "vae": "Comfy-Org/Fibo-2.0:vae/flux2-vae.safetensors"
   },

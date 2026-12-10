@@ -1,6 +1,6 @@
 # Ideogram 4.6
 
-**Twelve steps, generation and editing — the DiT is gated, the rest is not.**
+**Twelve steps, generation and editing — four with the TurboTime merge.**
 
 Ideogram 4.6 is a single-stream diffusion transformer: prompt, reference latents and
 the target are one sequence, and one checkpoint does text-to-image and instruction-based
@@ -11,8 +11,7 @@ transformer.
 - Text-to-image **and editing** (one or more reference images + instruction)
 - Built-in defaults: **12 steps, guidance 1.0, euler** — the released preset, one
   transformer pass per step
-- 9.6 B DiT: 9.6 GB int8-convrot, 18.6 GB bf16
-- **Non-commercial licence, gated download** — see [Download](#download)
+- 9.6 B DiT: 9.9 GB int8, 18.6 GB bf16
 
 > Commands below assume a dev checkout (`./thenoise.sh`, `.venv/bin/python`).
 > On a [portable bundle](../setup.md) use `./bin/thenoise` and
@@ -23,21 +22,14 @@ transformer.
 | Spec | Data |
 |---|---|
 | Architecture | Single-stream DiT (flow matching), 34 blocks, dim 4608, 18 heads of 256 |
-| Download size | ~19.3 GB int8-convrot (9.6 GB DiT + 9.4 GB text encoder + 0.3 GB VAE); ~28.3 GB with the bf16 DiT |
+| Download size | ~19.6 GB int8 (9.9 GB DiT + 9.4 GB text encoder + 0.3 GB VAE); ~28.3 GB with the bf16 DiT |
 | VAE | Flux.2 AE, 128-ch latent at 16 px per cell |
 | Sizes | Anything you ask for, rounded up to a multiple of 16 px |
 | Text encoder | Qwen3-VL 8B |
 | Editing | ✓ |
 | KV cache | — |
-| Default settings | 1024×1024, 12 steps, guidance 1.0, euler |
+| Default settings | 1024×1024, 12 steps (4 with the TurboTime DiT), guidance 1.0, euler |
 
-## Licence
-
-The DiT is on Hugging Face behind a gate and the `ideogram-4-6-non-commercial` licence:
-sign in at the [model page](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy),
-accept the terms, and give this machine a token (`hf auth login`). Personal and academic
-use only. The text encoder and VAE are ungated copies of files other families already
-ship, so the agreement is only ever asked for the transformer.
 
 ## Lemonade recipes
 
@@ -46,6 +38,10 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 
 - [Ideogram-4.6-INT8.json](../../recipes/ideogram/Ideogram-4.6-INT8.json) - INT8-ConvRot DiT, 12 steps
 - [Ideogram-4.6.json](../../recipes/ideogram/Ideogram-4.6.json) - BF16 DiT, 12 steps
+- [Ideogram-4.6-Turbo.json](../../recipes/ideogram/Ideogram-4.6-Turbo.json) - TurboTime merge, 4 steps
+
+The TurboTime recipe is BF16 only: the merge ships as one merged transformer, and a
+recipe has no role to pin a DiT and the LoRA that would turn it into the merge.
 
 ## Download
 
@@ -54,6 +50,7 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 ```
 
 Or by hand, `scripts/download.py --model ideogram46` (`--int8-convrot` for the int8 DiT).
+The script fetches the official originals, which are still gated.
 
 ## Usage
 
@@ -78,6 +75,19 @@ its sides rounded to a 32 px block: references are never enlarged and never crop
 ```
 
 With no `--width`/`--height`, an edit is sampled at the size of its first reference.
+
+**TurboTime** is the same trunk with the few-step transfer merged in, so the file says
+nothing about how few steps it wants — the recipe's `steps` is a suggestion a client
+reads, not a default the engine applies. Ask for them:
+
+```bash
+./thenoise.sh generate \
+  --recipe Ideogram-4.6-Turbo --steps 4 \
+  --prompt "a half-eaten croissant on a ceramic plate, window light" \
+  --out croissant.png
+```
+
+8 steps is the conservative option; 2 is coherent and loses typography.
 
 Serve over HTTP with the web UI (open <http://localhost:8000/>):
 

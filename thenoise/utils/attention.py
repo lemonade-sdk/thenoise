@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import math
 import torch
 import torch.nn.functional as F
-from typing import Optional, Union
+from typing import Callable, Optional, Union
 
 from thenoise.utils.device import nvidia_capability
 
@@ -190,10 +190,19 @@ def eager_attention(
     attn_params: Optional[AttentionParams] = None,
     drop_rate: float = 0.0,
 ) -> torch.Tensor:
-    """Run SDPA eagerly.
+    """SDPA launched by the eager dispatcher rather than inside the compiled region.
 
-    ROCm shows a large performance drop at high token counts when this call is
-    compiled in some scenarios; disabling compilation here costs nothing otherwise.
+    What this buys is ``uniform_layout``'s dense copies. Traced, that request is answered
+    with a buffer whose pitch Inductor picks for its own convenience — packed
+    ``[B, L, H, D]`` — and the fused kernel has a correct generic stride path it crawls
+    through: the same answer, far slower, and nothing in the call to tell the two apart.
+
+    A custom op was measured as the cheaper way to buy the same copies — its body runs
+    untraced, so the copies happen as written and the graph stays in one piece. It came out
+    a wash: a small diffuse gain over most blocks against a substantial regression on the
+    blocks that fill a KV cache, and it split by model rather than by anything the engine
+    could state as a rule, since one shared call site regressed one trunk and improved
+    another. One mechanism everywhere beats a fleet of carve-outs, so the break stays.
     """
     return attention(qkv_or_q, k=k, v=v, attn_params=attn_params, drop_rate=drop_rate)
 
@@ -220,11 +229,85 @@ def _fp16_mask(mask: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
     return mask.clamp(max=_FP16_MAX).to(torch.float16)
 
 
+def _one_dtype(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
+    """Bring q, k and v to one dtype, the narrowest of the three.
+
+    autocast keeps ``F.rms_norm`` on its fp32 list, so a QK-norm leaves q and k fp32 beside a v
+    that came straight off the bf16 projection, whatever the latent dtype was. Nothing depends
+    on that reaching SDPA, which is itself on autocast's bf16 list and has its operands cast at
+    the op boundary. A custom op has no autocast policy: the INT8 kernel is handed the raw trio
+    and refuses it, which killed a render on a head width the kernel otherwise serves.
+
+    The narrowest operand is the dtype the model's weights carry, and a norm answering wider
+    than its input is autocast's doing rather than the checkpoint's, so the two wide operands
+    come down rather than v going up.
+    """
+    dtypes = {q.dtype, k.dtype, v.dtype}
+    if len(dtypes) == 1:
+        return q, k, v
+    narrow = min(dtypes, key=lambda d: torch.finfo(d).bits)
+    return tuple(t if t.dtype is narrow else t.to(narrow) for t in (q, k, v))
+
+
 def _memory_efficient_dtype(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
     if not _bf16_needs_fp16(q) or q.shape[-2] * k.shape[-2] < _LONG:
         return q, k, v, None
     half = [t.clamp(-_FP16_MAX, _FP16_MAX).to(torch.float16) for t in (q, k, v)]
     return (*half, torch.bfloat16)
+
+
+#: Attention wider than this head width loses more to SDPA's kernel than quantizing it
+#: costs. Measured on gfx1151 with the total attention width held at 4608 and only the
+#: head width moved: 33.7 TF/s at 128, 17.4 at 192, 17.7 at 256, where comfy_kitchen's
+#: INT8 kernel runs a 256-wide head at 26.4. The same cliff is on gfx1150, and steeper.
+#: Below it SDPA is both the faster and the exact answer, so this is a statement about the
+#: kernel and not about the cost of quantizing.
+INT8_HEAD_DIM = 128
+#: The INT8 kernel's own ceiling: it pads a head to a 64-, 128- or 256-wide tile and
+#: refuses anything wider outright. A wider head is served, slowly, by SDPA.
+INT8_HEAD_DIM_MAX = 256
+
+_int8_kernels: dict[int, Optional[Callable]] = {}
+
+
+def int8_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
+    """comfy_kitchen's INT8 attention on ``device``, ``None`` when it has none.
+
+    Asked once per device and cached by index, because availability reads device
+    properties and a trace must not follow that read: a model load asks it eagerly, which
+    is the only moment a probe is safe. Compiling past an answer nobody wrote takes the
+    exact path and keeps it, since nothing here can invalidate the graph that chose it.
+    """
+    if not isinstance(device, torch.device):    # a model may hold it as a string
+        device = torch.device(device)
+    if device.type != "cuda":
+        return None
+    if device.index is not None:
+        index = device.index
+    elif torch.cuda.is_available():
+        index = torch.cuda.current_device()
+    else:
+        return None
+    if index in _int8_kernels:
+        return _int8_kernels[index]
+    if torch.compiler.is_compiling():
+        return None
+    try:
+        from comfy_kitchen import int8_attention as kernel, sage_attention
+        resolved = (kernel if sage_attention.is_available(torch.device("cuda", index))
+                    else None)
+    except ImportError:
+        resolved = None
+    _int8_kernels[index] = resolved
+    return resolved
+
+
+def int8_attention_kernel(device: Union[str, torch.device],
+                          head_dim: int) -> Optional[Callable]:
+    """The INT8 kernel, for a head this wide: see :data:`INT8_HEAD_DIM`."""
+    if not INT8_HEAD_DIM < head_dim <= INT8_HEAD_DIM_MAX:
+        return None
+    return int8_attention_for(device)
 
 
 def attention(
@@ -284,15 +367,23 @@ def attention(
         k = k.repeat_interleave(g, dim=1)
         v = v.repeat_interleave(g, dim=1)
 
+    q, k, v = _one_dtype(q, k, v)
     q, k, v = uniform_layout(q, k, v)
 
-    q, k, v, out_dtype = _memory_efficient_dtype(q, k, v)
     mask = attn_params.attention_mask
-    if out_dtype is not None:
-        mask = _fp16_mask(mask)
-    x = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=drop_rate)
-    if out_dtype is not None:
-        x = x.to(out_dtype)
+    # Quantized attention takes neither a mask nor dropout: the mask is an operand the
+    # kernel would have to read at the quantized precision, and dropout it has no port of.
+    kernel = (int8_attention_kernel(q.device, q.shape[-1])
+              if mask is None and not drop_rate else None)
+    if kernel is not None:
+        x = kernel(q, k, v)
+    else:
+        q, k, v, out_dtype = _memory_efficient_dtype(q, k, v)
+        if out_dtype is not None:
+            mask = _fp16_mask(mask)
+        x = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=drop_rate)
+        if out_dtype is not None:
+            x = x.to(out_dtype)
 
     # Token-major output, heads concatenated per token.
     x = x.transpose(1, 2)  # [B, L, H, D]

@@ -90,17 +90,15 @@ The families, each with its own page for its recipes, its variants and its setti
 | Anima | [page](models/anima.md) | Qwen-Image / Edit | [page](models/qwen-image.md) |
 | Fibo 2.0 | [page](models/fibo2.md) | Qwen-Image 2.1 | [page](models/qwen-image-2.1.md) |
 | Flux.2 Klein 4B/9B | [page](models/flux2-klein.md) | Mage-Flow | [page](models/mage-flow.md) |
-| H3-Image | [page](models/h3-image.md) | Ming-Image | [page](models/ming-image.md) |
-| H3-Video | [page](models/h3-video.md) | MOSS-Image | [page](models/moss-image.md) |
-| Hunyuan3D 2.1 *(shape)* | [page](models/hunyuan3d-2.1.md) | Wan 2.2 | [page](models/wan22.md) |
-| Krea 2 | [page](models/krea2.md) | Z-Image / Turbo | [page](models/zimage.md) |
-| LTX 2.3 and 2.5 | [page](models/ltx.md) | Ideogram 4.6 | [page](models/ideogram-4.6.md) |
+| Flux.3 | [page](models/flux3.md) | Ming-Image | [page](models/ming-image.md) |
+| H3-Image | [page](models/h3-image.md) | MOSS-Image | [page](models/moss-image.md) |
+| H3-Video | [page](models/h3-video.md) | Wan 2.2 | [page](models/wan22.md) |
+| Hunyuan3D 2.1 *(shape)* | [page](models/hunyuan3d-2.1.md) | Z-Image / Turbo | [page](models/zimage.md) |
+| Krea 2 | [page](models/krea2.md) | Ideogram 4.6 | [page](models/ideogram-4.6.md) |
+| LTX 2.3 and 2.5 | [page](models/ltx.md) | | |
 
-Three things are not a recipe:
+Two things are not a recipe:
 
-- **Flux.3** is behind a login on Hugging Face with no mirror to fall back on, so no
-  recipe points at it either. Its [model page](models/flux3.md) lists the three files
-  to get by hand and the paths to pass.
 - **The pixel upscaler and the control-map checkpoints** are pools, not one
   checkpoint a model depends on, so they live under the store rather than beside a
   model: `thenoise/upscalers` and `thenoise/controlmaps`. `models download` fills them,
