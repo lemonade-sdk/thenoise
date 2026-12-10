@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 from pathlib import Path
-from typing import Callable, Mapping, Optional, Sequence, Union
+from typing import Callable, Iterable, Mapping, Optional, Sequence, Union
 
 import torch
 
@@ -441,6 +441,11 @@ def _load_into(
     sd = drop_checkpoint_markers(sd)
     if drop_prefixes:
         sd = {k: v for k, v in sd.items() if not k.startswith(drop_prefixes)}
+    # The file's own spelling of what this load reads. Both a LoRA's alias table and a
+    # baked quantized layer's undo name layers that way, and only for these keys: what
+    # ``drop_prefixes`` took away is another component's weight, under a name this
+    # load's map refuses and this module has no original of.
+    read = tuple(sd)
     if key_map is not None:
         sd = _map_keys(sd, key_map, header.path)
     if value_map is not None:
@@ -454,7 +459,7 @@ def _load_into(
             # Raw checkpoint key per quantized layer, and the file to read it back
             # from: a LoRA undo reads the component's own, since two experts share
             # every key name.
-            model._quantized_restore_map = build_quantized_restore_map(header, key_map)
+            model._quantized_restore_map = build_quantized_restore_map(header, key_map, read)
         logger.info("Loaded quantized %s from %s", what, header.path)
     else:
         if dtype is not None:
@@ -463,7 +468,7 @@ def _load_into(
                           relay_stores=relay_stores)
         logger.info("Loaded %s from %s", what, header.path)
 
-    model._checkpoint_names = checkpoint_names(header, key_map)
+    model._checkpoint_names = checkpoint_names(read, key_map) if key_map is not None else {}
     # Includes buffers (e.g. RoPE) not present in the checkpoint.
     model.to(device)
     return model
@@ -832,45 +837,55 @@ def _submodule(model: torch.nn.Module, module_path: str, key: str) -> torch.nn.M
 
 
 def checkpoint_names(
-    checkpoint: Union[str, Header],
-    key_map: Optional[Callable[[str], str]] = None,
+    keys: Iterable[str],
+    key_map: Callable[[str], str],
 ) -> dict[str, str]:
-    """Each module path the checkpoint renames, and the name it stores the module under.
+    """Each module path ``key_map`` renames, and the name the checkpoint keeps it under.
 
     A LoRA trained against the checkpoint names its layers the checkpoint's way.
+    ``keys`` are the ones a load actually maps, in the spelling it maps them from: a
+    component reads one part of a bigger file, and a strict map refuses the rest.
     """
     names: dict[str, str] = {}
-    if key_map is None:
-        return names
-    for name in as_header(checkpoint).names:
-        if not name.endswith(".weight"):
+    for key in keys:
+        if not key.endswith(".weight"):
             continue
-        mapped = key_map(name)
-        if mapped != name and mapped.endswith(".weight"):
-            names[mapped[: -len(".weight")]] = name[: -len(".weight")]
+        mapped = key_map(key)
+        if mapped != key and mapped.endswith(".weight"):
+            names[mapped[: -len(".weight")]] = key[: -len(".weight")]
     return names
 
 
 def build_quantized_restore_map(
     checkpoint: Union[str, Header],
-    key_map: Optional[Callable[[str], str]] = None,
+    key_map: Optional[Callable[[str], str]],
+    read: Iterable[str],
 ) -> dict[str, tuple[str, str]]:
     """Map quantized module paths (post key-map) to the file and raw key behind them.
 
     So a later LoRA undo can reload the original quantized weights from disk by raw
     key: wrapper-prefix stripping and ``key_map`` are already resolved here, but the
     file is spelled under the raw name, which is why the header's own spelling is kept.
+
+    ``read`` is the wrapper-normalized name of every key the load took from this file.
+    A component reads one part of a packed file, and a quantized layer it never built
+    has no original to restore -- going by the file alone would name it by a key this
+    load dropped.
     """
     header = as_header(checkpoint)
+    read = set(read)
     restore: dict[str, tuple[str, str]] = {}
     for raw_key, entry in header.raw_entries.items():
         if entry["dtype"] not in _QUANT_HEADER_DTYPES or not raw_key.endswith(".weight"):
+            continue
+        name = unwrap_key(raw_key)
+        if name not in read:
             continue
         stem = raw_key[: -len(".weight")]
         if not any(stem + suffix in header.raw_entries
                    for suffix, _ in _QUANT_PARAM_FIELDS):
             continue
-        mapped = key_map(unwrap_key(raw_key)) if key_map is not None else unwrap_key(raw_key)
+        mapped = key_map(name) if key_map is not None else name
         if not mapped.endswith(".weight"):
             continue
         restore[mapped[: -len(".weight")]] = (str(header.path), raw_key)
