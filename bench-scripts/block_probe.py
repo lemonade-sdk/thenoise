@@ -916,11 +916,66 @@ def h3_arms() -> dict[str, Arm]:
     )}
 
 
+def id46_fixture(ctx: bb.Ctx, tokens: int) -> Fixture:
+    """The camera's ``ideogram46/joint`` case with its two FLOPs terms split out.
+
+    One attention spans the whole sequence here, so the block's cost is a term linear in
+    the token count and one quadratic in it, and the rate column wants the second on its
+    own: this is the only block in the camera whose total rate falls along the ladder, and
+    that is a statement about the quadratic term.
+
+    The attention kernel is resolved here rather than left to the block, because a model
+    load is what resolves it in the engine and a trace cannot: without this the compiled
+    block would take the exact path and the baseline would not be the shipped one.
+    """
+    from thenoise.dit.ideogram46.models import Ideogram46Params
+    from thenoise.utils.attention import int8_attention_for
+
+    fx = camera_fixture(ctx, "ideogram46/joint", tokens, None)
+    params = Ideogram46Params()
+    int8_attention_for(ctx.tdev)
+    return Fixture(fx.blk, fx.run, fx.seq, fx.detail,
+                   {"attention": bb.attn_flops(params.num_heads, params.head_dim,
+                                               ((fx.seq, fx.seq),)),
+                    "projections": bb.gemm_flops((bb.gemm_params(fx.blk), fx.seq))},
+                   1)
+
+
+def id46_arms() -> dict[str, Arm]:
+    """The arms this block is worth: the kernel it refuses, and the copy in front of it.
+
+    It is the engine's only attention on a 256-wide head, and a head that wide is off the
+    fused SDPA kernel's fast path: the rate is a cliff in the head width at constant total
+    width, which is what makes this block's TFLOPs fall as the sequence grows -- the
+    quadratic term is the slow one and it is the one that grows.
+
+    So the question the camera can ask and a standalone kernel probe cannot is what the
+    exact path would cost, with the fusions around the quantized kernel in the balance.
+    """
+    from thenoise.dit.ideogram46 import models as id46
+
+    return {a.name: a for a in (
+        Arm("baseline", "the block as shipped: a head this wide quantizes"),
+        Arm("exact_attention",
+            "SDPA back in by head width, which is what shipped before the cliff was found",
+            terms=("attention",), exact=False,
+            patches=[(attention_mod, "int8_attention_kernel",
+                      lambda device, head_dim: None)]),
+        Arm("no_layout_fixup",
+            "q, k and v handed to the kernel in the order the projection left them, which "
+            "is what ``uniform_layout`` exists to prevent. Same numbers either way; the "
+            "copy is priced against the strided read, and quantizing asks for neither",
+            exact=False,
+            patches=[(attention_mod, "uniform_layout", lambda q, k, v: (q, k, v))]),
+    )}
+
+
 ARMS: dict[str, Callable[[], dict[str, Arm]]] = ({"ltx/av": ltx_arms,
                                                    "ltx/av_i2v": ltx_arms,
-                                                   "h3/av_block": h3_arms})
+                                                   "h3/av_block": h3_arms,
+                                                   "ideogram46/joint": id46_arms})
 FIXTURES = {"ltx/av": ltx_fixture, "ltx/av_i2v": partial(ltx_fixture, i2v=True),
-            "h3/av_block": h3_fixture}
+            "h3/av_block": h3_fixture, "ideogram46/joint": id46_fixture}
 
 
 def arm_modules(arms: dict[str, Arm], blk: nn.Module, rules: LayoutRules) -> None:
@@ -1270,7 +1325,13 @@ def ltx_operands(ctx: bb.Ctx, tokens: int) -> list[Operand]:
     return out
 
 
-def sdpa_section(ctx: bb.Ctx, tokens: int, iters: int, verbose: bool = False) -> None:
+#: Which blocks have their attention operands written down for ``--section sdpa``. A
+#: block with no list gets the message rather than someone else's operands.
+OPERANDS = {"ltx/av": ltx_operands, "ltx/av_i2v": ltx_operands}
+
+
+def sdpa_section(ctx: bb.Ctx, tokens: int, iters: int,
+                 operands: Callable, verbose: bool = False) -> None:
     """Every operand against every forced backend, in eager.
 
     Eager, because that is where the backend is chosen per call: a compiled graph bakes
@@ -1291,7 +1352,7 @@ def sdpa_section(ctx: bb.Ctx, tokens: int, iters: int, verbose: bool = False) ->
           f"per call\n")
     print(f"{'operand':32s} {'TFLOP':>6s}" + "".join(f"{b:>12s}" for b in BACKENDS)
           + "   TFLOP/s  which one 'default' reached for")
-    for op in ltx_operands(ctx, tokens):
+    for op in operands(ctx, tokens):
         q = torch.randn(1, op.heads, op.queries, op.head_dim, device=ctx.tdev,
                         dtype=ctx.dtype)
         k = torch.randn(1, op.heads, op.keys, op.head_dim, device=ctx.tdev,
@@ -2166,8 +2227,9 @@ def main() -> None:
         graph_check(fixture.run, fixture.attentions, "after")
 
     if args.section in ("sdpa", "all"):
-        if known:
-            sdpa_section(ctx, args.tokens, max(3, args.iters), args.verbose)
+        if args.block in OPERANDS:
+            sdpa_section(ctx, args.tokens, max(3, args.iters), OPERANDS[args.block],
+                         args.verbose)
         else:
             print("\nsdpa: which attention operands a block offers is part of its fixture, "
                   f"and {args.block} has none. The backends answer the same questions "

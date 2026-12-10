@@ -17,7 +17,7 @@ from thenoise.memory import MemoryManager
 from thenoise.models.lora_support import LoRASupport
 from thenoise.utils.device_patches import apply_device_patches
 from thenoise.utils.attention import ATTENTION_METHODS as ATTENTION_WORDS
-from thenoise.utils.attention import DEFAULT_ATTENTION, LOSSY_ATTENTION
+from thenoise.utils.attention import DEFAULT_ATTENTION, LOSSY_ATTENTION, int8_attention_for
 from thenoise.utils.dynamo import apply_recompile_limit
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.utils.image_tensor import ReferenceSizing, flatten_alpha
@@ -171,6 +171,10 @@ class DiffusionModel(LoRASupport, ABC):
 
         apply_recompile_limit()
         apply_device_patches(self.device)
+        # A compiled block chooses its attention kernel but must not probe for one -- the
+        # trace follows the device read and fails. This writes the answer once per device
+        # while nothing is tracing; a block that finds nothing written takes the exact path.
+        int8_attention_for(self.device)
 
         # Cached LoRA factors, for clean switching between requests.
         self._init_lora_state()

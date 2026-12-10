@@ -1,0 +1,279 @@
+"""Which heads the quantized attention serves, and what is held to SDPA.
+
+The width rule is a kernel measurement, not a quality judgement, so these bind to the two
+bounds instead of to numbers and run with neither a GPU nor comfy_kitchen: what is under
+test is the decision and the call site, not the kernel behind it. The kernel itself is
+reached for on a real device only to confirm that the widths the rule claims are the widths
+the architecture is slow at, and that taking it costs a compiled block nothing.
+"""
+from __future__ import annotations
+
+import pytest
+import torch
+import torch.nn.functional as F
+
+from conftest import cuda_only
+from thenoise.utils import attention as attn
+from thenoise.utils.attention import (
+    ATTENTION_CHOICES,
+    INT8_HEAD_DIM,
+    INT8_HEAD_DIM_MAX,
+    AttentionParams,
+    attention,
+)
+
+
+@pytest.fixture(autouse=True)
+def _kernel_cache():
+    """The resolution cache is module state; a refusal must not leak to the next test."""
+    saved = dict(attn._int8_kernels)
+    yield
+    attn._int8_kernels.clear()
+    attn._int8_kernels.update(saved)
+
+
+@pytest.fixture
+def resolved(monkeypatch):
+    """Ask what ``attention`` would pick, with availability decided instead of probed.
+
+    The kernel is cached per device, so filling the cache is enough to take the width rule
+    apart without a device or a dependency to stand behind it.
+    """
+    kernel = object()
+
+    def ask(device, head_dim):
+        monkeypatch.setitem(attn._int8_kernels,
+                            device.index if device.index is not None else 0, kernel)
+        return attn.int8_attention_kernel(device, head_dim) is kernel
+
+    return ask
+
+
+@pytest.mark.parametrize("head_dim", [INT8_HEAD_DIM + 1, INT8_HEAD_DIM_MAX])
+def test_the_widths_sdpa_loses_are_taken(resolved, head_dim):
+    assert resolved(torch.device("cuda:0"), head_dim) is True
+
+
+@pytest.mark.parametrize("head_dim", [1, 64, INT8_HEAD_DIM])
+def test_the_widths_sdpa_serves_are_left_alone(resolved, head_dim):
+    """Below the cliff SDPA is both the faster and the exact answer."""
+    assert resolved(torch.device("cuda:0"), head_dim) is False
+
+
+@pytest.mark.parametrize("head_dim", [INT8_HEAD_DIM_MAX + 1, 512, 1024])
+def test_a_head_the_kernel_will_not_take_is_left_to_sdpa(resolved, head_dim):
+    """It pads a head to its widest tile and refuses anything past that outright."""
+    assert resolved(torch.device("cuda:0"), head_dim) is False
+
+
+def test_a_head_is_quantized_on_the_device_only(resolved, monkeypatch):
+    assert resolved(torch.device("cpu"), INT8_HEAD_DIM_MAX) is False
+    assert resolved(torch.device("meta"), INT8_HEAD_DIM_MAX) is False
+
+
+def test_a_build_without_the_dependency_falls_back(monkeypatch):
+    """comfy_kitchen is optional; a build without it gets exact attention."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "comfy_kitchen", None)
+    assert attn.int8_attention_kernel(torch.device("cuda:0"), INT8_HEAD_DIM_MAX) is None
+
+
+def test_a_device_is_probed_once(monkeypatch):
+    """Availability reads device properties, and this is asked on every attention call."""
+    import comfy_kitchen
+
+    probes = []
+    monkeypatch.setattr(comfy_kitchen.sage_attention, "is_available",
+                        lambda device=None: probes.append(device) or True)
+    device = torch.device("cuda:0")
+    first = attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX)
+    assert first is not None
+    assert attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX) is first
+    assert len(probes) == 1
+    assert attn.int8_attention_kernel(device, INT8_HEAD_DIM) is None
+
+
+def test_the_width_rule_outranks_a_warm_cache(monkeypatch):
+    """A device the kernel is good for still gets SDPA for a head it will not take."""
+    import comfy_kitchen
+
+    monkeypatch.setattr(comfy_kitchen.sage_attention, "is_available", lambda device=None: True)
+    device = torch.device("cuda:0")
+    assert attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX) is not None
+    assert attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX + 1) is None
+
+
+def test_a_device_that_refuses_is_asked_once_too(monkeypatch):
+    import comfy_kitchen
+
+    probes = []
+    monkeypatch.setattr(comfy_kitchen.sage_attention, "is_available",
+                        lambda device=None: probes.append(device) or False)
+    device = torch.device("cuda:0")
+    assert attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX) is None
+    assert attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX) is None
+    assert len(probes) == 1
+
+
+def test_quantized_attention_is_not_a_word_a_request_carries():
+    """"optimized" is the model's sparse routing: tunable, and visible in the picture.
+
+    Quantizing the attention of a head SDPA cannot serve fast is a different kind of
+    change and is not offered beside it, so the vocabulary keeps one meaning per word.
+    """
+    assert ATTENTION_CHOICES == ("auto", "full", "optimized")
+    assert all("int8" not in w and "quant" not in w for w in ATTENTION_CHOICES)
+
+
+def test_a_load_without_a_device_index_answers_for_the_default_one(monkeypatch):
+    """A model loads onto ``cuda``; the tensors it builds arrive as ``cuda:0``."""
+    import comfy_kitchen
+
+    probes = []
+    monkeypatch.setattr(comfy_kitchen.sage_attention, "is_available",
+                        lambda device=None: probes.append(device) or True)
+    assert attn.int8_attention_kernel(torch.device("cuda"), INT8_HEAD_DIM_MAX) is not None
+    assert attn.int8_attention_kernel(torch.device("cuda:0"), INT8_HEAD_DIM_MAX) is not None
+    assert len(probes) == 1
+
+
+# ----------------------------------------------------------------------- the call site
+
+def _qkv(heads, head_dim, seq=8, batch=1):
+    g = torch.Generator().manual_seed(0)
+    return [torch.randn(batch, heads, seq, head_dim, generator=g) for _ in range(3)]
+
+
+def _stub(monkeypatch, recorder):
+    """Stand in for the kernel: it answers [B, H, L, D], which is not what SDPA returned."""
+
+    def kernel(q, k, v):
+        recorder.append((q.shape, k.shape, v.shape))
+        return torch.arange(q.numel(), dtype=q.dtype, device=q.device).reshape(q.shape)
+
+    monkeypatch.setattr(attn, "int8_attention_kernel", lambda device, head_dim: kernel)
+    return recorder
+
+
+def test_the_kernel_is_handed_the_operands_sdpa_was_handed(monkeypatch):
+    seen = _stub(monkeypatch, [])
+    q, k, v = _qkv(4, INT8_HEAD_DIM_MAX)
+    attention([q, k, v])
+    assert seen == [(q.shape, k.shape, v.shape)]
+
+
+def test_the_return_stays_token_major(monkeypatch):
+    """The kernel answers head-major like SDPA; the block expects heads concatenated."""
+    _stub(monkeypatch, [])
+    q, k, v = _qkv(4, INT8_HEAD_DIM_MAX, seq=6, batch=2)
+    out = attention([q, k, v])
+    assert out.shape == (2, 6, 4 * INT8_HEAD_DIM_MAX)
+    head_major = torch.arange(q.numel(), dtype=q.dtype).reshape(q.shape)
+    assert torch.equal(out, head_major.transpose(1, 2).reshape(2, 6, -1))
+
+
+def test_a_mask_keeps_exact_attention(monkeypatch):
+    """The kernel reads no mask, so a masked call stays on the exact path."""
+    def refused(*a, **k):
+        raise AssertionError("quantized attention took a masked call")
+
+    monkeypatch.setattr(attn, "int8_attention_kernel", lambda device, head_dim: refused)
+    q, k, v = _qkv(2, INT8_HEAD_DIM_MAX)
+    mask = torch.ones(1, 1, 1, 8, dtype=torch.bool)
+    out = attention([q, k, v], attn_params=AttentionParams(mask))
+    expect = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+    assert torch.allclose(out, expect.transpose(1, 2).reshape(1, 8, -1), atol=1e-6, rtol=1e-5)
+
+
+def test_dropout_keeps_exact_attention(monkeypatch):
+    """The kernel has no port of dropout, so a dropped call stays on the exact path."""
+    def refused(*a, **k):
+        raise AssertionError("quantized attention took a dropped call")
+
+    monkeypatch.setattr(attn, "int8_attention_kernel", lambda device, head_dim: refused)
+    q, k, v = _qkv(2, INT8_HEAD_DIM_MAX)
+    torch.manual_seed(7)
+    out = attention([q, k, v], drop_rate=0.5)
+    torch.manual_seed(7)
+    expect = F.scaled_dot_product_attention(q, k, v, dropout_p=0.5)
+    assert torch.allclose(out, expect.transpose(1, 2).reshape(1, 8, -1), atol=1e-6, rtol=1e-5)
+
+
+# ---------------------------------------------------------------------- on the hardware
+
+@cuda_only
+def test_it_is_picked_up_for_a_real_head_and_not_for_a_narrow_one():
+    device = torch.device("cuda", torch.cuda.current_device())
+    if attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX) is None:
+        pytest.skip("this box has no INT8 attention kernel")
+    assert attn.int8_attention_kernel(device, INT8_HEAD_DIM) is None
+
+
+@cuda_only
+def test_a_trace_never_probes_for_the_kernel(monkeypatch):
+    """The device read fails inside a compile, so a cold cache must not be probed there.
+
+    This is the state a block reaches first: compiled, with nothing having asked yet. It
+    takes the exact path rather than raising, and leaves the probe alone.
+    """
+    import comfy_kitchen
+    import torch._dynamo as dynamo
+
+    monkeypatch.setattr(comfy_kitchen.sage_attention, "is_available",
+                        lambda device=None: pytest.fail("a trace probed for the kernel"))
+    attn._int8_kernels.clear()
+    q, k, v = [t.cuda().bfloat16() for t in _qkv(4, INT8_HEAD_DIM_MAX, seq=64)]
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    dynamo.reset()
+    try:
+        out = torch.compile(lambda a, b, c: attention([a, b, c]), fullgraph=True)(q, k, v)
+        assert out.shape == (1, 64, 4 * INT8_HEAD_DIM_MAX)
+    finally:
+        dynamo.reset()
+
+
+@cuda_only
+def test_a_compiled_block_does_not_break_on_it(monkeypatch):
+    """The kernel is chosen inside a traced region, and costs the graph nothing.
+
+    The suite runs with Dynamo off, so this is the one place that turns it back on: what
+    is under test is whether the choice is traceable. ``fullgraph`` is the promise a block
+    is compiled under, and a break against it is a block split in two.
+    """
+    import torch._dynamo as dynamo
+
+    device = torch.device("cuda", torch.cuda.current_device())
+    if attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX) is None:
+        pytest.skip("this box has no INT8 attention kernel")
+    q, k, v = [t.cuda().bfloat16() for t in _qkv(18, INT8_HEAD_DIM_MAX, seq=512)]
+    attention([q, k, v])                      # resolve out of the trace
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    dynamo.reset()
+    try:
+        explained = dynamo.explain(lambda: attention([q, k, v]))()
+        assert explained.graph_count == 1 and explained.graph_break_count == 0
+        torch.compile(lambda a, b, c: attention([a, b, c]), fullgraph=True)(q, k, v)
+    finally:
+        dynamo.reset()
+
+
+@cuda_only
+def test_what_it_costs_a_normalised_head():
+    """Unit-RMS q and k, which is what a QK-normalized trunk hands over.
+
+    An absolute bound here is a floor on the kernel rather than a target: the block-level
+    agreement a picture actually sees is better than this, since one block's output is
+    summed over every head and then into a residual.
+    """
+    device = torch.device("cuda", torch.cuda.current_device())
+    if attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX) is None:
+        pytest.skip("this box has no INT8 attention kernel")
+    q, k, v = [t.cuda().bfloat16() for t in _qkv(18, INT8_HEAD_DIM_MAX, seq=1024)]
+    q, k = (torch.nn.functional.normalize(t, dim=-1) for t in (q, k))
+    quantized = attention([q, k, v]).float()
+    reference = torch.nn.functional.scaled_dot_product_attention(
+        *[t.contiguous() for t in (q, k, v)]).transpose(1, 2).reshape(1, 1024, -1).float()
+    cos = F.cosine_similarity(quantized.flatten(), reference.flatten(), dim=0).item()
+    assert cos > 0.99
+    assert (quantized - reference).abs().max().item() < 0.25

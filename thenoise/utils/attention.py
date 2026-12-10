@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import math
 import torch
 import torch.nn.functional as F
-from typing import Optional, Union
+from typing import Callable, Optional, Union
 
 from thenoise.utils.device import nvidia_capability
 
@@ -227,6 +227,54 @@ def _memory_efficient_dtype(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
     return (*half, torch.bfloat16)
 
 
+#: Attention wider than this head width loses more to SDPA's kernel than quantizing it
+#: costs. Measured on gfx1151 with the total attention width held at 4608 and only the
+#: head width moved: 33.7 TF/s at 128, 17.4 at 192, 17.7 at 256, where comfy_kitchen's
+#: INT8 kernel runs a 256-wide head at 26.4. The same cliff is on gfx1150, and steeper.
+#: Below it SDPA is both the faster and the exact answer, so this is a statement about the
+#: kernel and not about the cost of quantizing.
+INT8_HEAD_DIM = 128
+#: The INT8 kernel's own ceiling: it pads a head to a 64-, 128- or 256-wide tile and
+#: refuses anything wider outright. A wider head is served, slowly, by SDPA.
+INT8_HEAD_DIM_MAX = 256
+
+_int8_kernels: dict[int, Optional[Callable]] = {}
+
+
+def int8_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
+    """comfy_kitchen's INT8 attention on ``device``, ``None`` when it has none.
+
+    Asked once per device and cached by index, because availability reads device
+    properties and a trace must not follow that read: a model load asks it eagerly, which
+    is the only moment a probe is safe. Compiling past an answer nobody wrote takes the
+    exact path and keeps it, since nothing here can invalidate the graph that chose it.
+    """
+    if not isinstance(device, torch.device):    # a model may hold it as a string
+        device = torch.device(device)
+    if device.type != "cuda":
+        return None
+    index = device.index if device.index is not None else torch.cuda.current_device()
+    if index not in _int8_kernels:
+        if torch.compiler.is_compiling():
+            return None
+        try:
+            from comfy_kitchen import int8_attention as kernel, sage_attention
+            resolved = (kernel if sage_attention.is_available(torch.device("cuda", index))
+                        else None)
+        except ImportError:
+            resolved = None
+        _int8_kernels[index] = resolved
+    return _int8_kernels[index]
+
+
+def int8_attention_kernel(device: Union[str, torch.device],
+                          head_dim: int) -> Optional[Callable]:
+    """The INT8 kernel, for a head this wide: see :data:`INT8_HEAD_DIM`."""
+    if not INT8_HEAD_DIM < head_dim <= INT8_HEAD_DIM_MAX:
+        return None
+    return int8_attention_for(device)
+
+
 def attention(
     qkv_or_q: Union[torch.Tensor, list],
     k: Optional[torch.Tensor] = None,
@@ -286,13 +334,20 @@ def attention(
 
     q, k, v = uniform_layout(q, k, v)
 
-    q, k, v, out_dtype = _memory_efficient_dtype(q, k, v)
     mask = attn_params.attention_mask
-    if out_dtype is not None:
-        mask = _fp16_mask(mask)
-    x = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=drop_rate)
-    if out_dtype is not None:
-        x = x.to(out_dtype)
+    # Quantized attention takes neither a mask nor dropout: the mask is an operand the
+    # kernel would have to read at the quantized precision, and dropout it has no port of.
+    kernel = (int8_attention_kernel(q.device, q.shape[-1])
+              if mask is None and not drop_rate else None)
+    if kernel is not None:
+        x = kernel(q, k, v)
+    else:
+        q, k, v, out_dtype = _memory_efficient_dtype(q, k, v)
+        if out_dtype is not None:
+            mask = _fp16_mask(mask)
+        x = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=drop_rate)
+        if out_dtype is not None:
+            x = x.to(out_dtype)
 
     # Token-major output, heads concatenated per token.
     x = x.transpose(1, 2)  # [B, L, H, D]
