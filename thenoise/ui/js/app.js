@@ -227,12 +227,14 @@ async function applyModelState() {
   const views = (mesh && mesh.mv2d) || 1;
   $('mesh_file').multiple = views > 1;
   $('mesh_views_hint').classList.toggle('hidden', views < 2);
-  const acceptedFields = caps.mesh_fields || [];
+  const shapeFields = caps.mesh_fields || {};
   for (const [prefix, names] of Object.entries(PANES)) {
     for (const name of names) {
       const box = $(prefix + name + '_field');
       if (box && FIELDS[name].modelOnly) {
-        box.classList.toggle('hidden', !acceptedFields.includes(name));
+        const asked = shapeFields[name] || null;
+        box.classList.toggle('hidden', !asked);
+        declareModelField(prefix, name, asked);
       }
     }
   }

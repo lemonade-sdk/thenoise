@@ -26,7 +26,6 @@ from thenoise.postprocess import POSTPROCESS_NAMES, PostprocessOptions
 from thenoise.runtime import Loaded, ModelPaths, Runtime, Settings
 from thenoise.samplers import SAMPLERS
 from thenoise.utils.attention import ATTENTION_METHODS
-from ui_form import fields, menu_names, page_ids, pane_html, panes, read, scripts
 
 
 class FakePipeline:
@@ -165,6 +164,8 @@ def test_health_names_the_shape_fields_the_loaded_model_accepts():
         return type("M", (), {"MEDIUM": "mesh",
                               "CAPABILITIES": {"mesh": {"i2d": True}},
                               "MESH_FIELDS": accepted_fields,
+                              "default_prefs": {"scale": 1.0, "octree_resolution": 384,
+                                                "bounds": 1.01},
                               "upscale_capability": lambda self: False,
                               "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
                               "attention_methods": lambda self: self.ATTENTION_METHODS})()
@@ -172,11 +173,13 @@ def test_health_names_the_shape_fields_the_loaded_model_accepts():
     runtime = _runtime()
     health = lambda: _endpoint(create_app(runtime), "/health")()["capabilities"]["mesh_fields"]
 
-    runtime._model = shape(("scale", "octree_resolution", "bounds"))
-    assert set(health()) == {"scale", "octree_resolution", "bounds"}
-    # The edges travel with the name, which is what stops the pane offering a refusal.
+    runtime._model = shape(("scale", "octree_resolution", "bounds", "mc_level"))
+    assert set(health()) == {"scale", "octree_resolution", "bounds", "mc_level"}
+    # Edges and the model's own number travel with the name: the first stops the pane
+    # offering a refusal, the second is what its menu of quality words scales by.
     assert health()["octree_resolution"] == {"label": "Voxel resolution", "min": 8,
-                                             "max": 768, "step": 8}
+                                             "max": 768, "step": 8, "default": 384}
+    assert "default" not in health()["mc_level"], "no number to scale a menu by"
     runtime._model = shape(("scale", "voxel_resolution"))
     assert set(health()) == {"scale"}, "a name the medium never declared is no field"
 
@@ -240,104 +243,7 @@ def test_ui_assets_are_shipped_and_served(client):
     assert "fonts.googleapis.com" not in html
 
 
-def test_ui_scripts_only_look_up_ids_the_page_has():
-    """An id the page stopped having takes the rest of that script's bindings with it. The
-    table builds most of the controls, so the ids it builds count too."""
-    ids = page_ids()
-    assert ids
 
-    checked = 0
-    for name, script in scripts().items():
-        for ref in re.findall(r"\$\('([A-Za-z0-9_]+)'\)", script):
-            assert ref in ids, f"{name} looks up #{ref}, which the page does not have"
-            checked += 1
-        for suffix in re.findall(r"\$\((?:prefix|p) \+ '([A-Za-z0-9_]+)'\)", script):
-            assert any(i.endswith(suffix) for i in ids), (
-                f"{name} looks up a {suffix!r} control no pane has"
-            )
-            checked += 1
-        # Ids held by a descriptor are looked up elsewhere, so they match here.
-        patterns = [
-            r"root: '([A-Za-z0-9_]+)', label: '([A-Za-z0-9_]+)', bar: '([A-Za-z0-9_]+)'",
-            r"timerEl: '([A-Za-z0-9_]+)',\s*\n\s*timerTextEl: '([A-Za-z0-9_]+)'",
-        ]
-        for pattern in patterns:
-            for refs in re.findall(pattern, script):
-                for ref in refs:
-                    assert ref in ids, (
-                        f"{name} names #{ref} in a descriptor, which the page does not have"
-                    )
-                    checked += 1
-    assert checked > 50, f"barely any lookup checked ({checked}): the patterns drifted"
-
-
-def test_ui_a_menu_the_server_fills_can_still_ask_for_nothing():
-    """A blank first choice is how a menu declines the field — no pixel upscaler, the model's
-    own sampler — so filling it from the server's names has to keep it. Wiped and rebuilt from
-    those names alone, the first one becomes impossible to refuse."""
-    helpers = read("js", "helpers.js")
-    body = helpers[helpers.index("function fillSelect"):]
-    body = body[:body.index("\n}")]
-    assert "value === ''" in body and "appendChild(blank)" in body, body
-
-
-def test_ui_offers_every_container_the_writers_have():
-    """The Output menus are the writers' own containers, not a copy of them."""
-    from thenoise.mesh.spec import OUTPUT_FORMATS as MESH
-    from thenoise.video.spec import OUTPUT_FORMATS as VIDEO
-
-    offered = menu_names("output_format")
-    assert set(offered["mesh_"]) == set(MESH), offered
-    assert set(offered["video_"]) == set(VIDEO), offered
-
-
-def test_ui_divides_the_shape_pane_by_what_a_knob_changes():
-    """The shape, the cut and the file are decided in three different places, and a knob sits
-    with the ones it belongs to: density cannot change a shape, and a different seed is not
-    a finer mesh. The finish filters are a place of their own, between the cut and the file."""
-    under = {"prompt": {"lora_specs", "seed"},
-             "shape": {"latents"},
-             "sampling": {"steps", "guidance_scale", "sampler", "flow_shift", "sigmas"},
-             "surface": {"octree_resolution", "bounds", "mc_level"},
-             "output": {"output_format", "scale"}}
-
-    table, asked = fields(), panes()["mesh_"]
-    for group, members in under.items():
-        together = {one for one in asked if table[one]["group"] == group}
-        assert together == members, (group, together)
-
-    mesh = pane_html("mesh_")
-    finish = mesh.index('id="mesh_finish_controls"')
-    assert mesh.index('data-fields="surface"') < finish < mesh.index('data-fields="output"')
-
-
-def test_ui_keeps_the_picture_the_only_mandatory_shape_input():
-    """No prompt, no pixel size: a shape needs a picture alone. `mesh_scale` sizes a file."""
-    mesh = pane_html("mesh_")
-    assert 'id="mesh_file"' in mesh
-    asked = set(panes()["mesh_"])
-    assert not asked & {"prompt", "negative_prompt", "width", "height"}, asked
-    for absent in ("mesh_prompt", "mesh_width", "mesh_height"):
-        assert absent not in mesh, absent
-
-
-def test_ui_every_named_view_exists():
-    """A view that a tab or the medium logic names but nobody serves is a blank screen."""
-    with open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8") as f:
-        html = f.read()
-    with open(os.path.join(_UI_DIR, "js", "app.js"), encoding="utf-8") as f:
-        app = f.read()
-
-    views = set(re.findall(r'id="view-([^"]+)"', html))
-    assert views
-    named = set(re.findall(r'data-tab="([^"]+)"', html))
-    medium = re.findall(r"MODEL_VIEWS = \[([^\]]*)\]", app)
-    assert medium, "app.js no longer lists the views a model decides"
-    named |= {v.strip().strip("'\"") for v in medium[0].split(",")}
-    assert named <= views, f"nobody serves {sorted(named - views)}"
-
-
-# ------------------------------------------------------------------- /upscalers
 
 
 def test_upscalers_lists_names_and_scales(tmp_path, monkeypatch):

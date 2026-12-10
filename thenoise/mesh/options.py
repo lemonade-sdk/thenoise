@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 from thenoise.utils.options import option, option_meta, option_names, option_values, validate
 
@@ -47,7 +47,8 @@ def in_stage(stage: str) -> tuple[str, ...]:
                  if option_meta(ShapeOptions, name).get("stage") == stage)
 
 
-def field_schema(accepted: tuple[str, ...]) -> dict[str, Any]:
+def field_schema(accepted: tuple[str, ...],
+                 defaults: Mapping[str, Any] = {}) -> dict[str, Any]:
     served = {}
     for name in option_names(ShapeOptions):
         if name not in accepted:
@@ -55,7 +56,8 @@ def field_schema(accepted: tuple[str, ...]) -> dict[str, Any]:
         meta = option_meta(ShapeOptions, name)
         served[name] = {key: value for key, value in
                         (("label", meta["label"]), ("min", meta.get("ge")),
-                         ("max", meta.get("le")), ("step", meta.get("step")))
+                         ("max", meta.get("le")), ("step", meta.get("step")),
+                         ("default", defaults.get(name)))
                         if value is not None}
     return served
 

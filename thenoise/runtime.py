@@ -347,7 +347,8 @@ class Runtime:
                         "attention_methods": list(self._model.attention_methods())}
         
         if self._model.MEDIUM == "mesh":
-            capabilities["mesh_fields"] = field_schema(self._model.MESH_FIELDS)
+            capabilities["mesh_fields"] = field_schema(self._model.MESH_FIELDS,
+                                                       self._model.default_prefs)
         return capabilities
 
     def model_pixel_channels(self) -> int:
