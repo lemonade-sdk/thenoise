@@ -55,8 +55,8 @@ Sections
              call, not just which kernel.
 
 Every run opens with a ``graph`` line saying how many of the block's attentions the
-compiled graph kept fused, how many kernels it launched and where its elementwise time
-lives. Read it first: an Inductor graph is cached under the graph, not under the backends
+compiled graph kept fused or quantized, how many kernels it launched and where its elementwise
+time lives. Read it first: an Inductor graph is cached under the graph, not under the backends
 available when it was written, so a block once compiled without
 ``TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`` keeps serving its math-path attention after
 the variable is set — and an uncompiled block prints the same table with ATen kernels in
@@ -202,6 +202,9 @@ def _cache_dir() -> str:
 
 _FUSED = ("aten::_flash_attention_forward", "aten::_efficient_attention_forward",
           "aten::_cudnn_attention_forward")
+#: The quantized kernel answers the same slot as a fused SDPA and prints no SDPA record at
+#: all, so without this a wide head is reported as an unfused attention on every run.
+_QUANTIZED = ("comfy_kitchen::int8_attention",)
 
 
 def raise_recompile_limits() -> None:
@@ -255,6 +258,7 @@ def graph_check(run: Callable[[], object], attentions: Optional[int],
             torch.cuda.synchronize()
     counts = {e.key: e.count for e in prof.key_averages()}
     fused = sum(counts.get(key, 0) for key in _FUSED)
+    quantized = sum(counts.get(key, 0) for key in _QUANTIZED)
     decomposed = sum(counts.get(key, 0) for key in ("aten::bmm", "aten::_softmax"))
     kernels = _dedupe([(e.key, e.self_device_time_total / 1000, e.count)
                        for e in prof.key_averages()
@@ -263,6 +267,8 @@ def graph_check(run: Callable[[], object], attentions: Optional[int],
     aten_ew = sum(ms for key, ms, _ in kernels if "at::native" in key)
     launches = sum(c for _, _, c in kernels)
     fused_note = f"{fused}/{attentions} fused" if attentions else f"{fused} fused"
+    if quantized:
+        fused_note += f", {quantized} quantized"
     print(f"  graph {label}: {fused_note}, {decomposed} bmm/softmax,"
           f" {launches:.0f} launches, triton {triton:.1f} ms, at:: elementwise"
           f" {aten_ew:.1f} ms   cache {_cache_dir()}"
@@ -271,7 +277,7 @@ def graph_check(run: Callable[[], object], attentions: Optional[int],
     if not kernels:
         print("    WARNING the profile captured no device kernels, so this line measures "
               "nothing: CUPTI serves one client per device and something else holds it.")
-    elif fused < attentions:
+    elif fused + quantized < attentions:
         print("    WARNING an unfused attention. With the environment set that is a stale "
               "artifact: rerun with --fresh-cache.")
     if aten_ew > 4 * triton:
