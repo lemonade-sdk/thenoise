@@ -148,7 +148,8 @@ class Runtime:
                              + ", --".join(role.replace("_", "-") for role in unwanted))
         cls.validate_paths(config.all_headers())
         dit_roles: list[str] = []
-        if self._stack_spec.devices:   # without --devices a load is exactly what it was
+        # Without several --devices or a --place a load is exactly what it was.
+        if len(self._stack_spec.devices) > 1 or self._stack_spec.placement:
             dit_roles = [f"dit_{role}" if role else "dit"
                          for role in cls.dit_roles(config.all_headers())]
             multigpu.check_dit_placement(self._stack_spec, dit_roles)
@@ -162,7 +163,7 @@ class Runtime:
         with inference_lock:
             self._unload()  # swap: only one model resident at a time
             logger.info("Loading model '%s'", name)
-            with inference():
+            with inference(), multigpu.on_primary(self._stack_spec):
                 model = cls(config=config)
                 self._stack(model, dit_roles)
             self._model = model
@@ -174,10 +175,17 @@ class Runtime:
     def _stack(self, model, dit_roles) -> None:
         """Spread ``model`` over ``--devices`` and move what ``--place`` names."""
         spec = self._stack_spec
-        if not spec.devices:
+        # Place what was told; measure only when there are several devices to measure.
+        plan = dict(spec.placement)
+        if len(spec.devices) > 1:
+            names = model.memory.component_names()
+            plan = {**multigpu.default_placement(
+                dit_roles, names, spec.devices,
+                sizes={n: model.memory.weight_bytes(n) for n in names},
+                room=multigpu.device_room(model.memory, spec.devices),
+                placed=spec.placement, caps=spec.caps), **plan}
+        if not plan:
             return
-        plan = multigpu.default_placement(dit_roles, model.memory.component_names(), spec.devices)
-        plan.update(spec.placement)
         logger.info("stacking %s over %s: %s", type(model).__name__,
                     ", ".join(map(str, spec.devices)), plan)
         self._spreads = multigpu.apply(model, spec, plan)
@@ -220,7 +228,7 @@ class Runtime:
         Under the inference lock throughout: a request keeps the model alive until it
         returns, so only a rebuild inside the lock gets its memory back.
         """
-        with inference_lock:
+        with inference_lock, multigpu.on_primary(self._stack_spec):
             if self._pipeline is None:
                 raise NotLoadedError("no model loaded")
 

@@ -6,7 +6,9 @@ and the per-forward cache must hand the same copy to every unit that asks.
 """
 from __future__ import annotations
 
+import dataclasses
 import inspect
+from contextlib import nullcontext
 
 import pytest
 import torch
@@ -50,6 +52,7 @@ class _ToyDiT(nn.Module):
 
 CPU = torch.device("cpu")
 D0, D1, D2 = (torch.device("cuda", i) for i in range(3))
+_STAGE = multigpu.reserve_bytes(multigpu._STAGE_PIXELS)     # what the primary keeps free
 
 
 def test_parse_devices(monkeypatch):
@@ -165,9 +168,10 @@ def test_assign_fills_in_order_and_keeps_glue_on_primary():
     # the primary's glue comes out of its budget: shares of 2, 3 and 3 of the 8 blocks
     where = multigpu.assign(units, [D0, D1, D2], [2 * block + glue, 3 * block, 3 * block])
     assert _blocks(units, where) == [D0, D0, D1, D1, D1, D2, D2, D2]
-    # plenty of room everywhere: still spread in proportion, not all on the first device
+    # plenty of room everywhere: still spread, not all on the first device; the primary
+    # also holds the glue, so equal room leaves it fewer blocks
     where = multigpu.assign(units, [D0, D1], [100 * block, 100 * block])
-    assert _blocks(units, where).count(D0) == 4 and _blocks(units, where).count(D1) == 4
+    assert _blocks(units, where).count(D0) == 3 and _blocks(units, where).count(D1) == 5
     assert where[0] == D0 and where[-1] == D0             # embed and final on primary
 
 
@@ -245,7 +249,8 @@ def test_apply_pins_what_it_moves():
     model = Model()
     model.memory.register("dit", _ToyDiT())
     model.memory.register("vae", _Vae())
-    done = multigpu.apply(model, multigpu.DeviceSpec(devices=[CPU]),
+    # primary cpu, the second "card" meta: a real two-device apply without a GPU
+    done = multigpu.apply(model, multigpu.DeviceSpec(devices=[CPU, torch.device("meta")]),
                           {"dit": "split", "vae": "cpu"})
     assert set(done) == {"dit"}                    # vae is already on the primary
     assert model.memory._pinned == {"dit"}
@@ -438,6 +443,7 @@ def test_split_dit_refuses_kv_cache_without_changing_other_instances(monkeypatch
     model.memory.register("dit", _ToyDiT())
     original = model.CAPABILITIES
     monkeypatch.setattr(multigpu, "apply", lambda *args: {})
+    monkeypatch.setattr(multigpu, "device_room", lambda *args: None)     # no driver here
     runtime = Runtime(Settings(devices="cuda:0,cuda:1", placement=placement))
     runtime._stack(model, ["dit"])
     assert model.capability("kv_cache") is cached
@@ -452,3 +458,351 @@ def test_unknown_headroom_uses_weight_share_and_respects_caps(monkeypatch):
     model = _ToyDiT()
     size = multigpu.weight_bytes(model)
     assert multigpu._budgets(model, [D0, D1], {D0: size // 2}) == [size // 2, size]
+
+
+def test_level_leaves_every_device_the_same_room():
+    shares = multigpu._level([10, 6, 4], 8)
+    assert sum(shares) == pytest.approx(8)
+    rooms = [b - s for b, s in zip([10, 6, 4], shares) if s > 0]
+    assert max(rooms) - min(rooms) < 1e-6                  # equal room where it takes any
+    assert multigpu._level([3, 3], 9) == [3, 3]            # over budget: everything fills
+
+
+def test_assign_with_unequal_room_gives_the_big_device_more():
+    units = multigpu.split_units(_ToyDiT())
+    block = multigpu.weight_bytes(units[1][1])
+    glue = sum(multigpu.weight_bytes(u) for _, u, b in units if not b)
+    # 8 blocks over room of 10 and 4: equal room puts 7 on the first, proportion would put 6
+    where = multigpu.assign(units, [D0, D1], [10 * block + glue, 4 * block])
+    assert _blocks(units, where).count(D0) == 7
+
+
+def test_a_dataclass_input_follows_the_unit():
+    from dataclasses import dataclass as dc
+
+    @dc(frozen=True)
+    class Plan:
+        mode: str
+        mask: torch.Tensor
+
+    plan = Plan("fill", torch.ones(2))
+    meta = torch.device("meta")
+    moved = multigpu._to(plan, meta, None)
+    assert moved.mask.device == meta and moved.mode == "fill"
+    assert plan.mask.device == CPU                         # rebuilt, not edited
+    assert multigpu._to(plan, CPU, None) is plan            # nothing to move: same object
+
+
+def test_a_moved_dataclass_keeps_what_replace_would_lose():
+    @dataclasses.dataclass
+    class Plan:
+        mask: torch.Tensor
+        n: dataclasses.InitVar[int] = 0
+        seen: int = dataclasses.field(init=False, default=0)
+
+        def __post_init__(self, n):
+            if self.mask.device != CPU:
+                raise ValueError("built off cpu")
+            self.seen = n
+
+    plan = Plan(torch.ones(2), n=3)
+    plan.seen = 7                                          # set after construction
+    moved = multigpu._to(plan, torch.device("meta"), None)
+    assert moved is not plan and moved.mask.device.type == "meta"
+    assert moved.seen == 7 and plan.mask.device == CPU     # kept; __post_init__ not re-run
+
+
+def test_what_is_already_there_is_not_rebuilt():
+    from dataclasses import dataclass as dc
+
+    @dc
+    class Plan:
+        masks: tuple
+        names: list
+
+    t = torch.ones(2)
+    plan = Plan((t, t), ["a"])
+    assert multigpu._to(plan, CPU, None) is plan
+    args = (t, [t], {"k": t})
+    assert multigpu._to(args, CPU, None) is args
+
+
+def test_text_encoder_goes_where_it_leaves_the_most_room():
+    gib = 1 << 30
+    names = ["dit", "text_encoder", "vae"]
+    sizes = {"dit": 7 * gib, "text_encoder": 9 * gib, "vae": 1 * gib}
+    room = {D0: 11 * gib, D1: 7 * gib, D2: 15 * gib}
+    plan = multigpu.default_placement(["dit"], names, [D0, D1, D2], sizes, room)
+    assert plan == {"dit": "split", "text_encoder": "cuda:2"}
+    small = {D0: 8 * gib, D1: 8 * gib}                     # holds it, but not beside the DiT
+    assert multigpu.default_placement(["dit"], names, [D0, D1], sizes, small)["text_encoder"] == "cpu"
+    # no figures: the last device, as before
+    assert multigpu.default_placement(["dit"], names, [D0, D1])["text_encoder"] == "cuda:1"
+
+
+def test_requests_run_with_the_primary_current(monkeypatch):
+    current = [0]
+
+    class Current:
+        def __init__(self, device):
+            self.device = device.index
+
+        def __enter__(self):
+            self.prev, current[0] = current[0], self.device
+
+        def __exit__(self, *exc):
+            current[0] = self.prev
+
+    monkeypatch.setattr(torch.cuda, "device", Current)
+    runtime = Runtime(Settings(devices="cuda:2,cuda:0"))
+    runtime._pipeline = object()
+    assert runtime.run(lambda pipeline: current[0]) == 2
+    assert current[0] == 0
+
+
+def test_the_fit_check_keeps_the_reserve_of_every_split_device():
+    gib = 1 << 30
+    names = ["dit", "text_encoder", "vae"]
+    sizes = {"dit": 35 * gib, "text_encoder": 6 * gib, "vae": 1 * gib}
+    four = [torch.device("cuda", i) for i in range(4)]
+    room = {d: 12 * gib for d in four}
+    # 4 x (12 - 2) less the VAE and the stages leaves 31 GiB beside the encoder: not 35
+    assert multigpu.default_placement(["dit"], names, four, sizes, room)["text_encoder"] == "cpu"
+    sizes["dit"] = 30 * gib       # fits beside it on the primary: it stays managed there
+    assert multigpu.default_placement(["dit"], names, four, sizes, room)["text_encoder"] == "cuda:0"
+    sizes["text_encoder"] = 9 * gib   # 8 GiB left on the primary: pinned on another card
+    sizes["dit"] = 20 * gib
+    assert multigpu.default_placement(["dit"], names, four, sizes, room)["text_encoder"] == "cuda:1"
+
+
+def test_an_explicit_placement_counts_on_its_own_device():
+    gib = 1 << 30
+    names = ["dit", "text_encoder", "vae"]
+    sizes = {"dit": 3 * gib, "text_encoder": 9 * gib, "vae": 8 * gib}
+    room = {D0: 12 * gib, D1: 16 * gib, D2: 12 * gib}
+    plan = multigpu.default_placement(["dit"], names, [D0, D1, D2], sizes, room,
+                                      placed={"vae": "cuda:1"})
+    assert plan["text_encoder"] == "cuda:0"        # 9 GiB left on the primary holds it
+    room[D0] = 10 * gib                            # 7 GiB left there: not the primary
+    plan = multigpu.default_placement(["dit"], names, [D0, D1, D2], sizes, room,
+                                      placed={"vae": "cuda:1"})
+    assert plan["text_encoder"] == "cuda:2"        # cuda:1 already holds the 8 GiB VAE
+    placed = {"text_encoder": "cpu"}               # the user's choice is not second-guessed
+    assert multigpu.default_placement(["dit"], names, [D0, D1, D2], sizes, room,
+                                      placed=placed) == {"dit": "split"}
+
+
+def test_a_split_leaves_room_for_a_component_not_yet_on_the_primary(monkeypatch):
+    gib = 1 << 30
+    monkeypatch.setattr(multigpu, "get_available_memory", lambda device: 10 * gib)
+    budgets = multigpu._budgets(nn.Linear(2, 2), [D0, D1], {}, hold={D0: 3 * gib})
+    assert budgets == [5 * gib, 8 * gib]
+
+    class Model:
+        memory = MemoryManager("cpu", "meta")
+
+    model, seen = Model(), {}
+    encoder = nn.Linear(64, 64)                    # planned for the primary, still on cpu
+    model.memory.register("dit", _ToyDiT())
+    model.memory.register("text_encoder", encoder)
+
+    def spread(module, devices, caps=None, hold=None, reserve=None):
+        seen.update(hold=hold, reserve=reserve)
+        return multigpu.Spread([])
+
+    monkeypatch.setattr(multigpu, "spread", spread)
+    multigpu.apply(model, multigpu.DeviceSpec(devices=[D0, D1]),
+                   {"dit": "split", "text_encoder": "cuda:0"})
+    assert seen == {"hold": {D0: multigpu.weight_bytes(encoder)}, "reserve": {D0: _STAGE}}
+
+
+def test_the_split_keeps_the_stage_room_the_encoder_choice_assumed(monkeypatch):
+    class Model:
+        memory = MemoryManager("cpu", "meta")
+
+    model, seen = Model(), {}
+    model.memory.register("dit", _ToyDiT())
+
+    def spread(module, devices, caps=None, hold=None, reserve=None):
+        seen.update(hold=hold, reserve=reserve)
+        return multigpu.Spread([])
+
+    monkeypatch.setattr(multigpu, "spread", spread)
+    multigpu.apply(model, multigpu.DeviceSpec(devices=[D0, D1]), {"dit": "split"})
+    # nothing pending: the primary still keeps a stage's reserve, and only the primary does
+    assert seen == {"hold": None, "reserve": {D0: _STAGE}}
+
+
+def test_level_counts_the_room_after_a_passing_component_but_caps_by_it():
+    gib = 1 << 30
+    # 13 GiB of room on each card at denoise time; the primary must also fit a 9 GiB
+    # encoder beside its share while encoding, so it may take at most 4 GiB.
+    out = multigpu._level([13 * gib, 13 * gib], 7 * gib, limits=[4 * gib, 13 * gib])
+    assert abs(out[0] - 3.5 * gib) < 1e6 and abs(out[1] - 3.5 * gib) < 1e6   # level: cap not hit
+    out = multigpu._level([13 * gib, 13 * gib], 10 * gib, limits=[4 * gib, 13 * gib])
+    assert abs(out[0] - 4 * gib) < 1e6 and abs(out[1] - 6 * gib) < 1e6       # cap hit: the rest moves
+    # without the change the 9 GiB counted as taken: almost everything left the primary
+    old = multigpu._level([4 * gib, 13 * gib], 7 * gib)
+    assert old[0] < 0.1 * gib
+
+
+def _sized(nbytes):
+    """A module whose weights are ``nbytes`` of meta storage: sized, never allocated."""
+    module = nn.Module()
+    module.w = nn.Parameter(torch.empty(nbytes, dtype=torch.uint8, device="meta"), requires_grad=False)
+    return module
+
+
+@pytest.mark.parametrize("rooms, dit, encoder, caps, expected", [
+    # GiB; a 1 GiB VAE sits on the primary
+    ((12, 12, 12, 12), 30, 6, {}, "cuda:0"),     # fits beside the primary's share
+    ((12, 12, 12, 12), 33, 6, {}, "cpu"),        # no card holds it beside the DiT
+    ((12, 12, 12, 12), 35, 6, {}, "cpu"),
+    ((16, 16), 12, 6, {}, "cuda:0"),
+    ((16, 16), 12, 6, {1: 4}, "cuda:1"),         # cuda:1@4: the split may not use the rest
+    ((16, 16), 18, 6, {}, "cuda:0"),
+    ((16, 16), 18, 6, {1: 4}, "cpu"),            # ... and the DiT no longer fits beside it
+])
+def test_where_the_text_encoder_goes(rooms, dit, encoder, caps, expected):
+    gib = 1 << 30
+    devices = [torch.device("cuda", i) for i in range(len(rooms))]
+    plan = multigpu.default_placement(
+        ["dit"], ["dit", "text_encoder", "vae"], devices,
+        sizes={"dit": dit * gib, "text_encoder": encoder * gib, "vae": 1 * gib},
+        room={d: r * gib for d, r in zip(devices, rooms)},
+        caps={devices[i]: cap * gib for i, cap in caps.items()})
+    assert plan["text_encoder"] == expected
+
+
+def test_an_encoder_still_on_cpu_is_held_back_from_the_split_on_the_primary(monkeypatch):
+    gib = 1 << 30
+    monkeypatch.setattr(multigpu, "get_available_memory", lambda device: 12 * gib)
+    seen = {}
+    real = multigpu.assign
+
+    def assign(units, devices, budgets, limits=None):
+        seen.update(budgets=list(budgets), limits=list(limits) if limits else None)
+        return real(units, devices, budgets, limits)
+
+    monkeypatch.setattr(multigpu, "assign", assign)
+    # primary = cpu, the second card = meta: no GPU needed to run the split itself
+    multigpu.spread(_ToyDiT(), [CPU, torch.device("meta")], hold={CPU: 9 * gib},
+                    reserve={CPU: _STAGE})
+    # the blocks may be split by the room left once the encoder is gone, but the primary's
+    # share is capped by what it keeps free for the encoder's upload
+    assert seen["budgets"][0] - seen["limits"][0] == 9 * gib
+    assert seen["limits"][1] == seen["budgets"][1]
+
+
+def test_stack_places_by_measured_room_and_counts_place(monkeypatch):
+    gib = 1 << 30
+    devs = [torch.device("cuda", i) for i in range(3)]
+    free = dict(zip(devs, (12 * gib, 16 * gib, 12 * gib)))
+    monkeypatch.setattr(multigpu, "get_available_memory", lambda d: free[d])
+
+    class Model:
+        memory = MemoryManager("cpu", "meta")
+        CAPABILITIES: dict = {}
+
+    model = Model()
+    for name, size in (("dit", 3), ("text_encoder", 9), ("vae", 8)):
+        model.memory.register(name, _sized(size * gib))
+    captured = {}
+    monkeypatch.setattr(multigpu, "apply", lambda m, spec, plan: captured.update(plan=plan) or {})
+    runtime = Runtime(Settings(devices="cuda:0,cuda:1,cuda:2", placement="vae=cuda:1"))
+    runtime._stack(model, ["dit"])
+    # the 8 GiB VAE sits on cuda:1; the primary has 12 - 2 (reserve) - the stage left
+    assert captured["plan"] == {"dit": "split", "text_encoder": "cuda:0", "vae": "cuda:1"}
+    # without --place the VAE stays on the primary and the encoder no longer fits there
+    free[devs[0]] = 10 * gib
+    runtime = Runtime(Settings(devices="cuda:0,cuda:1,cuda:2", placement="vae=cuda:1"))
+    runtime._stack(model, ["dit"])
+    assert captured["plan"]["text_encoder"] == "cuda:2"
+
+
+def test_stack_hands_the_caps_to_the_encoder_choice(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(multigpu, "default_placement",
+                        lambda *args, **kwargs: seen.update(kwargs) or {"dit": "split"})
+    monkeypatch.setattr(multigpu, "device_room", lambda *args: None)
+    monkeypatch.setattr(multigpu, "apply", lambda model, spec, plan: {})
+
+    class Model:
+        memory = MemoryManager("cpu", "meta")
+        CAPABILITIES: dict = {}
+
+    Runtime(Settings(devices="cuda:0,cuda:1@4"))._stack(Model(), ["dit"])
+    assert seen["caps"] == {torch.device("cuda", 1): 4 << 30}
+
+
+def _one_device_model(monkeypatch, fake_model_cls):
+    class Model:
+        def __init__(self, **_):
+            self.memory = MemoryManager("cpu", "cpu")
+            self.dit, self.vae = _ToyDiT(), _Vae()
+            self.memory.register("dit", self.dit)
+            self.memory.register("vae", self.vae)
+
+    from thenoise.models.base import DiffusionModel
+    from thenoise.models.config import ModelConfig
+    cls = fake_model_cls(REQUIRED_COMPONENTS=(), __init__=lambda self, **kw: Model.__init__(self),
+                         dit_roles=classmethod(DiffusionModel.dit_roles.__func__))
+    monkeypatch.setattr(model_catalog, "resolve", resolves_to(cls))
+    monkeypatch.setattr(ModelConfig, "all_headers", lambda self: {role: None for role in self.paths})
+    monkeypatch.setattr(torch.cuda, "device", lambda _d: nullcontext())    # no CUDA here
+    return cls
+
+
+def _forbid_placement_and_measuring(monkeypatch, *, allow=()):
+    def forbidden(*_a, **_k):
+        raise AssertionError("single-device path reached placement or measurement code")
+
+    for name in ("default_placement", "device_room", "spread", "place", "get_available_memory",
+                 "_budgets", "assign", "split_units"):
+        if name not in allow:
+            monkeypatch.setattr(multigpu, name, forbidden)
+
+
+@pytest.mark.parametrize("settings", [{}, {"devices": "cuda:0"}], ids=["no --devices", "one device"])
+def test_one_device_without_place_is_a_strict_no_op(monkeypatch, fake_model_cls, settings):
+    """Strix Halo: no --devices (or one) and no --place calls no placement or measurement
+    code and moves nothing."""
+    _forbid_placement_and_measuring(monkeypatch)
+    cls = _one_device_model(monkeypatch, fake_model_cls)
+    runtime = Runtime(Settings(**settings))
+    runtime.load(ModelPaths("dit"))
+    model = runtime.model
+    assert runtime._spreads == {} and runtime.device == settings.get("devices", Settings().device)
+    assert {p.device for m in (model.dit, model.vae) for p in m.parameters()} == {CPU}
+    for module in (*model.dit.modules(), *model.vae.modules()):
+        assert not module._forward_hooks and not module._forward_pre_hooks
+        assert "forward" not in module.__dict__
+    assert not model.memory._pinned
+    assert model.CAPABILITIES == cls.CAPABILITIES
+
+
+def test_one_device_takes_an_explicit_place_without_measuring(monkeypatch, fake_model_cls):
+    """As on main: ``--devices cuda:0 --place vae=cpu`` is accepted and applied, and the
+    plan is only what --place fixed: no default plan, no room, no split."""
+    placed = []
+    real = multigpu.place
+    _forbid_placement_and_measuring(monkeypatch, allow=("place",))
+    monkeypatch.setattr(multigpu, "place", lambda m, d, p: placed.append((m, d)) or real(m, d, p))
+    _one_device_model(monkeypatch, fake_model_cls)
+    runtime = Runtime(Settings(devices="cuda:0", placement="vae=cpu"))
+    runtime.load(ModelPaths("dit"))
+    model = runtime.model
+    assert [d for _m, d in placed] == [CPU] and list(runtime._spreads) == ["vae"]
+    assert {p.device for p in model.vae.parameters()} == {CPU}
+    assert "forward" in model.vae.__dict__ and model.memory._pinned == {"vae"}
+    assert "forward" not in model.dit.__dict__          # the DiT was not touched
+    # apply() on its own: a whole move works, a split is never reached
+    assert multigpu.apply(model, runtime._stack_spec, {}) == {}
+
+
+def test_one_device_refuses_a_split_as_on_main():
+    with pytest.raises(ValueError, match="two or more"):
+        multigpu.parse_stack("cuda:0", "dit=split")
+    with pytest.raises(ValueError, match="--place needs --devices"):
+        multigpu.parse_stack("", "vae=cpu")
+    assert multigpu.parse_stack("cuda:0", "vae=cpu").placement == {"vae": "cpu"}

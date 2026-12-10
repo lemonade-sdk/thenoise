@@ -423,11 +423,18 @@ The first device is the primary: inputs, latents and the VAE live there.
 thenoise generate --devices cuda:0,cuda:1 --dit ... --vae ... --text-encoder ... --prompt "..."
 ```
 
-- By default every DiT is **split**: its blocks are dealt out to the devices in order, in
-  proportion to their free memory. The text encoder goes whole on the last device.
+- By default every DiT is **split**: its blocks are dealt out so every device keeps the
+  same free room — each device runs its own blocks' activations, the same size on each.
+- The text encoder goes on the primary when it fits beside its share of the DiT (it
+  stays managed there, so it leaves while the blocks run); otherwise whole on the device
+  that keeps the most room; otherwise on `cpu`, which is much slower.
+- The first of `--devices` is current for every request: a server thread starts on
+  device 0 whatever `--devices` says first.
 - `--place` overrides that per component: `split`, one of the `--devices`, or `cpu` for
   anything but a DiT, e.g. `--place dit=split,text_encoder=cuda:1`.
-- `cuda:0@6` caps what a split puts on that device at 6 GiB.
+- `cuda:0@6` caps what a split puts on that device at 6 GiB. The primary also runs the
+  VAE and the encoders, so cap it lower if a large decode or reference image runs out.
+- A single `--devices` entry with no `--place` changes nothing.
 - Only the hidden state crosses between devices at the boundaries of each device's blocks;
   tensors every block reads are copied once per step.
 - GPUs only for a DiT: autocast is per device type, so blocks on `cpu` give a wrong image.
