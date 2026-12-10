@@ -417,3 +417,15 @@ def test_the_same_shift_twice_is_one_shape_and_another_shift_is_not():
     assert renders(same, {"flow_shift": 2.0}, {"flow_shift": 2.0}).count("step") == 1
     other = FakeShapeModel()
     assert renders(other, {"flow_shift": 2.0}, {"flow_shift": 4.0}).count("step") == 2
+
+
+def test_a_model_that_varies_no_scale_still_cuts_and_writes():
+    """Nothing in the medium insists on a size it was never allowed to ask about: `scale` is
+    a field like any other, so an adapter without one runs, and refuses a request naming it
+    rather than answering with a number nobody chose."""
+    class NoScale(FakeShapeModel):
+        MESH_FIELDS = ("latents", "octree_resolution", "bounds", "mc_level")
+
+    assert render(NoScale()).stat().st_size
+    with pytest.raises(ValueError, match="accepts no scale"):
+        render(NoScale(), scale=2.0)

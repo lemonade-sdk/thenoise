@@ -161,6 +161,13 @@ def test_the_picture_is_the_conditioning_and_the_null_branch_is_zeros_like_it():
     assert model.conditioner.calls == [(1, False)]
 
 
+def test_views_are_not_this_checkpoint_s_to_offer():
+    """Its conditioner concatenates nothing, so the offsets a multi-view tower adds are
+    numbers this one has never met — and `/health` therefore serves no `mv2d` for it, which
+    is what keeps the pane from offering a second picture."""
+    assert bare().capability("mesh").get("mv2d") is None
+
+
 def test_a_picture_is_required_and_no_words_stand_in_for_one():
     with pytest.raises(ValueError, match="image is required"):
         bare().encode_prompt(EncodePromptArgs(prompt="", guidance_scale=5.0))

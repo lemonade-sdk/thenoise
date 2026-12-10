@@ -6,8 +6,11 @@
 
    A `note` (the prose under a label), a `placeholder` or an `options` list that is an object
    answers per pane, keyed by the pane's prefix with `default` as the fallback. `blank` is
-   what a menu's first choice says when choosing nothing has a name of its own, and
-   `onlyWith` what a model must be able to do for the field to mean anything.
+   what a menu's first choice says when choosing nothing has a name of its own, `info` how
+   a value is written in a finished run's record, and `onlyWith` what a model must be able
+   to do for the field to mean anything. A `menu` pairs a word with a ratio: the choices are
+   the loaded model's own value scaled by each ratio, so the words are this file's and the
+   numbers are `/health`'s.
 */
 
 /* The sentences a value can fail. A field's `hint` is the other answer: what it will do if
@@ -86,6 +89,7 @@ const FIELDS = {
            menu: [['tight', 0.9], ['standard', 1], ['roomy', 1.2], ['wide', 1.5]]},
   mc_level: {label: 'Surface offset', group: 'surface', tier: 'fine', kind: 'real',
              modelOnly: true, control: 'select',
+             info: (v) => v > 0 && v < 1 && Number.isInteger(1 / v) ? `1/${1 / v}` : v,
              menu: [['sharp', 0.5], ['standard', 1], ['fatten', 2],
                     ['extra fatten', 4]]},
 

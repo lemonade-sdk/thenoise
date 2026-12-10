@@ -22,19 +22,19 @@ class ShapeOptions:
         help="size multiplier for the exported mesh")
 
     latents: Optional[int] = option(
-        None, label="Detail level", ge=1, le=16384, whole=True, step=256, stage=SAMPLING,
+        None, label="Detail level", ge=1, le=16384, stage=SAMPLING,
         help="how much detail the AI generates")
 
     octree_resolution: Optional[int] = option(
-        None, label="Voxel resolution", ge=8, le=768, whole=True, step=8, stage=CUT,
+        None, label="Voxel resolution", ge=8, le=768, stage=CUT,
         help="density of the voxel grid the surface is carved from")
 
     bounds: Optional[float] = option(
-        None, label="Bounding volume", ge=0.05, le=8.0, step=0.01, stage=CUT,
+        None, label="Bounding volume", ge=0.05, le=8.0, stage=CUT,
         help="how much space the shape is generated in")
 
     mc_level: Optional[float] = option(
-        None, label="Surface offset", ge=-0.5, le=0.5, step=0.01, stage=CUT,
+        None, label="Surface offset", ge=-0.5, le=0.5, stage=CUT,
         help="move the surface in or out: higher - trims material away, lower - keeps")
 
     def __post_init__(self) -> None:
@@ -56,8 +56,7 @@ def field_schema(accepted: tuple[str, ...],
         meta = option_meta(ShapeOptions, name)
         served[name] = {key: value for key, value in
                         (("label", meta["label"]), ("min", meta.get("ge")),
-                         ("max", meta.get("le")), ("step", meta.get("step")),
-                         ("default", defaults.get(name)))
+                         ("max", meta.get("le")), ("default", defaults.get(name)))
                         if value is not None}
     return served
 

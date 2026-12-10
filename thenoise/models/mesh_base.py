@@ -28,8 +28,8 @@ class MeshModel(DiffusionModel):
     CAPABILITIES: ClassVar[Mapping[str, Any]] = {**DiffusionModel.CAPABILITIES,
                                                  "mesh": {"i2d": False, "t2d": False}}
 
-    #: Always includes ``scale``: every shape is written at a size.
-    MESH_FIELDS: ClassVar[tuple[str, ...]] = ("scale",)
+    #: Which of the medium's fields this model varies; a request naming another is refused.
+    MESH_FIELDS: ClassVar[tuple[str, ...]] = ()
 
     #: Stage (`PROMPT`, `SAMPLING`, `CUT`) to the weights it needs resident.
     MESH_RESIDENCY: ClassVar[Mapping[str, tuple[str, ...]]] = {}

@@ -98,3 +98,12 @@ def test_a_field_a_model_accepts_with_no_standard_behind_it_is_refused():
 def test_the_shipped_shape_model_accepts_every_field_the_medium_declares():
     """A declaration and a model's answer drifting apart is how a field goes mute."""
     assert set(Hunyuan3D21ShapeModel.MESH_FIELDS) == set(ALL)
+
+
+def test_a_part_of_a_run_with_no_declared_weights_names_the_parts_there_are():
+    """A stage run with nothing resident samples on memory that was never loaded, so the
+    refusal is the answer and it has to say what was declared instead."""
+    model = object.__new__(Hunyuan3D21ShapeModel)
+    with pytest.raises(ValueError, match="no weights for the nonsense part") as caught:
+        model.residency("nonsense")
+    assert "prompt" in str(caught.value) and "cut" in str(caught.value)

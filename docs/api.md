@@ -495,6 +495,7 @@ numbers, and its absence is the refusal — which is every mesh model served tod
 
 `mesh_fields` is served for a shape model: the fields it varies, each with the label and
 the numbers it accepts.
+
 `attention_methods` lists what the loaded model accepts for `attention` — a field every
 medium's request takes (`/text2image`, `/edit`, `/jobs/video`, `/jobs/mesh`), whether or
 not that trunk has more than one way to compute attention — on the box it is running on,

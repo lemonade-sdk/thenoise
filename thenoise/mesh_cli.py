@@ -11,10 +11,22 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def _number(value: float) -> str:
+    """A surface offset is 1/512 to whoever reads this line; `%g` alone answers
+    0.00195312."""
+    if 0 < value < 1:
+        over = 1 / value
+        if abs(over - round(over)) < 1e-9:
+            return f"1/{round(over)}"
+    return f"{value:g}"
+
+
 def _summary(resolved) -> str:
-    asked = ", ".join(f"{name} {value:g}" for name, value in resolved.fields.items()
-                      if name != "scale")
-    return f"{resolved.steps} {resolved.sampler} steps, {asked}, seed {resolved.seed}"
+    parts = [f"{resolved.steps} {resolved.sampler} steps"]
+    parts += [f"{name} {_number(value)}" for name, value in resolved.fields.items()
+              if name != "scale"]
+    parts.append(f"seed {resolved.seed}")
+    return ", ".join(parts)
 
 
 def run_mesh(args) -> None:

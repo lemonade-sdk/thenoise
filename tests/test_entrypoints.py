@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+from types import SimpleNamespace
 
 import pytest
 from thenoise.utils.attention import DEFAULT_ATTENTION
@@ -21,7 +22,7 @@ from thenoise.store.manager import Store
 from thenoise.upscale_cli import run_upscale
 from thenoise.utils.paths import ensure_png_extension
 from thenoise.mesh.controller import MeshPipelineController
-from thenoise.mesh_cli import run_mesh
+from thenoise.mesh_cli import _summary, run_mesh
 from thenoise.video_cli import run_video
 from test_mesh_controller import FakeShapeModel
 
@@ -840,3 +841,16 @@ def test_a_one_shot_command_reads_its_pools_from_the_store_too(
     run(_parse([*argv, "--dit", "d", "--store-dir", str(tmp_path),
                 "--out", str(tmp_path / "out")]))
     assert getattr(fake_runtime[0].settings, field) == str(tmp_path / "thenoise" / pool)
+
+
+def test_the_run_line_reads_as_prose_and_holds_no_empty_segment():
+    """The one line a CLI shape run prints is built from whatever this model varies: a model
+    that varies nothing but the scale would otherwise print a hole where the fields go, and
+    `%g` alone renders a surface offset as 0.00195312."""
+    def line(**fields):
+        return _summary(SimpleNamespace(steps=3, sampler="euler", seed=7, fields=fields))
+
+    assert line(scale=1.0) == "3 euler steps, seed 7"
+    assert line(scale=1.0, latents=4096, octree_resolution=192,
+                mc_level=1 / 512) == ("3 euler steps, latents 4096, octree_resolution 192, "
+                                      "mc_level 1/512, seed 7")

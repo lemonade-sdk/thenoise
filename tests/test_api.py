@@ -178,7 +178,7 @@ def test_health_names_the_shape_fields_the_loaded_model_accepts():
     # Edges and the model's own number travel with the name: the first stops the pane
     # offering a refusal, the second is what its menu of quality words scales by.
     assert health()["octree_resolution"] == {"label": "Voxel resolution", "min": 8,
-                                             "max": 768, "step": 8, "default": 384}
+                                             "max": 768, "default": 384}
     assert "default" not in health()["mc_level"], "no number to scale a menu by"
     runtime._model = shape(("scale", "voxel_resolution"))
     assert set(health()) == {"scale"}, "a name the medium never declared is no field"

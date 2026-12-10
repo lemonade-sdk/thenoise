@@ -8,7 +8,8 @@ from typing import Callable
 
 from thenoise.inference import inference
 from thenoise.jobs import Cancellation, stepping
-from thenoise.mesh.options import CUT, PROMPT, SAMPLING, in_stage
+from thenoise.mesh.options import (CUT, DEFAULT_MESH_SCALE, PROMPT, SAMPLING,
+                                   in_stage)
 from thenoise.models.config import EncodePromptArgs
 from thenoise.samplers import create_sampler, run_schedule
 from thenoise.stages import Stages
@@ -81,8 +82,8 @@ class MeshPipelineController:
                 key=(*key, *self._stage_fields(spec, CUT)),
             )
             cut = mesh.faces.shape[0]
-            mesh = finish_mesh(mesh.scaled(spec.fields["scale"]), spec.finish, token.check,
-                               progress)
+            sized = mesh.scaled(spec.fields.get("scale", DEFAULT_MESH_SCALE))
+            mesh = finish_mesh(sized, spec.finish, token.check, progress)
             drawn = write_mesh(mesh, output, spec.output_format)
             logger.info("shape: %d triangles cut, %d written (%s)",
                         cut, drawn.faces.shape[0], spec.finish)

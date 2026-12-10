@@ -1,12 +1,15 @@
 """How a shape request resolves: which numbers the loaded model answers with, and what
 the run echoes back."""
 
+import dataclasses
 import math
 
 import pytest
 
-from thenoise.mesh.finish.options import DEFAULTS as FINISH_DEFAULTS
-from thenoise.mesh.spec import OUTPUT_FORMATS, MeshSpec, mode_of
+from thenoise.mesh.finish.options import (DEFAULTS as FINISH_DEFAULTS,
+                                MeshFinishOptions)
+from thenoise.mesh.options import ShapeOptions
+from thenoise.mesh.spec import OUTPUT_FORMATS, MeshSpec, ResolvedMesh, mode_of
 from thenoise.mesh.write import write_mesh
 from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
 from thenoise.utils.attention import DEFAULT_ATTENTION
@@ -161,3 +164,14 @@ def test_a_request_names_no_loras_unless_asked():
 
 def test_a_lora_is_echoed_under_the_role_that_can_wear_it():
     assert resolve(lora_specs=["x.safetensors"]).lora_specs == {"dit": ["x.safetensors"]}
+
+
+def test_no_shape_field_is_named_like_a_run_record_key():
+    """`public()` lays the resolved fields down between its own names, so a field the medium
+    named `steps` or `seed` would answer for the solver in every run record and job echo."""
+    record = ResolvedMesh(images=(b"png",), steps=3, sigmas=None, flow_shift=None,
+                          guidance_scale=5.0, sampler="euler", attention="auto", seed=7,
+                          output_format="glb", fields={}, lora_specs={},
+                          finish=MeshFinishOptions()).public()
+    declared = [one.name for one in dataclasses.fields(ShapeOptions)]
+    assert not set(declared) & set(record), sorted(set(declared) & set(record))
