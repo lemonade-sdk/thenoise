@@ -1198,6 +1198,11 @@ def spawned_ladder(args, chosen: list[Arm], fixture: Fixture, total: float) -> N
                   f"baseline's {base_ops}: part of this arm ran outside the compiled "
                   f"region, so its gain measures giving up compilation as well as the "
                   f"work it removed")
+        elif got["ops"] != base_ops:
+            # The count moving is the readout for an arm whose whole subject is the graph
+            # border: equal counts and equal numbers mean the patch reached nothing.
+            print(f"      {'':{NAME_W}s} {got['ops']} aten ops per call against the "
+                  f"baseline's {base_ops}: this arm changed what the compiled region holds")
     print()
     for arm in picked:
         print(f"  {arm.name:{NAME_W}s} {arm.note}")
@@ -2193,8 +2198,7 @@ def main() -> None:
                         [float(t) for t in args.sol_tau.split(",") if t.strip()],
                         args.sol_packs, args.sol_sinks, args.verbose)
         return
-    known = args.block in FIXTURES
-    fixture = (FIXTURES[args.block](ctx, args.tokens) if known
+    fixture = (FIXTURES[args.block](ctx, args.tokens) if args.block in FIXTURES
                else camera_fixture(ctx, args.block, args.tokens, args.scenario))
     total = sum(fixture.terms.values())
     print(f"{args.block} {args.weights} tokens={args.tokens} txt={args.txt} "
@@ -2203,6 +2207,10 @@ def main() -> None:
         print("  terms, TFLOP: " + "  ".join(f"{k}={v / 1e12:.2f}"
                                              for k, v in fixture.terms.items())
               + f"   total={total / 1e12:.2f}")
+    # Which arms a block has is its own question from how it was built: a camera case is not
+    # a case without arms written down for it, and ignoring them here is what made a
+    # registered arm invisible.
+    known = args.block in ARMS
     wanted = ([a.strip() for a in args.arms.split(",") if a.strip()]
               or list(ARMS[args.block]() if known else generic_arms(fixture.blk, rules)))
     arms = (ARMS[args.block]() if known
