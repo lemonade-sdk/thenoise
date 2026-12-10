@@ -283,3 +283,61 @@ def test_what_it_costs_a_normalised_head():
     cos = F.cosine_similarity(quantized.flatten(), reference.flatten(), dim=0).item()
     assert cos > 0.99
     assert (quantized - reference).abs().max().item() < 0.25
+
+
+def test_a_uniform_trio_is_left_where_it_is():
+    """No copy for the cases that need none, which is every call outside a QK-normed block."""
+    q, k, v = _qkv(2, 64)
+    assert all(a is b for a, b in zip(attn._one_dtype(q, k, v), (q, k, v)))
+
+
+def test_a_promoted_pair_and_a_projection_operand_come_to_one_dtype():
+    """What autocast leaves behind a QK-norm: q and k fp32, v bf16."""
+    q, k, v = _qkv(2, 64)
+    got = attn._one_dtype(q.float(), k.float(), v.bfloat16())
+    assert [t.dtype for t in got] == [torch.bfloat16] * 3
+
+
+def test_attention_answers_a_promoted_trio_instead_of_refusing_it():
+    """The call a real render made: fp32 q and k beside a bf16 v.
+
+    The kernel refuses the mismatch and so does SDPA outside autocast, which is the state an
+    eager block or a future custom op reaches without help. Answering in the narrow dtype is
+    what autocast was already doing at the SDPA boundary, so this agrees with it rather than
+    choosing a new precision.
+    """
+    q, k, v = _qkv(2, 64)
+    out = attention([q.float(), k.float(), v.bfloat16()])
+    assert out.dtype == torch.bfloat16
+    expect = F.scaled_dot_product_attention(*[t.bfloat16() for t in (q, k, v)])
+    assert torch.allclose(out, expect.transpose(1, 2).reshape(1, 8, -1), atol=1e-6, rtol=1e-5)
+
+
+@cuda_only
+def test_a_promoted_trio_reaches_the_quantized_kernel():
+    """The render that died: head width the INT8 kernel serves, dtypes it will not read.
+
+    Small on purpose. This is about the call being accepted at all, not about what a wide head
+    costs, and a kernel that quantizes a 2-head sequence is the same code path as 18.
+    """
+    device = torch.device("cuda", torch.cuda.current_device())
+    if attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX) is None:
+        pytest.skip("this box has no INT8 attention kernel")
+    q, k, v = _qkv(2, INT8_HEAD_DIM_MAX, seq=64)
+    out = attention([q.float().cuda(), k.float().cuda(), v.bfloat16().cuda()])
+    assert out.shape == (1, 64, 2 * INT8_HEAD_DIM_MAX)
+    assert out.dtype == torch.bfloat16
+
+
+@cuda_only
+def test_autocast_casts_sdpa_and_nothing_casts_a_custom_op():
+    """Held so nobody re-derives it, and so a torch change notices before a render does.
+
+    autocast carries its own policy for ``scaled_dot_product_attention``: handed fp32 operands
+    it answers in bf16, which is why the promoted pair behind a QK-norm never surfaced as a
+    problem. A custom op has no policy of its own, so the INT8 kernel is handed the fp32 pair
+    and refuses it.
+    """
+    q, k, v = [t.cuda().float() for t in _qkv(2, INT8_HEAD_DIM_MAX, seq=64)]
+    with torch.autocast("cuda", dtype=torch.bfloat16), torch.no_grad():
+        assert F.scaled_dot_product_attention(q, k, v).dtype == torch.bfloat16

@@ -220,6 +220,26 @@ def _fp16_mask(mask: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
     return mask.clamp(max=_FP16_MAX).to(torch.float16)
 
 
+def _one_dtype(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
+    """Bring q, k and v to one dtype, the narrowest of the three.
+
+    autocast keeps ``F.rms_norm`` on its fp32 list, so a QK-norm leaves q and k fp32 beside a v
+    that came straight off the bf16 projection, whatever the latent dtype was. Nothing depends
+    on that reaching SDPA, which is itself on autocast's bf16 list and has its operands cast at
+    the op boundary. A custom op has no autocast policy: the INT8 kernel is handed the raw trio
+    and refuses it, which killed a render on a head width the kernel otherwise serves.
+
+    The narrowest operand is the dtype the model's weights carry, and a norm answering wider
+    than its input is autocast's doing rather than the checkpoint's, so the two wide operands
+    come down rather than v going up.
+    """
+    dtypes = {q.dtype, k.dtype, v.dtype}
+    if len(dtypes) == 1:
+        return q, k, v
+    narrow = min(dtypes, key=lambda d: torch.finfo(d).bits)
+    return tuple(t if t.dtype is narrow else t.to(narrow) for t in (q, k, v))
+
+
 def _memory_efficient_dtype(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
     if not _bf16_needs_fp16(q) or q.shape[-2] * k.shape[-2] < _LONG:
         return q, k, v, None
@@ -338,6 +358,7 @@ def attention(
         k = k.repeat_interleave(g, dim=1)
         v = v.repeat_interleave(g, dim=1)
 
+    q, k, v = _one_dtype(q, k, v)
     q, k, v = uniform_layout(q, k, v)
 
     mask = attn_params.attention_mask
