@@ -192,12 +192,17 @@ def eager_attention(
 ) -> torch.Tensor:
     """SDPA launched by the eager dispatcher rather than inside the compiled region.
 
-    The loss this avoids is not in the call, so nothing here can fix it: with the same
-    aten op, shapes, strides, mask, scale, kernel and launch grid, a fused attention
-    forward costs more when Inductor issues it than when this does. What is left is the
-    stream the launch lands in — a dense sequence against one this break leaves gaps in —
-    which fits a loss that differs between processes running identical code. Compiled, the
-    same block pays less memory for the step, so this is a trade and not a bug workaround.
+    What this buys is ``uniform_layout``'s dense copies. Traced, that request is answered
+    with a buffer whose pitch Inductor picks for its own convenience — packed
+    ``[B, L, H, D]`` — and the fused kernel has a correct generic stride path it crawls
+    through: the same answer, far slower, and nothing in the call to tell the two apart.
+
+    A custom op was measured as the cheaper way to buy the same copies — its body runs
+    untraced, so the copies happen as written and the graph stays in one piece. It came out
+    a wash: a small diffuse gain over most blocks against a substantial regression on the
+    blocks that fill a KV cache, and it split by model rather than by anything the engine
+    could state as a rule, since one shared call site regressed one trunk and improved
+    another. One mechanism everywhere beats a fleet of carve-outs, so the break stays.
     """
     return attention(qkv_or_q, k=k, v=v, attn_params=attn_params, drop_rate=drop_rate)
 
