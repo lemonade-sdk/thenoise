@@ -320,6 +320,42 @@ def test_a_component_cut_out_of_a_multi_component_file_undoes_from_that_file(tmp
     assert torch.equal(model.q.weight._qdata, original)
 
 
+def test_a_whole_file_load_keeps_the_undo_keys_of_what_it_read(tmp_path):
+    """A packed file's other components are not this component's to restore.
+
+    A load that drops a half of a file has no layer of that half, so no original of it
+    to reload; and a map written for one half refuses the other's names as flatly as it
+    renames its own, so naming the undo keys from the file instead of from the load
+    refuses a checkpoint that loaded fine.
+    """
+    from thenoise.utils.lora import apply_lora_to_model, undo_lora_on_model
+
+    prefix, foreign = "transformer.", "text_projection."
+    foreign_qweight, foreign_scale = int8_pair()
+    path = write_safetensors(tmp_path / "packed.safetensors", int8_tensors(
+        prefix=prefix,
+        extra={f"{foreign}q.weight": foreign_qweight,
+               f"{foreign}q.weight_scale": foreign_scale}))
+
+    def key_map(key):
+        if key.startswith(foreign):
+            raise ValueError(f"unmapped weight: {key!r}")
+        return key[len(prefix):]
+
+    model = TinyDiT()
+    load_dit(model, path, device="cpu", dtype=torch.bfloat16, key_map=key_map,
+             drop_keys=(foreign,))
+
+    assert model._quantized_restore_map == {"q": (path, f"{prefix}q.weight")}
+    assert model._checkpoint_names == {"q": "transformer.q", "plain": "transformer.plain"}
+
+    original = model.q.weight._qdata.clone()
+    result = apply_lora_to_model(model, [int8_lora_state_dict()])
+    assert _modes(result) == {"q": LoraMode.BAKED_QUANTIZED}
+    undo_lora_on_model(model, result)
+    assert torch.equal(model.q.weight._qdata, original)
+
+
 def test_undoing_a_bake_of_a_layer_with_no_checkpoint_raises():
     """A quantized layer with no file behind it has nothing to reload, and undo says so."""
     from thenoise.utils.lora import apply_lora_to_model, undo_lora_on_model

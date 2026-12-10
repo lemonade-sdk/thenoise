@@ -430,3 +430,32 @@ def test_a_key_map_that_collides_is_refused(tmp_path):
     path = write_key_checkpoint(tmp_path / "two.safetensors", ["a.weight", "b.weight"])
     with pytest.raises(RuntimeError, match="same module parameter"):
         load_dit(torch.nn.Linear(2, 2), path, device="cpu", key_map=lambda key: "weight")
+
+
+def test_another_components_weights_never_reach_the_key_map(tmp_path):
+    """What the load drops, the pass that records the checkpoint's names drops too.
+
+    A text encoder's map refuses a foreign key as firmly as it renames its own, and a
+    packed file carries the LTX connectors beside it. Recording the name of every layer
+    the file spells differently has to work over the keys that were read, or a file
+    that loaded happily refuses itself afterwards.
+    """
+    from thenoise.utils.loader import load_text_encoder_weights
+
+    path = write_safetensors(tmp_path / "packed.safetensors", {
+        "model.layers.0.q.weight": torch.ones(2, 2),
+        "text_embedding_projection.aggregate_embed.weight": torch.ones(4, 4)})
+
+    def key_map(key):
+        if not key.startswith("model."):
+            raise ValueError(f"unmapped weight: {key!r}")
+        return key[len("model."):]
+
+    with torch.device("meta"):
+        module = torch.nn.Module()
+        module.layers = torch.nn.ModuleList([torch.nn.Module()])
+        module.layers[0].q = torch.nn.Linear(2, 2, bias=False)
+
+    load_text_encoder_weights(module, path, device="cpu", dtype=torch.float32,
+                              key_map=key_map, drop_keys=("text_embedding_projection.",))
+    assert module._checkpoint_names == {"layers.0.q": "model.layers.0.q"}
