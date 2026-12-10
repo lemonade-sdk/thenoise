@@ -12,7 +12,6 @@ class Medium:
 
     controller: Callable[[Any, Any], Any]
     routes: Callable[[Any, Any, Any], None]
-    knobs: Callable[[Any], dict] | None = None
     tail: Callable[[], type] | None = None
 
 
@@ -47,11 +46,6 @@ def _video_routes(app, jobs, runtime):
     install_video_routes(app, jobs, video_planner(runtime))
 
 
-def _mesh_knobs(model):
-    from .mesh.spec import knob_menu
-    return knob_menu(model.default_prefs)
-
-
 def _mesh_tail():
     from .mesh.finish.options import MeshFinishOptions
     return MeshFinishOptions
@@ -69,7 +63,7 @@ def _mesh_routes(app, jobs, runtime):
 MEDIUMS: dict[str, Medium] = {
     "image": Medium(controller=_image_controller, routes=_image_routes),
     "video": Medium(controller=_video_controller, routes=_video_routes),
-    "mesh": Medium(controller=_mesh_controller, routes=_mesh_routes, knobs=_mesh_knobs,
+    "mesh": Medium(controller=_mesh_controller, routes=_mesh_routes,
                    tail=_mesh_tail),
 }
 
@@ -105,12 +99,6 @@ def require(medium: str, runtime) -> None:
         raise MediumMismatch(runtime.model_name, medium, ROUTES[loaded or DEFAULT_MEDIUM])
 
 
-def knobs_for(medium: str, model) -> dict:
-    """What a pane may offer for a medium's knobs: empty where it offers no lists."""
-    knobs = _entry(medium).knobs
-    return knobs(model) if knobs else {}
-
-
 def tail_options(medium: str) -> type:
     """The options class describing what a medium runs after the medium's own work."""
     from .postprocess.options import PostprocessOptions
@@ -128,4 +116,4 @@ def _entry(medium: str) -> Medium:
 
 
 __all__ = ["DEFAULT_MEDIUM", "MEDIUMS", "Medium", "ROUTES", "controller_for",
-           "install_routes", "knobs_for", "require", "tail_options"]
+           "install_routes", "require", "tail_options"]

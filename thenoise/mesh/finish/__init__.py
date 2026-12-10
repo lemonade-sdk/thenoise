@@ -1,12 +1,12 @@
 from .chain import FILTERS, finish_mesh
-from .options import (CHAIN, DEFAULTS, FINISH, FINISH_NAMES, MeshFinishOptions,
+from .options import (CHAIN, DEFAULTS, FINISH, FINISH_KNOBS, MeshFinishOptions,
                       filter_specs, flat_options, options_from)
 
 __all__ = [
     "CHAIN",
     "DEFAULTS",
     "FINISH",
-    "FINISH_NAMES",
+    "FINISH_KNOBS",
     "FILTERS",
     "MeshFinishOptions",
     "filter_specs",

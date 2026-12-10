@@ -6,8 +6,11 @@
 
    A `note` (the prose under a label), a `placeholder` or an `options` list that is an object
    answers per pane, keyed by the pane's prefix with `default` as the fallback. `blank` is
-   what a menu's first choice says when choosing nothing has a name of its own, and
-   `onlyWith` what a model must be able to do for the field to mean anything.
+   what a menu's first choice says when choosing nothing has a name of its own, `info` how
+   a value is written in a finished run's record, and `onlyWith` what a model must be able
+   to do for the field to mean anything. A `menu` pairs a word with a ratio: the choices are
+   the loaded model's own value scaled by each ratio, so the words are this file's and the
+   numbers are `/health`'s.
 */
 
 /* The sentences a value can fail. A field's `hint` is the other answer: what it will do if
@@ -75,18 +78,24 @@ const FIELDS = {
   kv_cache: {label: 'KV cache', group: 'reference', tier: 'fine', kind: 'tri', wide: true},
 
   latents: {label: 'Detail level', group: 'shape', kind: 'int', check: WHOLE,
-            control: 'select'},
+            modelOnly: true, control: 'select',
+            menu: [['lean', 0.5], ['standard', 1], ['detailed', 2]]},
   octree_resolution: {label: 'Voxel resolution', group: 'surface', kind: 'int',
-                      check: WHOLE, control: 'select'},
+                      check: WHOLE, modelOnly: true, control: 'select',
+                      menu: [['draft', 0.25], ['coarse', 0.5], ['standard', 1],
+                             ['ultra', 2]]},
   bounds: {label: 'Bounding volume', group: 'surface', tier: 'fine', kind: 'real',
-           control: 'select'},
+           modelOnly: true, control: 'select',
+           menu: [['tight', 0.9], ['standard', 1], ['roomy', 1.2], ['wide', 1.5]]},
   mc_level: {label: 'Surface offset', group: 'surface', tier: 'fine', kind: 'real',
-             control: 'select', info: (v) => knobLabel('mc_level', v)},
+             modelOnly: true, control: 'select',
+             info: (v) => v > 0 && v < 1 && Number.isInteger(1 / v) ? `1/${1 / v}` : v,
+             menu: [['sharp', 0.5], ['standard', 1], ['fatten', 2],
+                    ['extra fatten', 4]]},
 
   output_format: {label: 'Output', group: 'output', kind: 'select',
                   options: {video_: ['webm', 'mp4'], mesh_: ['glb', 'obj', 'stl']}},
-  scale: {label: 'Export scale', group: 'output', tier: 'fine', kind: 'real',
-          control: 'select'},
+  scale: {label: 'Export scale', group: 'output', tier: 'fine', kind: 'real'},
 };
 
 /* What each form asks, in the order its sidebar asks it: one category's fields together,
@@ -347,20 +356,73 @@ function parseGrid(value) {
   return parts.length ? parts.map(Number) : null;
 }
 
+const MODEL_EDGES = {};
+
+function declareModelField(prefix, name, served) {
+  MODEL_EDGES[name] = served || null;
+  const input = $(prefix + name);
+  if (!input) return;
+  const field = FIELDS[name];
+  if (field.menu) {
+    fillMenu(input, field, served || {});
+    return;
+  }
+  for (const key of ['min', 'max', 'step']) {
+    if (!served || served[key] === undefined) input.removeAttribute(key);
+    else input[key] = served[key];
+  }
+}
+
+function fillMenu(input, field, served, chosen = input.value) {
+  const steps = [[field.blank || 'auto', '']];
+  const base = served.default;
+  const offered = [];
+  if (typeof base === 'number') {
+    for (const [word, ratio] of field.menu) {
+      const scaled = base * ratio;
+      const value = field.kind === 'int' ? Math.round(scaled)
+                                         : Number(scaled.toPrecision(10));
+      if (offside(served, value) || offered.includes(value)) continue;
+      offered.push(value);
+      steps.push([word, String(value)]);
+    }
+  }
+  keepOption(steps, chosen);
+  input.length = 0;
+  for (const [shown, value] of steps) input.add(new Option(shown, value));
+  input.value = chosen;
+}
+
+function keepOption(steps, value) {
+  if (value === '' || value == null) return steps;
+  const wanted = String(value);
+  if (!steps.some(one => one[1] === wanted)) steps.push([wanted, wanted]);
+  return steps;
+}
+
 /* Every field's own sentence, in the pane's order, through the pane's own channel for
    saying it. */
 function checkFields(prefix, names, fail) {
   for (const name of names) {
     const field = FIELDS[name];
     const el = $(prefix + name);
-    if (!field.check || !asking(prefix, name) || el.value === '') continue;
-    if (offside(field.check, el.value)) {
+    if (!asking(prefix, name) || el.value === '') continue;
+    const edges = MODEL_EDGES[name];
+    if (field.check && offside(field.check, el.value)) {
       return fail(fieldLabel(name).toLowerCase() + ' must ' + field.check.must
+                  + ' (' + (field.hint || DEFAULT_HINT) + ')');
+    }
+    if (edges && offside(edges, el.value)) {
+      return fail(fieldLabel(name).toLowerCase() + ' must ' + between(edges)
                   + ' (' + (field.hint || DEFAULT_HINT) + ')');
     }
   }
   return true;
 }
+
+const between = (edges) => edges.min !== undefined && edges.max !== undefined
+  ? `be between ${edges.min} and ${edges.max}`
+  : edges.max !== undefined ? `be at most ${edges.max}` : `be at least ${edges.min}`;
 
 function offside(bound, value) {
   if (bound.grid) {
@@ -466,6 +528,7 @@ function fillFields(prefix, names, meta, from = 'run') {
     if (field.restore) field.restore(el, meta);
     else if (field.kind === 'text') el.value = value ?? '';
     else if (value != null) {
+      if (field.menu) fillMenu(el, field, MODEL_EDGES[name] || {}, value);
       el.value = field.kind === 'lora' ? formatLoraInput(value)
                : field.kind === 'tri' ? (value ? 'true' : 'false')
                : value;

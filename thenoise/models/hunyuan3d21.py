@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Callable
+from dataclasses import dataclass, field
+from typing import Any, Callable, Mapping
 
 import torch
 
@@ -20,20 +21,20 @@ from thenoise.dit.hunyuan3d21 import (
 )
 from thenoise.mesh.extract import Mesh, extract_surface
 from thenoise.mesh.octree import sample_sdf
-from thenoise.mesh.spec import DEFAULT_MESH_SCALE
+from thenoise.mesh.options import CUT, PROMPT, SAMPLING
+from thenoise.mesh.spec import ResolvedMesh
 from thenoise.utils.math import time_shift
 from thenoise.models.base import (
     Conditioning,
-    DiffusionModel,
     Step,
     VISION_REF_METHOD,
 )
 from thenoise.models.config import (
     EncodePromptArgs,
-    MeshDecodeParams,
-    MeshSamplingParams,
     ModelConfig,
+    SamplingParams,
 )
+from thenoise.models.mesh_base import MeshModel
 from thenoise.samplers import sigma_steps
 from thenoise.utils.image_tensor import cover_crop
 
@@ -44,36 +45,35 @@ REFERENCE_SIDE = 518
 NEAR_BAND = 0.95
 
 
-class Hunyuan3D21ShapeModel(DiffusionModel):
+@dataclass(frozen=True)
+class Hunyuan3D21SamplingParams(SamplingParams):
+    num_latents: int = field(kw_only=True)
+
+
+class Hunyuan3D21ShapeModel(MeshModel):
     name = "hunyuan3d21"
 
-    MEDIUM = "mesh"
-    REQUIRED_COMPONENTS = ()
     REF_METHODS = (VISION_REF_METHOD,)
 
-    CAPABILITIES = {**DiffusionModel.CAPABILITIES,
+    CAPABILITIES = {**MeshModel.CAPABILITIES,
                     "mesh": {"i2d": True, "t2d": False}}
 
-    DEFAULT_PREFS = {
-        **DiffusionModel.DEFAULT_PREFS,
-        "steps": 30,
-        "guidance_scale": 5.0,
-        "sampler": "euler",
-        "negative_prompt": "",
-        "output_format": "glb",
-        "num_latents": 4096,
-        "octree_resolution": 384,
-        "bounds": 1.01,
-        "mc_level": 1 / 512,
-        "scale": DEFAULT_MESH_SCALE,
-    }
+    MESH_FIELDS = ("scale", "latents", "octree_resolution", "bounds", "mc_level")
+
+    MESH_RESIDENCY = {PROMPT: ("conditioner",), SAMPLING: ("dit",), CUT: ("codec",)}
 
     SIGNATURE = SHAPE_SIGNATURE
 
+    DEFAULT_PREFS = {**MeshModel.DEFAULT_PREFS,
+                     "steps": 30,
+                     "guidance_scale": 5.0,
+                     "latents": 4096,
+                     "octree_resolution": 384,
+                     "bounds": 1.01,
+                     "mc_level": 1 / 512}
+
     def prepare_reference(self, image: Image.Image) -> Image.Image:
-        """Short side to :data:`REFERENCE_SIDE`, then centre-crop the overhang: the frame the
-        tower builds itself with ``Resize``+``CenterCrop``, so no aspect ratio arrives
-        stretched or forces its position grid to interpolate."""
+        """The tower's own fit: a stretched reference would interpolate its position grid."""
         return cover_crop(image, REFERENCE_SIDE, REFERENCE_SIDE)
 
     def __init__(self, *, config: ModelConfig):
@@ -103,7 +103,7 @@ class Hunyuan3D21ShapeModel(DiffusionModel):
 
     # ------------------------------------------------------------ kernels
     def encode_prompt(self, args: EncodePromptArgs) -> Conditioning:
-        """The reference picture through the tower; this model reads no text at all."""
+        """No text: the reference picture is the only conditioning."""
         images = self.conditioned_images(args)
         if not images:
             raise ValueError(f"{self.name} conditions on a picture: an image is required")
@@ -112,19 +112,22 @@ class Hunyuan3D21ShapeModel(DiffusionModel):
                 else None)
         return Conditioning(cond=cond, null=null)
 
-    def init_latents(self, params: MeshSamplingParams) -> torch.Tensor:
+    def init_latents(self, params: Hunyuan3D21SamplingParams) -> torch.Tensor:
         dev = torch.device(self.device)
         generator = torch.Generator(device=dev).manual_seed(params.seed)
         shape = (1, params.num_latents, self.shape_params.in_channels)
         return torch.randn(shape, generator=generator, device=dev, dtype=self.dtype)
 
-    def schedule(self, params: MeshSamplingParams) -> list[Step]:
-        """Uniform from pure noise to clean; ``t`` is the sigma itself.
+    def mesh_work(self, fields: Mapping[str, Any]) -> int:
+        """Tokens, because attention over them is quadratic."""
+        return fields["latents"]
 
-        A grid, from the request or a marker, arrives from the controller instead: this is
-        what runs when there is none. The released sampler shifts nothing, so a requested
-        shift walks this same ladder shifted and says so.
-        """
+    def mesh_sampling_params(self, resolved: ResolvedMesh) -> Hunyuan3D21SamplingParams:
+        return Hunyuan3D21SamplingParams(**self.sampling_fields(resolved),
+                                         num_latents=resolved.fields["latents"])
+
+    def schedule(self, params: Hunyuan3D21SamplingParams) -> list[Step]:
+        """``Step.t`` is the sigma. A requested grid replaces this in ``run_schedule``."""
         grid = torch.linspace(1.0, 0.0, params.steps + 1).tolist()
         shift = params.flow_shift
         if shift is not None:
@@ -149,19 +152,13 @@ class Hunyuan3D21ShapeModel(DiffusionModel):
 
     def _velocity(self, latents: torch.Tensor, sigma: torch.Tensor,
                   context: torch.Tensor) -> torch.Tensor:
-        """The DiT counts up from noise (``x_t = t x0 + (1-t) noise``) and predicts
-        ``x0 - noise``; this engine counts down and wants ``noise - x0``, so the clock it
-        is fed and the flow it answers both come inverted."""
+        """The DiT counts up and predicts ``x0 - noise``, so clock and flow both invert."""
         t = (1.0 - sigma).expand(latents.shape[0])
         return -self.dit(latents, t, context)
 
     # ------------------------------------------------------------ the mesh half
     def sdf_function(self, latents: torch.Tensor) -> Callable[[torch.Tensor], torch.Tensor]:
-        """One SDF query to ``[M]``, over tokens refined once for the whole volume.
-
-        The codec answers an inside-positive occupancy logit; the mesh layer wants an SDF,
-        negative inside, and that is also what decides which way the triangles face.
-        """
+        """One refinement for the volume; the codec's field is inside-positive."""
         tokens = self.codec.tokens(latents / self.codec.scale_factor)
 
         def sdf(points: torch.Tensor) -> torch.Tensor:
@@ -169,19 +166,17 @@ class Hunyuan3D21ShapeModel(DiffusionModel):
 
         return sdf
 
-    def decode_mesh(self, latents: torch.Tensor, params: MeshDecodeParams) -> Mesh:
-        """Latents to triangles: refine once, sample the narrow band, extract its surface."""
-        volume = sample_sdf(self.sdf_function(latents), params.octree_resolution,
-                            device=self.device, bounds=params.bounds,
-                            level=params.mc_level, chunk=params.chunk,
-                            band=NEAR_BAND)
+    def decode_mesh(self, latents: torch.Tensor, fields: Mapping[str, Any]) -> Mesh:
+        level, bounds = fields["mc_level"], fields["bounds"]
+        volume = sample_sdf(self.sdf_function(latents), fields["octree_resolution"],
+                            device=self.device, bounds=bounds, level=level, band=NEAR_BAND)
         mesh = extract_surface(volume)
         if mesh.is_empty:
             seen = latents.float()
             raise RuntimeError(
-                f"no corner changed sign across level {params.mc_level}: the field spanned "
+                f"no corner changed sign across level {level}: the field spanned "
                 f"{volume.span()} over {volume.queries} queries of "
-                f"±{params.bounds}, latents mean {seen.mean():.3f} std {seen.std():.3f}")
+                f"±{bounds}, latents mean {seen.mean():.3f} std {seen.std():.3f}")
         return mesh
 
 

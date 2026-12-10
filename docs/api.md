@@ -274,7 +274,8 @@ one refuses the second picture.
 
 `floaters`, `triangles` and `smooth` are described with their labels, defaults and bounds
 by `GET /postprocess`, which describes a shape's finish chain while a shape model is
-loaded.
+loaded. `GET /health`'s `mesh_fields` describes the rest, and says which of them the
+loaded model accepts.
 
 For a synchronous glb response:
 
@@ -491,6 +492,9 @@ asked to resemble — as opposed to the frames it starts or ends on, which are `
 
 One mesh mode is not a boolean: `mv2d` is how many views of one object the model's tower
 numbers, and its absence is the refusal — which is every mesh model served today.
+
+`mesh_fields` is served for a shape model: the fields it varies, each with the label and
+the numbers it accepts.
 
 `attention_methods` lists what the loaded model accepts for `attention` — a field every
 medium's request takes (`/text2image`, `/edit`, `/jobs/video`, `/jobs/mesh`), whether or

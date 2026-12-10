@@ -329,7 +329,7 @@ flag.
 | `--steps`, `--guidance-scale`, `--sampler`, `--seed` | no | model default | Sampling parameters, as for `generate` |
 | `--sigmas` | no | the model's schedule | The ladder to walk instead of the model's, as for `generate`: one step per interval, so it settles the length (see [Custom sigmas](api.md#custom-sigmas)) |
 | `--flow-shift` | no | model default | The model's ladder walked at this bend instead; refused beside `--sigmas` (see [Ladder shifts](api.md#ladder-shifts)) |
-| `--octree-resolution` | no | model default | Finest voxel grid the surface is cut from; the knob that costs time and memory, and 768 is the ceiling |
+| `--octree-resolution` | no | model default | Finest voxel grid the surface is cut from; the field that costs the time and memory |
 | `--bounds` | no | model default | Half-width of the sampled volume, in latent units |
 | `--mc-level` | no | model default (`1/512`) | The field value the surface is cut at |
 | `--scale` | no | `1.0` | Multiply the written coordinates: a mesh carries no unit, so a print sizes itself here |

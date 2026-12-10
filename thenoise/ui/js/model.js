@@ -282,14 +282,13 @@ async function swapSettled(record) {
   await finishSwap();
 }
 
-/* Everything the page asked the previous model about, asked again of the new one, in the
-   order the page's own boot asks it — the LoRA names and the roles they can be given, the
-   finish filters, then the capabilities, samplers, knobs and recipe defaults, which is what
-   `applyModelState` ends with. */
 async function reloadForNewModel() {
   await loadLoras();
   applyLoraPlaceholders();
-  await loadKnobs('postprocess', ['', 'edit_']);
+
+  for (const [name, set] of Object.entries(knobSets)) {
+    if (set.url === '/postprocess') await loadKnobs(name, set.prefixes);
+  }
   await applyModelState();
 }
 

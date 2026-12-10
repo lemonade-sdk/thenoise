@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+from types import SimpleNamespace
 
 import pytest
 from thenoise.utils.attention import DEFAULT_ATTENTION
@@ -20,8 +21,10 @@ from thenoise.runtime import ModelPaths, Settings
 from thenoise.store.manager import Store
 from thenoise.upscale_cli import run_upscale
 from thenoise.utils.paths import ensure_png_extension
-from thenoise.mesh_cli import run_mesh
+from thenoise.mesh.controller import MeshPipelineController
+from thenoise.mesh_cli import _summary, run_mesh
 from thenoise.video_cli import run_video
+from test_mesh_controller import FakeShapeModel
 
 
 class _FakeImage:
@@ -102,21 +105,18 @@ class _FakeVideo:
 
 
 class _FakeShape:
-    """A mesh controller with fixed model defaults, keeping the render it was handed."""
+    """The real mesh pipeline over a weight-free shape model, keeping the render it was handed.
 
-    DEFAULTS = {"output_format": "glb", "num_latents": 64,
-                "steps": 12, "sigmas": None, "flow_shift": None,
-                "guidance_scale": 5.0, "sampler": "euler",
-                "attention": DEFAULT_ATTENTION,
-                "octree_resolution": 64, "bounds": 1.01, "mc_level": 0.0}
+    Resolution stays the real one: which numbers a request left to the model is part of
+    what these tests are about.
+    """
 
     def __init__(self):
-        self.spec = None
+        self.pipeline = MeshPipelineController(FakeShapeModel())
         self.rendered = None
 
     def resolve(self, spec):
-        self.spec = spec
-        return spec.resolve(self.DEFAULTS)
+        return self.pipeline.resolve(spec)
 
     def render(self, spec, token, progress, output):
         progress("sampling", spec.steps, spec.steps)
@@ -514,9 +514,9 @@ def test_mesh_wires_the_picture_the_tokens_and_the_volume(mesh_runtime, tmp_path
     rendered = rt.pipeline.rendered
     spec = rendered["spec"]
     assert spec.images == (b"png bytes",)
-    assert (spec.latents, spec.steps, spec.octree_resolution) == (1024, 5, 96)
+    assert (spec.fields["latents"], spec.steps, spec.fields["octree_resolution"]) == (1024, 5, 96)
     assert spec.sigmas == (1.0, 0.8, 0.6, 0.4, 0.2, 0.0), "the grid settles the length"
-    assert (spec.bounds, spec.mc_level, spec.seed) == (1.2, 0.01, 7)
+    assert (spec.fields["bounds"], spec.fields["mc_level"], spec.seed) == (1.2, 0.01, 7)
     assert spec.lora_specs == {"dit": ["style:0.7"]}
     assert rendered["output"].suffix == ".glb"
     assert rendered["output"].read_bytes() == b"glTF"
@@ -841,3 +841,16 @@ def test_a_one_shot_command_reads_its_pools_from_the_store_too(
     run(_parse([*argv, "--dit", "d", "--store-dir", str(tmp_path),
                 "--out", str(tmp_path / "out")]))
     assert getattr(fake_runtime[0].settings, field) == str(tmp_path / "thenoise" / pool)
+
+
+def test_the_run_line_reads_as_prose_and_holds_no_empty_segment():
+    """The one line a CLI shape run prints is built from whatever this model varies: a model
+    that varies nothing but the scale would otherwise print a hole where the fields go, and
+    `%g` alone renders a surface offset as 0.00195312."""
+    def line(**fields):
+        return _summary(SimpleNamespace(steps=3, sampler="euler", seed=7, fields=fields))
+
+    assert line(scale=1.0) == "3 euler steps, seed 7"
+    assert line(scale=1.0, latents=4096, octree_resolution=192,
+                mc_level=1 / 512) == ("3 euler steps, latents 4096, octree_resolution 192, "
+                                      "mc_level 1/512, seed 7")

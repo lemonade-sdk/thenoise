@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from conftest import edge_multiplicity, volume_of
-from thenoise.mesh.extract import (ORIENTATION, TETRAHEDRA, Mesh, SLIVER_QUALITY, empty_mesh,
+from thenoise.mesh.extract import (ORIENTATION, TETRAHEDRA, Mesh, SLIVER_QUALITY,
                                    extract_surface)
 from thenoise.mesh.octree import sample_sdf
 
@@ -67,8 +67,8 @@ def test_every_vertex_lies_on_the_surface_within_a_cell():
 def test_an_empty_volume_extracts_nothing():
     volume = sample_sdf(lambda points: points.norm(dim=-1) + 1.0, 32, device="cpu", start=8)
     mesh = extract_surface(volume)
-    assert mesh.is_empty and mesh.vertices.shape == (0, 3)
-    assert empty_mesh().is_empty
+    assert mesh.is_empty
+    assert mesh.vertices.shape == (0, 3) and mesh.faces.shape == (0, 3)
 
 
 def test_extraction_is_deterministic():

@@ -121,15 +121,17 @@ def test_a_band_chases_the_level_and_not_zero():
     assert taken(0.0).queries > unreachable.queries, "the band never chased the surface"
 
 
-def test_the_level_selects_which_surface_is_extracted():
-    def two_shells(points):
-        radius = points.norm(dim=-1)
-        return torch.minimum((radius - 0.3).abs() - 0.05, (radius - 0.8).abs() - 0.05)
+def test_the_level_is_where_the_surface_is_cut():
+    """The request's level moves the surface through the field, so it sizes the shape."""
+    def solid(points):
+        return points.norm(dim=-1) - 0.4
 
-    inner = sample_sdf(two_shells, 64, device="cpu", level=-0.01, start=8)
-    outer = sample_sdf(two_shells, 64, device="cpu", level=-0.01, start=8, bounds=0.55)
-    assert inner.cells.any() and outer.cells.any()
-    assert inner.queries > outer.queries
+    def radius(level):
+        volume = sample_sdf(solid, 64, device="cpu", level=level, start=8)
+        return float(volume.corner_positions(volume.extracted_cells()).norm(dim=-1).mean())
+
+    assert radius(0.0) == pytest.approx(0.4, abs=0.02)
+    assert radius(-0.1) < radius(0.0) < radius(0.1)
 
 
 def test_a_band_refines_the_cells_that_only_come_near_the_level():

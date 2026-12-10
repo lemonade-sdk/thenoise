@@ -66,8 +66,10 @@ def test_glb_promises_the_positions_extent_because_the_format_demands_it(tmp_pat
 def test_the_extension_decides_when_nothing_was_said(tmp_path):
     write_mesh(triangle(), tmp_path / "a.obj")
     write_mesh(triangle(), tmp_path / "b.glb")
+    write_mesh(triangle(), tmp_path / "c.stl")
     assert (tmp_path / "a.obj").read_text().startswith("v ")
     assert (tmp_path / "b.glb").read_bytes()[:4] == b"glTF"
+    assert struct.unpack("<I", (tmp_path / "c.stl").read_bytes()[80:84]) == (1,)
 
 
 def test_a_format_nobody_writes_is_refused_not_silently_mislabelled(tmp_path):
@@ -186,11 +188,6 @@ def test_a_jittered_cut_still_faces_somewhere():
     lengths = rough.smooth_normals().norm(dim=-1)
     assert torch.isfinite(lengths).all()
     assert float(lengths.min()) > 0.999999
-
-
-def test_stl_is_written_by_the_extension_too(tmp_path):
-    write_mesh(triangle(), tmp_path / "a.stl")
-    assert (tmp_path / "a.stl").read_bytes()[80:84] == struct.pack("<I", 1)
 
 
 def test_a_mesh_still_graded_writes_the_same_file(tmp_path):

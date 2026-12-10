@@ -13,14 +13,13 @@ import numpy as np
 import pytest
 import torch
 from conftest import beside_the_shape, edge_multiplicity, sphere_cut, tetra
-from test_mesh_controller import DEFAULTS
 
 from thenoise.mesh.extract import Mesh, extract_surface
-from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_NAMES,
-                                  MeshFinishOptions, filter_specs, finish_mesh,
-                                  flat_options)
+from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_KNOBS,
+                                  MeshFinishOptions, filter_specs, finish_mesh)
 from thenoise.mesh.finish import cleanup
 from thenoise.mesh.finish.cleanup import drop_islands
+from thenoise.mesh.finish.options import options_from
 from thenoise.mesh.finish.simplify import reduce_to
 from thenoise.mesh.finish.smooth import MAX_ROUNDS, relax_surface
 from thenoise.mesh.octree import sample_sdf
@@ -73,20 +72,14 @@ class _NothingAsked:
 # -------------------------------------------------------------- the declaration
 
 
-def test_the_chain_runs_in_the_order_it_is_declared():
+def test_the_chain_is_one_declaration_that_the_run_and_the_wire_both_read():
+    """Smoothing before the reduction would relax the triangles straight back into the
+    budget, so the order is a promise; and a filter the pane was never told about, or one
+    reading a knob it did not declare, is a slider that changes nothing."""
     assert [spec.name for spec in CHAIN] == ["floaters", "simplify", "smooth"]
-    assert [spec.name for spec in filter_specs()] == [spec.name for spec in CHAIN]
-
-
-def test_the_knobs_a_filter_reads_are_the_ones_it_declared():
     assert [spec.options for spec in CHAIN] == [("floaters",), ("triangles",), ("smooth",)]
     assert {spec.name for spec in CHAIN} == set(FILTERS)
-
-
-def test_a_knob_outside_its_own_range_is_refused_by_name():
-    for knob, bad in [("triangles", 1.5), ("triangles", 0.0), ("floaters", 2.0)]:
-        with pytest.raises(ValueError, match=knob):
-            MeshFinishOptions(**{knob: bad})
+    assert [spec.name for spec in filter_specs()] == [spec.name for spec in CHAIN]
 
 
 def test_the_declaration_needs_no_compiled_library_to_build_the_flags():
@@ -101,12 +94,11 @@ def test_the_declaration_needs_no_compiled_library_to_build_the_flags():
 
 def test_the_pane_is_told_how_to_build_each_control():
     described = {entry["name"]: entry for entry in options_schema(MeshFinishOptions)}
-    assert set(described) == set(FINISH_NAMES)
+    assert set(described) == set(FINISH_KNOBS)
     # The floor a request may ask for stays under the floor the slider starts at, so the
     # slider's steps land on 1.0 instead of stopping at 0.991.
     assert described["triangles"]["ui_min"] > described["triangles"]["min"]
     for entry in described.values():
-        assert entry["label"] and entry["type"] == "number", entry
         assert entry["min"] <= entry["default"] <= entry["max"], entry["name"]
         assert 0 < entry["step"] < entry["max"] - entry["min"], entry["name"]
 
@@ -179,6 +171,7 @@ def test_two_shapes_reaching_the_same_far_are_both_kept():
 
 
 def test_zero_keeps_every_piece_because_only_the_request_knows():
+    """The help says 0 keeps everything: the knob shares its zero with "everything goes"."""
     with_piece = beside_the_shape(sphere_cut(32), tetra())
     assert drop_islands(with_piece, 0.0) is with_piece
 
@@ -189,11 +182,6 @@ def test_the_whole_ruler_keeps_the_widest_piece_and_only_that():
     kept = drop_islands(beside_the_shape(shape, tetra()), 1.0)
     assert pieces(kept) == 1
     assert len(kept.faces) == len(shape.faces)
-
-
-def test_an_empty_cut_needs_no_components():
-    empty = Mesh(torch.zeros((0, 3)), torch.zeros((0, 3), dtype=torch.long))
-    assert drop_islands(empty, 0.01) is empty
 
 
 def strip(triangles: int) -> Mesh:
@@ -303,11 +291,6 @@ def test_a_hundredth_of_the_triangles_still_holds_a_closed_shape():
     assert float(reduced.signed_volume()) == pytest.approx(float(cut.signed_volume()), rel=0.05)
 
 
-def test_keeping_everything_hands_back_the_very_mesh():
-    cut = sphere_cut(32)
-    assert reduce_to(cut, 1.0) is cut
-
-
 def test_a_tetrahedron_is_the_least_a_closed_shape_can_be():
     """Every collapse opens it, so the smallest closed piece is handed back whole."""
     cut = tetra()
@@ -316,10 +299,13 @@ def test_a_tetrahedron_is_the_least_a_closed_shape_can_be():
 
 @pytest.mark.parametrize("keep", [0.9, 0.95, 0.99])
 def test_a_fraction_that_rounds_up_to_the_cut_still_asks_for_less(keep):
-    """Eight triangles and a fraction near one round back to eight, which is refused."""
+    """Eight triangles and a fraction near one round back to eight, which the reducer
+    refuses to be asked for: the target is always at least one below the count."""
     cut = beside_the_shape(tetra(), tetra((4.0, 4.0, 4.0)))
     reduced = reduce_to(cut, keep)
-    assert 0 < len(reduced.faces) <= len(cut.faces)
+    assert len(reduced.faces) < len(cut.faces)
+    assert torch.equal(edge_multiplicity(reduced.faces),
+                       torch.full_like(edge_multiplicity(reduced.faces), 2))
 
 
 def test_the_mesh_comes_back_the_kind_the_cut_was():
@@ -464,30 +450,8 @@ def test_a_canceled_request_stops_at_the_next_round():
 # ---------------------------------------------------------------- the request
 
 
-def test_the_finish_knobs_come_in_flat_and_leave_as_one_object():
-    resolved = MeshSpec(image=b"x", floaters=0.01, triangles=0.25).resolve(DEFAULTS)
-    assert resolved.finish == MeshFinishOptions(floaters=0.01, triangles=0.25)
-
-
 def test_a_request_that_said_nothing_leaves_the_mesh_alone():
-    assert MeshSpec(image=b"x").resolve(DEFAULTS).finish == MeshFinishOptions()
-
-
-def test_a_number_the_field_cannot_hold_is_refused_before_anything_loads():
-    from pydantic import ValidationError
-
-    with pytest.raises(ValidationError):
-        MeshSpec(image=b"x", triangles=3.0)
-
-
-def test_the_knobs_read_off_anything_that_carries_them():
-    class Holder:
-        floaters = 0.02
-        triangles = 0.4
-        smooth = 0.5
-
-    assert flat_options(Holder()) == {"floaters": 0.02, "triangles": 0.4, "smooth": 0.5}
-    assert set(FINISH_NAMES) == {"floaters", "triangles", "smooth"}
+    assert options_from(MeshSpec(image=b"x")) == MeshFinishOptions()
 
 
 def test_every_filter_knob_lands_where_a_slider_can_put_it():

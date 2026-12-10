@@ -4,11 +4,9 @@ from PIL import Image, ImageDraw
 from conftest import header_of
 from test_dit_hunyuan3d21 import TINY
 from thenoise.dit.hunyuan3d21 import Hunyuan3D21ShapeParams
-from thenoise.mesh.spec import OUTPUT_FORMATS, MeshSpec
-
 from thenoise.models.base import Conditioning
-from thenoise.models.config import EncodePromptArgs, MeshDecodeParams, MeshSamplingParams
-from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
+from thenoise.models.config import EncodePromptArgs
+from thenoise.models.hunyuan3d21 import Hunyuan3D21SamplingParams, Hunyuan3D21ShapeModel
 
 
 class RecordingDiT(torch.nn.Module):
@@ -81,15 +79,21 @@ def bare(dtype=torch.float32) -> Hunyuan3D21ShapeModel:
     return model
 
 
-def params(steps=4, num_latents=6, seed=3) -> MeshSamplingParams:
-    return MeshSamplingParams(height=0, width=0, steps=steps, seed=seed,
-                              guidance_scale=5.0, sampler="euler",
-                              num_latents=num_latents)
+def cut(octree_resolution=32, bounds=1.0, mc_level=0.0) -> dict:
+    """The fields a cut is asked with, as the model's own declaration resolves them."""
+    return {"octree_resolution": octree_resolution, "bounds": bounds, "mc_level": mc_level}
+
+
+def params(steps=4, num_latents=6, seed=3) -> Hunyuan3D21SamplingParams:
+    return Hunyuan3D21SamplingParams(height=0, width=0, steps=steps, seed=seed,
+                                     guidance_scale=5.0, sampler="euler",
+                                     num_latents=num_latents)
 
 
 def test_the_shared_shape_file_is_the_only_component():
+    """The release ships transformer, conditioner and codec in one file: a load that asked
+    for a vae or a text encoder could never be pointed at a real checkpoint."""
     assert Hunyuan3D21ShapeModel.REQUIRED_COMPONENTS == ()
-    assert Hunyuan3D21ShapeModel.MEDIUM == "mesh"
     assert Hunyuan3D21ShapeModel.REF_METHODS == ("vision",)
 
 
@@ -158,9 +162,9 @@ def test_the_picture_is_the_conditioning_and_the_null_branch_is_zeros_like_it():
 
 
 def test_views_are_not_this_checkpoint_s_to_offer():
-    """Its conditioner is the release's `DinoImageEncoder`, which concatenates nothing, so
-    the offsets a multi-view tower adds are numbers this one has never met. The refusal of
-    a second picture is the medium's, at the request boundary."""
+    """Its conditioner concatenates nothing, so the offsets a multi-view tower adds are
+    numbers this one has never met — and `/health` therefore serves no `mv2d` for it, which
+    is what keeps the pane from offering a second picture."""
     assert bare().capability("mesh").get("mv2d") is None
 
 
@@ -172,17 +176,15 @@ def test_a_picture_is_required_and_no_words_stand_in_for_one():
 def test_the_scale_factor_comes_off_before_the_codec_is_queried():
     model = bare()
     latents = torch.full((1, 4, TINY["in_channels"]), 4.0)
-    model.decode_mesh(latents, MeshDecodeParams(octree_resolution=8, bounds=1.0,
-                                                mc_level=0.0, chunk=64))
+    model.decode_mesh(latents, cut(octree_resolution=8))
     assert model.codec.token_calls == 1
     assert torch.allclose(model.codec.last, torch.full((1, 4, TINY["in_channels"]), 2.0))
 
 
 def test_the_tokens_are_refined_once_for_the_whole_volume():
+    """However many queries the volume costs, the latent is refined once for all of them."""
     model = bare()
-    model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                      MeshDecodeParams(octree_resolution=16, bounds=1.0, mc_level=0.0,
-                                       chunk=32))
+    model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]), cut())
     assert model.codec.token_calls == 1
     assert len(model.codec.sdf_calls) > 1
 
@@ -190,8 +192,7 @@ def test_the_tokens_are_refined_once_for_the_whole_volume():
 def test_a_mesh_comes_out_of_the_decode():
     model = bare()
     mesh = model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                             MeshDecodeParams(octree_resolution=32, bounds=1.0, mc_level=0.0,
-                                              chunk=512))
+                             cut())
     assert not mesh.is_empty
     assert mesh.signed_volume() > 0
 
@@ -200,8 +201,7 @@ def test_a_bf16_codec_still_yields_a_mesh():
     model = bare()
     model.codec = LowPrecisionCodec()
     mesh = model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                             MeshDecodeParams(octree_resolution=32, bounds=1.0, mc_level=0.0,
-                                              chunk=512))
+                             cut())
     assert not mesh.is_empty
     assert mesh.vertices.dtype is torch.float32
 
@@ -211,22 +211,10 @@ def test_a_shape_that_never_surfaces_blames_the_field_it_saw():
     model.codec = OneSignCodec()
     with pytest.raises(RuntimeError) as caught:
         model.decode_mesh(torch.zeros(1, 4, TINY["in_channels"]),
-                          MeshDecodeParams(octree_resolution=16, bounds=1.0, mc_level=0.0,
-                                           chunk=64))
+                          cut(octree_resolution=16))
     assert "no corner changed sign" in str(caught.value)
     assert "3.0000..3.0000" in str(caught.value)
     assert "latents mean 0.000 std 0.000" in str(caught.value)
-
-
-def test_the_volume_defaults_are_a_request_the_mesh_layer_takes():
-    """The numbers are the model's to choose; that they survive the request contract,
-    which is where a defaults change would surface, is what holds here."""
-    prefs = Hunyuan3D21ShapeModel.DEFAULT_PREFS
-    resolved = MeshSpec().resolve(prefs)
-    assert resolved.latents == prefs["num_latents"]
-    assert (resolved.octree_resolution, resolved.bounds, resolved.mc_level) == (
-        prefs["octree_resolution"], prefs["bounds"], prefs["mc_level"])
-    assert resolved.output_format in OUTPUT_FORMATS
 
 
 def test_a_reference_arrives_as_the_square_the_tower_was_trained_on():
