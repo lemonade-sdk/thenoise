@@ -173,9 +173,12 @@ def test_health_names_the_shape_fields_the_loaded_model_accepts():
     health = lambda: _endpoint(create_app(runtime), "/health")()["capabilities"]["mesh_fields"]
 
     runtime._model = shape(("scale", "octree_resolution", "bounds"))
-    assert health() == ["scale", "octree_resolution", "bounds"]
+    assert set(health()) == {"scale", "octree_resolution", "bounds"}
+    # The edges travel with the name, which is what stops the pane offering a refusal.
+    assert health()["octree_resolution"] == {"label": "Voxel resolution", "min": 8,
+                                             "max": 768, "step": 8}
     runtime._model = shape(("scale", "voxel_resolution"))
-    assert health() == ["scale", "voxel_resolution"]
+    assert set(health()) == {"scale"}, "a name the medium never declared is no field"
 
 
 def test_health_with_nothing_loaded():

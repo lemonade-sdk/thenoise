@@ -32,7 +32,7 @@ class MeshFinishOptions:
         validate(self)
 
 
-FINISH_NAMES = option_names(MeshFinishOptions)
+FINISH_KNOBS = option_names(MeshFinishOptions)
 DEFAULTS: Dict[str, Any] = defaults_of(MeshFinishOptions)
 CHAIN: Tuple[FilterSpec, ...] = declared_chain(MeshFinishOptions)
 
@@ -56,7 +56,7 @@ __all__ = [
     "CHAIN",
     "DEFAULTS",
     "FINISH",
-    "FINISH_NAMES",
+    "FINISH_KNOBS",
     "MeshFinishOptions",
     "filter_specs",
     "flat_options",

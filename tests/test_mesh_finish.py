@@ -15,7 +15,7 @@ import torch
 from conftest import beside_the_shape, edge_multiplicity, sphere_cut, tetra
 
 from thenoise.mesh.extract import Mesh, extract_surface
-from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_NAMES,
+from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_KNOBS,
                                   MeshFinishOptions, filter_specs, finish_mesh)
 from thenoise.mesh.finish import cleanup
 from thenoise.mesh.finish.cleanup import drop_islands
@@ -94,7 +94,7 @@ def test_the_declaration_needs_no_compiled_library_to_build_the_flags():
 
 def test_the_pane_is_told_how_to_build_each_control():
     described = {entry["name"]: entry for entry in options_schema(MeshFinishOptions)}
-    assert set(described) == set(FINISH_NAMES)
+    assert set(described) == set(FINISH_KNOBS)
     # The floor a request may ask for stays under the floor the slider starts at, so the
     # slider's steps land on 1.0 instead of stopping at 0.991.
     assert described["triangles"]["ui_min"] > described["triangles"]["min"]

@@ -11,6 +11,7 @@ from typing import Any, Optional
 from thenoise.errors import ModelReloadNeeded
 from thenoise import multigpu
 from thenoise.inference import inference, inference_lock
+from thenoise.mesh.options import field_schema
 from thenoise.store.recipes import Recipe, wire_options
 from thenoise.utils.device import release_device_memory
 
@@ -346,7 +347,7 @@ class Runtime:
                         "attention_methods": list(self._model.attention_methods())}
         
         if self._model.MEDIUM == "mesh":
-            capabilities["mesh_fields"] = list(self._model.MESH_FIELDS)
+            capabilities["mesh_fields"] = field_schema(self._model.MESH_FIELDS)
         return capabilities
 
     def model_pixel_channels(self) -> int:

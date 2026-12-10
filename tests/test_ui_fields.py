@@ -94,6 +94,16 @@ def test_the_table_is_loaded_before_the_scripts_that_read_it():
     assert scripts[:2] == ["fields", "helpers"], scripts
 
 
+def test_no_shape_field_writes_edges_the_server_answers():
+    """A limit typed into this table is a second answer to a question `/health` answers, and
+    the first one to go stale when the model or the declaration changes."""
+    marked = [one for one in fields() if "modelOnly: true" in field_detail(one)]
+    assert marked
+    for name in marked:
+        detail = field_detail(name)
+        assert not any(bound in detail for bound in ("min:", "max:", "step:")), name
+
+
 def test_a_shape_field_a_model_may_not_accept_is_marked_for_hiding():
     """A hidden field is never sent, so the table has to know which fields a model may
     not accept: the medium's declaration, less what every shape model answers."""
