@@ -340,10 +340,14 @@ class Runtime:
         """
         if self._model is None:
             return {}
-        return {**self._model.CAPABILITIES,
-                "upscale": self._model.upscale_capability(),
-                "ref_methods": list(self._model.REF_METHODS),
-                "attention_methods": list(self._model.attention_methods())}
+        capabilities = {**self._model.CAPABILITIES,
+                        "upscale": self._model.upscale_capability(),
+                        "ref_methods": list(self._model.REF_METHODS),
+                        "attention_methods": list(self._model.attention_methods())}
+        
+        if self._model.MEDIUM == "mesh":
+            capabilities["mesh_fields"] = list(self._model.MESH_FIELDS)
+        return capabilities
 
     def model_pixel_channels(self) -> int:
         """The loaded model's pixel width (3 = RGB, 4 = RGBA); 3 with no model."""
@@ -361,14 +365,6 @@ class Runtime:
         """
         recipe = self.recipe
         return wire_options(recipe.options) if recipe else {}
-
-    def model_knobs(self) -> dict:
-        """The loaded model's knob menus; empty with no model, or a medium of free numbers."""
-        if self._model is None:
-            return {}
-        from .mediums import knobs_for
-
-        return knobs_for(self.medium, self._model)
 
     def postprocess_options(self) -> type:
         """The options class behind ``GET /postprocess``: a shape's finish filters, or the

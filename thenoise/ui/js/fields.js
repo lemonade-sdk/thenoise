@@ -75,18 +75,17 @@ const FIELDS = {
   kv_cache: {label: 'KV cache', group: 'reference', tier: 'fine', kind: 'tri', wide: true},
 
   latents: {label: 'Detail level', group: 'shape', kind: 'int', check: WHOLE,
-            control: 'select'},
+            modelOnly: true},
   octree_resolution: {label: 'Voxel resolution', group: 'surface', kind: 'int',
-                      check: WHOLE, control: 'select'},
+                      check: WHOLE, modelOnly: true},
   bounds: {label: 'Bounding volume', group: 'surface', tier: 'fine', kind: 'real',
-           control: 'select'},
+           modelOnly: true},
   mc_level: {label: 'Surface offset', group: 'surface', tier: 'fine', kind: 'real',
-             control: 'select', info: (v) => knobLabel('mc_level', v)},
+             modelOnly: true},
 
   output_format: {label: 'Output', group: 'output', kind: 'select',
                   options: {video_: ['webm', 'mp4'], mesh_: ['glb', 'obj', 'stl']}},
-  scale: {label: 'Export scale', group: 'output', tier: 'fine', kind: 'real',
-          control: 'select'},
+  scale: {label: 'Export scale', group: 'output', tier: 'fine', kind: 'real'},
 };
 
 /* What each form asks, in the order its sidebar asks it: one category's fields together,

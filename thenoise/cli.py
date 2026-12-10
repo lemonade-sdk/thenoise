@@ -8,6 +8,7 @@ import argparse
 
 from thenoise.controlmap.options import OPTIONS_BY_KIND, add_option_args
 from thenoise.mesh.finish.options import MeshFinishOptions
+from thenoise.mesh.options import ShapeOptions
 from thenoise.postprocess.options import PostprocessOptions
 from thenoise.utils.attention import ATTENTION_CHOICES, ATTENTION_HELP
 from thenoise.utils.options import add_flags
@@ -265,27 +266,12 @@ def _add_video_args(p: argparse.ArgumentParser) -> None:
 
 
 def _add_mesh_args(p: argparse.ArgumentParser) -> None:
-    """The shape knobs: tokens and the volume its surface is cut from. Nothing defaults
-    but the output path and the device: what a release ships is the model's to answer
-    for."""
     p.add_argument("--image", required=True, action="append", metavar="PATH",
                    help="the picture whose shape to reconstruct; repeat once per view of "
                         "one object, in front, left, back, right order (the only "
                         "conditioning this medium reads)")
-    p.add_argument("--latents", type=int,
-                   help="latent tokens to denoise (default: the model's)")
     _add_solver_args(p)
-    p.add_argument("--octree-resolution", type=int, metavar="N",
-                   help="finest voxel grid the surface is cut from (default: the model's)")
-    p.add_argument("--bounds", type=float, metavar="R",
-                   help="half-width of the volume sampled, in latent units")
-    p.add_argument("--mc-level", dest="mc_level", type=float, metavar="LEVEL",
-                   help="the field value the surface is cut at "
-                        "(default: 1/512, the reference pipeline's own cut)")
-    p.add_argument("--scale", type=float,
-                   help="multiply the written coordinates; a container such as stl "
-                        "carries no unit, so a print sizes itself here "
-                        "(default: 1.0, the sampled volume itself)")
+    add_flags(p, ShapeOptions, bounds=True)
     add_flags(p, MeshFinishOptions, bounds=True)
     p.add_argument("--output-format", choices=["glb", "obj", "stl"],
                    help="container; --out's extension is taken when this is left out")

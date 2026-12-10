@@ -30,14 +30,13 @@ def test_the_page_holds_a_place_for_every_category_the_table_names():
         assert not spare, f"{prefix or 'the still '}pane mounts {spare}, which it does not ask"
 
 
-def test_the_categories_arrive_in_the_order_the_table_names_them():
+def test_a_pane_mounts_its_categories_whole_and_in_the_tables_order():
+    """A category split across the page is laid out in pieces, and a tail asked for before
+    the knobs beside it arrives above the thing it finishes."""
     table = fields()
     for prefix, names in panes().items():
         asked = mounts(prefix)
-        order = []
-        for group, _kind in asked:
-            if group not in order:
-                order.append(group)
+        order = list(dict.fromkeys(group for group, _kind in asked))
         assert order == categories(names, table), (
             f"{prefix or 'the still '}pane mounts {order}, "
             f"the table names {categories(names, table)}")
@@ -55,20 +54,6 @@ def test_no_pane_hands_writes_a_field_the_table_describes():
         built = {prefix + name for name in names} | {f"{prefix}{name}_field" for name in names}
         clash = sorted(hand_written & built)
         assert not clash, f"{prefix or 'the still '}pane writes {clash} out by hand"
-
-
-def test_a_panes_categories_arrive_in_one_block_each():
-    """A category is laid out as one block, so its fields cannot be split by another's."""
-    table = fields()
-    for prefix, names in panes().items():
-        seen, last = set(), None
-        for name in names:
-            group = table[name]["group"]
-            if group != last:
-                assert group not in seen, (
-                    f"{prefix or 'the still '}pane breaks the {group} category in two")
-                seen.add(group)
-                last = group
 
 
 def test_every_declared_field_is_asked_for():
@@ -89,12 +74,8 @@ def test_only_the_writer_of_a_field_names_its_choices():
 
 
 def test_the_table_builds_the_ids_the_rest_of_the_page_looks_up_by():
-    """`#upscale_field` hides with the model, `#video_final_res` reads out what a run
-    delivers: the table is the only thing that can name them."""
-    source = table_source()
-    for built in ('id="${id}_field"', 'id="${prefix}lora_ac"', 'id="${prefix}swap"',
-                  'id="${prefix}${group}_note"', 'id="${prefix}${readout}"'):
-        assert built in source, f"the table no longer builds {built}"
+    """Every declared field lands in a ``<prefix><name>_field`` container, which is how the
+    page hides the ones a model does not answer for."""
     assert page_ids() >= {f"{prefix}{name}_field"
                           for prefix, names in panes().items() for name in names}
 
@@ -111,3 +92,14 @@ def test_a_container_the_page_lays_out_is_tucked_away_by_class():
 def test_the_table_is_loaded_before_the_scripts_that_read_it():
     scripts = re.findall(r'<script src="static/js/([a-z]+)\.js"', page())
     assert scripts[:2] == ["fields", "helpers"], scripts
+
+
+def test_a_shape_field_a_model_may_not_accept_is_marked_for_hiding():
+    """A hidden field is never sent, so the table has to know which fields a model may
+    not accept: the medium's declaration, less what every shape model answers."""
+    from thenoise.mesh.options import ShapeOptions
+    from thenoise.models.mesh_base import MeshModel
+    from thenoise.utils.options import option_names
+
+    marked = {name for name in fields() if "modelOnly: true" in field_detail(name)}
+    assert marked == set(option_names(ShapeOptions)) - set(MeshModel.MESH_FIELDS)

@@ -1,5 +1,6 @@
 import io
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -11,8 +12,11 @@ from thenoise.jobs import Cancellation, JobCancelled
 from thenoise.mesh.controller import MeshPipelineController
 from thenoise.mesh.extract import Mesh
 from thenoise.mesh.finish.chain import finish_mesh
+from thenoise.mesh.options import CUT, PROMPT, SAMPLING
 from thenoise.mesh.spec import MeshSpec
-from thenoise.models.base import Conditioning, DiffusionModel
+from thenoise.models.base import Conditioning
+from thenoise.models.config import SamplingParams
+from thenoise.models.mesh_base import MeshModel
 from thenoise.utils.attention import ATTENTION_METHODS
 
 PNG = io.BytesIO()
@@ -25,16 +29,19 @@ OTHER = OTHER.getvalue()
 
 DEFAULTS = {
     # The base's own prefs, so a preference added to every medium needs no line here.
-    **DiffusionModel.DEFAULT_PREFS,
-    "output_format": "glb",
-    "num_latents": 6,
+    **MeshModel.DEFAULT_PREFS,
     "steps": 3,
     "guidance_scale": 5.0,
-    "sampler": "euler",
+    "latents": 6,
     "octree_resolution": 16,
     "bounds": 1.0,
     "mc_level": 0.0,
 }
+
+
+@dataclass(frozen=True)
+class FakeSamplingParams(SamplingParams):
+    num_latents: int = field(kw_only=True)
 
 
 def picture(bytes_=PNG):
@@ -66,14 +73,16 @@ class FakeMemory:
             self.events.append("release:" + "+".join(names))
 
 
-class FakeShapeModel:
+class FakeShapeModel(MeshModel):
+    """A shape model with the checkpoints left out: the same contract, nothing loaded."""
+
     name = "fake-shape"
-    MEDIUM = "mesh"
     ATTENTION_METHODS = ATTENTION_METHODS
-    resolve_attention = DiffusionModel.resolve_attention
-    attention_routing_blocked = staticmethod(lambda: None)
     lora_dir = "/loras"
-    default_prefs = DEFAULTS
+    DEFAULT_PREFS = DEFAULTS
+    checkpoint_prefs: dict = {}
+    MESH_FIELDS = ("scale", "latents", "octree_resolution", "bounds", "mc_level")
+    MESH_RESIDENCY = {PROMPT: ("conditioner",), SAMPLING: ("dit",), CUT: ("codec",)}
     dtype = torch.float32
     device = "cpu"
 
@@ -84,17 +93,14 @@ class FakeShapeModel:
         self.lora_calls: list[tuple] = []
         self.seen_args = []
         self.seen_t: list[float] = []
-        self.decode_params = []
+        self.cuts: list[dict] = []
         self.cancel_during = cancel_during
         self.token = None
-        # A tower that numbers views is the exception, so a test says which model it means.
+        # How many views a model takes is its own, so a test says which model it means.
         self.caps = caps if caps is not None else {"i2d": True, "mv2d": 4, "t2d": False}
 
     def capability(self, medium):
         return dict(self.caps)
-
-    def lora_components(self):
-        return {"dit": self.dit}
 
     def list_loras(self):
         return []
@@ -107,6 +113,13 @@ class FakeShapeModel:
         self.events.append("encode")
         self.seen_args.append(args)
         return Conditioning(cond=torch.zeros(1, 4, 8), null=torch.ones(1, 4, 8))
+
+    def mesh_work(self, fields):
+        return fields["latents"]
+
+    def mesh_sampling_params(self, resolved):
+        return FakeSamplingParams(**self.sampling_fields(resolved),
+                                  num_latents=resolved.fields["latents"])
 
     def init_latents(self, params):
         self.events.append("init")
@@ -129,9 +142,9 @@ class FakeShapeModel:
             self.token.cancel()
         return torch.zeros_like(latents)
 
-    def decode_mesh(self, latents, params):
+    def decode_mesh(self, latents, fields):
         self.events.append("decode")
-        self.decode_params.append(params)
+        self.cuts.append(fields)
         return triangle_mesh()
 
 
@@ -145,7 +158,7 @@ def render(model, progress=lambda *a: None, **overrides):
     return out
 
 
-def test_a_shape_reports_the_parts_of_itself_that_would_otherwise_be_silent(tmp_path):
+def test_a_shape_reports_the_parts_of_itself_that_would_otherwise_be_silent():
     """A job that says nothing while it cuts the volume is a hang to whoever watches it."""
     seen = []
     model = FakeShapeModel()
@@ -153,7 +166,6 @@ def test_a_shape_reports_the_parts_of_itself_that_would_otherwise_be_silent(tmp_
     assert seen[0] == "conditioning"
     assert seen[-1] == "cutting", "the volume must not be reported as the solver's last step"
     assert "sampling" in seen[1:-1]
-
 
 
 def test_the_three_components_are_brought_in_the_order_the_pipeline_needs_them():
@@ -165,12 +177,13 @@ def test_the_three_components_are_brought_in_the_order_the_pipeline_needs_them()
                             "hold:codec", "decode", "release:codec"]
 
 
-def test_a_resolved_request_reaches_the_volume_knobs():
+def test_a_resolved_request_reaches_the_volume_fields():
+    """The cut is asked with the run's numbers, in the shape the model reads them in."""
     model = FakeShapeModel()
     render(model, octree_resolution=48, bounds=1.25, mc_level=0.01)
-    assert model.decode_params[0].octree_resolution == 48
-    assert model.decode_params[0].bounds == 1.25
-    assert model.decode_params[0].mc_level == 0.01
+    assert model.cuts[0]["octree_resolution"] == 48
+    assert model.cuts[0]["bounds"] == 1.25
+    assert model.cuts[0]["mc_level"] == 0.01
 
 
 def test_a_ladder_the_request_asked_for_is_the_ladder_the_shape_walks():
@@ -260,7 +273,7 @@ def test_the_requests_own_checks_run_before_anything_is_loaded():
 class _TwoPieceModel(FakeShapeModel):
     """A codec whose cut has a piece of its own next to the shape."""
 
-    def decode_mesh(self, latents, params):
+    def decode_mesh(self, latents, fields):
         self.events.append("decode")
         self.cut = cut_with_junk()
         return self.cut
@@ -348,7 +361,16 @@ def test_a_finer_grid_cuts_again_from_the_latents_it_already_has():
     model = FakeShapeModel()
     events = renders(model, {}, {"octree_resolution": 32})
     assert events.count("step") == 1, "the solver's work does not depend on the grid"
-    assert [one.octree_resolution for one in model.decode_params] == [16, 32]
+    assert [one["octree_resolution"] for one in model.cuts] == [16, 32]
+
+
+def test_more_tokens_are_another_shape_and_so_another_cut():
+    """The token count belongs to the sampling stage, which is what keys that stage; the cut
+    is cut from these latents, so it goes with them."""
+    model = FakeShapeModel()
+    events = renders(model, {}, {"latents": 12})
+    assert events.count("step") == 2
+    assert events.count("decode") == 2
 
 
 @pytest.mark.parametrize("knob", [{"bounds": 0.5}, {"mc_level": 0.1}])

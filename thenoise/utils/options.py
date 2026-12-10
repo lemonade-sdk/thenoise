@@ -27,7 +27,17 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field, fields
-from typing import Any, Dict, Optional, Sequence, Tuple, get_type_hints
+from typing import Any, Dict, Optional, Sequence, Tuple, get_args, get_type_hints
+
+
+def _plain_kind(hint: Any) -> Any:
+    """``Optional[X]`` read as ``X``: a flag never carries the ``None`` its field allows."""
+    args = get_args(hint)
+    if args and type(None) in args:
+        rest = [one for one in args if one is not type(None)]
+        if len(rest) == 1:
+            return rest[0]
+    return hint
 
 #: The JSON type the web UI builds each knob's control from.
 _JSON_TYPE = {bool: "boolean", int: "integer", float: "number", str: "string"}
@@ -225,10 +235,13 @@ def flat_values(source: type, holder: Any, noun: str = "knob") -> Dict[str, Any]
 
 
 def validate(options) -> None:
-    """Reject a value outside ``ge``/``le``, or a choice that is not offered."""
+    """Reject a value outside ``ge``/``le``, or a choice that is not offered; ``None`` asks
+    for nothing, so it passes."""
     kind = getattr(options, "kind", "")
     for entry in fields(options):
         meta, value = entry.metadata, getattr(options, entry.name)
+        if value is None:
+            continue
         low, high = meta.get("ge"), meta.get("le")
         if (low is not None and value < low) or (high is not None and value > high):
             bound = (
@@ -284,6 +297,11 @@ def _bounded(kind: type, name: str, meta: Dict[str, Any]):
     return parse
 
 
+def _shown(default: Any) -> str:
+    """What ``--help`` calls a default; ``None`` is the loaded model's answer."""
+    return "the model's" if default is None else str(default)
+
+
 def add_flags(
     parser: argparse.ArgumentParser,
     cls: type,
@@ -307,8 +325,8 @@ def add_flags(
         meta = entry.metadata
         flag = f"--{prefix}-" if prefix else "--"
         flag += entry.name.replace("_", "-")
-        help = f"{meta.get('help', '')} (default: {entry.default})".strip()
-        kind = hints[entry.name]
+        help = f"{meta.get('help', '')} (default: {_shown(entry.default)})".strip()
+        kind = _plain_kind(hints[entry.name])
         default = argparse.SUPPRESS if suppress_unset else entry.default
         if kind is bool:
             parser.add_argument(

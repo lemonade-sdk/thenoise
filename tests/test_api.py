@@ -144,7 +144,8 @@ def test_health_reports_the_loaded_model():
     assert res["medium"] == "image"
     # The UI gates Edit, the KV cache and transparent output on these, and an image model
     # answers the video group null rather than leaving the key out. ``ref_methods`` says
-    # what a reference would be used for, so a client can ask for one it can have.
+    # what a reference would be used for, so a client can ask for one it can have. Shape
+    # fields are reported only by a model that has them.
     assert res["capabilities"] == {"image": {"t2i": True, "i2i": True},
                                    "kv_cache": True, "video": None,
                                    "upscale": {"default": False, "passes": passes},
@@ -153,39 +154,28 @@ def test_health_reports_the_loaded_model():
                                    "attention_methods": list(ATTENTION_METHODS)}
     # Every solver this build has, whichever model is loaded.
     assert res["samplers"] == sorted(SAMPLERS)
-    # An image model's knobs are free numbers, so there is nothing for a menu to hold.
-    assert res["knobs"] == {}
     assert res["pixel_channels"] == 4
 
 
-def test_health_publishes_the_shape_knobs_of_the_loaded_model():
-    """A shape model's menus are its own values scaled, so a second one answers with its
-    own numbers and the page changes not at all."""
-    from thenoise.mesh.spec import knob_menu
+def test_health_names_the_shape_fields_the_loaded_model_accepts():
+    """A shape pane draws only what the resident model accepts, and this is where it learns
+    that: a model that cuts no volume must not be handed a voxel grid to be refused for,
+    and the fields it hides are then never sent."""
+    def shape(accepted_fields):
+        return type("M", (), {"MEDIUM": "mesh",
+                              "CAPABILITIES": {"mesh": {"i2d": True}},
+                              "MESH_FIELDS": accepted_fields,
+                              "upscale_capability": lambda self: False,
+                              "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
+                              "attention_methods": lambda self: self.ATTENTION_METHODS})()
 
-    hunyuan = {"num_latents": 4096, "octree_resolution": 384, "bounds": 1.01,
-               "mc_level": 1 / 512, "scale": 1.0}
     runtime = _runtime()
-    runtime._model = type("M", (), {"MEDIUM": "mesh", "default_prefs": hunyuan,
-                                    "CAPABILITIES": {"mesh": {"i2d": True}},
-                                    "upscale_capability": lambda self: False,
-                                    "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
-                                    "attention_methods": lambda self: self.ATTENTION_METHODS})()
-    knobs = _endpoint(create_app(runtime), "/health")()["knobs"]
+    health = lambda: _endpoint(create_app(runtime), "/health")()["capabilities"]["mesh_fields"]
 
-    assert knobs == knob_menu(hunyuan)
-
-    # Another model, another set of numbers: same code path, different trained values.
-    second = {"num_latents": 3072, "octree_resolution": 256, "bounds": 1.0,
-              "mc_level": 1 / 256}
-    runtime._model = type("M", (), {"MEDIUM": "mesh", "default_prefs": second,
-                                    "CAPABILITIES": {"mesh": {"i2d": True}},
-                                    "upscale_capability": lambda self: False,
-                                    "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
-                                    "attention_methods": lambda self: self.ATTENTION_METHODS})()
-    knobs = _endpoint(create_app(runtime), "/health")()["knobs"]
-    assert knobs == knob_menu(second)
-    assert "scale" not in knobs
+    runtime._model = shape(("scale", "octree_resolution", "bounds"))
+    assert health() == ["scale", "octree_resolution", "bounds"]
+    runtime._model = shape(("scale", "voxel_resolution"))
+    assert health() == ["scale", "voxel_resolution"]
 
 
 def test_health_with_nothing_loaded():
@@ -194,12 +184,7 @@ def test_health_with_nothing_loaded():
     assert res["medium"] is None
     assert res["capabilities"] == {}
     assert res["samplers"] == sorted(SAMPLERS)  # a solver needs no weights
-    assert res["knobs"] == {}
     assert res["pixel_channels"] == 3  # nothing loaded -> nothing can be transparent
-
-
-
-# ----------------------------------------------------------------------- /lora
 
 
 def test_lora_lists_the_model_names_and_the_roles_they_can_be_given_to(client):
