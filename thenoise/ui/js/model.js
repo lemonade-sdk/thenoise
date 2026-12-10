@@ -285,7 +285,10 @@ async function swapSettled(record) {
 async function reloadForNewModel() {
   await loadLoras();
   applyLoraPlaceholders();
-  await loadKnobs('postprocess', ['', 'edit_']);
+
+  for (const [name, set] of Object.entries(knobSets)) {
+    if (set.url === '/postprocess') await loadKnobs(name, set.prefixes);
+  }
   await applyModelState();
 }
 
