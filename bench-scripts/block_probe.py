@@ -973,10 +973,55 @@ def id46_arms() -> dict[str, Arm]:
     )}
 
 
+def eager_arms() -> dict[str, Arm]:
+    """The shipped eager-attention workaround, undone one site at a time.
+
+    ``eager_attention`` is ``attention`` behind ``torch._dynamo.disable``, so each site pays a
+    graph break around attention: what feeds it stops at the border and crosses back through
+    the eager runtime. The workaround was filed against ROCm 10.1.0rc2 for a drop seen at high
+    token counts, with no rule recorded for which shapes carry it, and the boxes are on 10.3
+    now — so the question is which of the two sites still regresses, and at which scenario.
+
+    They are separable because the scenarios reach them differently: ``plain`` and ``fill``
+    come back only to qwen_image21's own call, ``read`` also reaches the cached K/V one. A site
+    the built case never arrives at answers at zero, which is the control that the patch itself
+    costs nothing. Numerics are compared against the shipped arm on purpose: a cached buffer
+    written in place and then read whole is the one thing here that a compiler could get wrong
+    rather than slow, and a table of equal milliseconds would not show it.
+    """
+    from thenoise.dit import kvcache
+    from thenoise.dit.qwen_image21 import models as qwen21
+    from thenoise.utils.attention import attention
+
+    return {a.name: a for a in (
+        Arm("baseline", "the block as shipped: its attention runs outside the graph"),
+        Arm("compile_qwen21",
+            "qwen_image21's segment loop back inside the graph, masks and all — the site that "
+            "had a disable of its own before the workaround was written",
+            patches=[(qwen21, "eager_sdpa_attention", attention)]),
+        Arm("compile_kvcache",
+            "the cached K/V read back inside the graph, which needs --scenario read to be "
+            "reachable at all",
+            patches=[(kvcache, "eager_sdpa_attention", attention)]),
+        Arm("compile_both",
+            "neither site breaks the graph: what deleting the workaround would look like",
+            patches=[(qwen21, "eager_sdpa_attention", attention),
+                     (kvcache, "eager_sdpa_attention", attention)]),
+    )}
+
+
+#: Cases that reach one of the two sites: any with the cache scenarios, plus the block that
+#: holds its own call. Registered here so ``--block`` finds arms instead of the generic set.
+EAGER_CASES = ("qwen_image21/block", "qwen_image/block", "fibo2/block", "fibo2/injection",
+               "fibo2/noise_refiner", "h3_image/block", "flux2_klein4b/double",
+               "flux2_klein4b/single", "flux2_klein9b/double", "flux2_klein9b/single")
+
+
 ARMS: dict[str, Callable[[], dict[str, Arm]]] = ({"ltx/av": ltx_arms,
                                                    "ltx/av_i2v": ltx_arms,
                                                    "h3/av_block": h3_arms,
-                                                   "ideogram46/joint": id46_arms})
+                                                   "ideogram46/joint": id46_arms,
+                                                   **{name: eager_arms for name in EAGER_CASES}})
 FIXTURES = {"ltx/av": ltx_fixture, "ltx/av_i2v": partial(ltx_fixture, i2v=True),
             "h3/av_block": h3_fixture, "ideogram46/joint": id46_fixture}
 
