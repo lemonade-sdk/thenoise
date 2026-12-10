@@ -29,9 +29,10 @@ from thenoise.utils.device import get_available_memory
 
 logger = logging.getLogger(__name__)
 
-# What the primary keeps free over the base reserve: it runs the stages (VAE, encoders,
-# latents), so a split and the encoder choice both leave it a stage's room.
-_PRIMARY_STAGE = reserve_bytes(1_000_000) - RESERVE_BASE_BYTES
+# The primary runs the stages (VAE, encoders, latents), so a split and the encoder choice
+# both leave it a stage's reserve. At load there is no request to size it by: it is sized
+# for one megapixel, an ordinary image.
+_STAGE_PIXELS = 1_000_000
 
 _GIB = 1 << 30
 
@@ -119,58 +120,71 @@ def default_placement(dit_roles: Iterable[str], components: Iterable[str],
                       devices: Sequence[torch.device],
                       sizes: Optional[Mapping[str, int]] = None,
                       room: Optional[Mapping[torch.device, int]] = None,
-                      placed: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
-    """Split every DiT; the VAE stays on the primary device with the latents. The text
-    encoder goes on the primary when it fits there beside the primary's share of the DiT
-    (``sizes`` and ``room`` known): there it stays managed like any component on the
-    compute device, so it leaves while the blocks run and costs them no room. Otherwise
-    it goes, pinned, where it leaves the most room after its weights; to cpu when no
-    device can hold it beside the DiT; on the last device when sizes are unknown.
-    ``placed`` is what ``--place`` fixed: those components count where they were put,
-    and a placed text encoder is left alone."""
+                      placed: Optional[Mapping[str, str]] = None,
+                      caps: Optional[Mapping[torch.device, int]] = None) -> Dict[str, str]:
+    """Split every DiT; the VAE stays on the primary with the latents. The text encoder
+    goes on the primary when it fits beside the primary's share of the DiT, else whole on
+    the device that keeps the most room, else on cpu (on the last device when ``sizes`` or
+    ``room`` is unknown). The primary keeps a stage's reserve throughout. ``placed`` is
+    what ``--place`` fixed: it counts where it was put and is not second-guessed."""
     plan: Dict[str, str] = {}
     if len(devices) < 2:
         return plan
     dit_roles = set(dit_roles)
     components = list(components)
     placed = dict(placed or {})
+    caps = caps or {}
     for name in components:
         if name in dit_roles:
             plan[name] = "split"
     if "text_encoder" not in components or "text_encoder" in placed:
         return plan
-    if not sizes or not room or any(room.get(d) is None for d in devices):
+    if not sizes or not room:
         plan["text_encoder"] = str(devices[-1])
         return plan
-    # What a split may use: _budgets() keeps the base reserve free on every device.
-    left = {d: room[d] - RESERVE_BASE_BYTES for d in devices}
-    stage = _PRIMARY_STAGE
+    primary = devices[0]
+    stage = reserve_bytes(_STAGE_PIXELS)
+    whole = dict.fromkeys(devices, 0)                 # bytes placed whole on each device
     dit = 0
     for name in components:
         if name == "text_encoder":
             continue
-        where = placed.get(name, "split" if name in dit_roles else str(devices[0]))
+        where = placed.get(name, "split" if name in dit_roles else str(primary))
         if where == "split":
-            dit += sizes.get(name, 0)
+            dit += sizes.get(name, 0)     # split blocks are pinned: every DiT stays resident
         elif torch.device(where).type != "cpu":
-            left[with_index(where)] -= sizes.get(name, 0)
-    left[devices[0]] -= stage                                # the primary runs the stages
+            whole[with_index(where)] += sizes.get(name, 0)
     encoder = sizes.get("text_encoder", 0)
-    primary = devices[0]
-    others = sum(max(0, left[d]) for d in devices if d != primary)
-    # On the primary it only has to fit beside the primary's blocks while it encodes.
-    if left[primary] >= encoder and max(0, left[primary] - encoder) + others >= dit:
+
+    def spare(dev: torch.device, staged: bool) -> int:
+        """Room on ``dev`` beyond its reserve (a stage's when ``staged``, else the base
+        reserve _budgets() keeps) and what is placed whole there."""
+        return room[dev] - (stage if staged else RESERVE_BASE_BYTES) - whole[dev]
+
+    def fits(host: torch.device) -> bool:
+        """The encoder fits on ``host`` beside a stage's reserve, and the DiT in what the
+        devices have left, each within its cap."""
+        if spare(host, True) < encoder:
+            return False
+        left = 0
+        for dev in devices:
+            share = spare(dev, True) - encoder if dev == host else spare(dev, dev == primary)
+            share = max(0, share)
+            left += min(share, caps.get(dev, share))
+        return left >= dit
+
+    # On the primary it stays managed, so it only has to fit beside the primary's share
+    # while it encodes; anywhere else it is pinned.
+    if fits(primary):
         plan["text_encoder"] = str(primary)
         return plan
-    need = encoder + stage
-    best = max(devices, key=lambda d: left[d])
-    beside = left[best] - need + sum(max(0, left[d]) for d in devices if d != best)
-    if left[best] < need or beside < dit:
-        logger.warning("text encoder: no device holds %.1f GiB beside the DiT; it runs on cpu",
-                       need / _GIB)
-        plan["text_encoder"] = "cpu"
-    else:
+    best = max(devices, key=lambda d: spare(d, d == primary))
+    if fits(best):
         plan["text_encoder"] = str(best)
+    else:
+        logger.warning("text encoder: no device holds its %.1f GiB beside the DiT; it runs on cpu",
+                       encoder / _GIB)
+        plan["text_encoder"] = "cpu"
     return plan
 
 
@@ -179,10 +193,7 @@ def device_room(memory: Any, devices: Sequence[torch.device]) -> Optional[Dict[t
     device cannot say."""
     room: Dict[torch.device, int] = {}
     for dev in devices:
-        try:
-            free = get_available_memory(dev)
-        except RuntimeError:            # no driver to ask: the caller falls back
-            free = None
+        free = get_available_memory(dev)
         if free is None:
             return None
         for name in memory.component_names():
@@ -288,8 +299,8 @@ class _Shared:
 
 
 def _to(obj: Any, device: torch.device, cache: Optional[_Shared]) -> Any:
-    """``obj`` with its tensors on ``device``; containers (and dataclasses) are rebuilt,
-    never edited."""
+    """``obj`` with its tensors on ``device``. A container or dataclass holding a tensor
+    elsewhere is rebuilt, never edited; one that holds none is returned as it is."""
     if isinstance(obj, torch.Tensor):
         if obj.device == device:
             return obj
@@ -303,19 +314,32 @@ def _to(obj: Any, device: torch.device, cache: Optional[_Shared]) -> Any:
             return moved
         return obj.to(device, non_blocking=True)
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        fields = {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj) if f.init}
-        moved = {k: _to(v, device, cache) for k, v in fields.items()}
-        if all(moved[k] is fields[k] for k in fields):
+        moved = {}
+        for f in dataclasses.fields(obj):
+            value = getattr(obj, f.name, None)
+            there = _to(value, device, cache)
+            if there is not value:
+                moved[f.name] = there
+        if not moved:
             return obj
-        return dataclasses.replace(obj, **moved)
-    if isinstance(obj, tuple):
-        if hasattr(obj, "_fields"):  # namedtuple
-            return type(obj)(*(_to(o, device, cache) for o in obj))
-        return tuple(_to(o, device, cache) for o in obj)
-    if isinstance(obj, list):
-        return [_to(o, device, cache) for o in obj]
+        # Not dataclasses.replace: it re-runs __post_init__ and drops fields set after
+        # construction. A dataclass crossing a boundary is a value: something mutated in
+        # place (KV buffers) must not cross one.
+        out = copy.copy(obj)
+        for name, value in moved.items():
+            object.__setattr__(out, name, value)
+        return out
+    if isinstance(obj, (tuple, list)):
+        items = [_to(o, device, cache) for o in obj]
+        if all(a is b for a, b in zip(items, obj)):
+            return obj
+        if isinstance(obj, list):
+            return items
+        return type(obj)(*items) if hasattr(obj, "_fields") else tuple(items)   # namedtuple
     if isinstance(obj, dict):
         items = {k: _to(v, device, cache) for k, v in obj.items()}
+        if all(items[k] is v for k, v in obj.items()):
+            return obj
         if type(obj) is dict:
             return items
         try:
@@ -330,7 +354,9 @@ def _to(obj: Any, device: torch.device, cache: Optional[_Shared]) -> Any:
 
 def _current(device: Optional[torch.device]):
     """Make ``device`` the current one inside a ``with``; restored on any exit."""
-    return torch.cuda.device(device) if device is not None and device.type == "cuda" else nullcontext()
+    if device is not None and device.type == "cuda":
+        return torch.cuda.device(device)
+    return nullcontext()
 
 
 def on_primary(spec: DeviceSpec):
@@ -420,18 +446,20 @@ class Spread:
 
 def _budgets(module: nn.Module, devices: Sequence[torch.device],
              caps: Mapping[torch.device, int],
-             hold: Optional[Mapping[torch.device, int]] = None) -> List[int]:
+             hold: Optional[Mapping[torch.device, int]] = None,
+             reserve: Optional[Mapping[torch.device, int]] = None) -> List[int]:
     """What each device can take: its free memory (counting what ``module`` already holds
-    there) less a stage's base reserve and what ``hold`` keeps for a component not yet
-    there, up to its cap."""
-    hold = hold or {}
+    there) less its reserve (a stage's base reserve unless ``reserve`` names another) and
+    what ``hold`` keeps for a component not yet there, up to its cap."""
+    hold, reserve = hold or {}, reserve or {}
     out = []
     for dev in devices:
         free = get_available_memory(dev)
         if free is not None:
             free += _bytes_on(module, dev) - hold.get(dev, 0)
         # Unknown headroom is not a capacity claim: use one model's weights as the share.
-        budget = weight_bytes(module) if free is None else max(0, free - RESERVE_BASE_BYTES)
+        budget = (weight_bytes(module) if free is None
+                  else max(0, free - reserve.get(dev, RESERVE_BASE_BYTES)))
         out.append(min(budget, caps.get(dev, budget)))
     return out
 
@@ -439,22 +467,20 @@ def _budgets(module: nn.Module, devices: Sequence[torch.device],
 def spread(module: Any, devices: Sequence[torch.device],
            caps: Optional[Mapping[torch.device, int]] = None,
            hold: Optional[Mapping[torch.device, int]] = None,
-           keep: Optional[Mapping[torch.device, int]] = None) -> Spread:
-    """Split ``module`` over ``devices`` (first = primary) and wrap its units. ``hold`` is
-    bytes to leave free on a device for a component that loads there for its own stage
-    and leaves again: it caps that device's share, but the leveling counts the room the
-    device has once it has gone, which is when the blocks run. ``keep`` is bytes a device
-    keeps free throughout (the primary's stages)."""
+           reserve: Optional[Mapping[torch.device, int]] = None) -> Spread:
+    """Split ``module`` over ``devices`` (first = primary) and wrap its units. ``reserve``
+    is what a device keeps free all the time (the primary's stages); ``hold`` is room for
+    a component that loads there for its own stage and leaves again. The blocks are
+    leveled over the room once it has left (``budgets``) and capped by the room while it
+    is there (``limits``, the ``tops`` of ``_level``)."""
     held = held_modules(module)
     if len(held) != 1:
         raise ValueError(f"cannot split a component holding {len(held)} modules")
     module = held[0]
     primary = devices[0]
     units = split_units(module)
-    keep = dict(keep or {})
-    budgets = _budgets(module, devices, caps or {}, keep)
-    both = {d: keep.get(d, 0) + (hold or {}).get(d, 0) for d in set(keep) | set(hold or {})}
-    limits = _budgets(module, devices, caps or {}, both) if hold else None
+    budgets = _budgets(module, devices, caps or {}, reserve=reserve)
+    limits = _budgets(module, devices, caps or {}, hold=hold, reserve=reserve) if hold else None
     where = assign(units, devices, budgets, limits)
     cache = _Shared()
     for _n, p in module.named_parameters(recurse=False):
@@ -504,11 +530,8 @@ def apply(model: Any, spec: DeviceSpec, plan: Dict[str, str]) -> Dict[str, Sprea
     memory = model.memory
     primary = spec.primary
     done: Dict[str, Spread] = {}
-    # A component planned for the primary may still be on the offload device. A split
-    # leaves its bytes free there: its blocks get pinned, so a later upload could not fit.
-    # It is there only for its own stage, so it caps the primary's share without taking
-    # room from the blocks. The primary also keeps a stage's room, as default_placement
-    # assumed it would.
+    # A component planned for the primary may still be on the offload device: a split
+    # leaves its bytes free there, since a pinned block's later upload could not fit.
     pending = 0
     for name, where in plan.items():
         module = memory.component(name)
@@ -522,7 +545,7 @@ def apply(model: Any, spec: DeviceSpec, plan: Dict[str, str]) -> Dict[str, Sprea
         if where == "split":
             done[name] = spread(module, spec.devices, caps=spec.caps,
                                 hold={primary: pending} if pending else None,
-                                keep={primary: _PRIMARY_STAGE})
+                                reserve={primary: reserve_bytes(_STAGE_PIXELS)})
         else:
             dev = with_index(where)
             if dev == primary:
@@ -534,5 +557,5 @@ def apply(model: Any, spec: DeviceSpec, plan: Dict[str, str]) -> Dict[str, Sprea
 
 
 __all__ = ["DeviceSpec", "parse_devices", "parse_placement", "parse_stack",
-           "check_dit_placement", "default_placement", "device_room", "on_primary", "split_units", "assign",
-           "spread", "place", "apply", "Spread"]
+           "check_dit_placement", "default_placement", "device_room", "on_primary",
+           "split_units", "assign", "spread", "place", "apply", "Spread"]

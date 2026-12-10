@@ -423,19 +423,18 @@ The first device is the primary: inputs, latents and the VAE live there.
 thenoise generate --devices cuda:0,cuda:1 --dit ... --vae ... --text-encoder ... --prompt "..."
 ```
 
-- By default every DiT is **split**: its blocks are dealt out to the devices in order so
-  that each device keeps the same free room, since every device runs its own blocks'
-  activations. The text encoder goes on the first device when it fits there beside that
-  device's blocks; it stays managed there, so it leaves while the blocks run and costs them
-  no room. Otherwise it goes whole where it leaves the most room after its weights, or on
-  cpu when no device can hold it beside the DiT (much slower). What `--place` fixed counts
-  on the device it names.
-- The first of the `--devices` is current for every request, whichever it is.
+- By default every DiT is **split**: its blocks are dealt out so every device keeps the
+  same free room — each device runs its own blocks' activations, the same size on each.
+- The text encoder goes on the primary when it fits beside its share of the DiT (it
+  stays managed there, so it leaves while the blocks run); otherwise whole on the device
+  that keeps the most room; otherwise on `cpu`, which is much slower.
+- The first of `--devices` is current for every request: a server thread starts on
+  device 0 whatever `--devices` says first.
 - `--place` overrides that per component: `split`, one of the `--devices`, or `cpu` for
   anything but a DiT, e.g. `--place dit=split,text_encoder=cuda:1`.
-- `cuda:0@6` caps what a split puts on that device at 6 GiB.
-  The first device runs the VAE and the encoders as well as its blocks; if it runs out
-  there (a large video decode, a large reference image), cap it lower.
+- `cuda:0@6` caps what a split puts on that device at 6 GiB. The primary also runs the
+  VAE and the encoders, so cap it lower if a large decode or reference image runs out.
+- A single `--devices` entry with no `--place` changes nothing.
 - Only the hidden state crosses between devices at the boundaries of each device's blocks;
   tensors every block reads are copied once per step.
 - GPUs only for a DiT: autocast is per device type, so blocks on `cpu` give a wrong image.

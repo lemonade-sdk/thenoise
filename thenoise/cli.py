@@ -157,8 +157,10 @@ def _add_device_arg(p: argparse.ArgumentParser) -> None:
 def _add_multigpu_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--devices", default="", metavar="LIST",
                    help="stack several GPUs for one model, e.g. cuda:0,cuda:1 (first is the "
-                        "primary; overrides --device). The DiT is split over all of them and "
-                        "the text encoder goes on the last one, unless --place says otherwise")
+                        "primary; overrides --device). The DiT is split over all of them; the "
+                        "text encoder goes on the primary when it fits beside its share, else "
+                        "on the device that keeps the most room, else on cpu, unless --place "
+                        "says otherwise")
     p.add_argument("--place", default="", metavar="MAP",
                    help="with --devices: where each component goes (split, one of "
                         "the devices, or cpu for all but a DiT), e.g. "
