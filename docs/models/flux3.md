@@ -9,9 +9,10 @@ text-to-image works too. The released checkpoint is the small variant (5.5B
 parameters).
 
 - Text-to-image **and editing** (one or more reference images + instruction)
-- Built-in defaults: **15 steps, guidance 1.0, euler** (CFG off)
+- Built-in defaults: **16 steps, guidance 1.0, euler** (CFG off)
 - Any size you ask for, rounded up to a multiple of 16 px
-- int8-convrot checkpoint (5.8 GB); the bf16 original is ~11 GB
+- **int8-convrot** checkpoint (5.8 GB) — the only build an ungated mirror carries; the
+  ~11 GB bf16 original is behind a login
 
 > Commands below assume a dev checkout (`./thenoise.sh`, `.venv/bin/python`).
 > On a [portable bundle](../setup.md) use `./bin/thenoise` and
@@ -24,10 +25,18 @@ parameters).
 | Architecture | Distilled flow-map DiT, dim 3072 (Flux.2 packed 128-ch latent) |
 | Checkpoint size | 5.8 GB int8-convrot · ~11 GB bf16 |
 | VAE | Flux.2 VAE (shared with Flux.2 Klein) |
-| Text encoder | Qwen3-VL 4B (the same file Mage-Flow uses) |
+| Text encoder | Qwen3-VL 4B, int8-convrot (4.9 GB) |
 | Editing | ✓ |
 | KV cache | — |
-| Default settings | 1024×1024, 15 steps, guidance 1.0, euler |
+| Default settings | 1024×1024, 16 steps, guidance 1.0, euler |
+
+
+## Lemonade recipes
+
+Ready-made [Lemonade](https://lemonade-server.ai/docs/dev/backends-reference/#backends)
+recipes for this model - each pins the checkpoints and the generation defaults:
+
+- [Flux-3-Klein-INT8.json](../../recipes/flux3/Flux-3-Klein-INT8.json) - INT8-ConvRot, 16 steps
 
 
 ## Performance (Strix Halo)
@@ -56,20 +65,9 @@ INT8-ConvRot, Distilled, 768x1024:
 
 ## Download
 
-`scripts/download.py` has no Flux.3 entry. The checkpoint sits behind a login on
-Hugging Face and there is no mirror to fall back on, so there is nothing the
-script could fetch unattended. Grab three files yourself from https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy:
-
-| File | What
-|---|---|
-| `flux3_image_klein_sd_int8_convrot.safetensors` | the DiT |
-| `flux2-vae.safetensors` | VAE |
-| `qwen3vl_4b_int8_convrot.safetensors` | text encoder |
-
-They can live anywhere — every path goes on the command line. The examples
-below assume `./models/klein3/`. There is no Lemonade recipe for the
-same reason there is no download entry: a recipe has to point at files the
-installer can fetch by itself.
+```bash
+./thenoise.sh models download Flux-3-Klein-INT8
+```
 
 ## Usage
 
@@ -77,9 +75,7 @@ Generate:
 
 ```bash
 ./thenoise.sh generate \
-  --dit ./models/klein3/flux3_image_klein_sd_int8_convrot.safetensors \
-  --vae ./models/klein3/flux2-vae.safetensors \
-  --text-encoder ./models/klein3/qwen3vl_4b_int8_convrot.safetensors \
+  --recipe Flux-3-Klein-INT8 \
   --prompt "a red panda drinking tea in a bamboo forest" \
   --out panda.png
 ```
@@ -89,9 +85,7 @@ look at. The **first** image sets the output size unless you pass `--width`/`--h
 
 ```bash
 ./thenoise.sh edit \
-  --dit ./models/klein3/flux3_image_klein_sd_int8_convrot.safetensors \
-  --vae ./models/klein3/flux2-vae.safetensors \
-  --text-encoder ./models/klein3/qwen3vl_4b_int8_convrot.safetensors \
+  --recipe Flux-3-Klein-INT8 \
   --image panda.png \
   --prompt "put the panda on a bar stool, keep its pose and fur exactly as they are" \
   --out panda_edited.png
@@ -102,8 +96,6 @@ appears because this model supports editing:
 
 ```bash
 ./thenoise.sh serve \
-  --dit ./models/klein3/flux3_image_klein_sd_int8_convrot.safetensors \
-  --vae ./models/klein3/flux2-vae.safetensors \
-  --text-encoder ./models/klein3/qwen3vl_4b_int8_convrot.safetensors \
+  --recipe Flux-3-Klein-INT8 \
   --host 127.0.0.1 --port 8000
 ```
