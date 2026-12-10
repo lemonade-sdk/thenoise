@@ -46,7 +46,8 @@ Sections
              operand pitch, since a row pitch that is a power of two is its own disease.
              ``--lt-algos`` widens the search; the tuned kernels land in the file named by
              ``--tune-out``, which is a per-machine configuration a build could carry.
-``profile``  one arm's kernel table, bucketed into attention / GEMM / copy / pointwise.
+``profile``  one arm's kernel table, bucketed into attention / GEMM / copy / pointwise,
+             and its attention calls one by one: a kernel name is not a call.
 ``buckets``  the same table for several arms, subtracted from the baseline's: which kind
              of work an arm's gain came from, and which kernels appeared or vanished. Give
              it ``--arms``, since every arm costs a trace.
@@ -1997,6 +1998,36 @@ def _by_bucket(rows: list[tuple[str, float, float]]) -> dict[str, float]:
     return totals
 
 
+#: A kernel name says what a fusion swallowed, not what ran. ROCm reports AOTriton's flash
+#: and mem-efficient forwards under one name, and Inductor names its fused elementwise
+#: kernels after the SDPA beside them, so the attention bucket holds calls of three sizes
+#: and some copies. The launch grid is the call's own geometry and separates them.
+def attention_launches(run: Callable[[], object]) -> list[tuple[float, str, str, str]]:
+    """One block call's attention launches, in issue order: ms, kernel, grid, kind.
+
+    ``kind`` is ``call`` for a fused attention kernel and ``fused`` for the elementwise
+    code named after one, which the aggregated table counts identically. Costs a call of
+    its own: issue order is a per-call property, and averaging it would undo the point.
+    """
+    from torch.profiler import ProfilerActivity, profile
+
+    with torch.no_grad(), tempfile.TemporaryDirectory() as tmp:
+        run()
+        torch.cuda.synchronize()
+        with profile(activities=[ProfilerActivity.CUDA]) as prof:
+            run()
+            torch.cuda.synchronize()
+        prof.export_chrome_trace(f"{tmp}/trace.json")
+        with open(f"{tmp}/trace.json") as handle:
+            trace = json.load(handle)
+    events = sorted((e for e in trace["traceEvents"] if e.get("cat") == "kernel"),
+                    key=lambda e: e["ts"])
+    return [(e["dur"] / 1000, e["name"].removesuffix(".kd"),
+             str(e.get("args", {}).get("grid", "")),
+             "fused" if e["name"].startswith("triton_") else "call")
+            for e in events if bucket(e["name"]) == "attention"]
+
+
 def buckets_section(arms: list["Arm"], runs: dict[str, Callable], iters: int) -> None:
     """Where each arm's time went, kernel against kernel, beside the baseline.
 
@@ -2010,6 +2041,10 @@ def buckets_section(arms: list["Arm"], runs: dict[str, Callable], iters: int) ->
     different graph from the baseline and its deltas describe that, not the change. And
     because this section profiles every arm in one process, where tracing one changes the
     block for the rest, the baseline is profiled a second time at the end as a control.
+
+    An arm that leaves the attention calls in place but makes each one slower moves nothing
+    here, because the rows are keyed by a name shared between the fused forwards: that
+    question is ``profile``'s, launch by launch.
     """
     tables, ops = {}, {}
     for arm in arms:
@@ -2085,6 +2120,19 @@ def profile_section(run: Callable[[], object], name: str, iters: int) -> None:
         short = key if len(key) <= 66 else key[:63] + "..."
         print(f"  {short:66s} {ms:8.2f} {count:9.1f} {1000 * ms / count:10.1f}"
               f" {100 * ms / total:6.1f}%")
+
+    launches = attention_launches(run)
+    if not launches:
+        return
+    print(f"\n  attention launch by launch, one call. The table above keys by name, which "
+          f"AOTriton\n  shares between its flash and mem-efficient forwards, so a row here "
+          f"is one call:\n  {'#':>2s} {'ms':>8s} {'grid':>13s}  kind   kernel")
+    for i, (ms, kernel, grid, kind) in enumerate(launches):
+        short = kernel if len(kernel) <= 56 else kernel[:53] + "..."
+        print(f"  {i:>2d} {ms:8.2f} {grid:>13s}  {kind:5s}  {short}")
+    calls = [ms for ms, _, _, kind in launches if kind == "call"]
+    print(f"    {len(calls)} fused attention call(s), {sum(calls):.2f} ms of the "
+          f"{sum(ms for ms, _, _, _ in launches):.2f} ms in the bucket")
 
 
 # ----------------------------------------------------------------------- main

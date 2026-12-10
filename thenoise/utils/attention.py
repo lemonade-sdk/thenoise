@@ -190,10 +190,14 @@ def eager_attention(
     attn_params: Optional[AttentionParams] = None,
     drop_rate: float = 0.0,
 ) -> torch.Tensor:
-    """Run SDPA eagerly.
+    """SDPA launched by the eager dispatcher rather than inside the compiled region.
 
-    ROCm shows a large performance drop at high token counts when this call is
-    compiled in some scenarios; disabling compilation here costs nothing otherwise.
+    The loss this avoids is not in the call, so nothing here can fix it: with the same
+    aten op, shapes, strides, mask, scale, kernel and launch grid, a fused attention
+    forward costs more when Inductor issues it than when this does. What is left is the
+    stream the launch lands in — a dense sequence against one this break leaves gaps in —
+    which fits a loss that differs between processes running identical code. Compiled, the
+    same block pays less memory for the step, so this is a trade and not a bug workaround.
     """
     return attention(qkv_or_q, k=k, v=v, attn_params=attn_params, drop_rate=drop_rate)
 
