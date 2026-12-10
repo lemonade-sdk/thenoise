@@ -253,18 +253,24 @@ def int8_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
         device = torch.device(device)
     if device.type != "cuda":
         return None
-    index = device.index if device.index is not None else torch.cuda.current_device()
-    if index not in _int8_kernels:
-        if torch.compiler.is_compiling():
-            return None
-        try:
-            from comfy_kitchen import int8_attention as kernel, sage_attention
-            resolved = (kernel if sage_attention.is_available(torch.device("cuda", index))
-                        else None)
-        except ImportError:
-            resolved = None
-        _int8_kernels[index] = resolved
-    return _int8_kernels[index]
+    if device.index is not None:
+        index = device.index
+    elif torch.cuda.is_available():
+        index = torch.cuda.current_device()
+    else:
+        return None
+    if index in _int8_kernels:
+        return _int8_kernels[index]
+    if torch.compiler.is_compiling():
+        return None
+    try:
+        from comfy_kitchen import int8_attention as kernel, sage_attention
+        resolved = (kernel if sage_attention.is_available(torch.device("cuda", index))
+                    else None)
+    except ImportError:
+        resolved = None
+    _int8_kernels[index] = resolved
+    return resolved
 
 
 def int8_attention_kernel(device: Union[str, torch.device],

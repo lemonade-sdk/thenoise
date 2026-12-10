@@ -127,10 +127,16 @@ def test_quantized_attention_is_not_a_word_a_request_carries():
 
 
 def test_a_load_without_a_device_index_answers_for_the_default_one(monkeypatch):
-    """A model loads onto ``cuda``; the tensors it builds arrive as ``cuda:0``."""
+    """A model loads onto ``cuda``; the tensors it builds arrive as ``cuda:0``.
+
+    Both halves of the device question are stubbed, since what is under test is that they
+    land on one cache entry rather than two.
+    """
     import comfy_kitchen
 
     probes = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
     monkeypatch.setattr(comfy_kitchen.sage_attention, "is_available",
                         lambda device=None: probes.append(device) or True)
     assert attn.int8_attention_kernel(torch.device("cuda"), INT8_HEAD_DIM_MAX) is not None

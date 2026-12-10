@@ -924,16 +924,13 @@ def id46_fixture(ctx: bb.Ctx, tokens: int) -> Fixture:
     own: this is the only block in the camera whose total rate falls along the ladder, and
     that is a statement about the quadratic term.
 
-    The attention kernel is resolved here rather than left to the block, because a model
-    load is what resolves it in the engine and a trace cannot: without this the compiled
-    block would take the exact path and the baseline would not be the shipped one.
+    The attention kernel is resolved by the camera's own setup, as a model load resolves
+    it: a compiled block cannot probe for one.
     """
     from thenoise.dit.ideogram46.models import Ideogram46Params
-    from thenoise.utils.attention import int8_attention_for
 
     fx = camera_fixture(ctx, "ideogram46/joint", tokens, None)
     params = Ideogram46Params()
-    int8_attention_for(ctx.tdev)
     return Fixture(fx.blk, fx.run, fx.seq, fx.detail,
                    {"attention": bb.attn_flops(params.num_heads, params.head_dim,
                                                ((fx.seq, fx.seq),)),
@@ -2123,6 +2120,10 @@ def main() -> None:
     if args.device == "cuda":
         from thenoise.utils.device_patches import apply_device_patches
         apply_device_patches(args.device)
+        # A model load is what resolves the attention kernel in the engine, and a trace
+        # cannot ask for itself: without this the camera compiles the exact path and
+        # reports it as shipped.
+        attention_mod.int8_attention_for(args.device)
 
     rules = LayoutRules(min_pitch=args.pad_min_pitch, min_rows=args.pad_min_rows,
                         transpose_min_ratio=args.weight_transposed_min_ratio,
