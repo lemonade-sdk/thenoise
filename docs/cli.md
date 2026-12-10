@@ -434,6 +434,8 @@ thenoise generate --devices cuda:0,cuda:1 --dit ... --vae ... --text-encoder ...
   anything but a DiT, e.g. `--place dit=split,text_encoder=cuda:1`.
 - `cuda:0@6` caps what a split puts on that device at 6 GiB. The primary also runs the
   VAE and the encoders, so cap it lower if a large decode or reference image runs out.
+- List the largest device first: the text encoder then fits on the primary and leaves
+  while the blocks run. Pinned on another device it keeps that room for good.
 - A single `--devices` entry with no `--place` changes nothing.
 - Only the hidden state crosses between devices at the boundaries of each device's blocks;
   tensors every block reads are copied once per step.
