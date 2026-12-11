@@ -331,9 +331,27 @@ def default_arms(n: int, frame_blocks: int) -> list[Arm]:
     ]
 
 
-def parse_arm(spec: str) -> Arm:
+def parse_arm(spec: str, spans: dict | None = None) -> Arm:
     """``name:tau=1.3,topk_ratio=0.1,token_aug=0,sink_blocks=0:17,tail=0,reblock=1``."""
     name, _, rest = spec.partition(":")
+
+    def resolve(value: str) -> int:
+        """A number, or one of the packing's own positions.
+
+        ``video`` is the row the picture starts at, ``vprefix`` the block count that covers
+        everything before it (what ``sink_blocks`` wants), ``aprefix`` the block the audio
+        starts in (what ``sink_q`` wants). Named because the alternative is arithmetic over a
+        captured T that is clip rows plus conditioning rows, and a wrong one of those silently
+        points a sink at the middle of the clip.
+        """
+        value = value.strip()
+        if value not in ("video", "vprefix", "aprefix"):
+            return int(value)
+        if spans is None or spans.get(value) is None:
+            raise SystemExit(f"--arm {spec!r}: {value!r} needs --video-start"
+                             + ("" if value != "aprefix" else " and --audio-start"))
+        return spans[value]
+
     kwargs: dict = {}
     for part in rest.split(","):
         if not part.strip():
@@ -341,11 +359,11 @@ def parse_arm(spec: str) -> Arm:
         key, _, value = part.partition("=")
         key, value = key.strip(), value.strip()
         if key in ("sink_blocks", "sink_q"):
-            kwargs[key] = tuple(int(x) for x in value.split(":"))
+            kwargs[key] = tuple(resolve(x) for x in value.split(":"))
         elif key in ("tau", "topk_ratio"):
             kwargs[key] = float(value)
         elif key == "order_start":
-            kwargs[key] = int(value)
+            kwargs[key] = resolve(value)
         elif key in ("tail", "reblock", "cached"):
             kwargs[key] = value not in ("0", "false", "no")
         elif key == "token_aug":
@@ -614,6 +632,12 @@ def main() -> int:
                     help="also run every reblock arm under a grouping planned on another buffer "
                          "(name substring, same T and heads) — what a run that reuses an order "
                          "across steps would do, and the only way to price the planner away")
+    ap.add_argument("--video-start", type=int, default=-1,
+                    help="the row the picture starts at, from the packing: [text | conditions | "
+                         "references | audio | video]. Arms can then say order_start=video and "
+                         "sink_blocks=0:vprefix instead of a hand-computed number")
+    ap.add_argument("--audio-start", type=int, default=-1,
+                    help="the row the audio stream starts at, for sink_q=aprefix:vprefix")
     ap.add_argument("--timing-only", action="store_true",
                     help="skip the fp32 reference pass: density, error against the deployed dense "
                          "path, and the timings. What a cost question needs, at a fraction of the time")
@@ -640,12 +664,22 @@ def main() -> int:
                               'recomputed every buffer, nothing written' if cache_dir is None else
                               f'cached under {cache_dir} (~1 GiB per buffer); a second run skips it'}")
 
+    spans = None
+    if a.video_start >= 0:
+        spans = {"video": (a.video_start // BLOCK) * BLOCK,
+                 "vprefix": -(-a.video_start // BLOCK),
+                 "aprefix": (a.audio_start // BLOCK) if a.audio_start >= 0 else None}
+        print(f"  packing: video rows start at {a.video_start}, so a grouping starts at "
+              f"{spans['video']} and the conditioning prefix is {spans['vprefix']} blocks"
+              + ("  (--audio-start not given, so sink_q has no symbol)"
+                 if spans["aprefix"] is None else f", audio query rows dense from block {spans['aprefix']}"))
+
     summary, detail = {}, []
     for rec in records:
         t = token_count(json.loads(rec["shape"]), rec["axes"])
         frame_blocks = a.frame_blocks or max(1, round(blocks_of(t) / a.latent_frames))
         arms = ([] if a.no_default_arms else default_arms(blocks_of(t), frame_blocks))
-        arms += [parse_arm(s) for s in a.arm]
+        arms += [parse_arm(s, spans) for s in a.arm]
         if a.stale_order_from:
             arms += [replace(arm, name=arm.name + "~stale", order_ref="stale")
                      for arm in arms if arm.reblock]
