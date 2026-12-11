@@ -1,0 +1,568 @@
+#!/usr/bin/env python
+"""Score block-sparse arms against captured activations: quality first, then cost.
+
+Reads the repository ``attn_capture.py`` writes (``manifest-<mode>.json`` + one safetensors per
+call), recomputes the reference offline, and runs every arm through the real kernel. Two error
+columns because they answer different questions: against the fp32 reference is the arm's absolute
+quality; against the fp16 dense path is the change a viewer would see, which is the one that
+decides. Both are needed to read the floor: this kernel stages Q and K as int8, so an arm that
+keeps every block exact still lands a few percent out, and anything near that is staging rather
+than routing.
+
+Density and recall come from a fp32 port of the reference's routing rules, because the kernel
+reports nothing about its decisions. ``--selfcheck`` shows the port and the eager reference agree
+on which blocks are exact, so those columns describe the kernel's routing modulo the int8 staging;
+the kernel's own output is what the error columns measure.
+
+    .venv/bin/python bench-scripts/sol_sweep.py --selfcheck
+    .venv/bin/python bench-scripts/sol_sweep.py --repo ~/noise-buffers/h3 --mode dense --time \
+        --json sweep.json
+
+No weights, no checkpoint, no server. Run it on the box the buffers came from: the ms column is
+kernel-only, operands already arranged, one call — a cost ordering, not an end-to-end prediction.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import sys
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import torch
+import torch.nn.functional as F
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from comfy_kitchen import sol_attn                        # noqa: E402
+from comfy_kitchen.backends.hip import sol_attn as sol_attn_hip, sol_key_order   # noqa: E402
+
+from thenoise.utils.sol_attention import BLOCK, TAU, TOKEN_AUG_MAX   # noqa: E402
+
+
+# ------------------------------------------------------------------ operands
+
+def token_major(x: torch.Tensor, axes: str) -> torch.Tensor:
+    """Whatever the recorder stored, in the ``(B, T, H, D)`` order the kernel reads."""
+    key = axes.replace(",", "").replace(" ", "").upper()
+    if key == "BTHD":
+        return x
+    if key == "BHLD":
+        return x.transpose(1, 2)
+    raise ValueError(f"{axes!r}: a patch says B,T,H,D or B,H,L,D")
+
+
+def token_count(shape: list[int], axes: str) -> int:
+    key = axes.replace(",", "").replace(" ", "").upper()
+    return shape[1] if key == "BTHD" else shape[2]
+
+
+def load_record(repo: Path, rec: dict):
+    from safetensors import safe_open
+    with safe_open(repo / f"{rec['name']}.safetensors", framework="pt") as fh:
+        tensors = [fh.get_tensor(name) for name in ("q", "k", "v")]
+    scale = rec.get("scale") or ""
+    return tensors, (float(scale) if scale else None)
+
+
+def blocks_of(t: int) -> int:
+    return (t + BLOCK - 1) // BLOCK
+
+
+# ------------------------------------------------- the reference, and its mass
+
+@torch.no_grad()
+def reference_and_mass(q, k, v, scale, rows, orders=()):
+    """fp32 dense attention, and where each query block's softmax weight lands.
+
+    The mass is what turns a block mask into recall without a second pass over the T² scores,
+    which are the most expensive thing here: one chunked pass yields the reference output and the
+    per-row weight per key block, and the block groupings are taken from that afterwards.
+
+    ``orders`` are the ``sol_key_order`` permutations the sweep will run arms under. A reordered
+    block holds a different token set — and ``order`` permutes queries as well as keys and values,
+    so both axes of the mass have to be regrouped per order, which is why they are collected in the
+    same pass rather than derived from the plain one later.
+    """
+    b, t, h, d = q.shape
+    if b != 1:
+        raise SystemExit("the mass pass is written for batch 1, which is what a capture is")
+    scale = scale if scale is not None else d ** -0.5
+    n = blocks_of(t)
+    pad = n * BLOCK
+    out = torch.empty((b, t, h, d), dtype=torch.float32, device=q.device)
+    # one (query row, key block) strip reused per head, per grouping: the block groupings that
+    # matter are taken from it after the chunk loop, when the whole query axis is in hand.
+    strips = {"plain": torch.empty((t, n), dtype=torch.float32, device=q.device)}
+    for start in orders:
+        strips[start] = torch.empty((t, n), dtype=torch.float32, device=q.device)
+    masses = {key: torch.zeros((b, h, n, n), device=q.device) for key in strips}
+    qt, kt, vt = (x.permute(0, 2, 1, 3) for x in (q, k, v))
+    for head in range(h):
+        qh, kh, vh = (x[0, head].float() for x in (qt, kt, vt))
+        keyed = {start: order[0, head].long() for start, order in orders.items()}
+        rows_of = dict(keyed)
+        for r0 in range(0, t, rows):
+            r1 = min(r0 + rows, t)
+            p = torch.softmax(qh[r0:r1] @ kh.transpose(0, 1) * scale, dim=-1)
+            out[0, r0:r1, head] = p @ vh
+            strips["plain"][r0:r1] = F.pad(p, (0, pad - t)).view(r1 - r0, n, BLOCK).sum(-1)
+            for start, order in keyed.items():
+                po = p.index_select(1, order)
+                strips[start][r0:r1] = F.pad(po, (0, pad - t)).view(r1 - r0, n, BLOCK).sum(-1)
+            del p
+        masses["plain"][0, head] = strips["plain"].view(n, BLOCK, n).mean(1)
+        for start in keyed:
+            masses[start][0, head] = (strips[start].index_select(0, rows_of[start])
+                                      .view(n, BLOCK, n).mean(1))
+        del qh, kh, vh
+    return out, masses
+
+
+def dense_fp16(q, k, v, scale):
+    """What the deployed dense path computes on these tensors: fp16 SDPA, nothing routed."""
+    out = F.scaled_dot_product_attention(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2),
+                                         scale=scale)
+    return out.transpose(1, 2).float()
+
+
+# ------------------------------------------------------- the routing, in fp32
+
+def _pool_mean(x, n):
+    b, t, h, d = x.shape
+    lengths = torch.full((n,), float(BLOCK), device=x.device)
+    lengths[-1] = float(t - (n - 1) * BLOCK)
+    x = F.pad(x, (0, 0, 0, 0, 0, n * BLOCK - t))
+    return x.reshape(b, n, BLOCK, h, d).sum(2) / lengths.view(1, -1, 1, 1)
+
+
+def _topk_count(n, ratio):
+    return max(0, min(n - 1, max(1, round(ratio * n))))
+
+
+def _reorder(x, order):
+    """``(B,T,H,D)`` rows gathered by ``order`` (B,H,T), back to token-major."""
+    b, t, h, d = x.shape
+    x = x.permute(0, 2, 1, 3)
+    return torch.gather(x, 2, order.long().unsqueeze(-1).expand(b, h, t, d)).permute(0, 2, 1, 3)
+
+
+def routing(q, k, *, tau, topk_ratio=0.0, sink_blocks=(0, 0), sink_q=(0, 0),
+            scale=None, order=None):
+    """Which key blocks each query block keeps exact, following the reference's rules.
+
+    Key centroids centred on their own mean, the query-block score being the centroid score, the
+    always-exact ±1 band, and sinks that neither count against nor consume a top-k budget. With an
+    ``order`` both operands are regrouped first, so the band and the sinks count reordered blocks —
+    which is how the kernel counts them.
+    """
+    b, t, h, d = q.shape
+    n = blocks_of(t)
+    scale = scale if scale is not None else d ** -0.5
+    log2s = scale * 1.4426950408889634
+    kv0, kv1 = sink_blocks
+    q0, q1 = sink_q
+    fk, fq = k.float(), q.float()
+    if order is not None:
+        fk, fq = _reorder(fk, order), _reorder(fq, order)
+    kc = _pool_mean(fk, n)
+    centroid = _pool_mean(fq, n)
+    kcc = kc - kc.mean(1, keepdim=True)
+    kc_var = kcc.pow(2).mean(1)
+    s_blk = centroid.permute(0, 2, 1, 3) @ kcc.permute(0, 2, 1, 3).transpose(-1, -2) * log2s
+    if topk_ratio:
+        ranked = s_blk.clone()
+        ranked[..., kv0:kv1] = float("-inf")
+        kk = _topk_count(n - max(0, min(kv1, n) - min(kv0, n)), topk_ratio)
+        exact = (ranked >= ranked.topk(kk, dim=-1).values[..., -1:]) if kk else torch.zeros_like(
+            ranked, dtype=torch.bool)
+    else:
+        var = (centroid.pow(2) * kc_var.unsqueeze(1)).sum(-1).permute(0, 2, 1)
+        exact = s_blk > (tau * torch.sqrt(var * log2s * log2s + 1e-6)).unsqueeze(-1)
+    i = torch.arange(n, device=q.device)
+    band = i.view(1, -1) - i.view(-1, 1) + 1
+    exact |= ((band >= 0) & (band <= 2)).view(1, 1, n, n)
+    exact |= ((i >= kv0) & (i < kv1)).view(1, 1, 1, n)
+    exact |= ((i >= q0) & (i < q1)).view(1, 1, n, 1)
+    return exact
+
+
+def score_mask(mass, exact):
+    """Kept fraction of key blocks, and the reference mass inside what is kept."""
+    total = mass.sum(-1)
+    live = total > 0
+    kept = (mass * exact).sum(-1)
+    recall = float((kept[live] / total[live]).mean()) if bool(live.any()) else float("nan")
+    return float(exact.float().mean()), recall
+
+
+@torch.no_grad()
+def restricted_output(q, k, v, exact, scale, rows=256):
+    """fp32 attention over the exact blocks only: the reference's ``tail=False`` branch.
+
+    This is the oracle for :func:`routing` — two softmaxes over the same kept set agree, so a
+    match against the eager reference means the mask that built this one is the reference's.
+    Single batch, small T: it materialises one ``T x T`` keep mask.
+    """
+    b, t, h, d = q.shape
+    if b != 1:
+        raise SystemExit("the oracle pass is written for batch 1")
+    scale = scale if scale is not None else d ** -0.5
+    n = exact.shape[-1]
+    qb = torch.arange(t, device=q.device) // BLOCK
+    keep = exact.gather(2, qb.view(1, 1, t, 1).expand(b, h, t, n).contiguous()) \
+        .repeat_interleave(BLOCK, dim=-1)[..., :t]
+    neg = torch.finfo(torch.float32).min
+    out = torch.empty((b, t, h, d), dtype=torch.float32, device=q.device)
+    for head in range(h):
+        qh, kh, vh = (x[0, :, head].float() for x in (q, k, v))
+        keep_h = keep[0, head]
+        for r0 in range(0, t, rows):
+            r1 = min(r0 + rows, t)
+            s = ((qh[r0:r1] @ kh.transpose(0, 1)) * scale).masked_fill(~keep_h[r0:r1], neg)
+            out[0, r0:r1, head] = torch.softmax(s, dim=-1) @ vh
+            del s
+    return out
+
+
+# ---------------------------------------------------------------------- arms
+
+@dataclass
+class Arm:
+    """One kernel invocation. ``order`` is filled in per buffer for the reblocked arms."""
+
+    name: str
+    tau: float = TAU
+    topk_ratio: float = 0.0
+    token_aug: int = TOKEN_AUG_MAX
+    sink_blocks: tuple = (0, 0)
+    sink_q: tuple = (0, 0)
+    tail: bool = True
+    reblock: bool = False
+    order_start: int = 0
+    order: torch.Tensor | None = None
+    cached: bool = False
+    notes: str = ""
+
+
+def default_arms(n: int, frame_blocks: int) -> list[Arm]:
+    """The questions on the table, each as one arm.
+
+    ``frame_blocks`` is how many 64-token blocks one latent frame spans: the sink arms protect a
+    first frame, which is where a video trunk keeps the information every later token reads.
+    """
+    aug = TOKEN_AUG_MAX
+    return [
+        Arm("prod", notes=f"shipped: tau {TAU}, aug {aug}"),
+        Arm("all_exact", sink_blocks=(0, n), notes="the staging floor: every block exact"),
+        Arm("tau0.9", tau=0.9),
+        Arm("tau1.8", tau=1.8),
+        Arm("tau1.3_noaug", token_aug=0, notes="does the per-row augmentation pay?"),
+        Arm("topk0.05", topk_ratio=0.05),
+        Arm("topk0.10", topk_ratio=0.10),
+        Arm("topk0.20", topk_ratio=0.20),
+        Arm("topk0.10_noaug", topk_ratio=0.10, token_aug=0),
+        Arm("prod_no_tail", token_aug=0, tail=False, notes="what the pooled branch contributes"),
+        Arm("topk0.10_no_tail", topk_ratio=0.10, token_aug=0, tail=False),
+        Arm("prod_sink1f", sink_blocks=(0, frame_blocks)),
+        Arm("prod_sinkq1f", sink_q=(0, frame_blocks)),
+        Arm("reblock_topk0.10", topk_ratio=0.10, token_aug=0, reblock=True,
+            notes="order= is refused together with token_aug"),
+        Arm("reblock_topk0.20", topk_ratio=0.20, token_aug=0, reblock=True),
+        Arm("reblock_prod", reblock=True, token_aug=0),
+        Arm("reblock_sink1f", topk_ratio=0.10, token_aug=0, reblock=True, tail=True,
+            order_start=frame_blocks * BLOCK, sink_blocks=(0, frame_blocks),
+            notes="first frame left in place, the rest regrouped"),
+    ]
+
+
+def parse_arm(spec: str) -> Arm:
+    """``name:tau=1.3,topk_ratio=0.1,token_aug=0,sink_blocks=0:17,tail=0,reblock=1``."""
+    name, _, rest = spec.partition(":")
+    kwargs: dict = {}
+    for part in rest.split(","):
+        if not part.strip():
+            continue
+        key, _, value = part.partition("=")
+        key, value = key.strip(), value.strip()
+        if key in ("sink_blocks", "sink_q"):
+            kwargs[key] = tuple(int(x) for x in value.split(":"))
+        elif key in ("tau", "topk_ratio"):
+            kwargs[key] = float(value)
+        elif key == "order_start":
+            kwargs[key] = int(value)
+        elif key in ("tail", "reblock", "cached"):
+            kwargs[key] = value not in ("0", "false", "no")
+        elif key == "token_aug":
+            kwargs[key] = int(value)
+        else:
+            raise SystemExit(f"--arm {spec!r}: unknown key {key!r}")
+    return Arm(name, **kwargs)
+
+
+def run_arm(arm: Arm, q, k, v, scale):
+    """The arm as production would ask for it: the public entry point, reordered by row index.
+
+    ``key_order_from`` makes the backend plan the grouping itself, which is what a deployment pays.
+    ``cached=True`` hands the HIP entry point an order planned here instead, which is both the
+    cached-planner cost and the check that the grouping used for density and recall is the one the
+    kernel used.
+    """
+    if arm.cached:
+        return sol_attn_hip(q, k, v, tau=arm.tau, scale=scale, topk_ratio=arm.topk_ratio,
+                            sink_blocks=list(arm.sink_blocks), sink_q=list(arm.sink_q),
+                            tail=arm.tail, order=arm.order)
+    return sol_attn(q, k, v, tau=arm.tau, scale=scale, topk_ratio=arm.topk_ratio,
+                    sink_blocks=list(arm.sink_blocks), sink_q=list(arm.sink_q),
+                    tail=arm.tail, token_aug=arm.token_aug,
+                    key_order_from=arm.order_start if arm.reblock else None)
+
+
+def rel_err(x, ref):
+    return float((x.float() - ref).square().sum().sqrt() / ref.square().sum().sqrt())
+
+
+@torch.no_grad()
+def timed(fn, warmup=1, reps=3):
+    for _ in range(warmup):
+        fn()
+    torch.cuda.synchronize()
+    marks = []
+    for _ in range(reps):
+        t0, t1 = torch.cuda.Event(True), torch.cuda.Event(True)
+        t0.record()
+        fn()
+        t1.record()
+        torch.cuda.synchronize()
+        marks.append(t0.elapsed_time(t1))
+    return statistics.median(marks)
+
+
+# --------------------------------------------------------------------- sweep
+
+@torch.no_grad()
+def sweep_one(repo, rec, arms, rows, want_time):
+    raw, scale = load_record(repo, rec)
+    q, k, v = (token_major(x.cuda(), rec["axes"]).contiguous() for x in raw)
+    del raw
+    b, t, h, d = q.shape
+    starts = sorted({a.order_start for a in arms if a.reblock})
+    orders = {s: sol_key_order(q, k, s) for s in starts} if starts else {}
+    ref, masses = reference_and_mass(q, k, v, scale, rows, orders)
+    dense16 = dense_fp16(q, k, v, scale)
+
+    print(f"\n{rec['name']}   step {rec['step']}  {rec.get('who', '')[:56]}")
+    print(f"  T={t}  H={h}  D={d}  blocks={blocks_of(t)}  captured as {rec['axes']}")
+    print(f"  {'arm':<18} {'density':>8} {'recall':>8} {'err/dense32':>12} {'err/dense16':>12}"
+          + f" {'ms':>8} {'x dense':>8}")
+
+    def line(label, row):
+        tail = ""
+        if "error" in row:
+            tail = f"   {row['error']}"
+        elif "order_agree" in row:
+            tail = (f"   grouping agrees to {row['order_agree'] * 100:.4f}%"
+                    f", order passed in: {row.get('ms_cached', float('nan')):.2f} ms")
+        print(f"  {label:<18} {row.get('density', float('nan')):>8.3f} "
+              f"{row.get('recall', float('nan')):>8.4f} "
+              f"{row.get('err_vs_fp32', float('nan')) * 100:>11.2f}% "
+              f"{row.get('err_vs_dense16', float('nan')) * 100:>11.2f}% "
+              f"{row.get('ms', float('nan')):>8.1f} "
+              f"{(base / row['ms'] if want_time and base and 'ms' in row else float('nan')):>7.2f}x"
+              + tail)
+
+    base = timed(lambda: dense_fp16(q, k, v, scale)) if want_time else 0.0
+    # the deployed dense path's own distance from fp32, so the two error columns can never be
+    # read as if fp16 dense were exact
+    head = {"arm": "dense_sdpa16", "density": 1.0, "recall": 1.0,
+            "err_vs_fp32": rel_err(dense_fp16(q, k, v, scale), ref), "err_vs_dense16": 0.0}
+    if want_time:
+        head["ms"] = round(base, 2)
+    line("dense_sdpa16", head)
+
+    results = []
+    for arm in arms:
+        row = {"arm": arm.name, "tau": arm.tau, "topk_ratio": arm.topk_ratio,
+               "token_aug": arm.token_aug, "sink_blocks": list(arm.sink_blocks),
+               "sink_q": list(arm.sink_q), "tail": arm.tail, "reblock": arm.reblock,
+               "order_start": arm.order_start}
+        try:
+            arm = replace(arm, order=orders.get(arm.order_start) if arm.reblock else None)
+            out = run_arm(arm, q, k, v, scale)
+            row["err_vs_fp32"] = rel_err(out, ref)
+            row["err_vs_dense16"] = rel_err(out, dense16)
+            exact = routing(q, k, tau=arm.tau, topk_ratio=arm.topk_ratio,
+                            sink_blocks=arm.sink_blocks, sink_q=arm.sink_q, scale=scale,
+                            order=arm.order)
+            row["density"], row["recall"] = score_mask(masses[arm.order_start if arm.reblock
+                                                             else "plain"], exact)
+            del exact
+            if arm.reblock:
+                # Does the grouping planned here match the one the public entry point derived?
+                # If it does not, this arm's density and recall describe the wrong blocks, so the
+                # check is not decoration: the two paths must agree to rounding.
+                cached = sol_attn_hip(q, k, v, tau=arm.tau, scale=scale,
+                                      topk_ratio=arm.topk_ratio,
+                                      sink_blocks=list(arm.sink_blocks), sink_q=list(arm.sink_q),
+                                      tail=arm.tail, order=arm.order)
+                row["order_agree"] = rel_err(cached, out)
+                row["cached_err_vs_fp32"] = rel_err(cached, ref)
+                del cached
+            del out
+            if want_time:
+                row["ms"] = round(timed(lambda a=arm: run_arm(a, q, k, v, scale)), 2)
+                if arm.reblock:
+                    row["ms_cached"] = round(timed(
+                        lambda a=arm: run_arm(replace(a, cached=True), q, k, v, scale)), 2)
+                    if arm.order_start not in [r.get("planned") for r in results]:
+                        row["planned"] = arm.order_start
+                        row["planner_ms"] = round(
+                            timed(lambda s=arm.order_start: sol_key_order(q, k, s), reps=2), 2)
+        except Exception as exc:
+            row["error"] = f"{type(exc).__name__}: {exc}"[:150]
+        results.append(row)
+        line(arm.name, row)
+    del q, k, v, ref, masses, dense16, orders
+    torch.cuda.empty_cache()
+    return {"name": rec["name"], "step": rec["step"], "who": rec.get("who", ""),
+            "t": t, "heads": h, "blocks": blocks_of(t), "arms": [head, *results]}
+
+
+# ------------------------------------------------------------------ selfcheck
+
+@torch.no_grad()
+def selfcheck(t=1536, heads=4, dim=128, seed=0) -> int:
+    """The port's mask against the eager reference, on CPU, with no kernel involved.
+
+    ``tail=False`` leaves only the exact branch, so reference and port are computing a softmax over
+    the same kept set and must agree. A disagreement is a wrong model of the routing, which is what
+    every density and recall number in the sweep rests on.
+    """
+    from comfy_kitchen.backends.eager.sol_attn import sol_attn as eager
+    torch.manual_seed(seed)
+    q, k, v = (torch.randn(1, t, heads, dim) for _ in range(3))
+    n = blocks_of(t)
+    print(f"selfcheck: eager reference vs the fp32 routing port, T={t} H={heads} D={dim}")
+    worst = 0.0
+    for arm in [Arm("tau0.5", tau=0.5, token_aug=0, tail=False),
+                Arm("tau1.3", tau=TAU, token_aug=0, tail=False),
+                Arm("tau2.5", tau=2.5, token_aug=0, tail=False),
+                Arm("topk0.10", topk_ratio=0.10, token_aug=0, tail=False),
+                Arm("topk0.30", topk_ratio=0.30, token_aug=0, tail=False),
+                Arm("topk0.10_sink", topk_ratio=0.10, token_aug=0, tail=False,
+                    sink_blocks=(0, n // 4)),
+                Arm("tau1.3_sinkq", tau=TAU, token_aug=0, tail=False, sink_q=(0, n // 8)),
+                Arm("tau1.3_both", tau=TAU, token_aug=0, tail=False, sink_blocks=(0, 2),
+                    sink_q=(n // 2, n // 2 + 3))]:
+        want = eager(q, k, v, tau=arm.tau, topk_ratio=arm.topk_ratio, tail=False,
+                     sink_blocks=list(arm.sink_blocks), sink_q=list(arm.sink_q))
+        exact = routing(q, k, tau=arm.tau, topk_ratio=arm.topk_ratio,
+                        sink_blocks=arm.sink_blocks, sink_q=arm.sink_q)
+        err = rel_err(restricted_output(q, k, v, exact, None), want)
+        worst = max(worst, err)
+        print(f"  {arm.name:<16} rel err vs reference {err * 100:9.5f}%   "
+              f"kept blocks {float(exact.float().mean()) * 100:5.1f}%")
+    good = worst < 1e-3
+    print(f"selfcheck: worst {worst * 100:.5f}% — "
+          + ("the port reproduces the reference's routing, so density and recall mean what they say"
+             if good else "MISMATCH: do not trust the density or recall columns"))
+    return 0 if good else 1
+
+
+# ---------------------------------------------------------------------- main
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--repo", default="", help="the directory attn_capture wrote")
+    ap.add_argument("--mode", default="dense", help="which pass of it to score")
+    ap.add_argument("--only", default="", help="substring filter on buffer names")
+    ap.add_argument("--arm", action="append", default=[], help="add an arm, NAME:key=value,...")
+    ap.add_argument("--no-default-arms", action="store_true")
+    ap.add_argument("--frame-blocks", type=int, default=0,
+                    help="64-token blocks per latent frame, which the sink arms protect; 0 derives "
+                         "it as blocks / latent-frames. Approximate by construction: the captured "
+                         "T also holds the prompt and any audio rows, so this places the arm near "
+                         "a first frame rather than exactly on one")
+    ap.add_argument("--latent-frames", type=int, default=31,
+                    help="latent frames in the clip, used only to place the sink arms")
+    ap.add_argument("--rows", type=int, default=1024, help="query rows per chunk in the reference")
+    ap.add_argument("--time", action="store_true", help="median of 3 kernel calls per arm")
+    ap.add_argument("--json", default="", help="write the per-buffer detail here")
+    ap.add_argument("--selfcheck", action="store_true", help="validate the routing port and exit")
+    a = ap.parse_args()
+
+    if a.selfcheck:
+        return selfcheck()
+
+    repo = Path(a.repo).expanduser()
+    manifest = json.loads((repo / f"manifest-{a.mode}.json").read_text())
+    records = [r for r in manifest["records"]
+               if r["kind"] == "attention" and (not a.only or a.only in r["name"])]
+    if not records:
+        raise SystemExit(f"no attention buffers in {repo}/manifest-{a.mode}.json")
+    print(f"sol_sweep: {len(records)} buffers from {repo} (mode {a.mode}); "
+          f"each needs one fp32 reference pass, so this is minutes, not seconds")
+
+    summary, detail = {}, []
+    for rec in records:
+        t = token_count(json.loads(rec["shape"]), rec["axes"])
+        frame_blocks = a.frame_blocks or max(1, round(blocks_of(t) / a.latent_frames))
+        arms = ([] if a.no_default_arms else default_arms(blocks_of(t), frame_blocks))
+        arms += [parse_arm(s) for s in a.arm]
+        out = sweep_one(repo, rec, arms, a.rows, a.time)
+        out["frame_blocks"] = frame_blocks
+        detail.append(out)
+        for row in out["arms"]:
+            summary.setdefault(row["arm"], []).append(row)
+
+    print(f"\n=== mean over {len(records)} buffers ===")
+    print(f"{'arm':<18} {'density':>8} {'recall':>8} {'err/dense32':>12} {'err/dense16':>12}"
+          f" {'ms':>8} {'x dense':>8}")
+    dense_ms = None
+    for name, rows in summary.items():
+        ok = [r for r in rows if "err_vs_fp32" in r or name == "dense_sdpa16"]
+        if not ok:
+            print(f"{name:<18} refused: {rows[0].get('error', '')[:120]}")
+            continue
+
+        def mean(key):
+            values = [r[key] for r in ok if key in r]
+            return sum(values) / len(values) if values else float("nan")
+
+        if name == "dense_sdpa16":
+            dense_ms = mean("ms")
+        speed = dense_ms / mean("ms") if dense_ms == dense_ms and mean("ms") else float("nan")
+        print(f"{name:<18} {mean('density'):>8.3f} {mean('recall'):>8.4f} "
+              f"{mean('err_vs_fp32') * 100:>11.2f}% {mean('err_vs_dense16') * 100:>11.2f}% "
+              f"{mean('ms'):>8.1f} {speed:>7.2f}x")
+    agree = [(r["arm"], r["order_agree"]) for _, rows in summary.items() for r in rows
+             if "order_agree" in r]
+    if agree:
+        worst = max(agree, key=lambda x: x[1])
+        print(f"grouping check: planned order == the kernel's, worst arm {worst[0]} at "
+              f"{worst[1] * 100:.4f}%"
+              + ("  (so the reblocked density and recall are the kernel's)"
+                 if worst[1] < 2e-3 else "  MISMATCH: reblocked density and recall are not"))
+        cached = {}
+        for _, rows in summary.items():
+            for r in rows:
+                if "ms_cached" in r and "ms" in r:
+                    cached.setdefault(r["arm"], []).append((r["ms"], r["ms_cached"]))
+        if cached:
+            print("reblock timing, planned per call -> order passed in (a run plans once per "
+                  "layer per step otherwise):")
+            for name, pairs in cached.items():
+                ms = sum(x for x, _ in pairs) / len(pairs)
+                mc = sum(y for _, y in pairs) / len(pairs)
+                print(f"  {name:<18} {ms:7.2f} -> {mc:6.2f} ms   ({ms / mc:.1f}x)")
+    if a.json:
+        Path(a.json).write_text(json.dumps({"repo": str(repo), "mode": a.mode,
+                                            "buffers": detail}, indent=1))
+        print(f"\nwrote {a.json}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
