@@ -134,43 +134,63 @@ def reference_and_mass(q, k, v, scale, rows, orders=()):
 
 
 def reference_cached(repo, rec, q, k, v, scale, rows, orders, cache_dir):
-    """:func:`reference_and_mass` with the result kept on disk.
+    """:func:`reference_and_mass` with the result kept on disk, per permutation.
 
-    Worth its bytes: the pass is the most expensive thing the sweep does, at T = 32 984 it runs per
-    buffer, and every arm decision after the first run only re-asks the same reference. Re-running a
-    candidate arm against fifteen buffers otherwise spends the hour on ground truth that has not moved.
+    Worth its bytes: the pass is the most expensive thing the sweep does, it runs per buffer, and every
+    arm decision after the first only re-asks the same ground truth. Re-running a candidate against
+    fifteen buffers otherwise spends the hour on a reference that has not moved.
 
-    The key is the buffer's bytes plus the groupings, so a hit means the masses are for the orders this
-    run will actually use. ``orders`` are part of it even though the reference output is not — attention
-    is permutation equivariant, so reordering q, k and v alike permutes the output and nothing else —
-    because the masses are taken in the same pass, and one file holds both. Adding a new
-    ``order_start`` therefore costs a recompute of that buffer, which is the price of the shared pass.
+    Two keys, because they change on different clocks. The file is keyed on the buffer alone, so
+    changing the arm list does not orphan it; the block masses inside are keyed on the permutation they
+    were taken under, since a reordered block holds a different token set and a stale grouping is
+    identified by nothing but its own bytes. A run that needs no grouping therefore hits, and a run
+    that adds one grouping pays one pass and keeps what it already had.
+
+    The reference itself is permutation independent — reordering q, k and v alike permutes the output
+    and nothing else — but it shares the pass with the masses, so it is stored alongside them.
 
     Written through a temporary name: a run interrupted mid-save must not read as a hit.
     """
     if cache_dir is None:
         return reference_and_mass(q, k, v, scale, rows, orders)
+    fingerprint = lambda x: hashlib.sha1(  # noqa: E731
+        x.view(torch.uint8).reshape(-1).cpu().numpy().tobytes()).hexdigest()[:12]
     digest = hashlib.sha256()
     digest.update(f"{rec['name']}|{rows}|".encode())
-    hashed = lambda x: x.view(torch.uint8).reshape(-1).cpu().numpy().tobytes()  # noqa: E731
     for x in (q, k, v):
-        digest.update(hashed(x))
-    for name in sorted(orders):
-        digest.update(name.encode())
-        digest.update(hashed(orders[name]))
+        digest.update(x.view(torch.uint8).reshape(-1).cpu().numpy().tobytes())
     path = cache_dir / f"{rec['name']}-{digest.hexdigest()[:16]}.pt"
+
+    ref, stored = None, {}
     if path.exists():
         blob = torch.load(path, map_location=q.device, weights_only=True)
+        if blob.get("format") == 2:
+            ref, stored = blob["ref"], blob["masses"]
+        else:
+            print(f"  reference: {path.name} is an older format, recomputing")
+    # "plain" is a key of its own: the ungrouped arms need those masses whether or not any arm
+    # regroups, and it is the same tensor every time
+    under = {name: fingerprint(orders[name]) for name in orders}
+    under["plain"] = "plain"
+    missing = sorted({fp for fp in under.values() if fp not in stored})
+    if ref is None or missing:
+        want = {name: orders[name] for name in orders if under[name] in missing}
+        got, masses = reference_and_mass(q, k, v, scale, rows, want)
+        if ref is None:
+            ref = got
+        for name in masses:
+            stored[under.get(name, name)] = masses[name]
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".writing")
+        torch.save({"format": 2, "name": rec["name"], "rows": rows, "ref": ref.cpu(),
+                    "masses": {fp: m.cpu() for fp, m in stored.items()}}, tmp)
+        os.replace(tmp, path)
+        print(f"  reference: {'computed' if got is not None and ref is got else 'reused'}, "
+              f"{len(missing)} grouping(s) added "
+              f"({sum(m.numel() * 4 for m in stored.values()) / 2**20:.0f} MiB of masses cached)")
+    else:
         print(f"  reference: cache hit, the fp32 pass skipped")
-        return blob["ref"], blob["masses"]
-    ref, masses = reference_and_mass(q, k, v, scale, rows, orders)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".writing")
-    torch.save({"ref": ref.cpu(), "masses": {a: b.cpu() for a, b in masses.items()}}, tmp)
-    os.replace(tmp, path)
-    print(f"  reference: computed and cached at {path.name} "
-          f"({path.stat().st_size / 2**20:.0f} MiB)")
-    return ref, masses
+    return ref, {name: stored[under[name]] for name in under}
 
 
 def dense_fp16(q, k, v, scale):
@@ -300,16 +320,23 @@ class Arm:
     notes: str = ""
 
 
-def default_arms(n: int, frame_blocks: int) -> list[Arm]:
-    """The questions on the table, each as one arm.
+def default_arms(n: int, frame_blocks: int, full: bool = False) -> list[Arm]:
+    """The questions still open, each as one arm; ``full`` restores the §10.5 sweep.
 
-    ``frame_blocks`` is how many 64-token blocks one latent frame spans: the sink arms protect a
-    first frame, which is where a video trunk keeps the information every later token reads.
+    Only two arms are default, because two questions are open: what the shipped configuration scores on
+    a given buffer, and what the kernel's int8 staging costs there — the latter varies from 0.26 % to
+    3.2 % and no routing choice can go below it, so it is measured rather than assumed. Everything else
+    on the older list answered its question in §10.5 and costs kernel time to re-ask.
+
+    ``frame_blocks`` is how many 64-token blocks one latent frame spans, which the sink arms protect.
     """
-    aug = TOKEN_AUG_MAX
-    return [
-        Arm("prod", notes=f"shipped: tau {TAU}, aug {aug}"),
+    core = [
+        Arm("prod", notes=f"shipped: tau {TAU}, aug {TOKEN_AUG_MAX}"),
         Arm("all_exact", sink_blocks=(0, n), notes="the staging floor: every block exact"),
+    ]
+    if not full:
+        return core
+    return core + [
         Arm("tau0.9", tau=0.9),
         Arm("tau1.8", tau=1.8),
         Arm("tau1.3_noaug", token_aug=0, notes="does the per-row augmentation pay?"),
@@ -431,7 +458,7 @@ def timed(fn, warmup=1, reps=3):
 
 @torch.no_grad()
 def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cache_dir=None,
-            want_ref=True, split_start=0):
+            want_ref=True, split_start=0, want_sdpa=False, reps=3):
     raw, scale = load_record(repo, rec)
     q, k, v = (token_major(x.cuda(), rec["axes"]).contiguous() for x in raw)
     del raw
@@ -484,11 +511,11 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cach
               f"{(base / row['ms'] if want_time and base and 'ms' in row else float('nan')):>7.2f}x"
               + tail)
 
-    base = timed(lambda: engine_dense(q, k, v)) if want_time else 0.0
+    base = timed(lambda: engine_dense(q, k, v), reps=reps) if want_time else 0.0
     edense = engine_dense(q, k, v)
     # bare fp16 SDPA beside it: where the two disagree, the engine's wrapper — its dtype policy, its
     # layout pass, a fused kernel it selects — is what a speedup or an error is really measured against
-    sdp = dense_fp16(q, k, v, scale)
+    sdp = dense_fp16(q, k, v, scale) if want_sdpa else None
     # the deployed dense path's own distance from fp32, so the two error columns can never be
     # read as if fp16 dense were exact
     head = {"arm": "engine_dense", "density": 1.0, "recall": 1.0,
@@ -498,13 +525,15 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cach
     if want_time:
         head["ms"] = round(base, 2)
     line("engine_dense", head)
-    sdp_row = {"arm": "bare_sdpa16", "density": 1.0, "recall": 1.0,
-               "err_vs_dense16": rel_err(sdp, edense)}
-    if ref is not None:
-        sdp_row["err_vs_fp32"] = rel_err(sdp, ref)
-    if want_time:
-        sdp_row["ms"] = round(timed(lambda: dense_fp16(q, k, v, scale)), 2)
-    line("bare_sdpa16", sdp_row)
+    sdp_row = None
+    if want_sdpa:
+        sdp_row = {"arm": "bare_sdpa16", "density": 1.0, "recall": 1.0,
+                   "err_vs_dense16": rel_err(sdp, edense)}
+        if ref is not None:
+            sdp_row["err_vs_fp32"] = rel_err(sdp, ref)
+        if want_time:
+            sdp_row["ms"] = round(timed(lambda: dense_fp16(q, k, v, scale), reps=reps), 2)
+        line("bare_sdpa16", sdp_row)
 
     results = []
     for arm in arms:
@@ -545,7 +574,7 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cach
                 del cached
             del out
             if want_time:
-                row["ms"] = round(timed(lambda a=arm: run_arm(a, q, k, v, scale)), 2)
+                row["ms"] = round(timed(lambda a=arm: run_arm(a, q, k, v, scale), reps=reps), 2)
                 if arm.reblock and not arm.cached:
                     row["ms_cached"] = round(timed(
                         lambda a=arm: run_arm(replace(a, cached=True), q, k, v, scale)), 2)
@@ -557,11 +586,11 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cach
             row["error"] = f"{type(exc).__name__}: {exc}"[:150]
         results.append(row)
         line(arm.name, row)
-    del q, k, v, ref, masses, edense, orders
+    del q, k, v, ref, masses, edense, orders, sdp
     torch.cuda.empty_cache()
     return {"name": rec["name"], "step": rec["step"], "who": rec.get("who", ""),
             "t": t, "heads": h, "blocks": blocks_of(t),
-            "arms": [head, sdp_row, *results]}
+            "arms": [head, *([sdp_row] if sdp_row is not None else []), *results]}
 
 
 # ------------------------------------------------------------------ selfcheck
@@ -614,6 +643,10 @@ def main() -> int:
     ap.add_argument("--only", default="", help="substring filter on buffer names")
     ap.add_argument("--arm", action="append", default=[], help="add an arm, NAME:key=value,...")
     ap.add_argument("--no-default-arms", action="store_true")
+    ap.add_argument("--full-arms", action="store_true",
+                    help="the whole §10.5 arm list as well: tau sweeps, the no-augmentation and "
+                         "no-tail variants and the sink pairs. Their questions are answered in the "
+                         "doc, so they are no longer default — re-asking costs a kernel call each")
     ap.add_argument("--frame-blocks", type=int, default=0,
                     help="64-token blocks per latent frame, which the sink arms protect; 0 derives "
                          "it as blocks / latent-frames. Approximate by construction: the captured "
@@ -622,7 +655,16 @@ def main() -> int:
     ap.add_argument("--latent-frames", type=int, default=31,
                     help="latent frames in the clip, used only to place the sink arms")
     ap.add_argument("--rows", type=int, default=1024, help="query rows per chunk in the reference")
-    ap.add_argument("--time", action="store_true", help="median of 3 kernel calls per arm")
+    ap.add_argument("--time", action="store_true",
+                    help="median of --reps kernel calls per arm (3 by default)")
+    ap.add_argument("--reps", type=int, default=3,
+                    help="timed calls per arm, after one warm-up. 1 is enough to compare arms that "
+                         "differ by more than a few percent and halves the timing cost")
+    ap.add_argument("--sdpa-control", action="store_true",
+                    help="also time F.scaled_dot_product_attention on the captured operands. Off by "
+                         "default: it costs ten seconds a call, and it has already answered the only "
+                         "question it was added for -- the deployed dense path is ten times faster "
+                         "than it (docs/research/sparse-attention-methods.md 10.9)")
     ap.add_argument("--ref-cache", default="",
                     help="where to keep the fp32 reference and block masses (default: <repo>/refcache). "
                          "About 1 GiB per buffer at this length; a run after the first skips the "
@@ -694,7 +736,7 @@ def main() -> int:
     for rec in records:
         t = token_count(json.loads(rec["shape"]), rec["axes"])
         frame_blocks = a.frame_blocks or max(1, round(blocks_of(t) / a.latent_frames))
-        arms = ([] if a.no_default_arms else default_arms(blocks_of(t), frame_blocks))
+        arms = ([] if a.no_default_arms else default_arms(blocks_of(t), frame_blocks, a.full_arms))
         arms += [parse_arm(s, spans) for s in a.arm]
         if a.stale_order_from:
             arms += [replace(arm, name=arm.name + "~stale", order_ref="stale")
@@ -711,7 +753,8 @@ def main() -> int:
         out = sweep_one(repo, rec, arms, a.rows, a.time,
                         0 if a.no_split_errors else frame_blocks, stale=stale,
                         cache_dir=cache_dir, want_ref=not a.timing_only,
-                        split_start=max(0, a.video_start))
+                        split_start=max(0, a.video_start), want_sdpa=a.sdpa_control,
+                        reps=a.reps)
         out["frame_blocks"] = frame_blocks if not a.no_split_errors else 0
         detail.append(out)
         for row in out["arms"]:
