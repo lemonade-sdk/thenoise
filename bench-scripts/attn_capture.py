@@ -1,0 +1,196 @@
+#!/usr/bin/env python
+"""Run a project's entry point with attention recording installed, and keep the buffers.
+
+    .venv/bin/python bench-scripts/attn_capture.py --out buffers/h3 --preset h3-clip \
+        --steps 2,10,19 --layers 0,mid,-1 --stats -- \
+        .venv/bin/python -m thenoise video --checkpoint /path/to/h3.safetensors --prompt "..."
+
+The command after ``--`` is the one you would have typed: an interpreter and a ``-m`` are stripped,
+so a copied command line works as it stands.
+
+The engine is not modified: the patch goes on in this process, around the run, and comes off on the
+way out, so nothing about capturing can leak into what ships. Whatever the run wrote goes to
+``--out`` as one safetensors per recorded call plus ``manifest.json``, and the command line, the
+environment that changes results, the git sha and the torch build go to ``run.json`` beside them — a
+capture is meant to be repeatable by someone who was not there.
+
+It is not engine-specific. ``--patch`` and ``--step-patch`` say which function to wrap and which
+callable opens a denoising step; the defaults are the H3 trunk, which is the stream the survey
+prices highest (docs/research/sparse-attention-methods.md §8), and the recorder itself knows nothing
+about thenoise.
+
+Two things worth knowing before a long run. ``--attention full`` in the tail keeps the trajectory
+dense, which is what a reference repository wants; capturing an ``optimized`` run is also interesting
+— the diff between the two trajectories is the feedback a buffer repository cannot see (§10). And
+step 0 is never recorded: it is the step that counts the layers ``mid`` and ``-1`` resolve against.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import runpy
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from attn_recorder import Capture, Patch
+
+#: Pinned generation parameters, so a capture says what it was made from. Flags already in the
+#: command tail win over these: a preset is a default, not a straitjacket.
+PRESETS = {
+    "h3-clip": {"--seed": "7", "--steps": "20", "--width": "1344", "--height": "768",
+                "--frames": "124", "--attention": "full"},
+    "h3-clip-720p": {"--seed": "7", "--steps": "20", "--width": "1280", "--height": "720",
+                     "--frames": "124", "--attention": "full"},
+    "h3-still": {"--seed": "7", "--steps": "6", "--width": "2048", "--height": "2048",
+                 "--attention": "full"},
+    "ltx-5s": {"--seed": "7", "--steps": "8", "--width": "768", "--height": "512",
+               "--frames": "121", "--attention": "full"},
+    "wan-14b": {"--seed": "7", "--steps": "40", "--width": "832", "--height": "480",
+                "--frames": "33", "--attention": "full"},
+}
+
+#: H3's two attention seams. The trunk keeps operands token-major for the sparse kernel and
+#: transposes them for the dense one, so the two patches carry different axes — the recorder does not
+#: guess, it is told. Other models go through ``thenoise.utils.attention:attention`` (head-major,
+#: and it accepts ``[q, k, v]`` as one argument); swap that in with --patch when capturing them, and
+#: do not patch both at once for H3, which records the same call twice.
+DEFAULT_PATCHES = [Patch("thenoise.dit.h3.trunk", "attend", axes="B,H,L,D"),
+                   Patch("thenoise.dit.h3.trunk", "sol_attention", axes="B,T,H,D")]
+
+#: One callable per model that opens a denoising step. Only one model is resident per run, so only
+#: one of these fires; the rest are inert lookups that never bind a call.
+DEFAULT_STEP = [Patch("thenoise.dit.h3.av", "H3AVDiT.forward", kind="step"),
+                Patch("thenoise.dit.wan_video.model", "WanNativeDiT.forward", kind="step"),
+                Patch("thenoise.dit.ltx_video.transformer", "LTX2VideoTransformer3DModel.forward",
+                      kind="step")]
+
+
+def parse_patch(spec: str, kind: str) -> Patch:
+    """``pkg.mod:name``, with ``@scale_arg`` and ``#B,H,L,D`` optional."""
+    module, _, rest = spec.partition(":")
+    rest, _, axes = rest.partition("#")
+    name, _, scale = rest.partition("@")
+    if not name:
+        raise SystemExit(f"--patch {spec!r}: give a module and a name, e.g. pkg.mod:attend")
+    return Patch(module, name, scale=scale or None, kind=kind,
+                 axes=axes.replace(",", "").upper() or "B,T,H,D")
+
+
+def merge(argv_tail, preset: str) -> list[str]:
+    wanted = PRESETS[preset]
+    out = list(argv_tail)
+    for flag, value in wanted.items():
+        if flag not in out:
+            out += [flag, value]
+    return out
+
+
+def split_command(tail: list[str], forced: str) -> tuple[str, str, list[str]]:
+    """``(module, script, args)`` from a copied-out command line.
+
+    A launcher that makes people rewrite their command line is one they stop using, so an interpreter
+    and a ``-m`` are stripped here rather than refused: what runs is the module or script, and what is
+    left is its arguments.
+    """
+    head = tail[0]
+    if head == "-m":
+        return (forced or tail[1]), "", tail[2:]
+    if Path(head).name.startswith(("python", "uv", "poetry")) or head.endswith(("/python", "/python3")):
+        rest = tail[1:]
+        while rest and rest[0].startswith("-") and rest[0] != "-m":
+            rest = rest[1:]
+        if rest and rest[0] == "-m":
+            return (forced or rest[1]), "", rest[2:]
+        return forced, rest[0], rest[1:]
+    if head.endswith((".py", ".pyw")):
+        return forced, head, tail[1:]
+    return (forced or head), "", tail[1:]
+
+
+def context() -> dict:
+    """What a rerun would need that the command line does not carry."""
+    try:
+        sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True,
+                             text=True, timeout=10).stdout.strip()
+    except Exception:
+        sha = ""
+    env = {k: v for k, v in os.environ.items()
+           if k.startswith(("TORCH_", "HIP", "ROCR", "MIOPEN", "HSA", "PYTORCH", "THENOISE"))}
+    import torch
+    return {"argv": sys.argv[:], "git": sha, "host": platform.node(),
+            "python": platform.python_version(), "torch": torch.__version__,
+            "hip": str(torch.version.hip), "gpu": torch.cuda.get_device_name(0)
+            if torch.cuda.is_available() else "", "env": env}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True, help="where the buffer repository goes")
+    ap.add_argument("--preset", choices=sorted(PRESETS), default="",
+                    help="pinned generation parameters, skipped for any flag the tail already sets")
+    ap.add_argument("--layers", default="0,mid,-1", help="layer ordinals: 0,mid,-1 or 0,20,39")
+    ap.add_argument("--mode", default="dense",
+                    help="a name for this pass, so passes can share one directory: it prefixes the "
+                         "buffers and names manifest-<mode>.json / run-<mode>.json")
+    ap.add_argument("--steps", default="all", help="step indices to keep, or all")
+    ap.add_argument("--patch", action="append", default=[],
+                    help="add pkg.mod:name (optionally name@scale_arg) to what is recorded")
+    ap.add_argument("--step-patch", action="append", default=[],
+                    help="add pkg.mod:Klass.forward, called once per denoising step")
+    ap.add_argument("--no-default-patches", action="store_true")
+    ap.add_argument("--dense", action="store_true",
+                    help="also store an fp32 attention over the same tensors")
+    ap.add_argument("--stats", action="store_true",
+                    help="also store the proxy-row moments and mass-at-budget a router would see")
+    ap.add_argument("--max-gib", type=float, default=1.5,
+                    help="skip a call whose Q/K/V exceed this, rather than fill the disk")
+    ap.add_argument("--entry", default="", help="module to run, when the command does not say")
+    ap.add_argument("tail", nargs=argparse.REMAINDER,
+                    help="-- then the command line the project would have been given, e.g.\n"
+                         "     .venv/bin/python -m thenoise video --checkpoint ... --prompt ...\n"
+                         "   or  -m thenoise video ...  or  train.py --config ...")
+    a = ap.parse_args()
+
+    tail = [x for x in a.tail if x != "--"]
+    if not tail:
+        raise SystemExit("give the command to run after --")
+    entry, script, rest = split_command(tail, a.entry)
+    argv_tail = merge(rest, a.preset) if a.preset else rest
+
+    patches = ([] if a.no_default_patches else list(DEFAULT_PATCHES) + list(DEFAULT_STEP))
+    patches += [parse_patch(s, "attention") for s in a.patch]
+    patches += [parse_patch(s, "step") for s in a.step_patch]
+
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"run-{a.mode}.json").write_text(json.dumps(
+        {**context(), "preset": a.preset, "mode": a.mode, "layers": a.layers, "steps": a.steps,
+         "patches": [f"{p.module}.{p.name}:{p.kind}" for p in patches]}, indent=2))
+
+    sys.argv = [script or entry, *argv_tail]
+    print(f"attn_capture: {script or entry} {' '.join(argv_tail)}\n           -> {out}", flush=True)
+    t0 = time.time()
+    with Capture(out, patches, layers=a.layers, steps=a.steps, dense=a.dense, stats=a.stats,
+                 max_bytes=int(a.max_gib * 2**30), note=" ".join(argv_tail), mode=a.mode) as cap:
+        try:
+            if script:
+                runpy.run_path(script, run_name="__main__")
+            else:
+                runpy.run_module(entry, run_name="__main__", alter_sys=True)
+        except SystemExit as exit_:
+            code = exit_.code if isinstance(exit_.code, int) else 0
+            print(f"attn_capture: the run exited with {code}", flush=True)
+        finally:
+            files = sorted(out.glob("*.safetensors"))
+            gib = sum(f.stat().st_size for f in files) / 2**30
+            print(f"attn_capture: {len(files)} buffers, {gib:.2f} GiB in {time.time() - t0:.0f} s; "
+                  f"skipped {cap.skipped}; {cap.per_step[:2]} layers per step", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
