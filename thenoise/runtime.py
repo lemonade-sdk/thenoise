@@ -68,6 +68,10 @@ class ModelPaths:
             return {"": self.dit_path, "low": self.dit_low_path}
         return {"": self.dit_path}
 
+    def path_of(self, role: str) -> str:
+        """The file for ``role``: its ``<role>_path`` attribute, else ``extra_paths[role]``."""
+        return getattr(self, f"{role}_path", "") or self.extra_paths.get(role, "")
+
 
 class NotLoadedError(RuntimeError):
     """Raised when no model is loaded."""
@@ -128,7 +132,7 @@ class Runtime:
         name = cls.name
         # Model declares its components.
         missing = [component.replace("_", "-") for component in cls.REQUIRED_COMPONENTS
-                   if not getattr(paths, f"{component}_path", "")]
+                   if not paths.path_of(component)]
         if missing:
             raise ValueError(f"{name} needs --{' and --'.join(missing)}")
 

@@ -81,12 +81,14 @@ def test_every_role_has_a_flag_a_command_can_be_given():
     """
     from argparse import ArgumentParser
 
-    from thenoise.cli import _add_av_components, _add_dit_low, _add_model_paths, build_parser
+    from thenoise.cli import (_add_av_components, _add_dit_low, _add_mesh_components,
+                              _add_model_paths, build_parser)
 
     parser = ArgumentParser()
     _add_model_paths(parser, required=False)
     _add_dit_low(parser)
     _add_av_components(parser)
+    _add_mesh_components(parser)
     declared = parser.format_help()
     assert all(role_label(role) in declared for role in ROLES), [
         role_label(role) for role in ROLES if role_label(role) not in declared]
@@ -239,6 +241,21 @@ def test_a_recipe_of_local_files_becomes_the_paths_a_load_wants(local_recipe, tm
     assert paths.vae_path == str(local_recipe["vae"])
     assert paths.text_encoder_path == str(local_recipe["text_encoder"])
     assert paths.extra_paths == {UPSCALER_ROLE: str(local_recipe["spatial_upscaler"])}
+
+
+def test_a_shape_recipe_hands_its_codecs_to_the_adapter_under_the_recipe_words(tmp_path):
+    """Roles that need no rename still have to survive the trip: only the one role that is
+    renamed is covered elsewhere, so an extras filter narrowed by hand drops these quietly."""
+    files = {role: tmp_path / f"{role}.safetensors"
+             for role in ("main", "clip_vision", "shape_vae", "texture_vae")}
+    for one in files.values():
+        one.write_bytes(b"x")
+    recipe_file(tmp_path, "user.Shape", checkpoints={role: str(one)
+                                                     for role, one in files.items()})
+    paths = paths_of(_args(recipe="user.Shape", recipe_dir=[str(tmp_path)]))
+    assert paths.dit_path == str(files["main"])
+    assert paths.extra_paths == {role: str(files[role])
+                                 for role in ("clip_vision", "shape_vae", "texture_vae")}
 
 
 def test_a_flag_replaces_the_recipe_file_for_its_role(local_recipe, tmp_path):
