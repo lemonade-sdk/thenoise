@@ -41,15 +41,15 @@ from attn_recorder import Capture, Patch
 #: Pinned generation parameters, so a capture says what it was made from. Flags already in the
 #: command tail win over these: a preset is a default, not a straitjacket.
 PRESETS = {
-    "h3-clip": {"--seed": "7", "--steps": "20", "--width": "1344", "--height": "768",
+    "h3-clip": {"--seed": "7", "--steps": "8", "--width": "1344", "--height": "768",
                 "--frames": "124", "--attention": "full"},
-    "h3-clip-720p": {"--seed": "7", "--steps": "20", "--width": "1280", "--height": "720",
+    "h3-clip-720p": {"--seed": "7", "--steps": "8", "--width": "1280", "--height": "720",
                      "--frames": "124", "--attention": "full"},
     "h3-still": {"--seed": "7", "--steps": "6", "--width": "2048", "--height": "2048",
                  "--attention": "full"},
     "ltx-5s": {"--seed": "7", "--steps": "8", "--width": "768", "--height": "512",
                "--frames": "121", "--attention": "full"},
-    "wan-14b": {"--seed": "7", "--steps": "40", "--width": "832", "--height": "480",
+    "wan-14b": {"--seed": "7", "--steps": "4", "--width": "832", "--height": "480",
                 "--frames": "33", "--attention": "full"},
 }
 
