@@ -98,6 +98,16 @@ def reference_and_mass(q, k, v, scale, rows, orders=()):
     strips = {"plain": torch.empty((t, n), dtype=torch.float32, device=q.device)}
     for start in orders:
         strips[start] = torch.empty((t, n), dtype=torch.float32, device=q.device)
+
+    def grouped(strip):
+        """Rows grouped into query blocks. The last block is ragged — a captured T is the clip's
+        tokens plus the prompt's, so it is rarely a whole number of blocks — and its mean is over
+        the rows that exist, or that block's mass would be diluted by the padding."""
+        padded = F.pad(strip, (0, 0, 0, pad - t)).view(n, BLOCK, n)
+        return padded.sum(1) / live.view(-1, 1)
+
+    live = torch.full((n,), float(BLOCK), device=q.device)
+    live[-1] = float(t - (n - 1) * BLOCK)
     masses = {key: torch.zeros((b, h, n, n), device=q.device) for key in strips}
     qt, kt, vt = (x.permute(0, 2, 1, 3) for x in (q, k, v))
     for head in range(h):
@@ -113,10 +123,9 @@ def reference_and_mass(q, k, v, scale, rows, orders=()):
                 po = p.index_select(1, order)
                 strips[start][r0:r1] = F.pad(po, (0, pad - t)).view(r1 - r0, n, BLOCK).sum(-1)
             del p
-        masses["plain"][0, head] = strips["plain"].view(n, BLOCK, n).mean(1)
+        masses["plain"][0, head] = grouped(strips["plain"])
         for start in keyed:
-            masses[start][0, head] = (strips[start].index_select(0, rows_of[start])
-                                      .view(n, BLOCK, n).mean(1))
+            masses[start][0, head] = grouped(strips[start].index_select(0, rows_of[start]))
         del qh, kh, vh
     return out, masses
 

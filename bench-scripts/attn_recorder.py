@@ -104,6 +104,31 @@ def caller_module(max_depth: int = 10):
     return None
 
 
+def module_path(target: torch.nn.Module, max_depth: int = 8) -> str:
+    """Where this module sits in the model, e.g. ``H3AVDiT.blocks.23.attn``.
+
+    The code path says ``Attention.forward`` for every block of the trunk, which names nothing: a
+    layer selection is written against the architecture, and the architecture's own names come from
+    walking the enclosing ``self`` objects and locating each one inside the next. Runs once per
+    distinct caller, not per call.
+    """
+    parts = []
+    child = target
+    frame = sys._getframe(1)
+    while frame and len(parts) < 3:
+        above = frame.f_locals.get("self")
+        if isinstance(above, torch.nn.Module) and above is not child:
+            name = next((n2 for n2, m2 in above.named_modules() if m2 is child), None)
+            if name:
+                parts.append((type(above).__name__, name))
+                child = above
+        frame = frame.f_back
+    if not parts:
+        return type(target).__name__
+    root, path = parts[-1]
+    return ".".join([f"{root}.{path}"] + [inner for _, inner in reversed(parts[:-1])])
+
+
 def caller_chain(max_depth: int = 8) -> str:
     """The project frames above the hook, innermost first — what a layer ordinal actually is.
 
@@ -209,7 +234,8 @@ class Capture:
             key = caller_module() or original
             ordinal = self.layer_ordinal(key)
             if ordinal not in self.who:
-                self.who[ordinal] = caller_chain()
+                self.who[ordinal] = (module_path(key) if isinstance(key, torch.nn.Module)
+                                     else caller_chain())
             within = max(self.calls - 1, 0)
             if self.wanted(ordinal, within):
                 try:
