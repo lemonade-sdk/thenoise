@@ -104,6 +104,24 @@ def caller_module(max_depth: int = 10):
     return None
 
 
+def caller_chain(max_depth: int = 8) -> str:
+    """The project frames above the hook, innermost first — what a layer ordinal actually is.
+
+    Ordinals say "the fifth thing that called attention", which is only useful once you know whether
+    that was a trunk block, a refiner block or the audio branch. Recorded once per ordinal, so the
+    frame walk costs what a run of layers costs, not what a run of calls costs.
+    """
+    parts = []
+    frame = sys._getframe(1)
+    while frame and len(parts) < 3:
+        name = frame.f_code.co_qualname or frame.f_code.co_name
+        # Our own frames, and the shim torch._dynamo.disable puts in front of the hook.
+        if not name.startswith(("caller_", "Capture.", "DisableContext", "_fn")):
+            parts.append(name)
+        frame = frame.f_back
+    return "<".join(parts)
+
+
 def _resolve(spec: str, n: int) -> set[int]:
     """``"0,mid,-1"`` over ``n`` calls."""
     out = set()
@@ -133,6 +151,7 @@ class Capture:
         self.seen: dict[int, int] = {}
         self.layer_of: dict[int, int] = {}
         self.records: list[dict] = []
+        self.who: dict[int, str] = {}
         self._saved: list[tuple[object, str, object]] = []
         self.has_step_marker = any(p.kind == "step" for p in self.patches)
         self.skipped = {"layer": 0, "step": 0, "size": 0}
@@ -189,15 +208,22 @@ class Capture:
             self.calls += 1
             key = caller_module() or original
             ordinal = self.layer_ordinal(key)
-            if self.wanted(ordinal):
+            if ordinal not in self.who:
+                self.who[ordinal] = caller_chain()
+            within = max(self.calls - 1, 0)
+            if self.wanted(ordinal, within):
                 try:
-                    self._record(patch, args, kwargs, ordinal, wrapper)
+                    self._record(patch, args, kwargs, ordinal, within)
                 except Exception as exc:  # a failed capture must not break the run
                     print(f"attn_capture: {patch.module}.{patch.name}: "
                           f"{type(exc).__name__}: {exc}")
             return original(*args, **kwargs)
         wrapper._fanned = False
-        return wrapper
+        # A capture hook is Python, and Dynamo guarding on ``id(module)`` recompiles until it gives
+        # up (seen: 64 recompiles of the block containing it). One deliberate break per call site is
+        # cheaper and honest: the operands are recorded as they really are, and the surrounding
+        # graph continues on either side of it.
+        return torch._dynamo.disable(wrapper)
 
     def rebind_stale(self, original, wrapper, patch) -> None:
         """Point every module that had already imported the original at the wrapper instead.
@@ -232,20 +258,27 @@ class Capture:
             self.layer_of[token] = len(self.layer_of)
         return self.layer_of[token]
 
-    def wanted(self, ordinal: int) -> bool:
+    def wanted(self, ordinal: int, within: int | None = None) -> bool:
         """Whether this call is one we keep.
 
+        ``0,mid,-1`` is a statement about a *step* — first, middle and last attention call inside it —
+        so it resolves against the position in the step, not the global first-sight ordinal. Those
+        differ by whatever calls attention outside the block loop, which on H3 is two call sites
+        before the first step and shifts every block by two if you use the ordinal.
+
         Step 0 is never recorded when the run has a step marker: it is the step that discovers how
-        many layers a step holds, which is what ``mid`` and ``-1`` in the layer spec resolve against.
-        With no marker installed there is no step to wait for, so nothing is filtered on it.
+        many calls a step holds, which is what ``mid`` and ``-1`` resolve against. With no marker
+        installed there is no step to wait for, so nothing is filtered on it and the ordinal is used.
         """
         if self.has_step_marker and self.step < 1:
             self.skipped["step"] += 1
             return False
-        if self.layers != "all" and ordinal not in _resolve(self.layers,
-                                                            max(self.per_step[-1] if self.per_step else 0, 1)):
-            self.skipped["layer"] += 1
-            return False
+        if self.layers != "all":
+            slot = within if (self.has_step_marker and within is not None) else ordinal
+            n = self.per_step[-1] if (self.has_step_marker and self.per_step) else len(self.layer_of)
+            if slot not in _resolve(self.layers, max(n, 1)):
+                self.skipped["layer"] += 1
+                return False
         if self.steps != "all" and self.step not in {int(x) for x in self.steps.split(",") if x.strip() != ""}:
             self.skipped["step"] += 1
             return False
@@ -253,20 +286,21 @@ class Capture:
 
     # -------------------------------------------------------------------- record
 
-    def _record(self, patch: Patch, args, kwargs, ordinal: int, wrapper) -> None:
+    def _record(self, patch: Patch, args, kwargs, ordinal: int, within: int | None) -> None:
         q, k, v = patch.qkv(args, kwargs)
         nbytes = sum(t.numel() * t.element_size() for t in (q, k, v))
         if nbytes > self.max_bytes:
             self.skipped["size"] += 1
             return
         scale = patch.pick_scale(args, kwargs)
-        name = (f"{self.mode}_step{self.step:03d}_layer{ordinal:03d}"
-                f"_{patch.name.replace('.', '_')}")
+        slot = within if (self.has_step_marker and within is not None) else ordinal
+        name = (f"{self.mode}_step{self.step:03d}_i{slot:03d}_{patch.name.replace('.', '_')}")
         tensors = {"q": q.detach().contiguous(), "k": k.detach().contiguous(),
                    "v": v.detach().contiguous()}
         meta = {
             "mode": self.mode,
-            "step": str(self.step), "layer": str(ordinal), "kind": patch.kind,
+            "step": str(self.step), "index": str(slot), "layer": str(ordinal),
+            "who": self.who.get(ordinal, ""), "kind": patch.kind,
             "patch": f"{patch.module}.{patch.name}", "call": str(self.calls),
             "shape": json.dumps(list(q.shape)), "axes": patch.axes,
             "dtype": str(q.dtype).replace("torch.", ""),
@@ -292,8 +326,9 @@ class Capture:
         manifest = {
             "captured": len(self.records),
             "skipped": self.skipped,
-            "layers_per_step": self.per_step[:2],
+            "calls_per_step": self.per_step[:2],
             "rebound": getattr(self, "rebound", []),
+            "who": {str(k2): v for k2, v in sorted(self.who.items())},
             "note": self.note,
             "torch": torch.__version__,
             "records": self.records,
