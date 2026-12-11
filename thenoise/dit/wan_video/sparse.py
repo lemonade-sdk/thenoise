@@ -1,9 +1,10 @@
-"""Sol attention on the Wan trunk: which rows a routed step keeps exact.
+"""Sol attention on the Wan trunk: the recipe, and which rows a routed step keeps exact.
 
 The kernel's rules and the gates every run passes are in
-:mod:`thenoise.utils.sol_attention`. What is Wan's own is a sink range and where the window
-comes from: its self-attention carries no mask, and the prompt reaches the trunk through
-cross-attention, which is far too short to route and is never offered a plan.
+:mod:`thenoise.utils.sol_attention`. What is Wan's own is the shipped configuration -- a
+threshold, a window, how much augmentation to ask for -- plus a sink range and where the
+window comes from: its self-attention carries no mask, and the prompt reaches the trunk
+through cross-attention, which is far too short to route and is never offered a plan.
 """
 
 from __future__ import annotations
@@ -14,7 +15,16 @@ import torch
 
 from thenoise.samplers import sigma_at
 from thenoise.utils.attention import DEFAULT_ATTENTION
-from thenoise.utils.sol_attention import BLOCK, WINDOW, SolAttention, route
+from thenoise.utils.sol_attention import BLOCK, TOKEN_AUG_MAX, SolAttention, route
+
+#: Wan's shipped ``optimized`` attention: the threshold alone. Nothing here has been measured
+#: against a budget -- every budget number in the research notes came off an H3 capture, whose
+#: sequence carries the prompt and audio rows this trunk hands to cross-attention instead -- so
+#: this stays the shipped choice until this trunk has its own measurement.
+TAU = 1.3
+#: Percents of the descent inside which routing is used. Its beginning stays dense, being
+#: where a clip commits to what it shows.
+WINDOW = (0.2, 1.0)
 
 
 def wan_sinks(tokens_per_frame: int) -> Tuple[int, int]:
@@ -52,4 +62,4 @@ def wan_plan(*, tokens: int, tokens_per_frame: int, dtype: torch.dtype, head_dim
     """
     return route(tokens=tokens, sigma=sigma, method=method,
                  sinks=wan_sinks(tokens_per_frame), device=device, dtype=dtype,
-                 head_dim=head_dim, window=window)
+                 head_dim=head_dim, window=window, tau=TAU, token_aug=TOKEN_AUG_MAX)

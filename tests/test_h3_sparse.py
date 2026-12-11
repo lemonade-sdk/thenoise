@@ -19,9 +19,10 @@ import thenoise.dit.h3.trunk as trunk
 import thenoise.utils.sol_attention as sol
 from test_dit_h3_av import _av_dit, _av_layout, _run
 from thenoise.dit.h3.layout import Layout
-from thenoise.dit.h3.sparse import SolAttention, sol_plan, sol_sinks, window_sigmas
-from thenoise.utils.sol_attention import (BLOCK, DTYPES, MIN_TOKENS, TAU,
-                                          TOKEN_AUG_MAX, WINDOW, routing_unavailable)
+from thenoise.dit.h3.sparse import (TAU, TOKEN_AUG, TOPK, WINDOW, SolAttention, sol_plan,
+                                    sol_sinks, window_sigmas)
+from thenoise.utils.sol_attention import (BLOCK, DTYPES, MIN_TOKENS, TOKEN_AUG_MAX,
+                                          route, routing_unavailable)
 from conftest import kernels_at
 
 #: A box's verdict is memoized on the device, so these are hashable; nothing here needs a
@@ -109,11 +110,25 @@ def test_a_packing_that_starts_with_the_video_has_nothing_to_protect():
 
 
 def test_the_window_is_read_on_the_schedule_the_run_is_stepping_through():
-    high, low = window_sigmas(SCHEDULE)
-    last = SCHEDULE.shape[0] - 1
-    assert high == pytest.approx(float(SCHEDULE[round(WINDOW[0] * last)]))
-    assert low == pytest.approx(float(SCHEDULE[round(WINDOW[1] * last)]))
-    assert high > low
+    for window in [(0.2, 1.0), (0.35, 0.8), WINDOW]:
+        high, low = window_sigmas(SCHEDULE, window)
+        last = SCHEDULE.shape[0] - 1
+        assert high == pytest.approx(float(SCHEDULE[round(window[0] * last)]))
+        assert low == pytest.approx(float(SCHEDULE[round(window[1] * last)]))
+        assert high >= low
+
+
+def test_every_step_of_a_run_is_routed(kernel_present):
+    """No dense warm-up: the shipped window spans the schedule, so a run's first and last
+    sigma both get a plan.
+
+    The earliest steps used to be held dense because a run decides its structure there. That
+    is not something a per-call metric can weigh -- comparing pixels against a reference that
+    has already diverged cannot rank a step that changes what the clip is about -- so it went
+    on a blind same-seed A/B, and it is the largest speed item left in attention.
+    """
+    for sigma in SCHEDULE.tolist():
+        assert _plan(sigma=sigma) is not None
 
 
 def test_a_two_step_schedule_leaves_every_step_inside_the_window():
@@ -129,7 +144,24 @@ def test_a_two_step_schedule_leaves_every_step_inside_the_window():
 
 
 def test_a_long_bf16_clip_on_a_gpu_with_the_kernel_goes_sparse(kernel_present):
-    assert _plan() == SolAttention(TAU, TOKEN_AUG_MAX, *sol_sinks(_lay()))
+    sinks, dense_rows = sol_sinks(_lay())
+    assert _plan() == SolAttention(TAU, TOKEN_AUG, sinks, dense_rows,
+                                   topk_ratio=TOPK, key_order_from=sinks[1] * BLOCK)
+
+
+def test_grouping_starts_where_the_sinks_stop(kernel_present):
+    """A sink range names rows by position and a row order moves rows, so the two only agree
+    while the protected prefix keeps its places: grouping begins at the first row past it.
+
+    Below that row the kernel reorders queries as well as keys, which is also why a query sink
+    cannot protect a video row by range -- it would name whatever landed there.
+    """
+    lay = _lay()
+    sinks, _ = sol_sinks(lay)
+    plan = _plan(layout=lay)
+    assert plan.key_order_from == sinks[1] * BLOCK
+    assert plan.key_order_from >= lay.video_span[0]
+    assert plan.token_aug == 0
 
 
 def test_fp16_operands_go_sparse_too(kernel_present):
@@ -183,11 +215,36 @@ def test_a_request_for_optimized_attention_asks_past_the_crossover(kernel_presen
     assert _plan(layout=tiny, method="optimized") is not None
 
 
-def test_the_defaults_are_the_releases():
+def test_the_kernel_defaults_are_the_releases():
     """Pinned to the reference's, so a local edit is a decision and not a slip."""
-    assert (TAU, MIN_TOKENS, WINDOW) == (1.3, 12288, (0.2, 1.0))
-    assert (BLOCK, TOKEN_AUG_MAX) == (64, 256)
+    assert (MIN_TOKENS, BLOCK, TOKEN_AUG_MAX) == (12288, 64, 256)
     assert DTYPES == (torch.bfloat16, torch.float16)
+
+
+def test_the_shipped_recipe_is_the_measured_one():
+    """These four are what ships: 10.10 of the research notes measured the budget against the
+    threshold on fifteen buffers, and the augmentation is not a free extra next to a row order.
+    """
+    assert (TAU, TOPK, TOKEN_AUG, WINDOW) == (1.3, 0.10, 0, (0.0, 1.0))
+
+
+def test_an_order_and_an_augmentation_are_alternatives(kernel_present):
+    """The kernel takes the pooled tail per row once blocks hold similar keys and refuses the
+    pair, so the refusal belongs here too: a recipe that asks for both is a decision that has
+    to be made, not a combination that quietly loses one of its halves.
+    """
+    with pytest.raises(ValueError, match="alternatives"):
+        route(tokens=MIN_TOKENS, sigma=0.5, method="optimized", sinks=(0, 1), device=CUDA,
+              dtype=torch.bfloat16, head_dim=HEAD_WIDTH, tau=TAU,
+              key_order_from=BLOCK, token_aug=64)
+
+
+def test_a_grouping_row_must_be_a_whole_block(kernel_present):
+    """Sinks and grouping are counted in blocks, so a row in the middle of one would make both
+    sides disagree about where a block starts."""
+    with pytest.raises(ValueError, match="multiple of"):
+        route(tokens=MIN_TOKENS, sigma=0.5, method="optimized", sinks=(0, 1), device=CUDA,
+              dtype=torch.bfloat16, head_dim=HEAD_WIDTH, tau=TAU, key_order_from=BLOCK + 1)
 
 
 # ---------------------------------------------------------------- the plumbing

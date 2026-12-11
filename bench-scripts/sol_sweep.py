@@ -42,7 +42,12 @@ from comfy_kitchen import sol_attn                        # noqa: E402
 from comfy_kitchen.backends.hip import sol_attn as sol_attn_hip, sol_key_order   # noqa: E402
 
 from thenoise.utils.attention import attention as engine_attention   # noqa: E402
-from thenoise.utils.sol_attention import BLOCK, TAU, TOKEN_AUG_MAX   # noqa: E402
+from thenoise.utils.sol_attention import BLOCK   # noqa: E402
+
+#: The configuration budget routing replaced: threshold and per-row augmentation, no grouping.
+#: Written here rather than read from production, so that changing what ships cannot silently
+#: move the reference an arm is measured against.
+REF_TAU, REF_AUG = 1.3, 256
 
 
 # ------------------------------------------------------------------ operands
@@ -306,9 +311,9 @@ class Arm:
     """One kernel invocation. ``order`` is filled in per buffer for the reblocked arms."""
 
     name: str
-    tau: float = TAU
+    tau: float = REF_TAU
     topk_ratio: float = 0.0
-    token_aug: int = TOKEN_AUG_MAX
+    token_aug: int = REF_AUG
     sink_blocks: tuple = (0, 0)
     sink_q: tuple = (0, 0)
     tail: bool = True
@@ -331,7 +336,7 @@ def default_arms(n: int, frame_blocks: int, full: bool = False) -> list[Arm]:
     ``frame_blocks`` is how many 64-token blocks one latent frame spans, which the sink arms protect.
     """
     core = [
-        Arm("prod", notes=f"shipped: tau {TAU}, aug {TOKEN_AUG_MAX}"),
+        Arm("tau_ref", notes=f"pre-budget configuration: tau {REF_TAU}, aug {REF_AUG}"),
         Arm("all_exact", sink_blocks=(0, n), notes="the staging floor: every block exact"),
     ]
     if not full:
@@ -610,14 +615,14 @@ def selfcheck(t=1536, heads=4, dim=128, seed=0) -> int:
     print(f"selfcheck: eager reference vs the fp32 routing port, T={t} H={heads} D={dim}")
     worst = 0.0
     for arm in [Arm("tau0.5", tau=0.5, token_aug=0, tail=False),
-                Arm("tau1.3", tau=TAU, token_aug=0, tail=False),
+                Arm("tau1.3", tau=REF_TAU, token_aug=0, tail=False),
                 Arm("tau2.5", tau=2.5, token_aug=0, tail=False),
                 Arm("topk0.10", topk_ratio=0.10, token_aug=0, tail=False),
                 Arm("topk0.30", topk_ratio=0.30, token_aug=0, tail=False),
                 Arm("topk0.10_sink", topk_ratio=0.10, token_aug=0, tail=False,
                     sink_blocks=(0, n // 4)),
-                Arm("tau1.3_sinkq", tau=TAU, token_aug=0, tail=False, sink_q=(0, n // 8)),
-                Arm("tau1.3_both", tau=TAU, token_aug=0, tail=False, sink_blocks=(0, 2),
+                Arm("tau1.3_sinkq", tau=REF_TAU, token_aug=0, tail=False, sink_q=(0, n // 8)),
+                Arm("tau1.3_both", tau=REF_TAU, token_aug=0, tail=False, sink_blocks=(0, 2),
                     sink_q=(n // 2, n // 2 + 3))]:
         want = eager(q, k, v, tau=arm.tau, topk_ratio=arm.topk_ratio, tail=False,
                      sink_blocks=list(arm.sink_blocks), sink_q=list(arm.sink_q))

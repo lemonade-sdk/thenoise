@@ -18,9 +18,9 @@ import thenoise.utils.sol_attention as sol
 import thenoise.models.wan_video as wan_adapter_module
 from thenoise.dit.wan_video.model import (Wan22Params, WanNativeAttention, WanNativeBlock,
                                           WanNativeDiT)
-from thenoise.dit.wan_video.sparse import wan_plan, wan_sinks, window_sigmas
-from thenoise.utils.sol_attention import (MIN_TOKENS, TAU, TOKEN_AUG_MAX, WINDOW,
-                                          SolAttention, routing_unavailable)
+from thenoise.dit.wan_video.sparse import (TAU, WINDOW, wan_plan, wan_sinks, window_sigmas)
+from thenoise.utils.sol_attention import (MIN_TOKENS, TOKEN_AUG_MAX, SolAttention,
+                                          routing_unavailable)
 from conftest import kernels_at
 
 #: A box's verdict is memoized on the device, so these are hashable; nothing here needs a

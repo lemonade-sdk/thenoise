@@ -1,9 +1,10 @@
-"""Sol attention on the MiniMax-H3 trunk: which rows a routed step keeps exact.
+"""Sol attention on the MiniMax-H3 trunk: the recipe, and which rows a routed step keeps exact.
 
 The kernel's rules and the gates every run passes are in
-:mod:`thenoise.utils.sol_attention`. What is H3's own is short: the sinks, because only a
-packing can say which rows are conditioning, and the window, because a percent of the
-schedule means something else on a schedule shifted by 12.
+:mod:`thenoise.utils.sol_attention`. What is H3's own is the shipped configuration -- the
+selection, the augmentation, the window -- plus the sinks, because only a packing can say
+which rows are conditioning, and a percent of the schedule means something else on a schedule
+shifted by 12.
 
 Stills do not route at all: routed, H3-Image degrades visibly, and the mechanism fits — the
 threshold is fitted to proxy rows that look near-Gaussian, which a smooth spatial field does
@@ -19,7 +20,25 @@ from typing import Optional, Tuple
 import torch
 
 from thenoise.utils.attention import DEFAULT_ATTENTION
-from thenoise.utils.sol_attention import BLOCK, WINDOW, SolAttention, route
+from thenoise.utils.sol_attention import BLOCK, SolAttention, route
+
+#: H3's shipped ``optimized`` attention. Measured on the 720p capture, fifteen buffers across
+#: three of the eight steps, against the dense path the engine deploys
+#: (docs/research/sparse-attention-methods.md 10.10).
+#: The budget is the selection: 8.0 % mean error where the threshold alone scored 11.5 %, for
+#: 13 % less kernel time, and the cost of a step is then known in advance rather than falling
+#: out of its content. The threshold rides along because that is the arm that was measured.
+TAU = 1.3
+TOPK = 0.10
+#: A row order and per-row augmentation are alternatives in the kernel, so the grouped arm
+#: asks for no augmentation.
+TOKEN_AUG = 0
+#: Routing covers the whole schedule. The earliest steps used to be held dense on the
+#: reasoning that a run decides its structure there; a blind same-seed A/B between the two
+#: showed nothing to prefer, and they are the largest speed item left in attention. No
+#: per-call metric can adjudicate it: a pixel comparison against a reference that has already
+#: diverged cannot rank a step that changes what the clip is about.
+WINDOW = (0.0, 1.0)
 
 
 def sol_sinks(layout, *, audio_rows_dense: bool = True
@@ -77,4 +96,9 @@ def sol_plan(*, layout, tokens: int, dtype: torch.dtype, head_dim: int, device,
     sinks, rows = sol_sinks(layout)
     return route(tokens=tokens, sigma=sigma, method=method, sinks=sinks, dense_rows=rows,
                  device=device, dtype=dtype, head_dim=head_dim,
-                 window=window_sigmas(sample_sigmas))
+                 window=window_sigmas(sample_sigmas),
+                 tau=TAU, topk_ratio=TOPK, token_aug=TOKEN_AUG,
+                 # Grouping starts where the sinks stop: the conditioning prefix keeps its rows, so
+                 # the sink block ranges still name them. Below this the kernel reorders queries as
+                 # well as keys, which is why this cannot simply be row 0.
+                 key_order_from=sinks[1] * BLOCK)
