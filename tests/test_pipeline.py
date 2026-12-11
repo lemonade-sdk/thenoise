@@ -455,7 +455,7 @@ def test_the_cleaning_runs_the_solver_the_recipe_names(monkeypatch, recipe_sampl
         chosen.append(name)
         return real("euler", model)
 
-    monkeypatch.setattr("thenoise.upscale.driver.create_sampler", spy)
+    monkeypatch.setattr("thenoise.samplers.create_sampler", spy)
     model = _RefineSpyModel()
     model.LATENT_UPSCALE = UpscalerSpec(
         "test:mock", refine=Refine(ladder=(0.25, 0.0), steps=1, sampler=recipe_sampler))

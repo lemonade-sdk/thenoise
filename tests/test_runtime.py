@@ -111,6 +111,19 @@ def test_component_files_reach_the_adapter_by_role(catalog, tmp_path):
         "audio_vae": str(audio), "upscaler": str(upscaler)}
 
 
+def test_a_required_component_is_looked_for_wherever_its_role_lives(catalog, tmp_path):
+    """A required role held in ``extra_paths`` was reported missing however many times it
+    was given, so a model whose codec ships apart from its file could never load."""
+    codec = tmp_path / "shape_vae.safetensors"
+    save_file({"weight": torch.ones(1)}, str(codec))
+    catalog(REQUIRED_COMPONENTS=("dit", "shape_vae"), COMPONENT_ROLES=("shape_vae",))
+    runtime = Runtime(Settings(device="cpu", offload_device="cpu"))
+    runtime.load(ModelPaths("dit", extra_paths={"shape_vae": str(codec)}))
+
+    with pytest.raises(ValueError, match="fake needs --shape-vae"):
+        runtime.load(ModelPaths("dit"))
+
+
 def test_load_resolves_the_model_from_the_dit_and_passes_the_paths_through(catalog):
     constructed = catalog()
     runtime = Runtime(Settings(device="cpu", offload_device="cpu", lora_dir="/loras"))

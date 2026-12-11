@@ -6,9 +6,9 @@ from typing import Any, Mapping, Optional
 
 from thenoise.utils.options import option, option_meta, option_names, option_values, validate
 
-PROMPT = "prompt"
+CONDITION = "conditioning"
 SAMPLING = "sampling"
-CUT = "cut"
+CUT = "cutting"
 
 DEFAULT_MESH_SCALE = 1.0
 
@@ -89,5 +89,5 @@ def fields_of(request: Any, model: Any, pref: Any) -> dict[str, Any]:
             if value is not None}
 
 
-__all__ = ["CUT", "DEFAULT_MESH_SCALE", "PROMPT", "SAMPLING", "ShapeOptions",
+__all__ = ["CONDITION", "CUT", "DEFAULT_MESH_SCALE", "SAMPLING", "ShapeOptions",
            "field_schema", "fields_of", "in_stage"]

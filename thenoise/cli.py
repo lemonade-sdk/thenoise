@@ -55,13 +55,25 @@ def _add_recipe_args(p: argparse.ArgumentParser) -> None:
 
 
 def _add_mesh_paths(p: argparse.ArgumentParser) -> None:
-    """A shape release ships transformer, picture encoder and codec in one file."""
+    """The one-file shape release; :func:`_add_mesh_components` names the parts of the others."""
     p.add_argument("--dit", default="", metavar="PATH",
                    help="shape model checkpoint (.safetensors)")
     p.add_argument("--lora-dir", default="", metavar="PATH",
                    help="directory containing LoRA .safetensors files "
                         "(subdirectories allowed; default: thenoise/loras under "
                         "--store-dir or $HF_HUB_CACHE)")
+
+
+def _add_mesh_components(p: argparse.ArgumentParser) -> None:
+    """Optional to the parser; required by whichever adapter declares the role."""
+    p.add_argument("--clip-vision", default="", metavar="PATH",
+                   help="picture encoder checkpoint, for a shape release that ships it "
+                        "apart from the transformer")
+    p.add_argument("--shape-vae", default="", metavar="PATH",
+                   help="shape codec checkpoint: the occupancy and voxel-field decoders")
+    p.add_argument("--texture-vae", default="", metavar="PATH",
+                   help="texture codec checkpoint, for a shape release that colours its "
+                        "output")
 
 
 def require_model(args, command: str) -> None:
@@ -296,6 +308,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_recipe_args(serve)
     _add_dit_low(serve)
     _add_av_components(serve)
+    _add_mesh_components(serve)
     _add_upscaler_args(serve)
     _add_controlmap_args(serve)
     serve.add_argument("--cache-dir", default="~/.cache/thenoise", metavar="DIR",
@@ -339,6 +352,7 @@ def build_parser() -> argparse.ArgumentParser:
     # mesh
     mesh = sub.add_parser("mesh", help="run one shape generation and save a mesh")
     _add_mesh_paths(mesh)
+    _add_mesh_components(mesh)
     _add_recipe_args(mesh)
     _add_mesh_args(mesh)
 

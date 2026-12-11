@@ -35,7 +35,8 @@ _SCHEMES = {"hf": HUGGINGFACE, "ms": "modelscope"}
 #: The roles ``ModelPaths`` holds a field for: the transformers, the codec and the text
 #: encoder. Every other role is a component handed to the adapter beside those.
 PATH_ROLES: tuple[str, ...] = ("main", "dit_low", "vae", "text_encoder")
-EXTRA_ROLES: tuple[str, ...] = ("audio_vae", "spatial_upscaler", "text_projection")
+EXTRA_ROLES: tuple[str, ...] = ("audio_vae", "spatial_upscaler", "text_projection",
+                                "clip_vision", "shape_vae", "texture_vae")
 
 #: The namespaces a model name can carry: `user.` for one a user added (what every
 #: recipe here says), `builtin.` and `extra.` for what a server ships and pulls. They
