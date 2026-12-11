@@ -47,7 +47,7 @@ class ShapeRun:
 
     spec: ResolvedMesh
     params: SamplingParams
-    images: tuple[Image.Image, ...]
+    images: list[Image.Image]
     phase: Phase
     token: Cancellation
     progress: Progress

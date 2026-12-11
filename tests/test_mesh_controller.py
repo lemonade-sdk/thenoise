@@ -99,6 +99,7 @@ class FakeShapeModel(MeshModel):
         self.dit = object()
         self.lora_calls: list[tuple] = []
         self.seen_args = []
+        self.seen_pictures: list = []
         self.seen_t: list[float] = []
         self.cuts: list[dict] = []
         self.cancel_during = cancel_during
@@ -118,7 +119,9 @@ class FakeShapeModel(MeshModel):
 
     def encode_prompt(self, args):
         self.events.append("encode")
-        self.seen_args.append(args)
+        # The real read a picture-conditioned adapter makes, so the container the medium
+        # hands over is under test here and not only its contents.
+        self.seen_pictures.append(self.conditioned_images(args))
         return Conditioning(cond=torch.zeros(1, 4, 8), null=torch.ones(1, 4, 8))
 
     def mesh_work(self, fields):
@@ -204,14 +207,13 @@ def test_a_ladder_the_request_asked_for_is_the_ladder_the_shape_walks():
 def test_the_pictures_reach_the_conditioner_as_one_request():
     model = FakeShapeModel()
     render(model)
-    args = model.seen_args[0]
-    assert [image.width for image in args.image] == [24]
+    assert [len(pictures) for pictures in model.seen_pictures] == [1]
 
 
 def test_views_reach_the_conditioner_in_the_order_they_were_sent():
     model = FakeShapeModel()
     render(model, image=[PNG, OTHER])
-    assert [tuple(image.getpixel((0, 0))) for image in model.seen_args[0].image] \
+    assert [tuple(image.getpixel((0, 0))) for image in model.seen_pictures[0]] \
         == [(3, 4, 5), (9, 9, 9)]
 
 

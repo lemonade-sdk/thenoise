@@ -39,7 +39,7 @@ class MeshPipelineController:
                progress: Callable[[str, int, int], None], output: Path) -> None:
         """The last step hands over the surface; what follows is its finish and the file."""
         model = self.model
-        images = tuple(load_image(io.BytesIO(one)) for one in spec.images)
+        images = [load_image(io.BytesIO(one)) for one in spec.images]
         with inference():
             if spec.lora_specs and not model.lora_dir:
                 raise ValueError("mesh LoRAs require --lora-dir")
