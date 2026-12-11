@@ -47,8 +47,8 @@ recipe has no role to pin a DiT and the LoRA that would turn it into the merge.
 
 BF16, 768x1024:
 
-- Generate @ 8 steps : ~20.5s
-- Edit @ 8 steps: ~54.6s
+- Generate @ 12 steps : ~20.5s
+- Edit @ 12 steps: ~54.6s
 
 ## Examples
 
