@@ -18,8 +18,6 @@ from comfy_kitchen import sol_attn, sol_attn_is_available
 
 #: The kernel's query and key block, in tokens. Sink ranges are counted in these.
 BLOCK = 64
-#: The head width the fused backends are built for.
-HEAD_DIM = 128
 #: What the fused backends read: activations, not however a checkpoint stores weights.
 DTYPES = (torch.bfloat16, torch.float16)
 
@@ -38,7 +36,8 @@ WINDOW = (0.2, 1.0)
 
 #: Below this many tokens a call is not worth routing: dense is faster. It is a crossover
 #: measurement, and it moves with head width rather than with content, so a request for
-#: ``optimized`` attention is not held by it.
+#: ``optimized`` attention is not held by it. Measured at a 128-wide head, the only width the
+#: kernels were built for when it was.
 MIN_TOKENS = 12288
 
 
@@ -52,9 +51,14 @@ class SolAttention:
     sink_q: Tuple[int, int] = (0, 0)
 
 
-def available(device) -> bool:
-    """Whether a compiled sol kernel exists for this device."""
-    return bool(sol_attn_is_available(torch.device(device)))
+def available(device, head_dim: int) -> bool:
+    """Whether this device has a compiled sol kernel this wide.
+
+    The widths are the backend's, not a list kept here: it builds its kernel once per head
+    width it ships and answers for each of them apart, so a trunk of a width nobody compiled
+    is refused by the same call that answers for the hardware.
+    """
+    return bool(sol_attn_is_available(torch.device(device), head_dim))
 
 
 @lru_cache(maxsize=8)
@@ -65,18 +69,19 @@ def routing_unavailable(device, dtype: torch.dtype,
     A fact of the load rather than of a step: a model consults it once and answers
     ``attention_methods`` from it, and every step that asks again hits the cache. The answer
     is a sentence because it is what a refused request says.
+
+    The device is refused outside :func:`available` because that is the seam a measurement
+    patches: a gate inside it cannot be shown to work once it is patched.
     """
     # The kind is read without building a device object, so this answers on a CPU-only
     # build too -- and the memo key stays hashable for a caller holding a path string.
     kind = getattr(device, "type", None) or str(device).split(":")[0]
-    if not available(device):
-        return f"no compiled sol_attn kernel for {device}"
-    if head_dim != HEAD_DIM:
-        return f"a {head_dim}-wide head; the fused backends are built for {HEAD_DIM}"
-    if dtype not in DTYPES:
-        return f"{dtype} activations; the fused backends take bf16 or fp16"
     if kind != "cuda":
         return f"{device}"
+    if not available(device, head_dim):
+        return f"no sol_attn kernel for a {head_dim}-wide head on {device}"
+    if dtype not in DTYPES:
+        return f"{dtype} activations; the fused backends take bf16 or fp16"
     return None
 
 

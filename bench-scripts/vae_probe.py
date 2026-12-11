@@ -357,11 +357,39 @@ def pad4(module) -> tuple:
     return tuple(pad)
 
 
+def _one_tap(module) -> bool:
+    """A ``Conv3d`` that is a channel mixing and nothing more: one tap, unit stride."""
+    return tuple(module.weight.shape[2:]) == (1, 1, 1) and tuple(module.stride) == (1, 1, 1)
+
+
+def pointwise_conv3d(state: dict, module, x: torch.Tensor) -> torch.Tensor:
+    """A 1x1x1 ``Conv3d`` through kitchen, which runs it as the GEMM it is.
+
+    Kitchen's HIP entry sends a pointwise weight at unit stride to ``F.linear`` over the
+    channel rows a channels-last tensor already lays out, with the bias folded in, rather than
+    to its conv kernel — which is what 0.2.43 made worth asking, since the codec's own
+    ``nn.Conv3d`` reaches MIOpen as a convolution either way.
+    """
+    from thenoise.vae.fused import fp16_conv3d
+
+    weight = state.get("weight")
+    if weight is None:
+        weight = module.weight.contiguous(memory_format=torch.channels_last_3d)
+        state["weight"] = weight
+    return fp16_conv3d(x.contiguous(memory_format=torch.channels_last_3d), weight, module.bias)
+
+
+#: A candidate may narrow what it is offered. The class name matches the 3x3x3 convolutions
+#: inside the codec's own wrapper as readily as the shortcuts, and a row that can only decline
+#: costs the question its place in the table.
+pointwise_conv3d.accepts = _one_tap
+
 #: What to try, per codec and module class. A codec absent from here has no candidate, which is
 #: an answer only for the shapes it runs — see the research notes for the ones measured flat.
 SUBSTITUTES: dict[str, dict[str, Substitute]] = {
     "wan21": {"_CausalConv3D": wan_conv},
     "ltx_audio": {"_CausalConv2d": audio_conv, "Conv2d": audio_conv},
+    "ltx_video": {"Conv3d": pointwise_conv3d},
 }
 
 
@@ -373,6 +401,7 @@ class Shape:
     module: nn.Module
     shape: tuple
     dtype: torch.dtype
+    layout: torch.memory_format = torch.contiguous_format
     ms: float = 0.0
     calls: int = 0
     #: Some call site took a second argument — a feature cache the pass carried in. The
@@ -380,8 +409,31 @@ class Shape:
     #: a production arm doing extra work, which flatters it.
     stateful: bool = False
 
+    @property
+    def label(self) -> str:
+        """The geometry as the table names it, the layout included when it is not the plain one.
 
-def capture(case, pattern: str) -> tuple[list[Shape], float]:
+        A layout is part of the shape a candidate is offered: MIOpen and kitchen are a factor of
+        three apart on the same conv depending on which of the two they are handed.
+        """
+        short = {torch.channels_last_3d: "cl3d", torch.channels_last: "cl"}.get(self.layout)
+        return f"{self.shape} {short}" if short else str(self.shape)
+
+
+def layout_of(x: torch.Tensor) -> torch.memory_format:
+    """The layout a captured activation arrived in, which the rebuilt one has to be handed in.
+
+    Geometry alone would rebuild NCHW where the codec hands channels-last, and the pair would
+    then measure a transpose rather than the kernel either way it fell.
+    """
+    if x.dim() == 5 and x.is_contiguous(memory_format=torch.channels_last_3d):
+        return torch.channels_last_3d
+    if x.dim() == 4 and x.is_contiguous(memory_format=torch.channels_last):
+        return torch.channels_last
+    return torch.contiguous_format
+
+
+def capture(case, pattern: str, keeps=lambda module: True) -> tuple[list[Shape], float]:
     """Every matched module's calls in one shipped pass, each with its own time and geometry.
 
     An event pair per call with a sync after it, which serialises the pass: fine here, where the
@@ -400,7 +452,7 @@ def capture(case, pattern: str) -> tuple[list[Shape], float]:
     open_call: dict[int, torch.cuda.Event] = {}
     handles = []
     for module in matched:
-        if id(module) in inside:
+        if id(module) in inside or not keeps(module):
             continue
 
         def pre(target, args, **_kw):
@@ -419,9 +471,10 @@ def capture(case, pattern: str) -> tuple[list[Shape], float]:
             stop = torch.cuda.Event(True)
             stop.record()
             stop.synchronize()
-            key = (type(target).__name__, tuple(args[0].shape), str(args[0].dtype))
+            key = (type(target).__name__, tuple(args[0].shape), str(args[0].dtype),
+                   layout_of(args[0]))
             seen = found.setdefault(key, Shape(type(target).__name__, target, tuple(args[0].shape),
-                                               args[0].dtype))
+                                               args[0].dtype, layout_of(args[0])))
             seen.ms += start.elapsed_time(stop)
             seen.calls += 1
             seen.stateful |= id(target) in stateful
@@ -451,15 +504,39 @@ def _once(fn) -> float:
     return start.elapsed_time(stop)
 
 
+def _paired(fns: dict, rounds: int) -> dict:
+    """``{arm: (median ms, gain against the first arm, spread of the pairs)}``.
+
+    One timed group per arm per round, the arms alternating: the box drifts across a pass and a
+    ratio taken arm-to-completion is that drift. Two uncounted groups first, so every arm has
+    found its kernels before any of them is timed.
+    """
+    base = next(iter(fns))
+    for _ in range(2):
+        for fn in fns.values():
+            _once(fn)
+    groups: dict = {name: [] for name in fns}
+    for _ in range(rounds):
+        for name, fn in fns.items():
+            groups[name].append(_once(fn))
+    first = sorted(groups[base])
+    out = {}
+    for name, got in groups.items():
+        got = sorted(got)
+        pair = [(a - b) / a * 100 for a, b in zip(first, got)]
+        out[name] = (got[len(got) // 2], statistics.median(pair), max(pair) - min(pair))
+    return out
+
+
 def micro(case, model: str, top: int, rounds: int) -> None:
     """Each shape a shipped pass hit, against its candidate, one shape at a time.
 
-    The activation is rebuilt from the captured geometry with fresh noise, so what is measured is
-    the shape and not one tensor's values; the weights are the module's own, and the production
-    arm is the module's own ``forward`` — pad included, so a candidate that pads and convolves is
-    compared against a module that pads and convolves. Then alternately, median of the paired
-    rounds, with the spread. The weighted line is the only one that decides anything: a codec
-    spends its time in proportion to calls, not to how interesting a shape looks.
+    The activation is rebuilt from the captured geometry and layout with fresh noise, so what is
+    measured is the call site and not one tensor's values; the weights are the module's own, and
+    the production arm is the module's own ``forward`` — pad included, so a candidate that pads
+    and convolves is compared against a module that pads and convolves. Then alternately, median
+    of the paired rounds, with the spread. The weighted line is the only one that decides
+    anything: a codec spends its time in proportion to calls, not to how interesting a shape looks.
     """
     table = SUBSTITUTES.get(model)
     if not table:
@@ -467,24 +544,31 @@ def micro(case, model: str, top: int, rounds: int) -> None:
               f"the arms: a codec already fused has its candidate in production, and the gate "
               f"switches it off to show what it is worth.")
         return
-    shapes, wall = capture(case, "|".join(table))
+
+    def keeps(module) -> bool:
+        accepts = getattr(table.get(type(module).__name__), "accepts", None)
+        return accepts is None or accepts(module)
+
+    shapes, wall = capture(case, "|".join(table), keeps)
     if not shapes:
         print("  nothing matched: this op ran no module of that class")
         return
     shapes.sort(key=lambda item: -item.ms)   # Shape.ms is already the pass's sum
     print(f"\n  captured {len(shapes)} shapes over {sum(item.calls for item in shapes)} calls, "
           f"{sum(item.ms for item in shapes) / 1000:.2f} s of a {wall:.0f} ms pass\n")
-    print(f"    {'shape':<26} {'calls':>5} {'prod':>8} {'cand':>8} {'gain':>9} "
+    print(f"    {'shape':<32} {'calls':>5} {'prod':>8} {'cand':>8} {'gain':>9} "
           f"{'spread':>7} {'max rel':>9}")
     totals = {"prod": 0.0, "cand": 0.0, "calls": 0}
     covered, skipped = 0, 0
     for item in shapes[:top]:
         if item.stateful:
-            print(f"    {str(item.shape):<26} {item.calls:>5}  skipped: this call site takes a "
+            print(f"    {item.label:<32} {item.calls:>5}  skipped: this call site takes a "
                   f"second argument the candidate cannot reproduce")
             skipped += item.calls
             continue
         sample = torch.randn(item.shape, device="cuda", dtype=torch.float32).to(item.dtype)
+        if item.layout is not torch.contiguous_format:
+            sample = sample.contiguous(memory_format=item.layout)
         production = lambda: item.module(sample)          # noqa: E731
         state: dict = {}
         candidate = lambda: table[item.cls](state, item.module, sample)  # noqa: E731
@@ -492,27 +576,21 @@ def micro(case, model: str, top: int, rounds: int) -> None:
             ref, got = production(), candidate()
             rel = ((ref.float() - got.float()).abs()
                    / ref.float().abs().clamp_min(1e-2)).max().item()
-            for _ in range(2):                            # both arms' find passes
-                _once(production), _once(candidate)
-            prod_ms, cand_ms = [], []
-            for _ in range(rounds):
-                prod_ms.append(_once(production))
-                cand_ms.append(_once(candidate))
+            stats = _paired({"prod": production, "cand": candidate}, rounds)
         except Exception as error:
-            print(f"    {str(item.shape):<26} {item.calls:>5}  declined: "
+            print(f"    {item.label:<32} {item.calls:>5}  declined: "
                   f"{type(error).__name__}: {str(error)[:60]}")
             del sample
             torch.cuda.empty_cache()
             continue
-        prod_ms, cand_ms = sorted(prod_ms), sorted(cand_ms)
-        pair = [(a - b) / a * 100 for a, b in zip(prod_ms, cand_ms)]
-        prod, cand = prod_ms[len(prod_ms) // 2], cand_ms[len(cand_ms) // 2]
+        prod, cand = stats["prod"][0], stats["cand"][0]
+        gain, spread = stats["cand"][1], stats["cand"][2]
         totals["prod"] += prod * item.calls
         totals["cand"] += cand * item.calls
         totals["calls"] += item.calls
         covered += item.calls
-        print(f"    {str(item.shape):<26} {item.calls:>5} {prod:>7.2f} {cand:>7.2f} "
-              f"{statistics.median(pair):>+8.1f}% ±{max(pair) - min(pair):5.1f} {rel:>9.1e}")
+        print(f"    {item.label:<32} {item.calls:>5} {prod:>7.2f} {cand:>7.2f} "
+              f"{gain:>+8.1f}% ±{spread:5.1f} {rel:>9.1e}")
         del sample, state
         torch.cuda.empty_cache()
     hit = sum(item.ms for item in shapes[:top] if not item.stateful)
@@ -526,6 +604,120 @@ def micro(case, model: str, top: int, rounds: int) -> None:
           f"{100 * hit / max(total, 1e-9):.0f}% of the pass's conv time"
           + (". A codec that streams its cache hides its dominant call sites from this screen: "
              "the line above is what it covers, not what the codec would do." if skipped else "."))
+
+# -------------------------------------------------------------- pointwise convs
+#: Any ``Conv3d``, a codec's own subclass included.
+CONV3D = r"\w*Conv3[Dd]"
+
+
+def pointwise_probe(case, rounds: int) -> None:
+    """Every 1x1x1 ``Conv3d`` a shipped pass runs, computed the three ways a box can.
+
+    A pointwise convolution is a channel mixing and nothing else. Kitchen has computed it as the
+    GEMM that is since 0.2.43; before that its conv kernel took the shape, and a codec with no
+    fused path handed it to MIOpen as a five-dimensional convolution. The columns are those
+    three, so the table says what the box pays now and what the bump moved.
+
+    Each arm is handed the layout it reads: MIOpen the one the codec hands the module, the two
+    being a factor of three apart for the same weights, and kitchen channels-last, which is what
+    its kernel indexes. A kernel returning nothing declined the shape and ran torch in its place,
+    which the row says rather than times.
+
+    Of the codecs here, H3's encoder runs three of these — the width-doubling resnet shortcuts,
+    which since 0.2.43 reach the GEMM through the fused path they already took — and the LTX
+    video codec runs none: every ``_Resnet`` its released geometry builds gets equal widths, so
+    ``conv_shortcut`` is a branch that is never constructed. Ask either one with
+    ``--models h3_video --ops encode --pointwise``.
+    """
+    from torch.nn import functional as F
+    from thenoise.vae.fused import fp16_conv3d
+
+    try:    # the HIP extension is not even loaded under a CUDA torch build
+        from comfy_kitchen.backends import hip as hip_backend
+        kernel = getattr(hip_backend, "_wmma_fp16_conv3d", None)
+    except ImportError:
+        kernel = None
+    shapes, wall = capture(case, CONV3D, _one_tap)
+    if not shapes:
+        print("  nothing matched: this op runs no pointwise Conv3d. The 1x1s of a codec are "
+              "usually 2D,\n  folded into the layer beside them at load, or a branch its "
+              "released geometry never builds.")
+        return
+    shapes.sort(key=lambda item: -item.ms)
+    labels = ["miopen", "kitchen"] + (["conv_kernel"] if kernel is not None else [])
+    print(f"\n  {len(shapes)} pointwise shapes over {sum(item.calls for item in shapes)} calls, "
+          f"{sum(item.ms for item in shapes) / 1000:.2f} s of a {wall:.0f} ms pass"
+          + ("\n  the conv kernel is what a pointwise shape cost before 0.2.43"
+             if kernel is not None else "\n  no HIP conv kernel here, so that arm is absent"))
+    print(f"    {'shape':<32} {'calls':>5} " + " ".join(f"{name:>15}" for name in labels)
+          + f" {'max rel':>9}")
+    totals: dict = {name: 0.0 for name in labels}
+    calls = 0
+    for item in shapes:
+        if item.stateful:
+            print(f"    {item.label:<32} {item.calls:>5}  skipped: this call site takes "
+                  f"arguments the arms cannot reproduce")
+            continue
+        sample = torch.randn(item.shape, device="cuda", dtype=torch.float32).to(item.dtype)
+        if item.layout is not torch.contiguous_format:
+            sample = sample.contiguous(memory_format=item.layout)
+        cl3d = sample.contiguous(memory_format=torch.channels_last_3d)
+        weight = item.module.weight.contiguous(memory_format=torch.channels_last_3d)
+        bias, stride = item.module.bias, tuple(item.module.stride)
+        arms = {"miopen": lambda: F.conv3d(sample, item.module.weight, bias, stride=stride),
+                "kitchen": lambda: fp16_conv3d(cl3d, weight, bias, None, stride)}
+        if kernel is not None:
+            arms["conv_kernel"] = lambda: kernel(cl3d, weight, bias, None, stride)
+
+        runs, outs, notes = {}, {}, []
+        for name, arm in arms.items():
+            try:
+                out = arm()
+            except Exception as error:
+                notes.append(f"{name}: {type(error).__name__}: {str(error)[:44]}")
+                continue
+            if out is None:
+                notes.append(f"{name}: the kernel declines it and ran torch here")
+                continue
+            runs[name], outs[name] = arm, out
+        if not runs:
+            print(f"    {item.label:<32} {item.calls:>5}  declined: " + "; ".join(notes)[:80])
+            del sample, cl3d, weight
+            torch.cuda.empty_cache()
+            continue
+        base = outs[next(iter(runs))].float()
+        rel = max(((out.float() - base).abs() / base.abs().clamp_min(1e-2)).max().item()
+                  for out in outs.values())
+        stats = _paired(runs, rounds)
+        head = next(iter(runs))
+        cells = []
+        for name in labels:
+            if name not in stats:
+                cells.append(f"{'-':>15}")
+            elif name == head:
+                cells.append(f"{stats[name][0]:>15.2f}")
+            else:
+                cells.append(f"{stats[name][0]:>8.2f}{stats[name][1]:>+7.1f}")
+        print(f"    {item.label:<32} {item.calls:>5} " + " ".join(cells)
+              + (f" {rel:>9.1e}" if len(runs) > 1 else f"{'-':>9}"))
+        for note in notes:
+            print(f"    {'':<32} {'':>5}  {note}")
+        calls += item.calls
+        for name, got in stats.items():
+            totals[name] += got[0] * item.calls
+        del sample, cl3d, weight, runs, outs
+        torch.cuda.empty_cache()
+    ran = [name for name in labels if totals[name]]
+    if len(ran) > 1:
+        against = ran[0]
+        print(f"\n    over {calls} calls, weighted by them: " + ", ".join(
+                f"{name} {totals[name]:.0f} ms "
+                f"({(totals[against] - totals[name]) / totals[against] * 100:+.1f}%)"
+                for name in ran) + f" — on {against}. A gain inside one shape's spread is "
+                "not a gain; one carried across shapes and devices is a measurement.")
+    elif ran:
+        print(f"\n    over {calls} calls: {ran[0]} alone, {totals[ran[0]]:.0f} ms weighted.")
+
 
 # -------------------------------------------------------------------------- timing
 def measure_arms(run, ctx: Ctx, wanted: list[str]) -> dict:
@@ -628,6 +820,9 @@ def main() -> None:
                     help="time every shape a shipped pass hits against a registered candidate, "
                          "then stop: this asks whether a kernel is worth porting, where the arms "
                          "ask what the codec did")
+    ap.add_argument("--pointwise", action="store_true",
+                    help="time every 1x1x1 Conv3d a shipped pass hits against MIOpen, kitchen's "
+                         "GEMM path and kitchen's conv kernel, then stop")
     ap.add_argument("--micro-top", type=int, default=10,
                     help="shapes to micro, most expensive first (default 10)")
     ap.add_argument("--micro-rounds", type=int, default=5,
@@ -656,6 +851,10 @@ def main() -> None:
 
     if args.micro:
         micro(case, model, args.micro_top, args.micro_rounds)
+        return
+
+    if args.pointwise:
+        pointwise_probe(case, args.micro_rounds)
         return
 
     spy = Spy()

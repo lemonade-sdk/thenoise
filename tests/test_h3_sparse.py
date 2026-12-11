@@ -20,13 +20,17 @@ import thenoise.utils.sol_attention as sol
 from test_dit_h3_av import _av_dit, _av_layout, _run
 from thenoise.dit.h3.layout import Layout
 from thenoise.dit.h3.sparse import SolAttention, sol_plan, sol_sinks, window_sigmas
-from thenoise.utils.sol_attention import (BLOCK, DTYPES, HEAD_DIM, MIN_TOKENS, TAU,
+from thenoise.utils.sol_attention import (BLOCK, DTYPES, MIN_TOKENS, TAU,
                                           TOKEN_AUG_MAX, WINDOW, routing_unavailable)
+from conftest import kernels_at
 
 #: A box's verdict is memoized on the device, so these are hashable; nothing here needs a
 #: CUDA build, which is why they are not torch devices.
 CUDA = "cuda"
 CPU = "cpu"
+#: The trunk width these plans are written for; which widths a device has is the patched
+#: kernel's answer, not a number this module gates on.
+HEAD_WIDTH = 128
 #: A schedule 20 steps deep, descending, which is what the window percents are read on.
 SCHEDULE = torch.linspace(1.0, 0.0, 20)
 
@@ -56,14 +60,14 @@ def _no_stale_hw_verdict():
 
 @pytest.fixture
 def kernel_present(monkeypatch):
-    monkeypatch.setattr(sol, "available", lambda device: True)
+    monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
 
 
 def _plan(**over) -> Optional[SolAttention]:
     """The plan for a run that passes every gate, with these few details changed."""
     lay = over.pop("layout", _lay())
     args = dict(layout=lay, tokens=lay.seq_len, dtype=torch.bfloat16, device=CUDA,
-                head_dim=HEAD_DIM, sigma=float(SCHEDULE[5]), sample_sigmas=SCHEDULE)
+                head_dim=HEAD_WIDTH, sigma=float(SCHEDULE[5]), sample_sigmas=SCHEDULE)
     return sol_plan(**{**args, **over})
 
 
@@ -155,8 +159,15 @@ def test_a_layout_that_does_not_describe_the_call_keeps_it_dense(kernel_present)
 
 
 def test_no_compiled_kernel_means_dense(monkeypatch):
-    monkeypatch.setattr(sol, "available", lambda device: False)
+    monkeypatch.setattr(sol, "available", kernels_at())
     assert _plan() is None
+
+
+def test_a_head_width_the_device_has_no_kernel_for_means_dense(monkeypatch):
+    """The kernel is built per head width, so which widths route is its answer and not ours."""
+    monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
+    assert _plan() is not None
+    assert _plan(head_dim=HEAD_WIDTH * 2) is None
 
 
 def test_a_request_for_full_attention_is_honoured(kernel_present):
@@ -175,7 +186,7 @@ def test_a_request_for_optimized_attention_asks_past_the_crossover(kernel_presen
 def test_the_defaults_are_the_releases():
     """Pinned to the reference's, so a local edit is a decision and not a slip."""
     assert (TAU, MIN_TOKENS, WINDOW) == (1.3, 12288, (0.2, 1.0))
-    assert (HEAD_DIM, BLOCK, TOKEN_AUG_MAX) == (128, 64, 256)
+    assert (BLOCK, TOKEN_AUG_MAX) == (64, 256)
     assert DTYPES == (torch.bfloat16, torch.float16)
 
 
