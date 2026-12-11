@@ -43,6 +43,33 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 The TurboTime recipe is BF16 only: the merge ships as one merged transformer, and a
 recipe has no role to pin a DiT and the LoRA that would turn it into the merge.
 
+## Performance (Strix Halo)
+
+BF16, 768x1024:
+
+- Generate @ 8 steps : **TBD**
+- Edit @ 8 steps: TBD
+
+## Examples
+
+*Generated:*
+
+<img width="45%" alt="thenoise_2213133454 (1)" src="https://github.com/user-attachments/assets/ffdb15af-a3e4-46c7-8ad1-2be10b341fe2" />
+<img width="45%" alt="thenoise_2213133454" src="https://github.com/user-attachments/assets/15e23893-c587-4a4e-ab41-5382b267fdce" />
+
+
+
+
+*Edited:*
+
+| Before | After | Prompt |
+|---|---|---|
+| <img width="100%" alt="thenoise_2213133454 (1)" src="https://github.com/user-attachments/assets/ffdb15af-a3e4-46c7-8ad1-2be10b341fe2" /> | <img width="100%" alt="thenoise_edit_4139235504" src="https://github.com/user-attachments/assets/6e9e0dc7-d32e-405b-a310-f406122ebe8c" /> | Color image |
+| <img width="100%" alt="thenoise_2213133454 (1)" src="https://github.com/user-attachments/assets/ffdb15af-a3e4-46c7-8ad1-2be10b341fe2" />| <img width="100%" alt="thenoise_edit_399055221" src="https://github.com/user-attachments/assets/bc528f73-c914-4f95-af1f-df44e3ee0cef" /> | Make image realistic |
+|<img width="100%" alt="thenoise_2213133454 (1)" src="https://github.com/user-attachments/assets/ffdb15af-a3e4-46c7-8ad1-2be10b341fe2" />| <img width="100%" alt="thenoise_edit_2305132147" src="https://github.com/user-attachments/assets/d3649ab4-fe32-4ee8-bda9-9d5722e7742a" /> | Write in diagonal on top "Rome, 2026" in hand-writing font. Make image colorful.|
+| <img width="100%" alt="thenoise_edit_31314305" src="https://github.com/user-attachments/assets/e9d9fdf1-db79-4259-821c-af7228925f74" /> | <img width="100%" alt="thenoise_edit_2634244575" src="https://github.com/user-attachments/assets/c322b7f7-2cca-454f-9c0c-04b911dd9daa" /> | A black cat-like creature with a festive Christmas theme.|
+| <img height="500px" alt="thenoise_2213133454" src="https://github.com/user-attachments/assets/15e23893-c587-4a4e-ab41-5382b267fdce" /><img height="500px" alt="thenoise_1235292549" src="https://github.com/user-attachments/assets/3d8ef355-b84c-4b0a-bcb7-9e1f33cdd58f" /> | <img width="100%" alt="thenoise_edit_1678836058" src="https://github.com/user-attachments/assets/4b2e643f-a02e-4ee1-bb77-05242cf7096f" /> | Change the clothing of model from image 1 to that of model from image 2. Remove the hat and make her hairstyle a wavy fashion bob. Make the background bordeaux.|
+
 ## Download
 
 ```bash
