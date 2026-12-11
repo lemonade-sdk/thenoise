@@ -12,11 +12,11 @@ from thenoise.jobs import Cancellation, JobCancelled
 from thenoise.mesh.controller import MeshPipelineController
 from thenoise.mesh.extract import Mesh
 from thenoise.mesh.finish.chain import finish_mesh
-from thenoise.mesh.options import CUT, PROMPT, SAMPLING
+from thenoise.mesh.options import CONDITION, CUT, SAMPLING
 from thenoise.mesh.spec import MeshSpec
 from thenoise.models.base import Conditioning
 from thenoise.models.config import SamplingParams
-from thenoise.models.mesh_base import MeshModel
+from thenoise.models.mesh_base import MeshModel, Phase, picture_room
 from thenoise.utils.attention import ATTENTION_METHODS
 
 PNG = io.BytesIO()
@@ -82,7 +82,14 @@ class FakeShapeModel(MeshModel):
     DEFAULT_PREFS = DEFAULTS
     checkpoint_prefs: dict = {}
     MESH_FIELDS = ("scale", "latents", "octree_resolution", "bounds", "mc_level")
-    MESH_RESIDENCY = {PROMPT: ("conditioner",), SAMPLING: ("dit",), CUT: ("codec",)}
+    MESH_PHASES = (
+        Phase(CONDITION, ("conditioner",), "condition", picture_room,
+              reads=("guidance_scale",)),
+        Phase(SAMPLING, ("dit",), "solve",
+              reads=("seed", "steps", "sigmas", "flow_shift", "sampler", "attention",
+                     "lora_specs")),
+        Phase(CUT, ("codec",), "cut"),
+    )
     dtype = torch.float32
     device = "cpu"
 
@@ -169,11 +176,12 @@ def test_a_shape_reports_the_parts_of_itself_that_would_otherwise_be_silent():
 
 
 def test_the_three_components_are_brought_in_the_order_the_pipeline_needs_them():
+    """The noise is drawn inside the step that walks it, so a cached step never draws it."""
     model = FakeShapeModel()
     render(model)
     assert model.memory.held == [("conditioner",), ("dit",), ("codec",)]
     assert model.events == ["hold:conditioner", "encode", "release:conditioner",
-                            "init", "hold:dit", "loras:dit", "step", "release:dit",
+                            "hold:dit", "loras:dit", "init", "step", "release:dit",
                             "hold:codec", "decode", "release:codec"]
 
 
@@ -429,3 +437,10 @@ def test_a_model_that_varies_no_scale_still_cuts_and_writes():
     assert render(NoScale()).stat().st_size
     with pytest.raises(ValueError, match="accepts no scale"):
         render(NoScale(), scale=2.0)
+
+
+def test_a_second_picture_is_not_cut_into_the_shape_the_first_one_left_behind():
+    """A new picture may not leave the solver and the cut serving the old one's answers."""
+    model = FakeShapeModel()
+    events = renders(model, {}, {"image": OTHER})
+    assert events.count("step") == 2 and events.count("decode") == 2

@@ -1,21 +1,64 @@
-"""Base for shape adapters: request resolution, accepted fields, per-stage residency."""
+"""Base for shape adapters: request resolution, the declared cascade, the steps it runs."""
 from __future__ import annotations
 
 import math
 from abc import abstractmethod
-from typing import Any, ClassVar, Mapping
+from dataclasses import dataclass
+from typing import Any, Callable, ClassVar, Mapping
 
 import torch
+from PIL import Image
 
+from thenoise.jobs import Cancellation, Progress, stepping
 from thenoise.mesh.extract import Mesh
 from thenoise.mesh.finish.options import options_from
 from thenoise.mesh.options import DEFAULT_MESH_SCALE, fields_of
 from thenoise.mesh.spec import OUTPUT_FORMATS, ResolvedMesh, mode_of
-from thenoise.models.base import DiffusionModel
-from thenoise.models.config import SamplingParams
-from thenoise.samplers import check_sampler
+from thenoise.models.base import Conditioning, DiffusionModel
+from thenoise.models.config import EncodePromptArgs, SamplingParams
+from thenoise.samplers import check_sampler, run_schedule, walk
 from thenoise.utils.lora_roles import check_lora_roles, lora_specs_by_role
 from thenoise.utils.spec import check_flow_shift, prefer, resolve_ladder, resolve_seed
+
+
+def shape_room(model: "MeshModel", carrier: Any, run: "ShapeRun") -> int:
+    return model.mesh_work(run.fields)
+
+
+def picture_room(model: "MeshModel", carrier: Any, run: "ShapeRun") -> int:
+    """A conditioner with no picture in front of it is sized by the shape it will feed."""
+    return run.pixels or model.mesh_work(run.fields)
+
+
+@dataclass(frozen=True)
+class Phase:
+    """One step of a shape run."""
+
+    name: str
+    resident: tuple[str, ...]
+    body: str
+    claim: Callable = shape_room
+    reads: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ShapeRun:
+    """What a step's body may read."""
+
+    spec: ResolvedMesh
+    params: SamplingParams
+    images: tuple[Image.Image, ...]
+    phase: Phase
+    token: Cancellation
+    progress: Progress
+
+    @property
+    def pixels(self) -> int:
+        return sum(one.width * one.height for one in self.images)
+
+    @property
+    def fields(self) -> dict[str, Any]:
+        return self.spec.fields
 
 
 class MeshModel(DiffusionModel):
@@ -31,8 +74,8 @@ class MeshModel(DiffusionModel):
     #: Which of the medium's fields this model varies; a request naming another is refused.
     MESH_FIELDS: ClassVar[tuple[str, ...]] = ()
 
-    #: Stage (`PROMPT`, `SAMPLING`, `CUT`) to the weights it needs resident.
-    MESH_RESIDENCY: ClassVar[Mapping[str, tuple[str, ...]]] = {}
+    #: The run, in order. Each step is a cache slot as well as a step.
+    MESH_PHASES: ClassVar[tuple[Phase, ...]] = ()
 
     DEFAULT_PREFS: ClassVar[dict[str, Any]] = {
         **DiffusionModel.DEFAULT_PREFS,
@@ -84,15 +127,6 @@ class MeshModel(DiffusionModel):
             raise ValueError(f"{self.name} takes at most {capacity} views, "
                              f"got {len(images)}")
 
-    def residency(self, part: str) -> tuple[str, ...]:
-        """Weights ``part`` needs resident; undeclared is refused."""
-        try:
-            return self.MESH_RESIDENCY[part]
-        except KeyError:
-            raise ValueError(f"{self.name} declares no weights for the {part} part of a "
-                             f"shape run; it declares "
-                             f"{', '.join(sorted(self.MESH_RESIDENCY)) or 'none'}") from None
-
     def mesh_work(self, fields: Mapping[str, Any]) -> int:
         raise ValueError(f"{self.name} answers no mesh_work(), so a shape run cannot be "
                          "claimed on the device")
@@ -108,9 +142,28 @@ class MeshModel(DiffusionModel):
     def mesh_sampling_params(self, resolved: ResolvedMesh) -> SamplingParams:
         return SamplingParams(**self.sampling_fields(resolved))
 
+    # ------------------------------------------------------------ the medium's steps
+    def condition(self, carrier: Any, run: ShapeRun) -> Conditioning:
+        """These releases ship no text: the pictures are the whole conditioning."""
+        return self.encode_prompt(EncodePromptArgs(
+            prompt="", guidance_scale=run.spec.guidance_scale, image=run.images or None))
+
+    def solve(self, carrier: Any, run: ShapeRun) -> Any:
+        """The noise is drawn here too, so a step replayed after a squeeze starts again."""
+        params, spec = run.params, run.spec
+        return walk(self, self.init_latents(params), run_schedule(self, params, spec.sigmas),
+                    self.fuse_text(carrier), spec.guidance_scale, params.seed,
+                    sampler=params.sampler,
+                    step_callback=stepping(run.token, run.progress, run.phase.name,
+                                           0, spec.steps))
+
+    # The adapter cuts from the fields alone, so the step takes the run's down to them.
+    def cut(self, latents: Any, run: ShapeRun) -> Mesh:
+        return self.decode_mesh(latents, run.fields)
+
     @abstractmethod
     def decode_mesh(self, latents: torch.Tensor, fields: Mapping[str, Any]) -> Mesh:
         """Latents to a surface, reading the accepted fields from ``fields``."""
 
 
-__all__ = ["MeshModel"]
+__all__ = ["MeshModel", "Phase", "ShapeRun", "picture_room", "shape_room"]
