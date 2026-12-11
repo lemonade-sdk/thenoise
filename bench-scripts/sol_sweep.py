@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from comfy_kitchen import sol_attn                        # noqa: E402
 from comfy_kitchen.backends.hip import sol_attn as sol_attn_hip, sol_key_order   # noqa: E402
 
+from thenoise.utils.attention import attention as engine_attention   # noqa: E402
 from thenoise.utils.sol_attention import BLOCK, TAU, TOKEN_AUG_MAX   # noqa: E402
 
 
@@ -251,6 +252,7 @@ class Arm:
     tail: bool = True
     reblock: bool = False
     order_start: int = 0
+    order_ref: str = ""
     order: torch.Tensor | None = None
     cached: bool = False
     notes: str = ""
@@ -329,8 +331,24 @@ def run_arm(arm: Arm, q, k, v, scale):
                     key_order_from=arm.order_start if arm.reblock else None)
 
 
-def rel_err(x, ref):
+def rel_err(x, ref, rows=None):
+    if rows is not None:
+        x, ref = x[0, rows], ref[0, rows]
     return float((x.float() - ref).square().sum().sqrt() / ref.square().sum().sqrt())
+
+
+def engine_dense(q, k, v):
+    """The deployed dense path itself, on these operands.
+
+    Not ``F.scaled_dot_product_attention``: the engine's wrapper also settles the dtype, the layout
+    and whether a fused INT8 kernel answers, and any of those moves both the error and the cost, so
+    the speedup column is only worth reading against this. It reads ``[B, H, L, D]`` — the opposite
+    of the sparse kernel — and clears the list it is handed, so it gets a fresh one. It takes no
+    scale, which is faithful only while the capture's scale is the SDPA default.
+    """
+    b, t, h, d = q.shape
+    out = engine_attention([q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)])
+    return out.view(b, t, h, d).float()
 
 
 @torch.no_grad()
@@ -352,29 +370,50 @@ def timed(fn, warmup=1, reps=3):
 # --------------------------------------------------------------------- sweep
 
 @torch.no_grad()
-def sweep_one(repo, rec, arms, rows, want_time):
+def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None):
     raw, scale = load_record(repo, rec)
     q, k, v = (token_major(x.cuda(), rec["axes"]).contiguous() for x in raw)
     del raw
     b, t, h, d = q.shape
     starts = sorted({a.order_start for a in arms if a.reblock})
-    orders = {s: sol_key_order(q, k, s) for s in starts} if starts else {}
+    orders = {f"{s}:fresh": sol_key_order(q, k, s) for s in starts}
+    if stale is not None:
+        # A grouping planned on an earlier step's activations, applied here. If most of reblock's
+        # win survives, the planner stops being a per-call cost: the sweep prices that without a
+        # production change, which is all `key_order_from`'s replanning actually is.
+        sq, sk = (token_major(x.cuda(), stale["axes"]).contiguous()
+                  for x in load_record(repo, stale)[0][:2])
+        for s0 in starts:
+            orders[f"{s0}:stale"] = sol_key_order(sq, sk, s0)
+        del sq, sk
+    for arm in arms:
+        if arm.reblock:
+            asked = "stale" if stale is not None and arm.order_ref == "stale" else "fresh"
+            arm.order_ref = f"{arm.order_start}:{asked}"
     ref, masses = reference_and_mass(q, k, v, scale, rows, orders)
-    dense16 = dense_fp16(q, k, v, scale)
+    # the rows a first-frame sink protects, kept apart because a global error cannot see them: 17 of
+    # 516 query blocks exact is 3 % of the norm, so a sink arm looks inert in the mean however
+    # badly those rows needed it
+    split_rows = range(0, min(frame_blocks * BLOCK, t)) if frame_blocks else None
+    body_rows = range(frame_blocks * BLOCK, t) if split_rows is not None else None
 
     print(f"\n{rec['name']}   step {rec['step']}  {rec.get('who', '')[:56]}")
     print(f"  T={t}  H={h}  D={d}  blocks={blocks_of(t)}  captured as {rec['axes']}")
-    print(f"  {'arm':<18} {'density':>8} {'recall':>8} {'err/dense32':>12} {'err/dense16':>12}"
+    print(f"  {'arm':<22} {'density':>8} {'recall':>8} {'err/dense32':>12} {'err/dense16':>12}"
           + f" {'ms':>8} {'x dense':>8}")
 
     def line(label, row):
-        tail = ""
+        notes = []
         if "error" in row:
-            tail = f"   {row['error']}"
-        elif "order_agree" in row:
-            tail = (f"   grouping agrees to {row['order_agree'] * 100:.4f}%"
-                    f", order passed in: {row.get('ms_cached', float('nan')):.2f} ms")
-        print(f"  {label:<18} {row.get('density', float('nan')):>8.3f} "
+            notes.append(row["error"])
+        if "order_agree" in row:
+            notes.append(f"grouping agrees {row['order_agree'] * 100:.4f}%, "
+                         f"order passed in: {row.get('ms_cached', float('nan')):.2f} ms")
+        if "err_head_rows" in row:
+            notes.append(f"first-frame rows {row['err_head_rows'] * 100:.2f}%, "
+                         f"rest {row['err_body_rows'] * 100:.2f}%")
+        tail = ("   " + "; ".join(notes)) if notes else ""
+        print(f"  {label:<22} {row.get('density', float('nan')):>8.3f} "
               f"{row.get('recall', float('nan')):>8.4f} "
               f"{row.get('err_vs_fp32', float('nan')) * 100:>11.2f}% "
               f"{row.get('err_vs_dense16', float('nan')) * 100:>11.2f}% "
@@ -382,14 +421,23 @@ def sweep_one(repo, rec, arms, rows, want_time):
               f"{(base / row['ms'] if want_time and base and 'ms' in row else float('nan')):>7.2f}x"
               + tail)
 
-    base = timed(lambda: dense_fp16(q, k, v, scale)) if want_time else 0.0
+    base = timed(lambda: engine_dense(q, k, v)) if want_time else 0.0
+    edense = engine_dense(q, k, v)
+    # bare fp16 SDPA beside it: where the two disagree, the engine's wrapper — its dtype policy, its
+    # layout pass, a fused kernel it selects — is what a speedup or an error is really measured against
+    sdp = dense_fp16(q, k, v, scale)
     # the deployed dense path's own distance from fp32, so the two error columns can never be
     # read as if fp16 dense were exact
-    head = {"arm": "dense_sdpa16", "density": 1.0, "recall": 1.0,
-            "err_vs_fp32": rel_err(dense_fp16(q, k, v, scale), ref), "err_vs_dense16": 0.0}
+    head = {"arm": "engine_dense", "density": 1.0, "recall": 1.0,
+            "err_vs_fp32": rel_err(edense, ref), "err_vs_dense16": 0.0}
     if want_time:
         head["ms"] = round(base, 2)
-    line("dense_sdpa16", head)
+    line("engine_dense", head)
+    sdp_row = {"arm": "bare_sdpa16", "density": 1.0, "recall": 1.0,
+               "err_vs_fp32": rel_err(sdp, ref), "err_vs_dense16": rel_err(sdp, edense)}
+    if want_time:
+        sdp_row["ms"] = round(timed(lambda: dense_fp16(q, k, v, scale)), 2)
+    line("bare_sdpa16", sdp_row)
 
     results = []
     for arm in arms:
@@ -398,17 +446,21 @@ def sweep_one(repo, rec, arms, rows, want_time):
                "sink_q": list(arm.sink_q), "tail": arm.tail, "reblock": arm.reblock,
                "order_start": arm.order_start}
         try:
-            arm = replace(arm, order=orders.get(arm.order_start) if arm.reblock else None)
+            arm = replace(arm, order=orders[arm.order_ref] if arm.reblock else None,
+                          cached=arm.reblock and arm.order_ref.endswith(":stale"))
             out = run_arm(arm, q, k, v, scale)
             row["err_vs_fp32"] = rel_err(out, ref)
-            row["err_vs_dense16"] = rel_err(out, dense16)
+            row["err_vs_dense16"] = rel_err(out, edense)
+            if split_rows is not None:
+                row["err_head_rows"] = rel_err(out, edense, rows=split_rows)
+                row["err_body_rows"] = rel_err(out, edense, rows=body_rows)
             exact = routing(q, k, tau=arm.tau, topk_ratio=arm.topk_ratio,
                             sink_blocks=arm.sink_blocks, sink_q=arm.sink_q, scale=scale,
                             order=arm.order)
-            row["density"], row["recall"] = score_mask(masses[arm.order_start if arm.reblock
-                                                             else "plain"], exact)
+            row["density"], row["recall"] = score_mask(
+                masses[arm.order_ref if arm.reblock else "plain"], exact)
             del exact
-            if arm.reblock:
+            if arm.reblock and not arm.order_ref.endswith(":stale"):
                 # Does the grouping planned here match the one the public entry point derived?
                 # If it does not, this arm's density and recall describe the wrong blocks, so the
                 # check is not decoration: the two paths must agree to rounding.
@@ -422,21 +474,22 @@ def sweep_one(repo, rec, arms, rows, want_time):
             del out
             if want_time:
                 row["ms"] = round(timed(lambda a=arm: run_arm(a, q, k, v, scale)), 2)
-                if arm.reblock:
+                if arm.reblock and not arm.cached:
                     row["ms_cached"] = round(timed(
                         lambda a=arm: run_arm(replace(a, cached=True), q, k, v, scale)), 2)
-                    if arm.order_start not in [r.get("planned") for r in results]:
-                        row["planned"] = arm.order_start
+                if arm.reblock and arm.order_ref not in [r.get("planned") for r in results]:
+                        row["planned"] = arm.order_ref
                         row["planner_ms"] = round(
                             timed(lambda s=arm.order_start: sol_key_order(q, k, s), reps=2), 2)
         except Exception as exc:
             row["error"] = f"{type(exc).__name__}: {exc}"[:150]
         results.append(row)
         line(arm.name, row)
-    del q, k, v, ref, masses, dense16, orders
+    del q, k, v, ref, masses, edense, orders
     torch.cuda.empty_cache()
     return {"name": rec["name"], "step": rec["step"], "who": rec.get("who", ""),
-            "t": t, "heads": h, "blocks": blocks_of(t), "arms": [head, *results]}
+            "t": t, "heads": h, "blocks": blocks_of(t),
+            "arms": [head, sdp_row, *results]}
 
 
 # ------------------------------------------------------------------ selfcheck
@@ -498,6 +551,13 @@ def main() -> int:
                     help="latent frames in the clip, used only to place the sink arms")
     ap.add_argument("--rows", type=int, default=1024, help="query rows per chunk in the reference")
     ap.add_argument("--time", action="store_true", help="median of 3 kernel calls per arm")
+    ap.add_argument("--stale-order-from", default="",
+                    help="also run every reblock arm under a grouping planned on another buffer "
+                         "(name substring, same T and heads) — what a run that reuses an order "
+                         "across steps would do, and the only way to price the planner away")
+    ap.add_argument("--no-split-errors", action="store_true",
+                    help="score every row together, hiding what the sink arms do to the rows they "
+                         "protect; the split is against the engine's own dense output")
     ap.add_argument("--json", default="", help="write the per-buffer detail here")
     ap.add_argument("--selfcheck", action="store_true", help="validate the routing port and exit")
     a = ap.parse_args()
@@ -520,30 +580,43 @@ def main() -> int:
         frame_blocks = a.frame_blocks or max(1, round(blocks_of(t) / a.latent_frames))
         arms = ([] if a.no_default_arms else default_arms(blocks_of(t), frame_blocks))
         arms += [parse_arm(s) for s in a.arm]
-        out = sweep_one(repo, rec, arms, a.rows, a.time)
-        out["frame_blocks"] = frame_blocks
+        if a.stale_order_from:
+            arms += [replace(arm, name=arm.name + "~stale", order_ref="stale")
+                     for arm in arms if arm.reblock]
+        # looked up in every recorded buffer, not the ones --only kept: the point of a stale
+        # grouping is that it comes from somewhere else
+        stale = next((r for r in manifest["records"] if a.stale_order_from in r["name"]),
+                     None) if a.stale_order_from else None
+        if a.stale_order_from and stale is None:
+            raise SystemExit(f"--stale-order-from {a.stale_order_from!r}: no such buffer")
+        if stale is not None and json.loads(stale["shape"]) != json.loads(rec["shape"]):
+            raise SystemExit(f"--stale-order-from: {stale['name']} is {stale['shape']}, "
+                             f"not this buffer's {rec['shape']}")
+        out = sweep_one(repo, rec, arms, a.rows, a.time,
+                        0 if a.no_split_errors else frame_blocks, stale=stale)
+        out["frame_blocks"] = frame_blocks if not a.no_split_errors else 0
         detail.append(out)
         for row in out["arms"]:
             summary.setdefault(row["arm"], []).append(row)
 
     print(f"\n=== mean over {len(records)} buffers ===")
-    print(f"{'arm':<18} {'density':>8} {'recall':>8} {'err/dense32':>12} {'err/dense16':>12}"
+    print(f"{'arm':<22} {'density':>8} {'recall':>8} {'err/dense32':>12} {'err/dense16':>12}"
           f" {'ms':>8} {'x dense':>8}")
     dense_ms = None
     for name, rows in summary.items():
-        ok = [r for r in rows if "err_vs_fp32" in r or name == "dense_sdpa16"]
+        ok = [r for r in rows if "err_vs_fp32" in r or name == "engine_dense"]
         if not ok:
-            print(f"{name:<18} refused: {rows[0].get('error', '')[:120]}")
+            print(f"{name:<22} refused: {rows[0].get('error', '')[:120]}")
             continue
 
         def mean(key):
             values = [r[key] for r in ok if key in r]
             return sum(values) / len(values) if values else float("nan")
 
-        if name == "dense_sdpa16":
+        if name == "engine_dense":
             dense_ms = mean("ms")
         speed = dense_ms / mean("ms") if dense_ms == dense_ms and mean("ms") else float("nan")
-        print(f"{name:<18} {mean('density'):>8.3f} {mean('recall'):>8.4f} "
+        print(f"{name:<22} {mean('density'):>8.3f} {mean('recall'):>8.4f} "
               f"{mean('err_vs_fp32') * 100:>11.2f}% {mean('err_vs_dense16') * 100:>11.2f}% "
               f"{mean('ms'):>8.1f} {speed:>7.2f}x")
     agree = [(r["arm"], r["order_agree"]) for _, rows in summary.items() for r in rows
@@ -565,7 +638,7 @@ def main() -> int:
             for name, pairs in cached.items():
                 ms = sum(x for x, _ in pairs) / len(pairs)
                 mc = sum(y for _, y in pairs) / len(pairs)
-                print(f"  {name:<18} {ms:7.2f} -> {mc:6.2f} ms   ({ms / mc:.1f}x)")
+                print(f"  {name:<22} {ms:7.2f} -> {mc:6.2f} ms   ({ms / mc:.1f}x)")
     if a.json:
         Path(a.json).write_text(json.dumps({"repo": str(repo), "mode": a.mode,
                                             "buffers": detail}, indent=1))
