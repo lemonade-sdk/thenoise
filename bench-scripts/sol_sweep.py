@@ -25,6 +25,8 @@ kernel-only, operands already arranged, one call — a cost ordering, not an end
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import json
 import statistics
 import sys
@@ -129,6 +131,46 @@ def reference_and_mass(q, k, v, scale, rows, orders=()):
             masses[start][0, head] = grouped(strips[start].index_select(0, rows_of[start]))
         del qh, kh, vh
     return out, masses
+
+
+def reference_cached(repo, rec, q, k, v, scale, rows, orders, cache_dir):
+    """:func:`reference_and_mass` with the result kept on disk.
+
+    Worth its bytes: the pass is the most expensive thing the sweep does, at T = 32 984 it runs per
+    buffer, and every arm decision after the first run only re-asks the same reference. Re-running a
+    candidate arm against fifteen buffers otherwise spends the hour on ground truth that has not moved.
+
+    The key is the buffer's bytes plus the groupings, so a hit means the masses are for the orders this
+    run will actually use. ``orders`` are part of it even though the reference output is not — attention
+    is permutation equivariant, so reordering q, k and v alike permutes the output and nothing else —
+    because the masses are taken in the same pass, and one file holds both. Adding a new
+    ``order_start`` therefore costs a recompute of that buffer, which is the price of the shared pass.
+
+    Written through a temporary name: a run interrupted mid-save must not read as a hit.
+    """
+    if cache_dir is None:
+        return reference_and_mass(q, k, v, scale, rows, orders)
+    digest = hashlib.sha256()
+    digest.update(f"{rec['name']}|{rows}|".encode())
+    hashed = lambda x: x.view(torch.uint8).reshape(-1).cpu().numpy().tobytes()  # noqa: E731
+    for x in (q, k, v):
+        digest.update(hashed(x))
+    for name in sorted(orders):
+        digest.update(name.encode())
+        digest.update(hashed(orders[name]))
+    path = cache_dir / f"{rec['name']}-{digest.hexdigest()[:16]}.pt"
+    if path.exists():
+        blob = torch.load(path, map_location=q.device, weights_only=True)
+        print(f"  reference: cache hit, the fp32 pass skipped")
+        return blob["ref"], blob["masses"]
+    ref, masses = reference_and_mass(q, k, v, scale, rows, orders)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".writing")
+    torch.save({"ref": ref.cpu(), "masses": {a: b.cpu() for a, b in masses.items()}}, tmp)
+    os.replace(tmp, path)
+    print(f"  reference: computed and cached at {path.name} "
+          f"({path.stat().st_size / 2**20:.0f} MiB)")
+    return ref, masses
 
 
 def dense_fp16(q, k, v, scale):
@@ -370,7 +412,8 @@ def timed(fn, warmup=1, reps=3):
 # --------------------------------------------------------------------- sweep
 
 @torch.no_grad()
-def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None):
+def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cache_dir=None,
+            want_ref=True):
     raw, scale = load_record(repo, rec)
     q, k, v = (token_major(x.cuda(), rec["axes"]).contiguous() for x in raw)
     del raw
@@ -390,7 +433,8 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None):
         if arm.reblock:
             asked = "stale" if stale is not None and arm.order_ref == "stale" else "fresh"
             arm.order_ref = f"{arm.order_start}:{asked}"
-    ref, masses = reference_and_mass(q, k, v, scale, rows, orders)
+    ref, masses = (reference_cached(repo, rec, q, k, v, scale, rows, orders, cache_dir)
+                   if want_ref else (None, None))
     # the rows a first-frame sink protects, kept apart because a global error cannot see them: 17 of
     # 516 query blocks exact is 3 % of the norm, so a sink arm looks inert in the mean however
     # badly those rows needed it
@@ -429,12 +473,16 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None):
     # the deployed dense path's own distance from fp32, so the two error columns can never be
     # read as if fp16 dense were exact
     head = {"arm": "engine_dense", "density": 1.0, "recall": 1.0,
-            "err_vs_fp32": rel_err(edense, ref), "err_vs_dense16": 0.0}
+            "err_vs_dense16": 0.0}
+    if ref is not None:
+        head["err_vs_fp32"] = rel_err(edense, ref)
     if want_time:
         head["ms"] = round(base, 2)
     line("engine_dense", head)
     sdp_row = {"arm": "bare_sdpa16", "density": 1.0, "recall": 1.0,
-               "err_vs_fp32": rel_err(sdp, ref), "err_vs_dense16": rel_err(sdp, edense)}
+               "err_vs_dense16": rel_err(sdp, edense)}
+    if ref is not None:
+        sdp_row["err_vs_fp32"] = rel_err(sdp, ref)
     if want_time:
         sdp_row["ms"] = round(timed(lambda: dense_fp16(q, k, v, scale)), 2)
     line("bare_sdpa16", sdp_row)
@@ -449,7 +497,8 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None):
             arm = replace(arm, order=orders[arm.order_ref] if arm.reblock else None,
                           cached=arm.reblock and arm.order_ref.endswith(":stale"))
             out = run_arm(arm, q, k, v, scale)
-            row["err_vs_fp32"] = rel_err(out, ref)
+            if ref is not None:
+                row["err_vs_fp32"] = rel_err(out, ref)
             row["err_vs_dense16"] = rel_err(out, edense)
             if split_rows is not None:
                 row["err_head_rows"] = rel_err(out, edense, rows=split_rows)
@@ -457,8 +506,11 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None):
             exact = routing(q, k, tau=arm.tau, topk_ratio=arm.topk_ratio,
                             sink_blocks=arm.sink_blocks, sink_q=arm.sink_q, scale=scale,
                             order=arm.order)
-            row["density"], row["recall"] = score_mask(
-                masses[arm.order_ref if arm.reblock else "plain"], exact)
+            if masses is None:
+                row["density"] = float(exact.float().mean())
+            else:
+                row["density"], row["recall"] = score_mask(
+                    masses[arm.order_ref if arm.reblock else "plain"], exact)
             del exact
             if arm.reblock and not arm.order_ref.endswith(":stale"):
                 # Does the grouping planned here match the one the public entry point derived?
@@ -469,7 +521,8 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None):
                                       sink_blocks=list(arm.sink_blocks), sink_q=list(arm.sink_q),
                                       tail=arm.tail, order=arm.order)
                 row["order_agree"] = rel_err(cached, out)
-                row["cached_err_vs_fp32"] = rel_err(cached, ref)
+                if ref is not None:
+                    row["cached_err_vs_fp32"] = rel_err(cached, ref)
                 del cached
             del out
             if want_time:
@@ -551,10 +604,19 @@ def main() -> int:
                     help="latent frames in the clip, used only to place the sink arms")
     ap.add_argument("--rows", type=int, default=1024, help="query rows per chunk in the reference")
     ap.add_argument("--time", action="store_true", help="median of 3 kernel calls per arm")
+    ap.add_argument("--ref-cache", default="",
+                    help="where to keep the fp32 reference and block masses (default: <repo>/refcache). "
+                         "About 1 GiB per buffer at this length; a run after the first skips the "
+                         "expensive pass entirely")
+    ap.add_argument("--no-ref-cache", action="store_true",
+                    help="recompute the fp32 reference every run, writing nothing")
     ap.add_argument("--stale-order-from", default="",
                     help="also run every reblock arm under a grouping planned on another buffer "
                          "(name substring, same T and heads) — what a run that reuses an order "
                          "across steps would do, and the only way to price the planner away")
+    ap.add_argument("--timing-only", action="store_true",
+                    help="skip the fp32 reference pass: density, error against the deployed dense "
+                         "path, and the timings. What a cost question needs, at a fraction of the time")
     ap.add_argument("--no-split-errors", action="store_true",
                     help="score every row together, hiding what the sink arms do to the rows they "
                          "protect; the split is against the engine's own dense output")
@@ -566,13 +628,17 @@ def main() -> int:
         return selfcheck()
 
     repo = Path(a.repo).expanduser()
+    cache_dir = (None if (a.no_ref_cache or a.timing_only)
+                 else Path(a.ref_cache).expanduser() if a.ref_cache else repo / "refcache")
     manifest = json.loads((repo / f"manifest-{a.mode}.json").read_text())
     records = [r for r in manifest["records"]
                if r["kind"] == "attention" and (not a.only or a.only in r["name"])]
     if not records:
         raise SystemExit(f"no attention buffers in {repo}/manifest-{a.mode}.json")
-    print(f"sol_sweep: {len(records)} buffers from {repo} (mode {a.mode}); "
-          f"each needs one fp32 reference pass, so this is minutes, not seconds")
+    print(f"sol_sweep: {len(records)} buffers from {repo} (mode {a.mode})")
+    print(f"  fp32 reference: {'skipped (--timing-only)' if a.timing_only else
+                              'recomputed every buffer, nothing written' if cache_dir is None else
+                              f'cached under {cache_dir} (~1 GiB per buffer); a second run skips it'}")
 
     summary, detail = {}, []
     for rec in records:
@@ -593,7 +659,8 @@ def main() -> int:
             raise SystemExit(f"--stale-order-from: {stale['name']} is {stale['shape']}, "
                              f"not this buffer's {rec['shape']}")
         out = sweep_one(repo, rec, arms, a.rows, a.time,
-                        0 if a.no_split_errors else frame_blocks, stale=stale)
+                        0 if a.no_split_errors else frame_blocks, stale=stale,
+                        cache_dir=cache_dir, want_ref=not a.timing_only)
         out["frame_blocks"] = frame_blocks if not a.no_split_errors else 0
         detail.append(out)
         for row in out["arms"]:
@@ -604,7 +671,9 @@ def main() -> int:
           f" {'ms':>8} {'x dense':>8}")
     dense_ms = None
     for name, rows in summary.items():
-        ok = [r for r in rows if "err_vs_fp32" in r or name == "engine_dense"]
+        # a row counts if it scored anything at all: --timing-only leaves the fp32 column out, and
+        # an arm the kernel refused leaves only an error string
+        ok = [r for r in rows if any(k in r for k in ("err_vs_fp32", "err_vs_dense16", "ms"))]
         if not ok:
             print(f"{name:<22} refused: {rows[0].get('error', '')[:120]}")
             continue
