@@ -431,7 +431,7 @@ def timed(fn, warmup=1, reps=3):
 
 @torch.no_grad()
 def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cache_dir=None,
-            want_ref=True):
+            want_ref=True, split_start=0):
     raw, scale = load_record(repo, rec)
     q, k, v = (token_major(x.cuda(), rec["axes"]).contiguous() for x in raw)
     del raw
@@ -456,8 +456,9 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cach
     # the rows a first-frame sink protects, kept apart because a global error cannot see them: 17 of
     # 516 query blocks exact is 3 % of the norm, so a sink arm looks inert in the mean however
     # badly those rows needed it
-    split_rows = range(0, min(frame_blocks * BLOCK, t)) if frame_blocks else None
-    body_rows = range(frame_blocks * BLOCK, t) if split_rows is not None else None
+    split_rows = (range(split_start, min(split_start + frame_blocks * BLOCK, t))
+                  if frame_blocks else None)
+    body_rows = range(split_rows.stop, t) if split_rows is not None else None
 
     print(f"\n{rec['name']}   step {rec['step']}  {rec.get('who', '')[:56]}")
     print(f"  T={t}  H={h}  D={d}  blocks={blocks_of(t)}  captured as {rec['axes']}")
@@ -666,13 +667,28 @@ def main() -> int:
 
     spans = None
     if a.video_start >= 0:
-        spans = {"video": (a.video_start // BLOCK) * BLOCK,
+        # Rounds UP, deliberately: order_start must be a multiple of 64, and rounding down would
+        # regroup the block straddling the prefix and let conditioning rows be pooled into a
+        # video block -- the one thing sinks are there to prevent. The cost is a few video rows
+        # kept in place, which is the harmless direction.
+        spans = {"video": -(-a.video_start // BLOCK) * BLOCK,
                  "vprefix": -(-a.video_start // BLOCK),
                  "aprefix": (a.audio_start // BLOCK) if a.audio_start >= 0 else None}
-        print(f"  packing: video rows start at {a.video_start}, so a grouping starts at "
-              f"{spans['video']} and the conditioning prefix is {spans['vprefix']} blocks"
+        print(f"  packing: prefix of {a.video_start} rows, so a grouping starts at row "
+              f"{spans['video']} ({spans['vprefix']} blocks kept in place, exact)"
               + ("  (--audio-start not given, so sink_q has no symbol)"
                  if spans["aprefix"] is None else f", audio query rows dense from block {spans['aprefix']}"))
+        if any(a.video_start >= token_count(json.loads(r["shape"]), r["axes"]) / 2
+               for r in records[:1]):
+            raise SystemExit(
+                f"--video-start {a.video_start}: the packing puts the picture LAST, so this is the "
+                f"row the video begins at (T minus its rows), not its row count. A "
+                f"{records[0]['shape']} buffer has its first video row near "
+                f"{token_count(json.loads(records[0]['shape']), records[0]['axes']) - a.video_start}"
+                f" if {a.video_start} was meant as the picture's length")
+        if a.audio_start >= 0 and a.audio_start > a.video_start:
+            raise SystemExit(f"--audio-start {a.audio_start} is after --video-start "
+                             f"{a.video_start}: the order is [text | conditions | refs | audio | video]")
 
     summary, detail = {}, []
     for rec in records:
@@ -694,7 +710,8 @@ def main() -> int:
                              f"not this buffer's {rec['shape']}")
         out = sweep_one(repo, rec, arms, a.rows, a.time,
                         0 if a.no_split_errors else frame_blocks, stale=stale,
-                        cache_dir=cache_dir, want_ref=not a.timing_only)
+                        cache_dir=cache_dir, want_ref=not a.timing_only,
+                        split_start=max(0, a.video_start))
         out["frame_blocks"] = frame_blocks if not a.no_split_errors else 0
         detail.append(out)
         for row in out["arms"]:
