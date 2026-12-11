@@ -358,8 +358,14 @@ def pad4(module) -> tuple:
 
 
 def _one_tap(module) -> bool:
-    """A ``Conv3d`` that is a channel mixing and nothing more: one tap, unit stride."""
-    return tuple(module.weight.shape[2:]) == (1, 1, 1) and tuple(module.stride) == (1, 1, 1)
+    """A ``Conv3d`` that is a channel mixing and nothing more: one tap, unit stride.
+
+    The isinstance is not fuss: a codec's own wrapper around a convolution is named like one,
+    and holds no weight of its own to read.
+    """
+    return (isinstance(module, nn.Conv3d)
+            and tuple(module.weight.shape[2:]) == (1, 1, 1)
+            and tuple(module.stride) == (1, 1, 1))
 
 
 def pointwise_conv3d(state: dict, module, x: torch.Tensor) -> torch.Tensor:
@@ -442,17 +448,18 @@ def capture(case, pattern: str, keeps=lambda module: True) -> tuple[list[Shape],
     costs nothing.
     """
     root = codec_module(case)
-    # A causal wrapper and the ``Conv2d`` inside it can both match, and timing both counts every
-    # convolution twice — and the inner one sees a padded tensor, which the candidate then pads
-    # again. Only the outermost match is a call site.
-    matched = [m for m in root.modules() if re.fullmatch(pattern, type(m).__name__)]
+    # A causal wrapper and the ``Conv2d`` inside it can both be offered, and timing both counts
+    # every convolution twice — and the inner one sees a padded tensor, which the candidate then
+    # pads again. Only the outermost one a candidate will take is a call site.
+    matched = [m for m in root.modules()
+               if re.fullmatch(pattern, type(m).__name__) and keeps(m)]
     inside = {id(child) for m in matched for child in m.modules() if child is not m}
     found: dict[tuple, Shape] = {}
     stateful: set[int] = set()
     open_call: dict[int, torch.cuda.Event] = {}
     handles = []
     for module in matched:
-        if id(module) in inside or not keeps(module):
+        if id(module) in inside:
             continue
 
         def pre(target, args, **_kw):
