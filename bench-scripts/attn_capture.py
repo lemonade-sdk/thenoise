@@ -49,9 +49,32 @@ PRESETS = {
                  "--attention": "full"},
     "ltx-5s": {"--seed": "7", "--steps": "8", "--width": "768", "--height": "512",
                "--frames": "121", "--attention": "full"},
+    # LTX's routed sequence is ((frames - 1) // 8 + 1) latent frames times (H / 32) * (W / 32).
+    # A 5-second 768x512 clip is 6 144 tokens, which is under the 12 288-token crossover -- that
+    # is the whole reason routing looked worthless on this family. These reach lengths the
+    # kernel is paid for; the first is deliberately kept just short of it, because a buffer
+    # repository should contain both sides of a crossover and not only the flattering one.
+    "ltx-10s": {"--seed": "7", "--steps": "8", "--width": "768", "--height": "512",
+                "--frames": "241", "--attention": "full"},
+    "ltx-10s-hd": {"--seed": "7", "--steps": "8", "--width": "1024", "--height": "576",
+                   "--frames": "241", "--attention": "full"},
+    "ltx-20s": {"--seed": "7", "--steps": "8", "--width": "768", "--height": "512",
+                "--frames": "481", "--attention": "full"},
     "wan-14b": {"--seed": "7", "--steps": "4", "--width": "832", "--height": "480",
                 "--frames": "33", "--attention": "full"},
+    # Wan's token count comes out of the checkpoint's patch size rather than out of code, so
+    # these presets promise no arithmetic: the manifest's T is the authority on whether a run
+    # is over the crossover, and the sweep prints it per buffer.
+    "wan-14b-720p": {"--seed": "7", "--steps": "4", "--width": "1280", "--height": "720",
+                     "--frames": "81", "--attention": "full"},
 }
+
+#: Which seam shows each family's operands. H3 keeps them token-major for the sparse kernel and
+#: transposes for the dense one, so its two patches carry different axes. Every other family
+#: reaches attention through the engine's SDPA helper: head-major, and it sees **every**
+#: attention call in the step -- self, prompt cross, the reciprocal audio crosses, the
+#: connectors -- which is a feature for a survey, since the short ones are the proof that a
+#: per-call floor belongs in front of a router. ``--layers`` indexes across all of them.
 
 #: H3's two attention seams. The trunk keeps operands token-major for the sparse kernel and
 #: transposes them for the dense one, so the two patches carry different axes — the recorder does not
@@ -60,6 +83,12 @@ PRESETS = {
 #: do not patch both at once for H3, which records the same call twice.
 DEFAULT_PATCHES = [Patch("thenoise.dit.h3.trunk", "attend", axes="B,H,L,D"),
                    Patch("thenoise.dit.h3.trunk", "sol_attention", axes="B,T,H,D")]
+
+FAMILY_PATCHES = {
+    "h3": DEFAULT_PATCHES,
+    "wan": [Patch("thenoise.utils.attention", "attention", axes="B,H,L,D")],
+    "ltx": [Patch("thenoise.utils.attention", "attention", axes="B,H,L,D")],
+}
 
 #: One callable per model that opens a denoising step. Only one model is resident per run, so only
 #: one of these fires; the rest are inert lookups that never bind a call.
@@ -137,6 +166,9 @@ def main() -> int:
                     help="a name for this pass, so passes can share one directory: it prefixes the "
                          "buffers and names manifest-<mode>.json / run-<mode>.json")
     ap.add_argument("--steps", default="all", help="step indices to keep, or all")
+    ap.add_argument("--family", choices=sorted(FAMILY_PATCHES), default="",
+                    help="whose attention seam to patch; implies the SDPA helper for wan and ltx, "
+                         "where every attention call in a step is recorded, not just the trunk's")
     ap.add_argument("--patch", action="append", default=[],
                     help="add pkg.mod:name (optionally name@scale_arg) to what is recorded")
     ap.add_argument("--step-patch", action="append", default=[],
@@ -162,6 +194,8 @@ def main() -> int:
     argv_tail = merge(rest, a.preset) if a.preset else rest
 
     patches = ([] if a.no_default_patches else list(DEFAULT_PATCHES) + list(DEFAULT_STEP))
+    if a.family:
+        patches = list(FAMILY_PATCHES[a.family]) + list(DEFAULT_STEP)
     patches += [parse_patch(s, "attention") for s in a.patch]
     patches += [parse_patch(s, "step") for s in a.step_patch]
 
