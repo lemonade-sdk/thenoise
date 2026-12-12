@@ -19,14 +19,19 @@ import thenoise.dit.h3.trunk as trunk
 import thenoise.utils.sol_attention as sol
 from test_dit_h3_av import _av_dit, _av_layout, _run
 from thenoise.dit.h3.layout import Layout
-from thenoise.dit.h3.sparse import SolAttention, sol_plan, sol_sinks, window_sigmas
-from thenoise.utils.sol_attention import (BLOCK, DTYPES, HEAD_DIM, MIN_TOKENS, TAU,
-                                          TOKEN_AUG_MAX, WINDOW, routing_unavailable)
+from thenoise.dit.h3.sparse import (TAU, TOKEN_AUG, TOPK, WINDOW,
+                                    SolAttention, sol_plan, sol_sinks, window_sigmas)
+from thenoise.utils.sol_attention import (BLOCK, MIN_TOKENS, TOKEN_AUG_MAX,
+                                          route, routing_unavailable)
+from conftest import kernels_at
 
 #: A box's verdict is memoized on the device, so these are hashable; nothing here needs a
 #: CUDA build, which is why they are not torch devices.
 CUDA = "cuda"
 CPU = "cpu"
+#: The trunk width these plans are written for; which widths a device has is the patched
+#: kernel's answer, not a number this module gates on.
+HEAD_WIDTH = 128
 #: A schedule 20 steps deep, descending, which is what the window percents are read on.
 SCHEDULE = torch.linspace(1.0, 0.0, 20)
 
@@ -56,14 +61,14 @@ def _no_stale_hw_verdict():
 
 @pytest.fixture
 def kernel_present(monkeypatch):
-    monkeypatch.setattr(sol, "available", lambda device: True)
+    monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
 
 
 def _plan(**over) -> Optional[SolAttention]:
     """The plan for a run that passes every gate, with these few details changed."""
     lay = over.pop("layout", _lay())
     args = dict(layout=lay, tokens=lay.seq_len, dtype=torch.bfloat16, device=CUDA,
-                head_dim=HEAD_DIM, sigma=float(SCHEDULE[5]), sample_sigmas=SCHEDULE)
+                head_dim=HEAD_WIDTH, sigma=float(SCHEDULE[5]), sample_sigmas=SCHEDULE)
     return sol_plan(**{**args, **over})
 
 
@@ -105,11 +110,35 @@ def test_a_packing_that_starts_with_the_video_has_nothing_to_protect():
 
 
 def test_the_window_is_read_on_the_schedule_the_run_is_stepping_through():
-    high, low = window_sigmas(SCHEDULE)
-    last = SCHEDULE.shape[0] - 1
-    assert high == pytest.approx(float(SCHEDULE[round(WINDOW[0] * last)]))
-    assert low == pytest.approx(float(SCHEDULE[round(WINDOW[1] * last)]))
-    assert high > low
+    for window in [(0.2, 1.0), (0.35, 0.8), WINDOW]:
+        high, low = window_sigmas(SCHEDULE, window)
+        last = SCHEDULE.shape[0] - 1
+        assert high == pytest.approx(float(SCHEDULE[round(window[0] * last)]))
+        assert low == pytest.approx(float(SCHEDULE[round(window[1] * last)]))
+        assert high >= low
+
+
+def test_every_step_of_a_run_is_routed(kernel_present):
+    """No dense warm-up: the shipped window spans the schedule, so a run's first and last
+    sigma both get a plan.
+
+    The earliest steps used to be held dense because a run decides its structure there. That
+    is not something a per-call metric can weigh -- comparing pixels against a reference that
+    has already diverged cannot rank a step that changes what the clip is about -- so it went
+    on a blind same-seed A/B, and it is the largest speed item left in attention.
+    """
+    for sigma in SCHEDULE.tolist():
+        assert _plan(sigma=sigma) is not None
+
+
+def test_a_sigma_outside_the_window_it_is_handed_keeps_the_step_dense(kernel_present):
+    """The exclusion no shipped window exercises (the clip's spans the schedule) and the
+    stills' warm-up rides on: ``sol_plan`` obeys the window the caller passes. Which windows
+    exist to pass is the constants' business, not this test's.
+    """
+    top = float(SCHEDULE[0])
+    assert _plan(sigma=top, window=(0.15, 1.0)) is None
+    assert _plan(sigma=top, window=(0.0, 1.0)) is not None
 
 
 def test_a_two_step_schedule_leaves_every_step_inside_the_window():
@@ -121,11 +150,42 @@ def test_a_two_step_schedule_leaves_every_step_inside_the_window():
     assert window_sigmas(torch.tensor([1.0, 0.0])) == (1.0, 0.0)
 
 
+# ------------------------------------------------------------ the still's own knobs
+
+_STILL = dict(text_len=300, latent_h=64, latent_w=64)
+
+
+def test_a_still_routes_its_target_behind_an_exact_prompt_prefix(kernel_present):
+    """Sinks from the packing: prompt rows exact, target grouped beyond."""
+    lay = Layout.image(**_STILL)
+    plan = _plan(layout=lay)
+    assert plan is not None
+    assert plan.sink_blocks == (0, -(-lay.video_span[0] // BLOCK))
+    assert plan.key_order_from == plan.sink_blocks[1] * BLOCK
+
+
 # ------------------------------------------------------------------- the gate
 
 
 def test_a_long_bf16_clip_on_a_gpu_with_the_kernel_goes_sparse(kernel_present):
-    assert _plan() == SolAttention(TAU, TOKEN_AUG_MAX, *sol_sinks(_lay()))
+    sinks, dense_rows = sol_sinks(_lay())
+    assert _plan() == SolAttention(TAU, TOKEN_AUG, sinks, dense_rows,
+                                   topk_ratio=TOPK, key_order_from=sinks[1] * BLOCK)
+
+
+def test_grouping_starts_where_the_sinks_stop(kernel_present):
+    """A sink range names rows by position and a row order moves rows, so the two only agree
+    while the protected prefix keeps its places: grouping begins at the first row past it.
+
+    Below that row the kernel reorders queries as well as keys, which is also why a query sink
+    cannot protect a video row by range -- it would name whatever landed there.
+    """
+    lay = _lay()
+    sinks, _ = sol_sinks(lay)
+    plan = _plan(layout=lay)
+    assert plan.key_order_from == sinks[1] * BLOCK
+    assert plan.key_order_from >= lay.video_span[0]
+    assert plan.token_aug == 0
 
 
 def test_fp16_operands_go_sparse_too(kernel_present):
@@ -155,8 +215,15 @@ def test_a_layout_that_does_not_describe_the_call_keeps_it_dense(kernel_present)
 
 
 def test_no_compiled_kernel_means_dense(monkeypatch):
-    monkeypatch.setattr(sol, "available", lambda device: False)
+    monkeypatch.setattr(sol, "available", kernels_at())
     assert _plan() is None
+
+
+def test_a_head_width_the_device_has_no_kernel_for_means_dense(monkeypatch):
+    """The kernel is built per head width, so which widths route is its answer and not ours."""
+    monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
+    assert _plan() is not None
+    assert _plan(head_dim=HEAD_WIDTH * 2) is None
 
 
 def test_a_request_for_full_attention_is_honoured(kernel_present):
@@ -172,11 +239,23 @@ def test_a_request_for_optimized_attention_asks_past_the_crossover(kernel_presen
     assert _plan(layout=tiny, method="optimized") is not None
 
 
-def test_the_defaults_are_the_releases():
-    """Pinned to the reference's, so a local edit is a decision and not a slip."""
-    assert (TAU, MIN_TOKENS, WINDOW) == (1.3, 12288, (0.2, 1.0))
-    assert (HEAD_DIM, BLOCK, TOKEN_AUG_MAX) == (128, 64, 256)
-    assert DTYPES == (torch.bfloat16, torch.float16)
+def test_an_order_and_an_augmentation_are_alternatives(kernel_present):
+    """The kernel takes the pooled tail per row once blocks hold similar keys and refuses the
+    pair, so the refusal belongs here too: a recipe that asks for both is a decision that has
+    to be made, not a combination that quietly loses one of its halves.
+    """
+    with pytest.raises(ValueError, match="alternatives"):
+        route(tokens=MIN_TOKENS, sigma=0.5, method="optimized", sinks=(0, 1), device=CUDA,
+              dtype=torch.bfloat16, head_dim=HEAD_WIDTH, tau=TAU,
+              key_order_from=BLOCK, token_aug=64)
+
+
+def test_a_grouping_row_must_be_a_whole_block(kernel_present):
+    """Sinks and grouping are counted in blocks, so a row in the middle of one would make both
+    sides disagree about where a block starts."""
+    with pytest.raises(ValueError, match="multiple of"):
+        route(tokens=MIN_TOKENS, sigma=0.5, method="optimized", sinks=(0, 1), device=CUDA,
+              dtype=torch.bfloat16, head_dim=HEAD_WIDTH, tau=TAU, key_order_from=BLOCK + 1)
 
 
 # ---------------------------------------------------------------- the plumbing

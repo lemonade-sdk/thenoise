@@ -5,6 +5,11 @@ Two halves, split by when they are known. :func:`routing_unavailable` answers wh
 hardware and this trunk can route -- a fact of the load, so a model can say which attention
 methods it answers before a step runs. :func:`route` answers whether *this step* should,
 from the request, the schedule and the rows that must stay exact.
+
+What a family *ships* is not here: the threshold, the budget, the augmentation and the part
+of the schedule that routes are a recipe, and each family's lives in its own ``sparse``
+module, where it can be measured. This module holds kernel facts and gates, and refuses the
+combinations the kernel refuses.
 """
 
 from __future__ import annotations
@@ -18,43 +23,46 @@ from comfy_kitchen import sol_attn, sol_attn_is_available
 
 #: The kernel's query and key block, in tokens. Sink ranges are counted in these.
 BLOCK = 64
-#: The head width the fused backends are built for.
-HEAD_DIM = 128
 #: What the fused backends read: activations, not however a checkpoint stores weights.
 DTYPES = (torch.bfloat16, torch.float16)
 
-#: One token per query block routes individually; 256 is the kernel's maximum.
+#: One token per query block routes individually; 256 is the kernel's ceiling. A recipe
+#: chooses how much of it to ask for; an arm that regroups rows asks for none.
 TOKEN_AUG_MAX = 256
 
-#: Routing threshold in sigmas of the proxy row: how far a key block's mean score has to
-#: stand above an independence null to be attended exactly rather than pooled. A
-#: significance level, not a budget, so what it keeps is a property of the run: on a
-#: 40 114-token clip it kept 25.6 % of the key blocks exact, 17.6 points of them chosen by
-#: the threshold and the rest by the kernel's always-exact neighbourhood and sinks.
-TAU = 1.3
-#: Percents of the schedule inside which routing is used: the earliest steps stay dense,
-#: being where a run decides its structure. A family may answer with its own range.
-WINDOW = (0.2, 1.0)
-
-#: Below this many tokens a call is not worth routing: dense is faster. It is a crossover
-#: measurement, and it moves with head width rather than with content, so a request for
-#: ``optimized`` attention is not held by it.
-MIN_TOKENS = 12288
+#: Below this many tokens a call is not worth routing: dense is faster. Measured on
+#: gfx1151.
+MIN_TOKENS = 10240
 
 
 @dataclass(frozen=True)
 class SolAttention:
-    """One call's kernel arguments. Both sink pairs are half-open block ranges."""
+    """One call's kernel arguments. Both sink pairs are half-open block ranges.
+
+    ``tau`` and ``topk_ratio`` are the two selection legs -- a significance level and a budget,
+    which ask different questions and are the union of what they each keep. A recipe sets them;
+    neither has a default here.
+    """
 
     tau: float
-    token_aug: int = TOKEN_AUG_MAX
+    token_aug: int = 0
     sink_blocks: Tuple[int, int] = (0, 0)
     sink_q: Tuple[int, int] = (0, 0)
+    topk_ratio: float = 0.0
+    #: First row of the Spark tile construction, or ``None`` for no regrouping. Rows below it keep
+    #: their positions, which is what lets a sink still mean what it says: with an order, the
+    #: kernel counts ``sink_blocks`` and ``sink_q`` in *reordered* blocks.
+    key_order_from: Optional[int] = None
 
 
-def available(device) -> bool:
-    """Whether a compiled sol kernel exists for this device."""
-    return bool(sol_attn_is_available(torch.device(device)))
+def available(device, head_dim: int) -> bool:
+    """Whether this device has a compiled sol kernel this wide.
+
+    The widths are the backend's, not a list kept here: it builds its kernel once per head
+    width it ships and answers for each of them apart, so a trunk of a width nobody compiled
+    is refused by the same call that answers for the hardware.
+    """
+    return bool(sol_attn_is_available(torch.device(device), head_dim))
 
 
 @lru_cache(maxsize=8)
@@ -65,31 +73,38 @@ def routing_unavailable(device, dtype: torch.dtype,
     A fact of the load rather than of a step: a model consults it once and answers
     ``attention_methods`` from it, and every step that asks again hits the cache. The answer
     is a sentence because it is what a refused request says.
+
+    The device is refused outside :func:`available` because that is the seam a measurement
+    patches: a gate inside it cannot be shown to work once it is patched.
     """
     # The kind is read without building a device object, so this answers on a CPU-only
     # build too -- and the memo key stays hashable for a caller holding a path string.
     kind = getattr(device, "type", None) or str(device).split(":")[0]
-    if not available(device):
-        return f"no compiled sol_attn kernel for {device}"
-    if head_dim != HEAD_DIM:
-        return f"a {head_dim}-wide head; the fused backends are built for {HEAD_DIM}"
-    if dtype not in DTYPES:
-        return f"{dtype} activations; the fused backends take bf16 or fp16"
     if kind != "cuda":
         return f"{device}"
+    if not available(device, head_dim):
+        return f"no sol_attn kernel for a {head_dim}-wide head on {device}"
+    if dtype not in DTYPES:
+        return f"{dtype} activations; the fused backends take bf16 or fp16"
     return None
 
 
 def route(*, tokens: int, sigma: float, method: str, sinks: Tuple[int, int],
-          device, dtype: torch.dtype, head_dim: int,
+          device, dtype: torch.dtype, head_dim: int, tau: float,
           window: Optional[Tuple[float, float]] = None,
           dense_rows: Optional[Tuple[int, int]] = None,
-          min_tokens: Optional[int] = None) -> Optional[SolAttention]:
+          min_tokens: Optional[int] = None,
+          topk_ratio: float = 0.0, key_order_from: Optional[int] = None,
+          token_aug: int = 0) -> Optional[SolAttention]:
     """This step's kernel arguments, or ``None`` to keep it dense.
 
     The per-step half of the decision: what the request asked for, where the schedule has
     got to, how long the sequence is, and which rows a family insists stay exact. Whether
     this hardware can route at all is :func:`routing_unavailable`, so asking costs a lookup.
+
+    The selection -- ``tau``, ``topk_ratio``, ``token_aug``, and whether ``key_order_from``
+    regroups the rows -- comes in from the caller, because it is the family's measured
+    recipe and not a property of the kernel.
 
     ``min_tokens`` is read at call time rather than bound as a default, so it can be lowered
     without restating the other gates.
@@ -104,7 +119,14 @@ def route(*, tokens: int, sigma: float, method: str, sinks: Tuple[int, int],
         return None
     if window is not None and not window[1] <= sigma <= window[0]:
         return None
-    return SolAttention(TAU, TOKEN_AUG_MAX, sinks, dense_rows or (0, 0))
+    if key_order_from is not None:
+        if key_order_from % BLOCK:
+            raise ValueError(f"route: key_order_from must be a multiple of {BLOCK}, got {key_order_from}")
+        if token_aug:
+            raise ValueError("route: a row order and token_aug are alternatives; once blocks hold "
+                             "similar keys the kernel takes the pooled tail per row")
+    return SolAttention(tau, token_aug, sinks, dense_rows or (0, 0),
+                        topk_ratio=topk_ratio, key_order_from=key_order_from)
 
 
 @torch._dynamo.disable()
@@ -125,4 +147,5 @@ def sol_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
     :func:`thenoise.utils.attention.uniform_layout`.
     """
     return sol_attn(q, k, v, tau=plan.tau, sink_blocks=list(plan.sink_blocks),
-                    sink_q=list(plan.sink_q), token_aug=plan.token_aug)
+                    sink_q=list(plan.sink_q), token_aug=plan.token_aug,
+                    topk_ratio=plan.topk_ratio, key_order_from=plan.key_order_from)

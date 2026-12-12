@@ -1,9 +1,10 @@
-"""Sol attention on the Wan trunk: which rows a routed step keeps exact.
+"""Sol attention on the Wan trunk: the recipe, and which rows a routed step keeps exact.
 
 The kernel's rules and the gates every run passes are in
-:mod:`thenoise.utils.sol_attention`. What is Wan's own is a sink range and where the window
-comes from: its self-attention carries no mask, and the prompt reaches the trunk through
-cross-attention, which is far too short to route and is never offered a plan.
+:mod:`thenoise.utils.sol_attention`. What is Wan's own is the shipped configuration -- the
+selection, the grouping, the window -- plus a sink range and where the window comes from:
+its self-attention carries no mask, and the prompt reaches the trunk
+through cross-attention, which is far too short to route and is never offered a plan.
 """
 
 from __future__ import annotations
@@ -14,7 +15,13 @@ import torch
 
 from thenoise.samplers import sigma_at
 from thenoise.utils.attention import DEFAULT_ATTENTION
-from thenoise.utils.sol_attention import BLOCK, WINDOW, SolAttention, route
+from thenoise.utils.sol_attention import BLOCK, SolAttention, route
+
+
+TAU = 1.3
+TOPK = 0.10
+TOKEN_AUG = 0
+WINDOW = (0.2, 1.0)
 
 
 def wan_sinks(tokens_per_frame: int) -> Tuple[int, int]:
@@ -50,6 +57,12 @@ def wan_plan(*, tokens: int, tokens_per_frame: int, dtype: torch.dtype, head_dim
     would be a dynamo guard on a value that changes every step. ``window`` is in sigmas, high
     first, because that is what a flow schedule with a shift can answer in.
     """
+    sinks = wan_sinks(tokens_per_frame)
     return route(tokens=tokens, sigma=sigma, method=method,
-                 sinks=wan_sinks(tokens_per_frame), device=device, dtype=dtype,
-                 head_dim=head_dim, window=window)
+                 sinks=sinks, device=device, dtype=dtype,
+                 head_dim=head_dim, window=window, tau=TAU, topk_ratio=TOPK,
+                 token_aug=TOKEN_AUG,
+                 # Grouping starts where the sinks stop: with a row order the kernel counts
+                 # sink blocks after the regrouping, so the first frame stays what
+                 # sink_blocks names only above this row.
+                 key_order_from=sinks[1] * BLOCK)

@@ -18,16 +18,21 @@ import thenoise.utils.sol_attention as sol
 import thenoise.models.wan_video as wan_adapter_module
 from thenoise.dit.wan_video.model import (Wan22Params, WanNativeAttention, WanNativeBlock,
                                           WanNativeDiT)
-from thenoise.dit.wan_video.sparse import wan_plan, wan_sinks, window_sigmas
-from thenoise.utils.sol_attention import (MIN_TOKENS, TAU, TOKEN_AUG_MAX, WINDOW,
-                                          SolAttention, routing_unavailable)
+from thenoise.dit.wan_video.sparse import (TOKEN_AUG, TOPK, TAU, WINDOW, wan_plan, wan_sinks,
+                                           window_sigmas)
+from thenoise.utils.sol_attention import (BLOCK, MIN_TOKENS, SolAttention,
+                                          routing_unavailable)
+from conftest import kernels_at
 
 #: A box's verdict is memoized on the device, so these are hashable; nothing here needs a
 #: CUDA build, which is why they are not torch devices.
 CUDA = "cuda"
 CPU = "cpu"
 HEADS = 2
-DIM = HEADS * 128
+#: The trunk width these plans are written for; which widths a device has is the patched
+#: kernel's answer, not a number this module gates on.
+HEAD_WIDTH = 128
+DIM = HEADS * HEAD_WIDTH
 #: Sigmas routing is confined to, high first: what ``window_sigmas`` reads off a ladder.
 SIGMA_WINDOW = (0.6, 0.0)
 
@@ -41,7 +46,7 @@ def _no_stale_hw_verdict():
 def _plan(**over):
     """The plan for a clip that passes every gate, with these few details changed."""
     args = dict(tokens=MIN_TOKENS, tokens_per_frame=1600, dtype=torch.bfloat16,
-                head_dim=128, device=CUDA, sigma=0.3, window=SIGMA_WINDOW)
+                head_dim=HEAD_WIDTH, device=CUDA, sigma=0.3, window=SIGMA_WINDOW)
     return wan_plan(**{**args, **over})
 
 
@@ -49,43 +54,49 @@ def _plan(**over):
 
 
 def test_a_request_for_full_attention_is_honoured(monkeypatch):
-    monkeypatch.setattr(sol, "available", lambda device: True)
+    monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
     assert _plan() is not None
     assert _plan(method="full") is None
 
 
 def test_a_request_for_optimized_attention_asks_past_the_crossover(monkeypatch):
     """The crossover is an economy, so a request may overrule it -- the gates may not be."""
-    monkeypatch.setattr(sol, "available", lambda device: True)
+    monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
     assert _plan(tokens=MIN_TOKENS - 1) is None
     assert _plan(tokens=MIN_TOKENS - 1, method="optimized") is not None
-    assert _plan(tokens=MIN_TOKENS - 1, method="optimized", head_dim=64) is None
+    assert _plan(tokens=MIN_TOKENS - 1, method="optimized", head_dim=HEAD_WIDTH * 2) is None
 
 
 def test_a_long_bf16_clip_on_a_gpu_with_the_kernel_routes(monkeypatch):
-    monkeypatch.setattr(sol, "available", lambda device: True)
-    assert _plan() == SolAttention(TAU, TOKEN_AUG_MAX, (0, 25))
+    """The grouped-budget arm ships, and grouping starts at the first block past the
+    first-frame sink: with a row order the kernel counts sink blocks after the regrouping,
+    so the sink still names the frame only above ``key_order_from``.
+    """
+    monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
+    frame_blocks = wan_sinks(1600)[1]
+    assert _plan() == SolAttention(TAU, TOKEN_AUG, (0, frame_blocks), topk_ratio=TOPK,
+                                   key_order_from=frame_blocks * BLOCK)
 
 
 @pytest.mark.parametrize("change, why", [
     (dict(tokens=MIN_TOKENS - 1), "below the crossover"),
-    (dict(head_dim=64), "the codec's head width"),
+    (dict(head_dim=HEAD_WIDTH * 2), "no kernel at this head width"),
     (dict(dtype=torch.float32), "not a dtype the fused backends read"),
     (dict(device=CPU), "no kernel off CUDA"),
 ])
 def test_a_clip_that_cannot_route_is_refused(change, why, monkeypatch):
-    monkeypatch.setattr(sol, "available", lambda device: True)
+    monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
     assert _plan(**change) is None, why
 
 
 def test_no_compiled_kernel_means_dense(monkeypatch):
-    monkeypatch.setattr(sol, "available", lambda device: False)
+    monkeypatch.setattr(sol, "available", kernels_at())
     assert _plan() is None
 
 
 def test_the_earliest_steps_stay_dense(monkeypatch):
     """The window is read in sigmas here, because a shifted flow schedule is what Wan has."""
-    monkeypatch.setattr(sol, "available", lambda device: True)
+    monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
     assert _plan(sigma=SIGMA_WINDOW[0]) is not None
     assert _plan(sigma=SIGMA_WINDOW[1]) is not None
     assert _plan(sigma=SIGMA_WINDOW[0] + 1e-6) is None
