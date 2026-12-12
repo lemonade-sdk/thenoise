@@ -18,13 +18,17 @@ The ceiling column is what a 2.5x faster attention does to the *DiT*, at that sh
 It is a DiT ceiling and not a whole-run one: the codec and the text encoder are outside it, so the
 saving a user sees is smaller again.
 
-    .venv/bin/python bench-scripts/sparse_screen.py bench-scripts/snapshots/gfx1151-baseline-linux.json
+    .venv/bin/python bench-scripts/sparse/sparse_screen.py  # or: sparse_screen.py <snapshot.json>
 """
 from __future__ import annotations
 
 import collections
 import json
 import sys
+from pathlib import Path
+
+# split_ladder and the snapshots live at the bench-scripts top level, beside block_bench.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from comfy_kitchen import sol_attn_is_available
 from split_ladder import WIDTH
@@ -212,4 +216,5 @@ def main(paths):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or ["bench-scripts/snapshots/gfx1151-baseline-linux.json"])
+    main(sys.argv[1:] or
+         [str(Path(__file__).resolve().parents[1] / "snapshots" / "gfx1151-baseline-linux.json")])

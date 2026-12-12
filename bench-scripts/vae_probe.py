@@ -391,7 +391,7 @@ def pointwise_conv3d(state: dict, module, x: torch.Tensor) -> torch.Tensor:
 pointwise_conv3d.accepts = _one_tap
 
 #: What to try, per codec and module class. A codec absent from here has no candidate, which is
-#: an answer only for the shapes it runs — see the research notes for the ones measured flat.
+#: an answer only for the shapes it runs — the codecs left out were measured and came out flat.
 SUBSTITUTES: dict[str, dict[str, Substitute]] = {
     "wan21": {"_CausalConv3D": wan_conv},
     "ltx_audio": {"_CausalConv2d": audio_conv, "Conv2d": audio_conv},

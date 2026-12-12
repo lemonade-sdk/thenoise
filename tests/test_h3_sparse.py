@@ -222,8 +222,8 @@ def test_the_kernel_defaults_are_the_releases():
 
 
 def test_the_shipped_recipe_is_the_measured_one():
-    """These four are what ships: 10.10 of the research notes measured the budget against the
-    threshold on fifteen buffers, and the augmentation is not a free extra next to a row order.
+    """These four are what ships: the budget was measured against the threshold on fifteen
+    buffers, and the augmentation is not a free extra next to a row order.
     """
     assert (TAU, TOPK, TOKEN_AUG, WINDOW) == (1.3, 0.10, 0, (0.0, 1.0))
 

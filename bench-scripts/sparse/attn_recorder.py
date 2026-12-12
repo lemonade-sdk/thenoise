@@ -2,9 +2,8 @@
 """Record a project's attention inputs into a buffer repository, without touching its code.
 
 The point is to pay for one real generation and then answer configuration questions offline: with
-Q, K, V and the scale in hand, sparse attention needs no checkpoint, no codec and no sampling loop,
-so a candidate costs seconds instead of a render. See
-``docs/research/sparse-attention-methods.md`` §10 for what the repository can and cannot decide.
+Q, K, V and the scale in hand, sparse attention needs no checkpoint, no codec and no sampling
+loop, so a candidate costs seconds instead of a render.
 
 Nothing here imports the engine. A *patch* says which module holds which function, where the
 tensors are in its signature, and which callable marks the start of a denoising step:

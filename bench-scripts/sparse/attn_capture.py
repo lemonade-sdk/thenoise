@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Run a project's entry point with attention recording installed, and keep the buffers.
 
-    .venv/bin/python bench-scripts/attn_capture.py --out buffers/h3 --preset h3-clip \
+    .venv/bin/python bench-scripts/sparse/attn_capture.py --out buffers/h3 --preset h3-clip \
         --steps 2,10,19 --layers 0,mid,-1 --stats -- \
         .venv/bin/python -m thenoise video --checkpoint /path/to/h3.safetensors --prompt "..."
 
@@ -15,13 +15,12 @@ environment that changes results, the git sha and the torch build go to ``run.js
 capture is meant to be repeatable by someone who was not there.
 
 It is not engine-specific. ``--patch`` and ``--step-patch`` say which function to wrap and which
-callable opens a denoising step; the defaults are the H3 trunk, which is the stream the survey
-prices highest (docs/research/sparse-attention-methods.md §8), and the recorder itself knows nothing
-about thenoise.
+callable opens a denoising step; the defaults are the H3 trunk, the stream attention is worth
+the most on, and the recorder itself knows nothing about thenoise.
 
 Two things worth knowing before a long run. ``--attention full`` in the tail keeps the trajectory
 dense, which is what a reference repository wants; capturing an ``optimized`` run is also interesting
-— the diff between the two trajectories is the feedback a buffer repository cannot see (§10). And
+— the diff between the two trajectories is the feedback a buffer repository cannot see. And
 step 0 is never recorded: it is the step that counts the layers ``mid`` and ``-1`` resolve against.
 """
 from __future__ import annotations

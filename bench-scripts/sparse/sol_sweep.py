@@ -14,8 +14,8 @@ reports nothing about its decisions. ``--selfcheck`` shows the port and the eage
 on which blocks are exact, so those columns describe the kernel's routing modulo the int8 staging;
 the kernel's own output is what the error columns measure.
 
-    .venv/bin/python bench-scripts/sol_sweep.py --selfcheck
-    .venv/bin/python bench-scripts/sol_sweep.py --repo ~/noise-buffers/h3 --mode dense --time \
+    .venv/bin/python bench-scripts/sparse/sol_sweep.py --selfcheck
+    .venv/bin/python bench-scripts/sparse/sol_sweep.py --repo ~/noise-buffers/h3 --mode dense --time \
         --json sweep.json
 
 No weights, no checkpoint, no server. Run it on the box the buffers came from: the ms column is
@@ -29,20 +29,17 @@ import hashlib
 import os
 import json
 import statistics
-import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import torch
 import torch.nn.functional as F
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+from comfy_kitchen import sol_attn
+from comfy_kitchen.backends.hip import sol_attn as sol_attn_hip, sol_key_order
 
-from comfy_kitchen import sol_attn                        # noqa: E402
-from comfy_kitchen.backends.hip import sol_attn as sol_attn_hip, sol_key_order   # noqa: E402
-
-from thenoise.utils.attention import attention as engine_attention   # noqa: E402
-from thenoise.utils.sol_attention import BLOCK   # noqa: E402
+from thenoise.utils.attention import attention as engine_attention
+from thenoise.utils.sol_attention import BLOCK
 
 #: The configuration budget routing replaced: threshold and per-row augmentation, no grouping.
 #: Written here rather than read from production, so that changing what ships cannot silently
@@ -326,12 +323,12 @@ class Arm:
 
 
 def default_arms(n: int, frame_blocks: int, full: bool = False) -> list[Arm]:
-    """The questions still open, each as one arm; ``full`` restores the §10.5 sweep.
+    """The questions still open, each as one arm; ``full`` restores the H3 sweep's arm list.
 
     Only two arms are default, because two questions are open: what the shipped configuration scores on
     a given buffer, and what the kernel's int8 staging costs there — the latter varies from 0.26 % to
     3.2 % and no routing choice can go below it, so it is measured rather than assumed. Everything else
-    on the older list answered its question in §10.5 and costs kernel time to re-ask.
+    on the older list answered its question on the H3 buffers and costs kernel time to re-ask.
 
     ``frame_blocks`` is how many 64-token blocks one latent frame spans, which the sink arms protect.
     """
@@ -649,7 +646,7 @@ def main() -> int:
     ap.add_argument("--arm", action="append", default=[], help="add an arm, NAME:key=value,...")
     ap.add_argument("--no-default-arms", action="store_true")
     ap.add_argument("--full-arms", action="store_true",
-                    help="the whole §10.5 arm list as well: tau sweeps, the no-augmentation and "
+                    help="the H3 sweep's whole arm list as well: tau sweeps, the no-augmentation and "
                          "no-tail variants and the sink pairs. Their questions are answered in the "
                          "doc, so they are no longer default — re-asking costs a kernel call each")
     ap.add_argument("--frame-blocks", type=int, default=0,
@@ -668,8 +665,8 @@ def main() -> int:
     ap.add_argument("--sdpa-control", action="store_true",
                     help="also time F.scaled_dot_product_attention on the captured operands. Off by "
                          "default: it costs ten seconds a call, and it has already answered the only "
-                         "question it was added for -- the deployed dense path is ten times faster "
-                         "than it (docs/research/sparse-attention-methods.md 10.9)")
+                         "question it was added for -- the deployed dense path is ten times "
+                         "faster than it")
     ap.add_argument("--ref-cache", default="",
                     help="where to keep the fp32 reference and block masses (default: <repo>/refcache). "
                          "About 1 GiB per buffer at this length; a run after the first skips the "

@@ -1,31 +1,25 @@
 #!/usr/bin/env python
-"""Score rendered clips against each other.
+"""Score rendered clips against each other: PSNR/SSIM between renders, artefact statistics per clip.
 
-Sparse attention changes the sampler's numbers, and a diffusion sampler is not a queue: the change is
-fed back into the next step, so two renders of one seed drift apart in *content* — a hat appears or
-does not. That is why `--pair` between a dense and a sparse render measures how different two videos
-are, not how good one of them is, and on its own the number means nothing. It needs a reference class,
-which is what `--matrix` is for: render a few seeds under dense and a few under sparse and compare every
-one to every other. If dense-vs-sparse sits in the same range as dense-vs-dense-across-seeds, the
-sparse path is another draw from the same model rather than a worse copy of this one.
+`--pair` between a dense and a sparse render of one seed measures how different two videos are,
+not how good one is: the sampler feeds its output back, so any perturbation grows into a
+different *sample* and after enough frames there is no fact about which pixels should match. It
+smokes gross breakage and settles bit-reproducibility (identical decodes give inf and 1.0000);
+`--matrix` — every clip against every other, pairings labelled by what differs — attributes a
+divergence but decides nothing.
 
-    .venv/bin/python bench-scripts/clip_diff.py --matrix dense_s7.mp4 dense_s8.mp4 sparse_s7.mp4 sparse_s8.mp4
-    .venv/bin/python bench-scripts/clip_diff.py --pair dense_s7.mp4 sparse_s7.mp4 --ssim
+`--artefacts` needs no second aligned render: per clip, high-pass energy and flicker in locally
+flat regions — where pooled key blocks put texture that was not there — plus a spectral peak at
+whole pixel counts, the token grid after decode. Read a pair against itself: both clips carry
+the encoder's own 8 and 16 pixel DCT grid in the peak statistic.
 
-PSNR is per frame on luma; SSIM is an 11x11 gaussian window over luma, which is the shape block-sparse
-artefacts make — structure wrong somewhere, flat regions untouched. Both include the encoder's own
-noise, and two renders that decode identically give inf and 1.0000, so bit-reproducibility is visible
-as such. Neither is perceptual: LPIPS would be closer, and needs weights this does not have. Nothing
-here replaces watching the clips, and a preference judgement is the only measurement that survives a
-content divergence.
+    .venv/bin/python bench-scripts/sparse/clip_diff.py --matrix dense_s7.mp4 dense_s8.mp4 sparse_s7.mp4 sparse_s8.mp4
+    .venv/bin/python bench-scripts/sparse/clip_diff.py --pair dense_s7.mp4 sparse_s7.mp4 --ssim
+    .venv/bin/python bench-scripts/sparse/clip_diff.py --artefacts dense.mp4 sparse.mp4
 
-`--artefacts` answers a question that does not need two aligned renders: does a clip carry structure
-that only a block-sparse attention would put there? It measures each clip on its own — high-pass energy
-where the image is locally flat, since a pooled block puts texture in regions that have none; flicker in
-those same regions; and a spectral peak at a whole number of pixels, which is what a token grid looks
-like once the latents are decoded. Content differs between the clips, so read the pair against itself:
-both went through the same encoder, whose own 8 and 16 pixel DCT grid is present in each and is part of
-what the peak statistic reports.
+PSNR is per-frame luma, SSIM an 11x11 gaussian window over luma; both include the encoder's own
+noise and neither is perceptual. A preference judgement is the only measurement that survives a
+content divergence, and nothing here replaces watching the clips.
 """
 
 from __future__ import annotations
