@@ -90,30 +90,36 @@ def reference_and_mass(q, k, v, scale, rows, orders=()):
     block holds a different token set — and ``order`` permutes queries as well as keys and values,
     so both axes of the mass have to be regrouped per order, which is why they are collected in the
     same pass rather than derived from the plain one later.
+
+    The two axes may differ in length: qwen-image-2.1's image-segment call attends a subset of
+    the key rows as its queries, and its mass strip is rectangular — query blocks by key blocks.
     """
     b, t, h, d = q.shape
+    tk = k.shape[1]
     if b != 1:
         raise SystemExit("the mass pass is written for batch 1, which is what a capture is")
     scale = scale if scale is not None else d ** -0.5
     n = blocks_of(t)
     pad = n * BLOCK
+    nk = blocks_of(tk)
+    padk = nk * BLOCK
     out = torch.empty((b, t, h, d), dtype=torch.float32, device=q.device)
     # one (query row, key block) strip reused per head, per grouping: the block groupings that
     # matter are taken from it after the chunk loop, when the whole query axis is in hand.
-    strips = {"plain": torch.empty((t, n), dtype=torch.float32, device=q.device)}
+    strips = {"plain": torch.empty((t, nk), dtype=torch.float32, device=q.device)}
     for start in orders:
-        strips[start] = torch.empty((t, n), dtype=torch.float32, device=q.device)
+        strips[start] = torch.empty((t, nk), dtype=torch.float32, device=q.device)
 
     def grouped(strip):
         """Rows grouped into query blocks. The last block is ragged — a captured T is the clip's
         tokens plus the prompt's, so it is rarely a whole number of blocks — and its mean is over
         the rows that exist, or that block's mass would be diluted by the padding."""
-        padded = F.pad(strip, (0, 0, 0, pad - t)).view(n, BLOCK, n)
+        padded = F.pad(strip, (0, 0, 0, pad - t)).view(n, BLOCK, nk)
         return padded.sum(1) / live.view(-1, 1)
 
     live = torch.full((n,), float(BLOCK), device=q.device)
     live[-1] = float(t - (n - 1) * BLOCK)
-    masses = {key: torch.zeros((b, h, n, n), device=q.device) for key in strips}
+    masses = {key: torch.zeros((b, h, n, nk), device=q.device) for key in strips}
     qt, kt, vt = (x.permute(0, 2, 1, 3) for x in (q, k, v))
     for head in range(h):
         qh, kh, vh = (x[0, head].float() for x in (qt, kt, vt))
@@ -123,10 +129,10 @@ def reference_and_mass(q, k, v, scale, rows, orders=()):
             r1 = min(r0 + rows, t)
             p = torch.softmax(qh[r0:r1] @ kh.transpose(0, 1) * scale, dim=-1)
             out[0, r0:r1, head] = p @ vh
-            strips["plain"][r0:r1] = F.pad(p, (0, pad - t)).view(r1 - r0, n, BLOCK).sum(-1)
+            strips["plain"][r0:r1] = F.pad(p, (0, padk - tk)).view(r1 - r0, nk, BLOCK).sum(-1)
             for start, order in keyed.items():
                 po = p.index_select(1, order)
-                strips[start][r0:r1] = F.pad(po, (0, pad - t)).view(r1 - r0, n, BLOCK).sum(-1)
+                strips[start][r0:r1] = F.pad(po, (0, padk - tk)).view(r1 - r0, nk, BLOCK).sum(-1)
             del p
         masses["plain"][0, head] = grouped(strips["plain"])
         for start in keyed:
