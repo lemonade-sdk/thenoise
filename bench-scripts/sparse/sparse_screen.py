@@ -41,11 +41,13 @@ SIGMA = 2.5
 #:
 #:  - ``block`` is the ``(model, block)`` key whose measured rates price the stream; where a stream
 #:    has no fixture of its own the nearest relative's rates are used and ``proxy`` says so.
-#:  - ``tokens`` is the count the stream attends at the model's own default request, from the
-#:    defaults in ``thenoise/models/*.py`` over the codec's folding and the DiT's patch — H3 video
-#:    1344x768x124f at 32 px per token and 4x in time, H3-Image 2048² at 32 px, Wan ti2v_5b
-#:    1280x704x33f at 32 px and 4x, Wan 14b 832x480x33f at 16 px and 4x, the image models 1024² at
-#:    16 px, LTX 768x512x33f at 32 px and 8x.
+#:  - ``tokens`` is the count the stream attends at the resolution the row names. Video rows are
+#:    the model's own default request, from the defaults in ``thenoise/models/*.py`` over the
+#:    codec's folding and the DiT's patch (H3 video at 32 px per token and 4x in time, Wan 5b at
+#:    32 and 4x, Wan 14b at 16 and 4x, LTX at 32 and 8x). The image models are screened across
+#:    the resolutions they are actually asked for, not the 1024² default: H3-Image 4-20 MP and
+#:    Ideogram 4.6 2-16 MP at 32 px per token, Qwen-Image 2.1 2-4 MP and Ming-Image at 2 MP at
+#:    16 px; the rest at 1024² and 16 px.
 #:  - ``single`` is whether the stream is one unmasked self-attention over everything it attends.
 STREAMS = [
     dict(name="h3_video trunk", block=("h3_image", "block"), heads=56, head_dim=128,
@@ -56,9 +58,14 @@ STREAMS = [
     dict(name="h3_video trunk @720p", block=("h3_image", "block"), heads=56, head_dim=128,
          tokens=86_016, single=True, content="video", proxy="h3_image's rates",
          note="1280x720x124f: the regime the trunk was trained for"),
-    dict(name="h3_image trunk", block=("h3_image", "block"), heads=56, head_dim=128,
-         tokens=4_096, single=True, proxy=None,
-         note="2048x2048; a still is where a threshold router is expected to fail"),
+    dict(name="h3_image trunk @4MP", block=("h3_image", "block"), heads=56, head_dim=128,
+         tokens=3_906, single=True, proxy=None,
+         note="useful range 4-20 MP; 2048x2048 is 4.2 MP, 4 096 tokens at 32 px per token. "
+              "A still: budget routing only, never tau"),
+    dict(name="h3_image trunk @20MP", block=("h3_image", "block"), heads=56, head_dim=128,
+         tokens=19_531, single=True, proxy=None,
+         note="past the floor by token count alone; the h3_image refusal was measured on a "
+              "threshold arm, so a budget arm here is unmeasured, not refused"),
     dict(name="wan22 ti2v_5b self", block=("wan22", "block_5b"), heads=30, head_dim=128,
          tokens=7_920, single=True, content="video", proxy=None,
          note="self-attention only; its cross-attention carries the prompt and is a separate stream"),
@@ -82,8 +89,23 @@ STREAMS = [
          note="64-wide: newly routable at 0.2.43, but a double-stream block splits its sequence"),
     dict(name="fibo2 block", block=("fibo2", "block"), heads=28, head_dim=128,
          tokens=4_096, single=True, proxy=None),
-    dict(name="qwen_image21 block", block=("qwen_image21", "block"), heads=32, head_dim=128,
-         tokens=4_096, single=True, proxy=None),
+    dict(name="qwen_image21 @2MP", block=("qwen_image21", "block"), heads=32, head_dim=128,
+         tokens=7_812, single=True, proxy=None,
+         note="useful range 2-4 MP; 8x VAE, 2x patch, so 16 px per token"),
+    dict(name="qwen_image21 @4MP", block=("qwen_image21", "block"), heads=32, head_dim=128,
+         tokens=15_625, single=True, proxy=None, note="a still: budget routing only, never tau"),
+    dict(name="ideogram46 @2MP", block=("zimage", "layer"), heads=18, head_dim=256,
+         tokens=1_953, single=True, proxy="zimage's rates: the same Lumina core",
+         note="useful range 2-16 MP; 16x packed latent and a 2x patch: 32 px per token. The "
+              "256-wide head is in the built set, but no crossover was ever read at that width"),
+    dict(name="ideogram46 @16MP", block=("zimage", "layer"), heads=18, head_dim=256,
+         tokens=15_625, single=True, proxy="zimage's rates",
+         note="block_bench has an ideogram46/joint fixture — regenerate the snapshot to price "
+              "this row with its own rates"),
+    dict(name="ming_image @2MP", block=("zimage", "layer"), heads=30, head_dim=128,
+         tokens=7_812, single=True, proxy="zimage's rates: Ming's S3-DiT is the Lumina core",
+         note="the request is 2 MP; 8x Wan-family VAE, 2x patch. Zero-masked padding joins the "
+              "sequence, and the sparse kernel reads no mask"),
     dict(name="qwen_image block", block=("qwen_image", "block"), heads=24, head_dim=128,
          tokens=4_096, single=True, proxy=None),
     dict(name="krea2 block", block=("krea2", "block"), heads=36, head_dim=128,
@@ -179,7 +201,8 @@ def main(paths):
           + ", ".join(f"{w} {'yes' if ok else 'no'}" for w, ok in have.items()) + f"  ({where})")
     for path, r, gpu in rates_by_gpu:
         print(f"\n# {gpu}  {path}")
-        print(f"# dense-vs-sparse floor this engine measured: {MIN_TOKENS:,} tokens\n")
+        print(f"# dense-vs-sparse floor, inherited from the upstream default and never "
+              f"measured here: {MIN_TOKENS:,} tokens\n")
         print(f"{'stream':<24}{'width':>6}{'tokens':>8}{'head':>6}{'attn share':>12}"
               f"{'ceiling':>9}  verdict")
         rows = []
@@ -193,15 +216,16 @@ def main(paths):
             if have and not have.get(s["head_dim"], True):
                 verdict = f"refused: {s['head_dim']}-wide head"
             elif s["tokens"] < MIN_TOKENS:
-                verdict = (f"below the measured floor of {MIN_TOKENS:,} — and a still would need a "
+                verdict = (f"below the inherited floor of {MIN_TOKENS:,} — and a still would need a "
                            "budget, not a threshold" if s.get("content") != "video"
-                           else f"below the measured floor of {MIN_TOKENS:,}")
+                           else f"below the inherited floor of {MIN_TOKENS:,}")
             elif not s["single"]:
                 verdict = "split sequence: route only after a layout answer"
             elif best is not None and best < 0.08:
                 verdict = "share too small to matter"
             else:
-                verdict = "candidate"
+                verdict = ("candidate" if s.get("content") == "video" else
+                           "candidate for a budget arm — a still defeats a threshold")
             rows.append((worst if worst is not None else -1, s, best, worst, ceil, verdict))
         for _k, s, best, worst, ceil, verdict in sorted(rows, reverse=True):
             span = "-" if best is None else (f"{best:.0%}" if abs(worst - best) < 0.01

@@ -30,10 +30,12 @@ DTYPES = (torch.bfloat16, torch.float16)
 #: chooses how much of it to ask for; an arm that regroups rows asks for none.
 TOKEN_AUG_MAX = 256
 
-#: Below this many tokens a call is not worth routing: dense is faster. It is a crossover
-#: measurement, and it moves with head width rather than with content, so a request for
-#: ``optimized`` attention is not held by it. Measured at a 128-wide head, the only width the
-#: kernels were built for when it was.
+#: Below this many tokens a call is not worth routing: dense is faster. Inherited from the
+#: upstream sol_attn surface (ComfyUI's node ships the same number), never measured on this
+#: hardware — the only local observation, at adoption, had the kernel already winning at
+#: ~1.3 k tokens against the dense path of the day. The crossover is a family indexed by
+#: density and device, not one number, so an explicit request for ``optimized`` is not held
+#: by it.
 MIN_TOKENS = 12288
 
 
