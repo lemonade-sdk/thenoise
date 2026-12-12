@@ -22,6 +22,12 @@ Two things worth knowing before a long run. ``--attention full`` in the tail kee
 dense, which is what a reference repository wants; capturing an ``optimized`` run is also interesting
 — the diff between the two trajectories is the feedback a buffer repository cannot see. And
 step 0 is never recorded: it is the step that counts the layers ``mid`` and ``-1`` resolve against.
+
+A preset carries the recorder's own selection too (RECORD: which steps, which slots), so an
+image candidate is one flag:
+
+    .venv/bin/python bench-scripts/sparse/attn_capture.py --out buffers/h3i --preset h3-still-20mp \
+        --stats -- -m thenoise generate --checkpoint /path/h3_image.safetensors --prompt "..."
 """
 from __future__ import annotations
 
@@ -66,6 +72,28 @@ PRESETS = {
     # is over the crossover, and the sweep prints it per buffer.
     "wan-14b-720p": {"--seed": "7", "--steps": "4", "--width": "1280", "--height": "720",
                      "--frames": "81", "--attention": "full"},
+    # The image candidates the survey leaves unpriced (§4): token counts where a budget arm is
+    # a guess. Sizes are engine-legal grids (multiples of 32 px for H3 and Ideogram, of 16 for
+    # Qwen) nearest the screened row; the manifest's T is the authority on what was captured.
+    "h3-still-20mp": {"--seed": "7", "--steps": "6", "--width": "4480", "--height": "4480",
+                      "--attention": "full"},
+    "qwen21-4mp": {"--seed": "7", "--steps": "8", "--width": "2048", "--height": "2048",
+                   "--attention": "full"},
+    "ideogram-16mp": {"--seed": "7", "--steps": "12", "--width": "4096", "--height": "3840",
+                      "--attention": "full"},
+}
+
+#: The recorder's own per-preset defaults, so a candidate capture is one flag. The recorder
+#: never records step 0 — it is the step that discovers how many slots a step holds — so the
+#: first routed step is index 1. H3 runs one attention call per trunk block, so ``0,mid,-1``
+#: is first/middle/last block; a Qwen-Image 2.1 step is 32 blocks x 2 calls (a masked causal
+#: text segment, then the unmasked image rows the kernel would ever see), hence odd slots —
+#: the printed calls-per-step is the check that this is still true of the code.
+RECORD = {
+    "h3-still": {"steps": "1,3,5"},
+    "h3-still-20mp": {"steps": "1,3,5"},
+    "qwen21-4mp": {"steps": "1,4,7", "layers": "1,33,63"},
+    "ideogram-16mp": {"steps": "1,6,11"},
 }
 
 #: Which seam shows each family's operands. H3 keeps them token-major for the sparse kernel and
@@ -87,14 +115,23 @@ FAMILY_PATCHES = {
     "h3": DEFAULT_PATCHES,
     "wan": [Patch("thenoise.utils.attention", "attention", axes="B,H,L,D")],
     "ltx": [Patch("thenoise.utils.attention", "attention", axes="B,H,L,D")],
+    # Ideogram reaches the same SDPA helper (imported under another name, which the rebinder
+    # follows). Qwen-Image 2.1 bypasses it: its segmented calls go to ``eager_attention``
+    # directly, because segments carry masks and the chooser does not read them.
+    "ideogram46": [Patch("thenoise.utils.attention", "attention", axes="B,H,L,D")],
+    "qwen21": [Patch("thenoise.utils.attention", "eager_attention", axes="B,H,L,D")],
 }
 
 #: One callable per model that opens a denoising step. Only one model is resident per run, so only
 #: one of these fires; the rest are inert lookups that never bind a call.
 DEFAULT_STEP = [Patch("thenoise.dit.h3.av", "H3AVDiT.forward", kind="step"),
+                Patch("thenoise.dit.h3.image", "H3ImageDiT.forward", kind="step"),
                 Patch("thenoise.dit.wan_video.model", "WanNativeDiT.forward", kind="step"),
                 Patch("thenoise.dit.ltx_video.transformer", "LTX2VideoTransformer3DModel.forward",
-                      kind="step")]
+                      kind="step"),
+                Patch("thenoise.dit.qwen_image21.models", "QwenImage21Transformer2DModel.forward",
+                      kind="step"),
+                Patch("thenoise.dit.ideogram46.models", "Ideogram46.forward", kind="step")]
 
 
 def parse_patch(spec: str, kind: str) -> Patch:
@@ -160,14 +197,17 @@ def main() -> int:
     ap.add_argument("--out", required=True, help="where the buffer repository goes")
     ap.add_argument("--preset", choices=sorted(PRESETS), default="",
                     help="pinned generation parameters, skipped for any flag the tail already sets")
-    ap.add_argument("--layers", default="0,mid,-1", help="layer ordinals: 0,mid,-1 or 0,20,39")
+    ap.add_argument("--layers", default=None,
+                    help="layer ordinals: 0,mid,-1 or 0,20,39 (default: the preset's, else "
+                         "0,mid,-1)")
     ap.add_argument("--mode", default="dense",
                     help="a name for this pass, so passes can share one directory: it prefixes the "
                          "buffers and names manifest-<mode>.json / run-<mode>.json")
-    ap.add_argument("--steps", default="all", help="step indices to keep, or all")
+    ap.add_argument("--steps", default=None,
+                    help="step indices to keep, or all (default: the preset's, else all)")
     ap.add_argument("--family", choices=sorted(FAMILY_PATCHES), default="",
-                    help="whose attention seam to patch; implies the SDPA helper for wan and ltx, "
-                         "where every attention call in a step is recorded, not just the trunk's")
+                    help="whose attention seam to patch: the SDPA helper for wan, ltx and "
+                         "ideogram46, the eager helper for qwen21")
     ap.add_argument("--patch", action="append", default=[],
                     help="add pkg.mod:name (optionally name@scale_arg) to what is recorded")
     ap.add_argument("--step-patch", action="append", default=[],
@@ -198,16 +238,20 @@ def main() -> int:
     patches += [parse_patch(s, "attention") for s in a.patch]
     patches += [parse_patch(s, "step") for s in a.step_patch]
 
+    rec = RECORD.get(a.preset, {})
+    steps = a.steps or rec.get("steps", "all")
+    layers = a.layers or rec.get("layers", "0,mid,-1")
+
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"run-{a.mode}.json").write_text(json.dumps(
-        {**context(), "preset": a.preset, "mode": a.mode, "layers": a.layers, "steps": a.steps,
+        {**context(), "preset": a.preset, "mode": a.mode, "layers": layers, "steps": steps,
          "patches": [f"{p.module}.{p.name}:{p.kind}" for p in patches]}, indent=2))
 
     sys.argv = [script or entry, *argv_tail]
     print(f"attn_capture: {script or entry} {' '.join(argv_tail)}\n           -> {out}", flush=True)
     t0 = time.time()
-    with Capture(out, patches, layers=a.layers, steps=a.steps, dense=a.dense, stats=a.stats,
+    with Capture(out, patches, layers=layers, steps=steps, dense=a.dense, stats=a.stats,
                  max_bytes=int(a.max_gib * 2**30), note=" ".join(argv_tail), mode=a.mode) as cap:
         try:
             if script:
@@ -218,6 +262,11 @@ def main() -> int:
             code = exit_.code if isinstance(exit_.code, int) else 0
             print(f"attn_capture: the run exited with {code}", flush=True)
         finally:
+            if cap.has_step_marker and not cap.per_step and cap.calls:
+                raise SystemExit("attn_capture: attention calls happened but no step marker "
+                                 "fired, so every call was skipped as step 0 — pass "
+                                 "--step-patch pkg.mod:Klass.forward for the callable that "
+                                 "opens this model's denoising step")
             files = sorted(out.glob("*.safetensors"))
             gib = sum(f.stat().st_size for f in files) / 2**30
             print(f"attn_capture: {len(files)} buffers, {gib:.2f} GiB in {time.time() - t0:.0f} s; "

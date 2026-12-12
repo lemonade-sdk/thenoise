@@ -217,8 +217,15 @@ def test_a_request_for_optimized_attention_asks_past_the_crossover(kernel_presen
 
 def test_the_kernel_defaults_are_the_releases():
     """Pinned to the reference's, so a local edit is a decision and not a slip."""
-    assert (MIN_TOKENS, BLOCK, TOKEN_AUG_MAX) == (12288, 64, 256)
+    assert (BLOCK, TOKEN_AUG_MAX) == (64, 256)
     assert DTYPES == (torch.bfloat16, torch.float16)
+
+
+def test_the_floor_is_the_measured_crossing():
+    """Not a reference default: the grouped arm's per-call planner crossing measured on
+    gfx1151 (2026-12), whose five shipping head configurations cluster in 7.0-8.1 k.
+    """
+    assert MIN_TOKENS == 8192
 
 
 def test_the_shipped_recipe_is_the_measured_one():

@@ -201,8 +201,8 @@ def main(paths):
           + ", ".join(f"{w} {'yes' if ok else 'no'}" for w, ok in have.items()) + f"  ({where})")
     for path, r, gpu in rates_by_gpu:
         print(f"\n# {gpu}  {path}")
-        print(f"# dense-vs-sparse floor, inherited from the upstream default and never "
-              f"measured here: {MIN_TOKENS:,} tokens\n")
+        print(f"# dense-vs-sparse floor, measured on gfx1151 with floor_probe.py: "
+              f"{MIN_TOKENS:,} tokens\n")
         print(f"{'stream':<24}{'width':>6}{'tokens':>8}{'head':>6}{'attn share':>12}"
               f"{'ceiling':>9}  verdict")
         rows = []
@@ -216,9 +216,9 @@ def main(paths):
             if have and not have.get(s["head_dim"], True):
                 verdict = f"refused: {s['head_dim']}-wide head"
             elif s["tokens"] < MIN_TOKENS:
-                verdict = (f"below the inherited floor of {MIN_TOKENS:,} — and a still would need a "
+                verdict = (f"below the measured floor of {MIN_TOKENS:,} — and a still would need a "
                            "budget, not a threshold" if s.get("content") != "video"
-                           else f"below the inherited floor of {MIN_TOKENS:,}")
+                           else f"below the measured floor of {MIN_TOKENS:,}")
             elif not s["single"]:
                 verdict = "split sequence: route only after a layout answer"
             elif best is not None and best < 0.08:
