@@ -184,7 +184,8 @@ def context() -> dict:
     except Exception:
         sha = ""
     env = {k: v for k, v in os.environ.items()
-           if k.startswith(("TORCH_", "HIP", "ROCR", "MIOPEN", "HSA", "PYTORCH", "THENOISE"))}
+           if k.startswith(("TORCH_", "TORCHDYNAMO", "TORCHINDUCTOR", "HIP", "ROCR",
+                            "MIOPEN", "HSA", "PYTORCH", "THENOISE"))}
     import torch
     return {"argv": sys.argv[:], "git": sha, "host": platform.node(),
             "python": platform.python_version(), "torch": torch.__version__,

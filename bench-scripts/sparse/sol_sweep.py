@@ -465,17 +465,32 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cach
     q, k, v = (token_major(x.cuda(), rec["axes"]).contiguous() for x in raw)
     del raw
     b, t, h, d = q.shape
+    # The kernel takes bf16/fp16 only, and a trunk may feed its attention helper wider than that
+    # (ideogram reaches SDPA in fp32). The dense columns score exactly what was captured — that is
+    # what production hands the wrapper — while the routing arms, their planning and the mask
+    # replica run on one bf16 copy, which is the downcast a deployed router would have to make.
+    qa, ka, va = ((x.to(torch.bfloat16).contiguous() for x in (q, k, v))
+                  if q.dtype == torch.float32 else (q, k, v))
     starts = sorted({a.order_start for a in arms if a.reblock})
-    orders = {f"{s}:fresh": sol_key_order(q, k, s) for s in starts}
-    if stale is not None:
-        # A grouping planned on an earlier step's activations, applied here. If most of reblock's
-        # win survives, the planner stops being a per-call cost: the sweep prices that without a
-        # production change, which is all `key_order_from`'s replanning actually is.
-        sq, sk = (token_major(x.cuda(), stale["axes"]).contiguous()
-                  for x in load_record(repo, stale)[0][:2])
-        for s0 in starts:
-            orders[f"{s0}:stale"] = sol_key_order(sq, sk, s0)
-        del sq, sk
+    orders, plan_error = {}, ""
+    try:
+        orders = {f"{s}:fresh": sol_key_order(qa, ka, s) for s in starts}
+        if stale is not None:
+            # A grouping planned on an earlier step's activations, applied here. If most of reblock's
+            # win survives, the planner stops being a per-call cost: the sweep prices that without a
+            # production change, which is all `key_order_from`'s replanning actually is.
+            sq, sk = (token_major(x.cuda(), stale["axes"]).to(torch.bfloat16).contiguous()
+                      for x in load_record(repo, stale)[0][:2])
+            for s0 in starts:
+                orders[f"{s0}:stale"] = sol_key_order(sq, sk, s0)
+            del sq, sk
+    except ValueError as exc:
+        # Rectangular operands — q rows a subset of the kv rows, the image-segment shape of
+        # qwen-image-2.1 — have no grouping to plan and no kernel that will run them. That is the
+        # finding about this stream, not tooling friction: it can only be routed as the whole joint
+        # sequence, which the engine's segmented call never forms. The reblock arms say so; the
+        # others still reach their own verdict.
+        orders, plan_error = {}, str(exc)
     for arm in arms:
         if arm.reblock:
             asked = "stale" if stale is not None and arm.order_ref == "stale" else "fresh"
@@ -491,6 +506,9 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cach
 
     print(f"\n{rec['name']}   step {rec['step']}  {rec.get('who', '')[:56]}")
     print(f"  T={t}  H={h}  D={d}  blocks={blocks_of(t)}  captured as {rec['axes']}")
+    if qa is not q:
+        print("  operands are fp32 as captured: kernel arms score bf16 copies, dense columns "
+              "score the capture")
     print(f"  {'arm':<22} {'density':>8} {'recall':>8} {'err/dense32':>12} {'err/dense16':>12}"
           + f" {'ms':>8} {'x dense':>8}")
 
@@ -544,16 +562,18 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cach
                "sink_q": list(arm.sink_q), "tail": arm.tail, "reblock": arm.reblock,
                "order_start": arm.order_start}
         try:
+            if arm.reblock and arm.order_ref not in orders:
+                raise ValueError(plan_error or "no grouping available")
             arm = replace(arm, order=orders[arm.order_ref] if arm.reblock else None,
                           cached=arm.reblock and arm.order_ref.endswith(":stale"))
-            out = run_arm(arm, q, k, v, scale)
+            out = run_arm(arm, qa, ka, va, scale)
             if ref is not None:
                 row["err_vs_fp32"] = rel_err(out, ref)
             row["err_vs_dense16"] = rel_err(out, edense)
             if split_rows is not None:
                 row["err_head_rows"] = rel_err(out, edense, rows=split_rows)
                 row["err_body_rows"] = rel_err(out, edense, rows=body_rows)
-            exact = routing(q, k, tau=arm.tau, topk_ratio=arm.topk_ratio,
+            exact = routing(qa, ka, tau=arm.tau, topk_ratio=arm.topk_ratio,
                             sink_blocks=arm.sink_blocks, sink_q=arm.sink_q, scale=scale,
                             order=arm.order)
             if masses is None:
@@ -566,7 +586,7 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cach
                 # Does the grouping planned here match the one the public entry point derived?
                 # If it does not, this arm's density and recall describe the wrong blocks, so the
                 # check is not decoration: the two paths must agree to rounding.
-                cached = sol_attn_hip(q, k, v, tau=arm.tau, scale=scale,
+                cached = sol_attn_hip(qa, ka, va, tau=arm.tau, scale=scale,
                                       topk_ratio=arm.topk_ratio,
                                       sink_blocks=list(arm.sink_blocks), sink_q=list(arm.sink_q),
                                       tail=arm.tail, order=arm.order)
@@ -576,19 +596,19 @@ def sweep_one(repo, rec, arms, rows, want_time, frame_blocks=0, stale=None, cach
                 del cached
             del out
             if want_time:
-                row["ms"] = round(timed(lambda a=arm: run_arm(a, q, k, v, scale), reps=reps), 2)
+                row["ms"] = round(timed(lambda a=arm: run_arm(a, qa, ka, va, scale), reps=reps), 2)
                 if arm.reblock and not arm.cached:
                     row["ms_cached"] = round(timed(
-                        lambda a=arm: run_arm(replace(a, cached=True), q, k, v, scale)), 2)
+                        lambda a=arm: run_arm(replace(a, cached=True), qa, ka, va, scale)), 2)
                 if arm.reblock and arm.order_ref not in [r.get("planned") for r in results]:
                         row["planned"] = arm.order_ref
                         row["planner_ms"] = round(
-                            timed(lambda s=arm.order_start: sol_key_order(q, k, s), reps=2), 2)
+                            timed(lambda s=arm.order_start: sol_key_order(qa, ka, s), reps=2), 2)
         except Exception as exc:
             row["error"] = f"{type(exc).__name__}: {exc}"[:150]
         results.append(row)
         line(arm.name, row)
-    del q, k, v, ref, masses, edense, orders, sdp
+    del q, k, v, qa, ka, va, ref, masses, edense, orders, sdp
     torch.cuda.empty_cache()
     return {"name": rec["name"], "step": rec["step"], "who": rec.get("who", ""),
             "t": t, "heads": h, "blocks": blocks_of(t),
