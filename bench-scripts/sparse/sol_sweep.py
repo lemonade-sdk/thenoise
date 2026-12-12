@@ -416,6 +416,14 @@ def run_arm(arm: Arm, q, k, v, scale):
     cached-planner cost and the check that the grouping used for density and recall is the one the
     kernel used.
     """
+    if q.shape[1] != k.shape[1]:
+        # Observed, not hypothetical: on a rectangular call the kernel runs, validates nothing and
+        # returns wrong results — an all-exact arm scored 16 % against dense on qwen-image-2.1's
+        # image-segment buffers. Silence at that address is a bug to report upstream; until then
+        # the refusal belongs here, so a sweep says "unsupported shape" rather than quoting junk.
+        raise ValueError(f"sol arms need q and kv of one length (got {q.shape[1]} and "
+                         f"{k.shape[1]}); the kernel answers rectangular calls with wrong "
+                         "results, so this is a refusal, not a guess")
     if arm.cached:
         return sol_attn_hip(q, k, v, tau=arm.tau, scale=scale, topk_ratio=arm.topk_ratio,
                             sink_blocks=list(arm.sink_blocks), sink_q=list(arm.sink_q),
