@@ -29,10 +29,7 @@ TAU = 1.3
 TOPK = 0.10
 TOKEN_AUG = 0
 WINDOW = (0.0, 1.0)
-#: The stills' window. Equal to ``WINDOW`` today — the first cut is all-sparse, because the
-#: captures scored worst at the top step and eyes get to disagree with that plan — but its own
-#: knob: see the module docstring.
-STILL_WINDOW = (0.0, 1.0)
+STILL_WINDOW = (0.4, 1.0)
 
 
 def sol_sinks(layout, *, audio_rows_dense: bool = True

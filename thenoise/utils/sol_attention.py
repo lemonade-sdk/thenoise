@@ -31,14 +31,8 @@ DTYPES = (torch.bfloat16, torch.float16)
 TOKEN_AUG_MAX = 256
 
 #: Below this many tokens a call is not worth routing: dense is faster. Measured on
-#: gfx1151 with ``bench-scripts/sparse/floor_probe.py`` (2026-12): bare budget arms cross
-#: dense below 1 k tokens at every shipping head configuration; what sets this floor is
-#: the grouped arm's planner, which crosses at 7.0-8.1 k — the crossed widths cluster
-#: within ~1 k of each other, so it is the recipe, not the head configuration. No-sink
-#: crossings: production's sink ranges nudge it slightly up. A family may pass its own
-#: ``min_tokens``, and an explicit request for ``optimized`` walks past this; with the
-#: grouping reused rather than replanned, the shipped recipe's floor is the bare arm's.
-MIN_TOKENS = 8192
+#: gfx1151.
+MIN_TOKENS = 10240
 
 
 @dataclass(frozen=True)

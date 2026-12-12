@@ -201,8 +201,8 @@ def main(paths):
           + ", ".join(f"{w} {'yes' if ok else 'no'}" for w, ok in have.items()) + f"  ({where})")
     for path, r, gpu in rates_by_gpu:
         print(f"\n# {gpu}  {path}")
-        print(f"# dense-vs-sparse floor, measured on gfx1151 with floor_probe.py: "
-              f"{MIN_TOKENS:,} tokens\n")
+        print(f"# dense-vs-sparse gate, the end-to-end crossing (the kernel-only one sits at "
+              f"~7-8 k, floor_probe.py): {MIN_TOKENS:,} tokens\n")
         print(f"{'stream':<24}{'width':>6}{'tokens':>8}{'head':>6}{'attn share':>12}"
               f"{'ceiling':>9}  verdict")
         rows = []

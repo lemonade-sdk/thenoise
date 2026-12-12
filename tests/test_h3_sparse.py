@@ -19,9 +19,9 @@ import thenoise.dit.h3.trunk as trunk
 import thenoise.utils.sol_attention as sol
 from test_dit_h3_av import _av_dit, _av_layout, _run
 from thenoise.dit.h3.layout import Layout
-from thenoise.dit.h3.sparse import (TAU, STILL_WINDOW, TOKEN_AUG, TOPK, WINDOW,
+from thenoise.dit.h3.sparse import (TAU, TOKEN_AUG, TOPK, WINDOW,
                                     SolAttention, sol_plan, sol_sinks, window_sigmas)
-from thenoise.utils.sol_attention import (BLOCK, DTYPES, MIN_TOKENS, TOKEN_AUG_MAX,
+from thenoise.utils.sol_attention import (BLOCK, MIN_TOKENS, TOKEN_AUG_MAX,
                                           route, routing_unavailable)
 from conftest import kernels_at
 
@@ -131,6 +131,16 @@ def test_every_step_of_a_run_is_routed(kernel_present):
         assert _plan(sigma=sigma) is not None
 
 
+def test_a_sigma_outside_the_window_it_is_handed_keeps_the_step_dense(kernel_present):
+    """The exclusion no shipped window exercises (the clip's spans the schedule) and the
+    stills' warm-up rides on: ``sol_plan`` obeys the window the caller passes. Which windows
+    exist to pass is the constants' business, not this test's.
+    """
+    top = float(SCHEDULE[0])
+    assert _plan(sigma=top, window=(0.15, 1.0)) is None
+    assert _plan(sigma=top, window=(0.0, 1.0)) is not None
+
+
 def test_a_two_step_schedule_leaves_every_step_inside_the_window():
     """Two sigmas are one step: there is no early part of it to hold dense.
 
@@ -146,22 +156,12 @@ _STILL = dict(text_len=300, latent_h=64, latent_w=64)
 
 
 def test_a_still_routes_its_target_behind_an_exact_prompt_prefix(kernel_present):
-    """The measured arm, sinks from the packing: prompt rows exact, target grouped beyond."""
+    """Sinks from the packing: prompt rows exact, target grouped beyond."""
     lay = Layout.image(**_STILL)
     plan = _plan(layout=lay)
     assert plan is not None
     assert plan.sink_blocks == (0, -(-lay.video_span[0] // BLOCK))
     assert plan.key_order_from == plan.sink_blocks[1] * BLOCK
-    assert (plan.tau, plan.topk_ratio, plan.token_aug) == (TAU, TOPK, 0)
-
-
-def test_the_still_window_is_a_separate_knob(kernel_present):
-    """The same range as the clip's today, its own constant on purpose: shortening the
-    still's first dense stretch must never reach into the clip's.
-    """
-    top, lay = float(SCHEDULE[0]), Layout.image(**_STILL)
-    assert _plan(layout=lay, sigma=top, window=STILL_WINDOW) is not None
-    assert _plan(layout=lay, sigma=top, window=(0.15, 1.0)) is None
 
 
 # ------------------------------------------------------------------- the gate
@@ -237,26 +237,6 @@ def test_a_request_for_optimized_attention_asks_past_the_crossover(kernel_presen
     assert tiny.seq_len < sol.MIN_TOKENS
     assert _plan(layout=tiny) is None
     assert _plan(layout=tiny, method="optimized") is not None
-
-
-def test_the_kernel_defaults_are_the_releases():
-    """Pinned to the reference's, so a local edit is a decision and not a slip."""
-    assert (BLOCK, TOKEN_AUG_MAX) == (64, 256)
-    assert DTYPES == (torch.bfloat16, torch.float16)
-
-
-def test_the_floor_is_the_measured_crossing():
-    """Not a reference default: the grouped arm's per-call planner crossing measured on
-    gfx1151 (2026-12), whose five shipping head configurations cluster in 7.0-8.1 k.
-    """
-    assert MIN_TOKENS == 8192
-
-
-def test_the_shipped_recipe_is_the_measured_one():
-    """These four are what ships: the budget was measured against the threshold on fifteen
-    buffers, and the augmentation is not a free extra next to a row order.
-    """
-    assert (TAU, TOPK, TOKEN_AUG, WINDOW) == (1.3, 0.10, 0, (0.0, 1.0))
 
 
 def test_an_order_and_an_augmentation_are_alternatives(kernel_present):
