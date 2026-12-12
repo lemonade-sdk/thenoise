@@ -19,8 +19,8 @@ import thenoise.dit.h3.trunk as trunk
 import thenoise.utils.sol_attention as sol
 from test_dit_h3_av import _av_dit, _av_layout, _run
 from thenoise.dit.h3.layout import Layout
-from thenoise.dit.h3.sparse import (TAU, TOKEN_AUG, TOPK, WINDOW, SolAttention, sol_plan,
-                                    sol_sinks, window_sigmas)
+from thenoise.dit.h3.sparse import (TAU, STILL_WINDOW, TOKEN_AUG, TOPK, WINDOW,
+                                    SolAttention, sol_plan, sol_sinks, window_sigmas)
 from thenoise.utils.sol_attention import (BLOCK, DTYPES, MIN_TOKENS, TOKEN_AUG_MAX,
                                           route, routing_unavailable)
 from conftest import kernels_at
@@ -138,6 +138,30 @@ def test_a_two_step_schedule_leaves_every_step_inside_the_window():
     protect — the endpoints meet, so nothing is excluded rather than everything.
     """
     assert window_sigmas(torch.tensor([1.0, 0.0])) == (1.0, 0.0)
+
+
+# ------------------------------------------------------------ the still's own knobs
+
+_STILL = dict(text_len=300, latent_h=64, latent_w=64)
+
+
+def test_a_still_routes_its_target_behind_an_exact_prompt_prefix(kernel_present):
+    """The measured arm, sinks from the packing: prompt rows exact, target grouped beyond."""
+    lay = Layout.image(**_STILL)
+    plan = _plan(layout=lay)
+    assert plan is not None
+    assert plan.sink_blocks == (0, -(-lay.video_span[0] // BLOCK))
+    assert plan.key_order_from == plan.sink_blocks[1] * BLOCK
+    assert (plan.tau, plan.topk_ratio, plan.token_aug) == (TAU, TOPK, 0)
+
+
+def test_the_still_window_is_a_separate_knob(kernel_present):
+    """The same range as the clip's today, its own constant on purpose: shortening the
+    still's first dense stretch must never reach into the clip's.
+    """
+    top, lay = float(SCHEDULE[0]), Layout.image(**_STILL)
+    assert _plan(layout=lay, sigma=top, window=STILL_WINDOW) is not None
+    assert _plan(layout=lay, sigma=top, window=(0.15, 1.0)) is None
 
 
 # ------------------------------------------------------------------- the gate

@@ -6,11 +6,13 @@ selection, the augmentation, the window -- plus the sinks, because only a packin
 which rows are conditioning, and a percent of the schedule means something else on a schedule
 shifted by 12.
 
-Stills do not route at all: routed, H3-Image degrades visibly, and the mechanism fits — the
-threshold is fitted to proxy rows that look near-Gaussian, which a smooth spatial field does
-not, so routing keeps only the always-exact diagonal and stops responding to tau. That is
-why the image model does not list ``optimized`` and never builds a plan, rather than vetoing
-one here.
+Stills route on the same arm and their own window. The degradation that once refused them was
+measured on a threshold arm; the grouped budget arm scores 9.4 % against dense on 16 MP captures
+(§9 of docs/research/sparse-attention-methods.md), and since that arm pools its tail, a smooth
+spatial field survives the pooling the old comment feared. ``STILL_WINDOW`` is deliberately a
+separate constant from ``WINDOW`` rather than the same value shared: a six-step ladder and a
+schedule shifted by 12 are different questions, and whichever warm-up moves must not move the
+other.
 """
 
 from __future__ import annotations
@@ -27,6 +29,10 @@ TAU = 1.3
 TOPK = 0.10
 TOKEN_AUG = 0
 WINDOW = (0.0, 1.0)
+#: The stills' window. Equal to ``WINDOW`` today — the first cut is all-sparse, because the
+#: captures scored worst at the top step and eyes get to disagree with that plan — but its own
+#: knob: see the module docstring.
+STILL_WINDOW = (0.0, 1.0)
 
 
 def sol_sinks(layout, *, audio_rows_dense: bool = True
@@ -69,7 +75,8 @@ def window_sigmas(sample_sigmas: torch.Tensor,
 
 def sol_plan(*, layout, tokens: int, dtype: torch.dtype, head_dim: int, device,
              sigma: float, sample_sigmas: Optional[torch.Tensor],
-             method: str = DEFAULT_ATTENTION) -> Optional[SolAttention]:
+             method: str = DEFAULT_ATTENTION,
+             window: Tuple[float, float] = WINDOW) -> Optional[SolAttention]:
     """This run's kernel arguments, or ``None`` to keep the step dense.
 
     The whole step takes one answer, decided outside the compiled blocks: a per-step sigma
@@ -84,7 +91,7 @@ def sol_plan(*, layout, tokens: int, dtype: torch.dtype, head_dim: int, device,
     sinks, rows = sol_sinks(layout)
     return route(tokens=tokens, sigma=sigma, method=method, sinks=sinks, dense_rows=rows,
                  device=device, dtype=dtype, head_dim=head_dim,
-                 window=window_sigmas(sample_sigmas),
+                 window=window_sigmas(sample_sigmas, window),
                  tau=TAU, topk_ratio=TOPK, token_aug=TOKEN_AUG,
                  # Grouping starts where the sinks stop: the conditioning prefix keeps its rows, so
                  # the sink block ranges still name them. Below this the kernel reorders queries as

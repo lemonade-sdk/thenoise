@@ -12,8 +12,10 @@ import torch
 
 from thenoise.dit.h3.layout import COND_TIMESTEP, Layout, pad_to_patch
 
+from thenoise.dit.h3.sparse import STILL_WINDOW, sol_plan
 from thenoise.dit.h3.trunk import FinalLayer, H3DiT, H3Params, _spans
 from thenoise.dit.kvcache import KVCache, cache_mode
+from thenoise.utils.attention import DEFAULT_ATTENTION
 from thenoise.utils.dynamo import mark_token_axis
 
 
@@ -58,6 +60,7 @@ class H3ImageDiT(H3DiT):
         rope: str = "cond",
         kv: Optional[KVCache] = None,
         trunk_sigma: Optional[float] = None,
+        attention: str = DEFAULT_ATTENTION,
     ) -> torch.Tensor:
         """One forward pass, the target's velocity out, padding cut back off the result.
 
@@ -110,9 +113,12 @@ class H3ImageDiT(H3DiT):
         kv_shape = (1, self.params.num_heads, layout.seq_len, self.params.head_dim)
         mark_token_axis(h, dim=1)
         mark_token_axis(cos, sin, dim=-2)
-        # Pooled key blocks are what a smooth spatial field cannot survive, so this model
-        # has no routed path and no block is offered a plan.
-        sol = None
+        # One answer for the whole step, read outside the compiled blocks, as on the video
+        # trunk: a sigma read inside them would be a guard, and every block would recompile
+        # every step.
+        sol = sol_plan(layout=layout, tokens=h.shape[1], dtype=h.dtype, device=device,
+                       head_dim=self.params.head_dim, sigma=sigma,
+                       sample_sigmas=sample_sigmas, method=attention, window=STILL_WINDOW)
         for i, block in enumerate(self.blocks):
             # Buffers take the stream's dtype: ``attend`` copies k/v into them, and a
             # narrower buffer would hand attention a key narrower than the query.
