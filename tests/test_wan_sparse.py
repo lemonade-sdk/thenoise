@@ -18,8 +18,9 @@ import thenoise.utils.sol_attention as sol
 import thenoise.models.wan_video as wan_adapter_module
 from thenoise.dit.wan_video.model import (Wan22Params, WanNativeAttention, WanNativeBlock,
                                           WanNativeDiT)
-from thenoise.dit.wan_video.sparse import (TAU, WINDOW, wan_plan, wan_sinks, window_sigmas)
-from thenoise.utils.sol_attention import (MIN_TOKENS, TOKEN_AUG_MAX, SolAttention,
+from thenoise.dit.wan_video.sparse import (TOKEN_AUG, TOPK, TAU, WINDOW, wan_plan, wan_sinks,
+                                           window_sigmas)
+from thenoise.utils.sol_attention import (BLOCK, MIN_TOKENS, SolAttention,
                                           routing_unavailable)
 from conftest import kernels_at
 
@@ -67,8 +68,14 @@ def test_a_request_for_optimized_attention_asks_past_the_crossover(monkeypatch):
 
 
 def test_a_long_bf16_clip_on_a_gpu_with_the_kernel_routes(monkeypatch):
+    """The grouped-budget arm ships, and grouping starts at the first block past the
+    first-frame sink: with a row order the kernel counts sink blocks after the regrouping,
+    so the sink still names the frame only above ``key_order_from``.
+    """
     monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
-    assert _plan() == SolAttention(TAU, TOKEN_AUG_MAX, (0, 25))
+    frame_blocks = wan_sinks(1600)[1]
+    assert _plan() == SolAttention(TAU, TOKEN_AUG, (0, frame_blocks), topk_ratio=TOPK,
+                                   key_order_from=frame_blocks * BLOCK)
 
 
 @pytest.mark.parametrize("change, why", [
