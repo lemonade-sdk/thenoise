@@ -61,7 +61,7 @@ PRESETS = {
     "ltx-20s": {"--seed": "7", "--steps": "8", "--width": "768", "--height": "512",
                 "--frames": "481", "--attention": "full"},
     "wan-14b": {"--seed": "7", "--steps": "4", "--width": "832", "--height": "480",
-                "--frames": "33", "--attention": "full"},
+                "--frames": "81", "--attention": "full"},
     # Wan's token count comes out of the checkpoint's patch size rather than out of code, so
     # these presets promise no arithmetic: the manifest's T is the authority on whether a run
     # is over the crossover, and the sweep prints it per buffer.
