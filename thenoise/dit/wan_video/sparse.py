@@ -22,6 +22,11 @@ TAU = 1.3
 TOPK = 0.10
 TOKEN_AUG = 0
 WINDOW = (0.2, 1.0)
+#: Routed steps one grouping of the rows serves: the planner is per-call cost roughly
+#: constant in length while the routed win is quadratic, which is why the grouped arm wins
+#: at high resolutions and loses at 832x480 when it re-plans every call. Video is where
+#: cross-step groupings survived; see OrderCache in thenoise.utils.sol_attention.
+ORDER_REFRESH = 2
 
 
 def wan_sinks(tokens_per_frame: int) -> Tuple[int, int]:
@@ -61,7 +66,7 @@ def wan_plan(*, tokens: int, tokens_per_frame: int, dtype: torch.dtype, head_dim
     return route(tokens=tokens, sigma=sigma, method=method,
                  sinks=sinks, device=device, dtype=dtype,
                  head_dim=head_dim, window=window, tau=TAU, topk_ratio=TOPK,
-                 token_aug=TOKEN_AUG,
+                 token_aug=TOKEN_AUG, order_refresh=ORDER_REFRESH,
                  # Grouping starts where the sinks stop: with a row order the kernel counts
                  # sink blocks after the regrouping, so the first frame stays what
                  # sink_blocks names only above this row.

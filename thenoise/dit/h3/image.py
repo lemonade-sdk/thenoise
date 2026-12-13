@@ -12,7 +12,7 @@ import torch
 
 from thenoise.dit.h3.layout import COND_TIMESTEP, Layout, pad_to_patch
 
-from thenoise.dit.h3.sparse import STILL_WINDOW, sol_plan
+from thenoise.dit.h3.sparse import STILL_ORDER_REFRESH, STILL_WINDOW, sol_plan
 from thenoise.dit.h3.trunk import FinalLayer, H3DiT, H3Params, _spans
 from thenoise.dit.kvcache import KVCache, cache_mode
 from thenoise.utils.attention import DEFAULT_ATTENTION
@@ -118,7 +118,8 @@ class H3ImageDiT(H3DiT):
         # every step.
         sol = sol_plan(layout=layout, tokens=h.shape[1], dtype=h.dtype, device=device,
                        head_dim=self.params.head_dim, sigma=sigma,
-                       sample_sigmas=sample_sigmas, method=attention, window=STILL_WINDOW)
+                       sample_sigmas=sample_sigmas, method=attention, window=STILL_WINDOW,
+                       order_refresh=STILL_ORDER_REFRESH)
         for i, block in enumerate(self.blocks):
             # Buffers take the stream's dtype: ``attend`` copies k/v into them, and a
             # narrower buffer would hand attention a key narrower than the query.

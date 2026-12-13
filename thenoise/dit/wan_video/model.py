@@ -17,7 +17,7 @@ from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.positions import grid_positions
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.rope import RopeCache, apply_rope, matrix_rope
-from thenoise.utils.sol_attention import SolAttention, sol_attention
+from thenoise.utils.sol_attention import OrderCache, SolAttention, sol_attention
 from thenoise.utils.safetensors import (
     Header,
     Signature,
@@ -157,6 +157,8 @@ class WanNativeAttention(nn.Module):
         self.to_v = QuantizedLinear(dim, dim)
         self.qk_norm = QKNorm(dim, eps=eps)
         self.to_out = QuantizedLinear(dim, dim)
+        #: This layer's Spark grouping, reused across steps; the plan sets the cadence.
+        self._sol_orders = OrderCache()
 
     def forward(self, x: Tensor, context: Tensor | None, rope: Tensor | None,
                 sol: SolAttention | None = None) -> Tensor:
@@ -172,7 +174,8 @@ class WanNativeAttention(nn.Module):
                        for t in (q, k, self.to_v(source)))
             if rope is not None:
                 q, k = apply_rope(q, k, rope, head_axis=2)
-            return self.to_out(sol_attention(q, k, v, sol).reshape(q.shape[0], q.shape[1], -1))
+            return self.to_out(sol_attention(q, k, v, sol,
+                                             self._sol_orders).reshape(q.shape[0], q.shape[1], -1))
         q = q.unflatten(-1, (self.heads, -1)).transpose(1, 2)
         k = k.unflatten(-1, (self.heads, -1)).transpose(1, 2)
         v = self.to_v(source).unflatten(-1, (self.heads, -1)).transpose(1, 2)

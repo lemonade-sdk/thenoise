@@ -30,6 +30,16 @@ TOPK = 0.10
 TOKEN_AUG = 0
 WINDOW = (0.0, 1.0)
 STILL_WINDOW = (0.4, 1.0)
+#: Routed steps one grouping of the rows serves. The planner is per-call cost roughly
+#: constant in length while the routed win is quadratic, so a grouped arm re-planning every
+#: call can price out below the threshold arm it beats kernel for kernel; the sweep's own
+#: columns put the reused grouping a further ~20 % under the re-planned one. Staleness is
+#: legal here (§OrderCache) and video is where cross-step groupings survived -- this trades
+#: a little freshness for the intercept, and it is the knob to move if pixels say so.
+ORDER_REFRESH = 2
+#: Stills re-plan every call: cross-step reuse of a grouping was measured on still captures
+#: and died there (docs/research/sparse-attention-methods.md §9 item 9).
+STILL_ORDER_REFRESH = 1
 
 
 def sol_sinks(layout, *, audio_rows_dense: bool = True
@@ -73,7 +83,8 @@ def window_sigmas(sample_sigmas: torch.Tensor,
 def sol_plan(*, layout, tokens: int, dtype: torch.dtype, head_dim: int, device,
              sigma: float, sample_sigmas: Optional[torch.Tensor],
              method: str = DEFAULT_ATTENTION,
-             window: Tuple[float, float] = WINDOW) -> Optional[SolAttention]:
+             window: Tuple[float, float] = WINDOW,
+             order_refresh: int = ORDER_REFRESH) -> Optional[SolAttention]:
     """This run's kernel arguments, or ``None`` to keep the step dense.
 
     The whole step takes one answer, decided outside the compiled blocks: a per-step sigma
@@ -90,6 +101,7 @@ def sol_plan(*, layout, tokens: int, dtype: torch.dtype, head_dim: int, device,
                  device=device, dtype=dtype, head_dim=head_dim,
                  window=window_sigmas(sample_sigmas, window),
                  tau=TAU, topk_ratio=TOPK, token_aug=TOKEN_AUG,
+                 order_refresh=order_refresh,
                  # Grouping starts where the sinks stop: the conditioning prefix keeps its rows, so
                  # the sink block ranges still name them. Below this the kernel reorders queries as
                  # well as keys, which is why this cannot simply be row 0.

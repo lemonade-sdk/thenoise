@@ -18,8 +18,8 @@ import thenoise.utils.sol_attention as sol
 import thenoise.models.wan_video as wan_adapter_module
 from thenoise.dit.wan_video.model import (Wan22Params, WanNativeAttention, WanNativeBlock,
                                           WanNativeDiT)
-from thenoise.dit.wan_video.sparse import (TOKEN_AUG, TOPK, TAU, WINDOW, wan_plan, wan_sinks,
-                                           window_sigmas)
+from thenoise.dit.wan_video.sparse import (TOKEN_AUG, TOPK, TAU, WINDOW, ORDER_REFRESH,
+                                           wan_plan, wan_sinks, window_sigmas)
 from thenoise.utils.sol_attention import (BLOCK, MIN_TOKENS, SolAttention,
                                           routing_unavailable)
 from conftest import kernels_at
@@ -75,7 +75,8 @@ def test_a_long_bf16_clip_on_a_gpu_with_the_kernel_routes(monkeypatch):
     monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
     frame_blocks = wan_sinks(1600)[1]
     assert _plan() == SolAttention(TAU, TOKEN_AUG, (0, frame_blocks), topk_ratio=TOPK,
-                                   key_order_from=frame_blocks * BLOCK)
+                                   key_order_from=frame_blocks * BLOCK,
+                                   sigma=0.3, order_refresh=ORDER_REFRESH)
 
 
 @pytest.mark.parametrize("change, why", [
@@ -135,7 +136,7 @@ ROPE = torch.randn(1, TOKENS, 64, 2, 2)
 def test_the_routed_branch_hands_the_kernel_token_major_operands(monkeypatch):
     seen = []
 
-    def kernel(q, k, v, plan):
+    def kernel(q, k, v, plan, *rest):
         seen.append((q, k, v, plan))
         return torch.zeros(q.shape[0], q.shape[1], q.shape[2] * q.shape[3])
 
@@ -186,7 +187,7 @@ def test_both_branches_rotate_the_same_queries(monkeypatch):
                         lambda qkv: captured.__setitem__("dense", qkv[0].transpose(1, 2))
                         or torch.zeros(1, TOKENS, DIM))
     monkeypatch.setattr(wan_model, "sol_attention",
-                        lambda q, k, v, plan: captured.__setitem__("routed", q)
+                        lambda q, k, v, plan, *rest: captured.__setitem__("routed", q)
                         or torch.zeros(1, TOKENS, HEADS * 128))
     attn = _attn()
     x = torch.randn(1, TOKENS, DIM)

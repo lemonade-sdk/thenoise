@@ -19,7 +19,7 @@ from thenoise.utils.fp32_linear import Fp32Linear
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.rms_norm import RMSNorm
 from thenoise.utils.rope import RopeCache, apply_rope_split_half, split_half_rope_axes
-from thenoise.utils.sol_attention import SolAttention, sol_attention
+from thenoise.utils.sol_attention import OrderCache, SolAttention, sol_attention
 
 #: Whether this model's blocks want the relay store path (``thenoise.utils.layout``).
 RELAY_STORES = True
@@ -98,6 +98,8 @@ class Attention(nn.Module):
         self.qkv_proj = QuantizedLinear(hidden, inner * 3, bias=False)
         self.qk_norm = QKNorm(head_dim, eps=eps)
         self.out_proj = QuantizedLinear(inner, hidden, bias=False)
+        #: This layer's Spark grouping, reused across steps; the plan sets the cadence.
+        self._sol_orders = OrderCache()
 
     def forward(self, x: torch.Tensor,
                 rope: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
@@ -128,7 +130,7 @@ class Attention(nn.Module):
             k = apply_rope_split_half(k, cos, sin)
         if sol is None:
             return self.out_proj(attend(q, k, v, bufs))
-        return self.out_proj(sol_attention(q, k, v, sol).reshape(batch, rows, inner))
+        return self.out_proj(sol_attention(q, k, v, sol, self._sol_orders).reshape(batch, rows, inner))
 
 
 class MLP(nn.Module):
