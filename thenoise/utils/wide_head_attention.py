@@ -1,26 +1,12 @@
-"""Exact attention for 256-wide heads on RDNA 3.5, as one Triton flash-attention kernel.
+"""Exact Triton attention for 256-wide heads.
 
-At a 256-wide head neither kernel this engine had serves the shape well on gfx1151. SDPA's
-flash kernel runs it at ~15 TF/s and comfy_kitchen's INT8 kernel at ~21, where this plain
-online-softmax loop -- bf16 operands, fp32 scores and accumulator, one 128-query tile per
-program walking 64 keys at a time -- runs at ~25 TF/s and is exact rather than quantized.
-Measured on Ideogram 4.6's own shape (18 heads, ~4200 tokens): 14.2 ms against 16.9 ms for
-INT8 and 24.1 ms for SDPA, inputs taken as the projection hands them over. Short key runs
-are the exception: a 300-key cross attention is faster quantized, so a call is taken only
-from :data:`MIN_KEYS` keys up.
-
-The kernel reads ``q``, ``k`` and ``v`` through their strides, so the views of a fused
-projection go in as they are and nothing is copied into head-major order first. Grouped
-heads are resolved by index rather than repeated, and the answer is written token-major --
-``[B, L, H * D]``, heads concatenated per token -- which is what the output projection reads,
-so the transpose a head-major answer needs is gone as well.
-
-Only gfx1150/gfx1151 take it: that is where it was measured, and the block sizes are tuned
-there. Anything else keeps the path it had.
+Uses online softmax with FP32 accumulation, strided inputs,
+indexed grouped heads and token-major output to avoid copies.
+Tile sizes are tuned for RDNA 3.5.
 """
 from __future__ import annotations
 
-from typing import Optional, Union
+from typing import Union
 
 import torch
 
@@ -30,18 +16,13 @@ try:  # Triton ships with the CUDA and ROCm torch builds; anything else keeps SD
 except ImportError:  # pragma: no cover - a build without Triton
     triton = None
 
-__all__ = ["HEAD_DIM", "MIN_KEYS", "wide_head_attention", "wide_head_attention_for",
+__all__ = ["HEAD_DIM", "wide_head_attention", "wide_head_attention_for",
            "wide_head_attention_serves"]
 
 #: The head width this kernel is for. Narrower heads are served at least as fast by SDPA.
 HEAD_DIM = 256
-#: Fewer keys than this and the quantized kernel is faster: a 300-key cross attention is
-#: 1.7 ms quantized against 2.3 here, where 1024 keys are already 1.1 ms here against 1.8.
-MIN_KEYS = 1024
 #: Query rows per program, keys per step, and the wave count they were tuned with.
 BLOCK_M, BLOCK_N, NUM_WARPS = 128, 64, 8
-#: The architectures the kernel was measured on (RDNA 3.5).
-ARCHES = ("gfx1150", "gfx1151")
 
 _served: dict[int, bool] = {}
 
@@ -109,12 +90,7 @@ if triton is not None:
 
 
 def wide_head_attention_for(device: Union[str, torch.device]) -> bool:
-    """Whether ``device`` takes the kernel: Triton is there and the GPU is one it was tuned on.
-
-    Asked once per device and cached by index, like the INT8 probe beside it, because the
-    answer reads device properties and a trace must not follow that read. A trace that
-    finds nothing cached keeps the path it had.
-    """
+    """Whether the device supports the ROCm Triton path."""
     if triton is None or torch.version.hip is None:
         return False
     if not isinstance(device, torch.device):
@@ -131,8 +107,7 @@ def wide_head_attention_for(device: Union[str, torch.device]) -> bool:
         return _served[index]
     if torch.compiler.is_compiling():
         return False
-    arch = torch.cuda.get_device_properties(index).gcnArchName.split(":")[0]
-    _served[index] = arch in ARCHES
+    _served[index] = torch.cuda.is_available() and index < torch.cuda.device_count()
     return _served[index]
 
 
@@ -145,7 +120,8 @@ def wide_head_attention_serves(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor
     """Whether an unmasked, undropped ``[B, H, L, D]`` call is one this kernel takes."""
     if q.dim() != 4 or q.shape[-1] != HEAD_DIM or k.shape[-1] != HEAD_DIM or v.shape[-1] != HEAD_DIM:
         return False
-    if k.shape[-2] < MIN_KEYS or q.shape[1] % k.shape[1] or k.shape[1] != v.shape[1]:
+    if (k.shape[-2] == 0 or k.shape[1] == 0
+            or q.shape[1] % k.shape[1] or k.shape[1] != v.shape[1]):
         return False
     if q.dtype not in (torch.bfloat16, torch.float16) or not (q.dtype == k.dtype == v.dtype):
         return False

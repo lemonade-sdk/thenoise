@@ -26,7 +26,7 @@ kernel_only = pytest.mark.skipif(not _served_here(), reason="no device the kerne
 def _meta(heads=4, tokens=2048, keys=None, width=wide.HEAD_DIM, kv_heads=None,
           dtype=torch.bfloat16):
     q = torch.empty(1, heads, tokens, width, dtype=dtype, device="meta")
-    kv = torch.empty(1, kv_heads or heads, keys or tokens, width, dtype=dtype, device="meta")
+    kv = torch.empty(1, kv_heads or heads, tokens if keys is None else keys, width, dtype=dtype, device="meta")
     return q, kv, kv
 
 
@@ -35,16 +35,16 @@ def test_only_a_gpu_tensor_is_taken(monkeypatch):
     monkeypatch.setitem(wide._served, 0, True)
     for device in ("meta", "cpu"):
         q, k, v = (torch.empty(t.shape, dtype=t.dtype, device=device)
-                   for t in _meta(tokens=wide.MIN_KEYS))
+                   for t in _meta(tokens=1024))
         assert wide.wide_head_attention_serves(q, k, v) is False
 
 
 @pytest.mark.parametrize("change", [
-    dict(width=128), dict(width=192), dict(keys=wide.MIN_KEYS - 1), dict(dtype=torch.float32),
+    dict(width=128), dict(width=192), dict(keys=0), dict(dtype=torch.float32),
     dict(heads=6, kv_heads=4),
 ])
 def test_what_the_kernel_leaves_alone(monkeypatch, change):
-    """Narrow heads, short key runs, fp32 and heads that do not group stay where they were."""
+    """Narrow heads, empty key runs, fp32 and heads that do not group stay where they were."""
     monkeypatch.setattr(wide, "wide_head_attention_for", lambda device: True)
     q, k, v = _meta(**change)
     assert wide.wide_head_attention_serves(q, k, v) is False
@@ -54,14 +54,14 @@ def test_what_the_kernel_leaves_alone(monkeypatch, change):
 
 def test_gradients_keep_the_differentiable_path(monkeypatch):
     monkeypatch.setattr(wide, "wide_head_attention_for", lambda device: True)
-    q, k, v = (torch.empty(1, 2, wide.MIN_KEYS, wide.HEAD_DIM, dtype=torch.bfloat16,
+    q, k, v = (torch.empty(1, 2, 1024, wide.HEAD_DIM, dtype=torch.bfloat16,
                            requires_grad=True) for _ in range(3))
     assert wide.wide_head_attention_serves(q, k, v) is False
     with torch.no_grad():
         assert wide.wide_head_attention_serves(q, k, v) is True
 
 
-def test_a_device_off_the_measured_arches_is_refused(monkeypatch):
+def test_non_rocm_device_is_refused(monkeypatch):
     monkeypatch.setattr(wide, "_served", {})
     monkeypatch.setattr(torch.version, "hip", None)
     assert wide.wide_head_attention_for(torch.device("cuda:0")) is False
@@ -99,7 +99,7 @@ def _fused(batch, tokens, heads, dtype=torch.bfloat16, seed=0):
 
 @cuda_only
 @kernel_only
-@pytest.mark.parametrize("batch,tokens,heads", [(1, 4129, 18), (2, 1500, 4), (1, 1024, 2)])
+@pytest.mark.parametrize("batch,tokens,heads", [(1, 4129, 18), (2, 1500, 4), (1, 1024, 2), (1, 300, 4)])
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
 def test_matches_fp32_attention(batch, tokens, heads, dtype):
     q, k, v = _fused(batch, tokens, heads, dtype)
