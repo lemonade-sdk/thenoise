@@ -20,8 +20,6 @@ from __future__ import annotations
 
 import torch
 
-from thenoise.utils.layout import LAYOUT_PENALTY
-
 try:  # Triton ships with the CUDA and ROCm torch builds; anything else takes torch's copy.
     import triton
     import triton.language as tl
@@ -61,12 +59,11 @@ def _walks_source(t: torch.Tensor) -> bool:
 
     A trace is answered first, before anything reads a stride it would have to guard on.
     """
-    if torch.compiler.is_compiling() or triton is None or not LAYOUT_PENALTY:
+    if triton is None:
         return False
     # A tensor torch already calls contiguous (one token, one head) is handed back as it is.
     return (t.is_cuda and t.dim() == 4 and t.numel() > 0 and not t.is_contiguous()
             and t.stride(-1) == 1 and t.stride(1) < t.stride(2)
-            and t.shape[-1] <= MAX_HEAD_DIM
             and not (t.requires_grad and torch.is_grad_enabled()))
 
 
