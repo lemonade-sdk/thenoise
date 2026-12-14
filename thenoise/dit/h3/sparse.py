@@ -86,7 +86,4 @@ def sol_plan(*, layout, tokens: int, dtype: torch.dtype, head_dim: int, device,
                  window=window_sigmas(sample_sigmas, window),
                  tau=TAU, topk_ratio=TOPK, token_aug=TOKEN_AUG,
                  order_refresh=order_refresh,
-                 # Grouping starts where the sinks stop: the conditioning prefix keeps its rows, so
-                 # the sink block ranges still name them. Below this the kernel reorders queries as
-                 # well as keys, which is why this cannot simply be row 0.
                  key_order_from=sinks[1] * BLOCK)
