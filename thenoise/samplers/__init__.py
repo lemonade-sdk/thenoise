@@ -35,6 +35,13 @@ def create_sampler(name: str, model) -> Sampler:
     return SAMPLERS[name](model)
 
 
+def walk(model, latents, steps, cond, guidance_scale: float, seed: int, *,
+         sampler: str, **kwargs) -> torch.Tensor:
+    """One denoising pass on a solver made."""
+    return create_sampler(sampler, model).sample(latents, list(steps), cond,
+                                                 guidance_scale, seed, **kwargs)
+
+
 def sigma_steps(grid, device, dtype) -> list[Step]:
     """A descending sigma grid (ending on 0) -> one ``Step`` per grid gap.
 
@@ -97,4 +104,4 @@ def sigma_ladder(grid, steps: int) -> list[float]:
 
 __all__ = ["SAMPLERS", "Sampler", "Step", "check_sampler", "create_sampler",
            "run_schedule", "schedule_sigmas", "sigma_at", "sigma_ladder",
-           "sigma_steps"]
+           "sigma_steps", "walk"]

@@ -8,6 +8,12 @@ import torch.nn.functional as F
 from typing import Callable, Optional, Union
 
 from thenoise.utils.device import nvidia_capability
+from thenoise.utils.wide_head_attention import (
+    wide_head_attention,
+    wide_head_attention_for,
+    wide_head_attention_serves,
+)
+from thenoise.utils.head_major import head_major
 
 #: How a request may ask for attention to be computed. ``optimized`` is whatever lossy
 #: acceleration the architecture has -- block routing today -- so a model offers it only where
@@ -117,14 +123,15 @@ def uniform_layout(
     order costs an order of magnitude. Blocks hand over ``v`` as a transpose of its packed
     projection and, when compiled, possibly q/k too, so the trio is normalised on every
     call. Already-``L``-major tensors copy nothing, and a segment's offset ``q`` keeps the
-    strides of the buffer it slices.
+    strides of the buffer it slices. An eager copy walks the projection in its own order
+    (:func:`~thenoise.utils.head_major.head_major`), which is what keeps it at bandwidth.
     """
     if not l_major(q):
-        q = q.contiguous()
+        q = head_major(q)
     if not l_major(k):
-        k = k.contiguous()
+        k = head_major(k)
     if not l_major(v):
-        v = v.contiguous()
+        v = head_major(v)
     return q, k, v
 
 SCORE_LIMIT_BYTES = 2 << 30   # at or under this a whole matrix is scored at once
@@ -265,6 +272,8 @@ def _memory_efficient_dtype(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
 INT8_HEAD_DIM = 128
 #: The INT8 kernel's own ceiling: it pads a head to a 64-, 128- or 256-wide tile and
 #: refuses anything wider outright. A wider head is served, slowly, by SDPA.
+#: Where :mod:`~thenoise.utils.wide_head_attention` serves a 256-wide head, it runs
+#: before either: exact, and faster than both.
 INT8_HEAD_DIM_MAX = 256
 
 _int8_kernels: dict[int, Optional[Callable]] = {}
@@ -300,6 +309,16 @@ def int8_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
         resolved = None
     _int8_kernels[index] = resolved
     return resolved
+
+
+def resolve_attention_kernels(device: Union[str, torch.device]) -> None:
+    """Answer every per-device kernel question a block will ask, while nothing traces.
+
+    A model load calls this once: each answer reads device properties, which a trace
+    must not follow, and a block that finds nothing written keeps the exact SDPA path.
+    """
+    int8_attention_for(device)
+    wide_head_attention_for(device)
 
 
 def int8_attention_kernel(device: Union[str, torch.device],
@@ -358,6 +377,13 @@ def attention(
         k = k[..., :prefix, :]
         v = v[..., :prefix, :]
 
+    q, k, v = _one_dtype(q, k, v)
+    mask = attn_params.attention_mask
+    if mask is None and not drop_rate and wide_head_attention_serves(q, k, v):
+        # Reads the operands through their strides, groups heads by index and answers
+        # token-major, so none of the copies below are made for it.
+        return wide_head_attention(q, k, v)
+
     # GQA: expand k/v to q's head count. ``enable_gqa`` is the same answer and no
     # cheaper: with a mask it reaches no fused kernel at all, only MATH.
     enable_gqa = q.shape[1] != k.shape[1]
@@ -367,10 +393,8 @@ def attention(
         k = k.repeat_interleave(g, dim=1)
         v = v.repeat_interleave(g, dim=1)
 
-    q, k, v = _one_dtype(q, k, v)
     q, k, v = uniform_layout(q, k, v)
 
-    mask = attn_params.attention_mask
     # Quantized attention takes neither a mask nor dropout: the mask is an operand the
     # kernel would have to read at the quantized precision, and dropout it has no port of.
     kernel = (int8_attention_kernel(q.device, q.shape[-1])

@@ -11,7 +11,7 @@ from typing import Any, Callable, Optional, Sequence, Tuple
 import torch
 
 from thenoise.jobs import UNCANCELLABLE, Cancellation
-from thenoise.samplers import create_sampler
+from thenoise.samplers import walk
 
 from .plan import Pass
 from .recipe import Refine
@@ -62,11 +62,9 @@ def _refine(model, z: torch.Tensor, cond: Any, params: Any, refine: Refine,
     # No ``ref`` is forwarded, so the cleaning runs unconditioned on an edit reference.
     refine_params = replace(params, steps=refine.count)
     x = model.enter_refine(noised, cond, refine_params, frames)
-    solver = create_sampler(refine.sampler or params.sampler, model)
-    x = solver.sample(
-        x, refine.schedule(model.device, model.dtype), cond,
-        params.guidance_scale, params.seed,
-        desc="refining", step_callback=step_hook)
+    x = walk(model, x, refine.schedule(model.device, model.dtype), cond,
+             params.guidance_scale, params.seed, sampler=refine.sampler or params.sampler,
+             desc="refining", step_callback=step_hook)
     return model.exit_refine(x, refine_params)
 
 

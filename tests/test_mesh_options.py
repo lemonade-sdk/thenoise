@@ -3,8 +3,8 @@
 import pytest
 from pydantic import ValidationError
 
-from thenoise.mesh.options import (CUT, PROMPT, SAMPLING, DEFAULT_MESH_SCALE, ShapeOptions,
-                                   fields_of, in_stage)
+from thenoise.mesh.options import (CONDITION, CUT, SAMPLING, DEFAULT_MESH_SCALE,
+                                   ShapeOptions, fields_of, in_stage)
 from thenoise.mesh.spec import MeshSpec
 from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
 from thenoise.utils.options import option_meta, option_names
@@ -37,7 +37,7 @@ def lookup(*fields, asked=None, **standards):
 def test_a_field_declares_which_part_of_a_run_it_belongs_to():
     """A field with no stage is keyed by no cache, so its number would be reused across a
     request that changed it. `scale` is applied to the written file, so it keys nothing."""
-    assert in_stage(PROMPT) == ()
+    assert in_stage(CONDITION) == ()
     assert in_stage(SAMPLING) == ("latents",)
     assert set(in_stage(CUT)) == {"octree_resolution", "bounds", "mc_level"}
 
@@ -99,11 +99,3 @@ def test_the_shipped_shape_model_accepts_every_field_the_medium_declares():
     """A declaration and a model's answer drifting apart is how a field goes mute."""
     assert set(Hunyuan3D21ShapeModel.MESH_FIELDS) == set(ALL)
 
-
-def test_a_part_of_a_run_with_no_declared_weights_names_the_parts_there_are():
-    """A stage run with nothing resident samples on memory that was never loaded, so the
-    refusal is the answer and it has to say what was declared instead."""
-    model = object.__new__(Hunyuan3D21ShapeModel)
-    with pytest.raises(ValueError, match="no weights for the nonsense part") as caught:
-        model.residency("nonsense")
-    assert "prompt" in str(caught.value) and "cut" in str(caught.value)

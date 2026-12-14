@@ -30,7 +30,7 @@ from thenoise.jobs import UNCANCELLABLE, Cancellation, Progress, idle, stepping
 from thenoise.models.base import LATENT_REF_METHODS, Conditioning
 from thenoise.models.config import EncodePromptArgs, GenerateRequest, SamplingParams
 from thenoise.models.pixel_base import PixelModel
-from thenoise.samplers import check_sampler, create_sampler, run_schedule
+from thenoise.samplers import check_sampler, run_schedule, walk
 from thenoise.stages import Stages
 from thenoise.upscale import UpscalePlan, plan_upscale, run_pass
 from thenoise.upscale.pixel import PixelUpscalerManager
@@ -439,8 +439,6 @@ class PipelineController:
         shift applied).
         """
         model = self.model
-        solver = create_sampler(params.sampler, model)
-
         latents = model.init_latents(params)
         if ref_latents is not None:
             x = model.prepare_latent(
@@ -448,9 +446,9 @@ class PipelineController:
             )
         else:
             x = model.prepare_latent(latents, cond, params)
-        schedule = run_schedule(model, params, sigmas)
-        x = solver.sample(x, schedule, cond, params.guidance_scale, params.seed,
-                          step_callback=stepping(token, progress))
+        x = walk(model, x, run_schedule(model, params, sigmas), cond,
+                 params.guidance_scale, params.seed, sampler=params.sampler,
+                 step_callback=stepping(token, progress))
         return model.finalize_latent(x, params)
 
     # ------------------------------------------------------------- resolution

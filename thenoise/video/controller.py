@@ -24,7 +24,7 @@ from tqdm import tqdm
 from thenoise.inference import inference
 from thenoise.jobs import Cancellation, stepping
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
-from thenoise.samplers import check_sampler, create_sampler, run_schedule
+from thenoise.samplers import check_sampler, run_schedule, walk
 from thenoise.stages import Stages
 from thenoise.upscale import run_pass
 from thenoise.utils.image_tensor import load_image, pil_to_pixels, pixels_to_pil
@@ -334,14 +334,9 @@ class VideoPipelineController:
 
     def _denoise(self, x, segment, cond, params, token: Cancellation, progress,
                  done: int, total: int):
-        """One segment's solver run, from a fresh solver.
-
-        ``stage.run`` retries an out-of-memory attempt, so the solver must not carry
-        history from the attempt that failed.
-        """
-        return create_sampler(params.sampler, self.model).sample(
-            x, list(segment.steps), cond, segment.guidance_scale, params.seed,
-            step_callback=stepping(token, progress, "sampling", done, total))
+        return walk(self.model, x, segment.steps, cond, segment.guidance_scale,
+                   params.seed, sampler=params.sampler,
+                   step_callback=stepping(token, progress, "sampling", done, total))
 
     def _mux(self, latents, spec: ResolvedVideo, params: VideoSamplingParams,
              token: Cancellation, progress, output: Path, audio=None) -> None:

@@ -21,7 +21,7 @@ from thenoise.dit.hunyuan3d21 import (
 )
 from thenoise.mesh.extract import Mesh, extract_surface
 from thenoise.mesh.octree import sample_sdf
-from thenoise.mesh.options import CUT, PROMPT, SAMPLING
+from thenoise.mesh.options import CONDITION, CUT, SAMPLING
 from thenoise.mesh.spec import ResolvedMesh
 from thenoise.utils.math import time_shift
 from thenoise.models.base import (
@@ -34,7 +34,7 @@ from thenoise.models.config import (
     ModelConfig,
     SamplingParams,
 )
-from thenoise.models.mesh_base import MeshModel
+from thenoise.models.mesh_base import MeshModel, Phase, picture_room
 from thenoise.samplers import sigma_steps
 from thenoise.utils.image_tensor import cover_crop
 
@@ -60,7 +60,14 @@ class Hunyuan3D21ShapeModel(MeshModel):
 
     MESH_FIELDS = ("scale", "latents", "octree_resolution", "bounds", "mc_level")
 
-    MESH_RESIDENCY = {PROMPT: ("conditioner",), SAMPLING: ("dit",), CUT: ("codec",)}
+    MESH_PHASES = (
+        Phase(CONDITION, ("conditioner",), "condition", picture_room,
+              reads=("guidance_scale",)),
+        Phase(SAMPLING, ("dit",), "solve",
+              reads=("seed", "steps", "sigmas", "flow_shift", "sampler", "attention",
+                     "lora_specs")),
+        Phase(CUT, ("codec",), "cut"),
+    )
 
     SIGNATURE = SHAPE_SIGNATURE
 

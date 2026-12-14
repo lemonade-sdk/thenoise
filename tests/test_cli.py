@@ -59,6 +59,18 @@ def test_ltx_auxiliary_checkpoint_flags_are_explicit(parse):
         assert args.text_projection == "projection.safetensors"
 
 
+def test_a_shape_load_can_name_the_codecs_it_ships_apart_from_the_transformer(parse):
+    """Component flags are attached to subcommands one at a time, so a role the server can
+    take and the one-shot command cannot is invisible everywhere but here."""
+    components = ["--clip-vision", "dino.safetensors", "--shape-vae", "shape_vae.safetensors",
+                  "--texture-vae", "texture_vae.safetensors"]
+    for command, extra in (("serve", []),
+                          ("mesh", ["--image", "in.png"])):
+        args = parse([command, "--dit", "shape.safetensors", *components, *extra])
+        assert (args.clip_vision, args.shape_vae, args.texture_vae) == (
+            "dino.safetensors", "shape_vae.safetensors", "texture_vae.safetensors"), command
+
+
 def test_cli_rejects_removed_flags(parse):
     """``--model`` and ``--dtype`` are gone: everything is auto-detected / bf16."""
     with pytest.raises(SystemExit):
