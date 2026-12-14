@@ -63,6 +63,19 @@ def test_glb_promises_the_positions_extent_because_the_format_demands_it(tmp_pat
     assert document["accessors"][0]["max"] == [0.0, 1.0, 2.0]
 
 
+def test_a_shape_is_written_matte_because_the_format_default_is_chrome(tmp_path):
+    """glTF's own ``metallicFactor`` is 1.0, so a file naming no material shows an untextured
+    cut as polished metal. The pane has no PBR to get wrong, so it is read out of the bytes."""
+    path = tmp_path / "shape.glb"
+    write_glb(triangle(), path)
+    raw = path.read_bytes()
+    document = json.loads(raw[20:20 + struct.unpack("<I", raw[12:16])[0]])
+    matte = document["materials"][0]["pbrMetallicRoughness"]
+    assert (matte["metallicFactor"], matte["roughnessFactor"]) == (0.0, 1.0)
+    assert matte["baseColorFactor"] == [1.0, 1.0, 1.0, 1.0]
+    assert document["meshes"][0]["primitives"][0]["material"] == 0
+
+
 def test_the_extension_decides_when_nothing_was_said(tmp_path):
     write_mesh(triangle(), tmp_path / "a.obj")
     write_mesh(triangle(), tmp_path / "b.glb")

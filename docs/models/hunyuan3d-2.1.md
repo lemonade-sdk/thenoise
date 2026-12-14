@@ -9,7 +9,7 @@ a reference photo and writes it as `.glb`, `.obj` or `.stl`. A picture is the wh
   codec in a single 6.9 GB file
 - Built-in defaults: **30 steps, guidance 5.0**, euler, a 384³ surface cut
 - One picture per shape
-- Geometry only - positions and shading directions, no texture, no UV layout, no material.
+- Geometry only - positions and shading directions, no texture, no UV layout.
 - Meshes come back closed and facing outward, so a slicer can take them as they are
 - Meshes shading directions travel in the file, so a shape opens smooth rather than faceted
 - **Cleaned up after the cut** - clean the model, reduce triangles, smoothing.
@@ -28,7 +28,7 @@ a reference photo and writes it as `.glb`, `.obj` or `.stl`. A picture is the wh
 | Sizes | the shape fills the volume it is sampled from; `--scale` sets the units |
 | Text encoder | — |
 | Editing | — |
-| Output | `.glb`, `.obj` or `.stl`, shading directions included, no material |
+| Output | `.glb`, `.obj` or `.stl`, shading directions included, and a plain matte material |
 | Post-processing | clean-up, level of detail, smoothing — each off until asked for |
 | Default settings | 4096 tokens, 30 steps, guidance 5.0, euler, 384³ |
 

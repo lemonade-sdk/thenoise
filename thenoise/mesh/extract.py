@@ -67,10 +67,18 @@ _FLIP = (ORIENTATION < 0).to(torch.long)
 
 @dataclass(frozen=True)
 class Mesh:
-    """A triangle soup: ``[V, 3]`` positions and ``[F, 3]`` indices into them."""
+    """A triangle soup: ``[V, 3]`` positions, ``[F, 3]`` indices into them, and one
+    ``[V, 3]`` colour per point in 0..1 where anything has painted them."""
 
     vertices: Tensor
     faces: Tensor
+    colors: Tensor | None = None
+
+    def __post_init__(self) -> None:
+        if self.colors is not None and self.colors.shape != self.vertices.shape:
+            raise ValueError("a mesh carries one colour of three numbers per point, "
+                             f"or none: {tuple(self.colors.shape)} for "
+                             f"{tuple(self.vertices.shape)}")
 
     @property
     def is_empty(self) -> bool:
@@ -78,13 +86,14 @@ class Mesh:
 
     def cpu(self) -> "Mesh":
         """The mesh detached and on the host, which is where every writer starts."""
-        return Mesh(self.vertices.detach().cpu(), self.faces.detach().cpu())
+        return Mesh(self.vertices.detach().cpu(), self.faces.detach().cpu(),
+                    None if self.colors is None else self.colors.detach().cpu())
 
     def scaled(self, factor: float) -> "Mesh":
         """Positions about the origin; unscaled is the same mesh, not a copy."""
         if factor == 1.0:
             return self
-        return Mesh(self.vertices * factor, self.faces)
+        return Mesh(self.vertices * factor, self.faces, self.colors)
 
     def corners(self) -> Tensor:
         """Every face as its three positions."""
@@ -121,7 +130,8 @@ class Mesh:
                             device=self.faces.device)
         lookup[keep_vertices] = torch.arange(int(keep_vertices.sum()),
                                              device=self.faces.device)
-        return Mesh(self.vertices[keep_vertices], lookup[self.faces[keep_faces]])
+        return Mesh(self.vertices[keep_vertices], lookup[self.faces[keep_faces]],
+                    None if self.colors is None else self.colors[keep_vertices])
 
     def signed_volume(self) -> Tensor:
         """The volume the faces enclose, positive when they face outward."""
