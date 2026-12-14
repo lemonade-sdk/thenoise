@@ -35,8 +35,8 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 
 BF16 + [6-steps Pika LoRA](https://huggingface.co/Kijai/MiniMax-H3_comfy/tree/main/loras/Pika), @ 6 steps, CFG 1:
 
-- Generate 832x480, 5s clip: **~194.5 s**
-- Generate 1344x768, 5s clip: **~565.8 s**
+- Generate 832x480, 5s clip: **~177.2 s**
+- Generate 1344x768, 5s clip: **~464.2 s**
 
 ## Examples
 
