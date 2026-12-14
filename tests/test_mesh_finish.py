@@ -12,7 +12,8 @@ import types
 import numpy as np
 import pytest
 import torch
-from conftest import beside_the_shape, edge_multiplicity, sphere_cut, tetra
+from conftest import (beside_the_shape, cut_with_junk, edge_multiplicity, sphere_cut,
+                      tetra)
 
 from thenoise.mesh.extract import Mesh, extract_surface
 from thenoise.mesh.finish import (CHAIN, FILTERS, FINISH_KNOBS,
@@ -54,6 +55,16 @@ def area(mesh: Mesh) -> float:
     return float(np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0],
                                          corners[:, 2] - corners[:, 0]), axis=1).sum()
                  / 2.0)
+
+
+def painted(mesh: Mesh):
+    """``mesh`` with every point coloured for where it stands, and the ruler that painted
+    them, so a filter that loses one of the two is caught measuring a colour that says
+    where some other point is."""
+    low = mesh.vertices.amin(dim=0)
+    across = mesh.vertices.amax(dim=0) - low
+    at = lambda points: (points - low) / across
+    return Mesh(mesh.vertices, mesh.faces, at(mesh.vertices)), at
 
 
 class _NothingAsked:
@@ -129,6 +140,16 @@ def test_every_filter_runs_and_the_declared_order_is_kept(monkeypatch):
                 (observer := _NothingAsked()).check, observer.progress)
     assert seen == ["floaters", "simplify", "smooth"]
     assert observer.stages == ["finish"] * 3
+
+
+def test_the_chain_leaves_the_paint_on_the_points_it_leaves():
+    """Every filter rebuilds the mesh, so every one of them is asked to carry the colour
+    with it. One that forgets turns a painted cut grey on its way to the file."""
+    cut, at = painted(cut_with_junk(48))
+    done = finish_mesh(cut, MeshFinishOptions(floaters=0.5, triangles=0.2, smooth=0.4),
+                       (observer := _NothingAsked()).check, observer.progress)
+    assert done.colors is not None
+    assert (done.colors - at(done.vertices)).abs().max() < 0.05
 
 
 # ---------------------------------------------------------------- floaters
@@ -315,6 +336,17 @@ def test_the_mesh_comes_back_the_kind_the_cut_was():
     assert (reduced.vertices.dtype, reduced.faces.dtype) == (cut.vertices.dtype,
                                                             cut.faces.dtype)
     assert reduced.vertices.device == cut.vertices.device
+
+
+def test_the_reduction_repaints_the_points_it_invented():
+    """A collapse moves a point, so its colour has to follow the cluster of source points it
+    came from: a reducer that forgets them greys a painted cut, one that mismatches them
+    paints it with someone else's."""
+    cut, at = painted(sphere_cut(96))
+    for keep, worst in ((0.2, 0.05), (0.02, 0.08)):
+        reduced = reduce_to(cut, keep)
+        assert (reduced.colors - at(reduced.vertices)).abs().max() < worst, keep
+    assert reduce_to(sphere_cut(48), 0.5).colors is None
 
 
 # ---------------------------------------------------------------- the relaxation
