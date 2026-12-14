@@ -82,10 +82,6 @@ class H3ImageModel(PixelModel):
     CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": True,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
     KV_CACHED_SLICE = "suffix"
-
-    # The grouped budget arm measured 9.4 % against dense on 16 MP captures (§9 of
-    # docs/research/sparse-attention-methods.md); the window the steps read is the image's
-    # own, STILL_WINDOW in dit/h3/sparse.py, not the clip's.
     ATTENTION_METHODS = (*PixelModel.ATTENTION_METHODS, "optimized")
 
     def attention_routing_blocked(self):

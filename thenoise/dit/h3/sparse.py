@@ -5,14 +5,6 @@ The kernel's rules and the gates every run passes are in
 selection, the augmentation, the window -- plus the sinks, because only a packing can say
 which rows are conditioning, and a percent of the schedule means something else on a schedule
 shifted by 12.
-
-Stills route on the same arm and their own window. The degradation that once refused them was
-measured on a threshold arm; the grouped budget arm scores 9.4 % against dense on 16 MP captures
-(§9 of docs/research/sparse-attention-methods.md), and since that arm pools its tail, a smooth
-spatial field survives the pooling the old comment feared. ``STILL_WINDOW`` is deliberately a
-separate constant from ``WINDOW`` rather than the same value shared: a six-step ladder and a
-schedule shifted by 12 are different questions, and whichever warm-up moves must not move the
-other.
 """
 
 from __future__ import annotations
@@ -30,15 +22,7 @@ TOPK = 0.10
 TOKEN_AUG = 0
 WINDOW = (0.0, 1.0)
 STILL_WINDOW = (0.4, 1.0)
-#: Routed steps one grouping of the rows serves. The planner is per-call cost roughly
-#: constant in length while the routed win is quadratic, so a grouped arm re-planning every
-#: call can price out below the threshold arm it beats kernel for kernel; the sweep's own
-#: columns put the reused grouping a further ~20 % under the re-planned one. Staleness is
-#: legal here (§OrderCache) and video is where cross-step groupings survived -- this trades
-#: a little freshness for the intercept, and it is the knob to move if pixels say so.
 ORDER_REFRESH = 2
-#: Stills re-plan every call: cross-step reuse of a grouping was measured on still captures
-#: and died there (docs/research/sparse-attention-methods.md §9 item 9).
 STILL_ORDER_REFRESH = 1
 
 
