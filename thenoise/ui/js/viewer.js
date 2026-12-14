@@ -8,7 +8,7 @@ const MESH_VIEW = {
   gl: null, program: null, uniform: {}, probe: undefined,
   surface: null, wire: null, vbo: null, holdings: [],
   taken: null,
-  triangles: 0, vertices: 0, indexed: false,
+  triangles: 0, vertices: 0, indexed: false, painted: false,
   center: [0, 0, 0], radius: 1, distance: 3,
   yaw: MESH_REST.yaw, pitch: MESH_REST.pitch,
   wireframe: false, frame: 0,
@@ -16,19 +16,24 @@ const MESH_VIEW = {
 
 const MESH_VERTEX = `#version 300 es
 layout(location = 0) in vec3 a_position;
+layout(location = 1) in vec3 a_colour;
 uniform mat4 u_view;
 uniform mat4 u_proj;
 out vec3 v_view;
+out vec3 v_colour;
 void main() {
   vec4 placed = u_view * vec4(a_position, 1.0);
   v_view = placed.xyz;
+  v_colour = a_colour;
   gl_Position = u_proj * placed;
 }`;
 
 const MESH_FRAGMENT = `#version 300 es
 precision highp float;
 in vec3 v_view;
+in vec3 v_colour;
 uniform vec3 u_tint;
+uniform float u_painted;
 out vec4 colour;
 void main() {
   vec3 normal = normalize(cross(dFdx(v_view), dFdy(v_view)));
@@ -37,7 +42,8 @@ void main() {
   float fill = max(dot(normal, normalize(vec3(-0.6, -0.25, 0.4))), 0.0);
   float facing = max(dot(normal, normalize(-v_view)), 0.0);
   float rim = pow(1.0 - facing, 3.0);
-  colour = vec4(u_tint * (0.16 + 0.7 * key + 0.22 * fill + 0.22 * rim), 1.0);
+  vec3 worn = mix(u_tint, v_colour, u_painted);
+  colour = vec4(worn * (0.16 + 0.7 * key + 0.22 * fill + 0.22 * rim), 1.0);
 }`;
 
 const GLB_MAGIC = 0x46546C67;
@@ -49,6 +55,7 @@ const GLB_COMPONENTS = {
 };
 const GLB_ELEMENTS = {SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4};
 const GLB_INDICES = [5121, 5123, 5125];
+const GLB_COLOURS = ['VEC3', 'VEC4'];
 
 function glbView(json, buffer, binStart, number) {
   const accessor = json.accessors[number];
@@ -59,6 +66,22 @@ function glbView(json, buffer, binStart, number) {
   if (view.byteStride) throw new Error('a glb that interleaves its attributes');
   return new kind(buffer, binStart + (view.byteOffset || 0) + (accessor.byteOffset || 0),
                   accessor.count * fields);
+}
+
+function glbColours(json, buffer, binStart, number, count) {
+  const accessor = json.accessors[number];
+  if (accessor.componentType !== 5126 || !GLB_COLOURS.includes(accessor.type)) {
+    throw new Error('glb colours that are not three or four floats');
+  }
+  const raw = glbView(json, buffer, binStart, number);
+  if (accessor.type === 'VEC3') return raw;
+  const three = new Float32Array(count * 3);
+  for (let i = 0; i < count; i += 1) {
+    three[i * 3] = raw[i * 4];
+    three[i * 3 + 1] = raw[i * 4 + 1];
+    three[i * 3 + 2] = raw[i * 4 + 2];
+  }
+  return three;
 }
 
 function parseGlb(buffer) {
@@ -87,6 +110,8 @@ function parseGlb(buffer) {
   const faces = wanted.reduce((sum, one) => sum + (one.indices == null ? 0
                                                       : json.accessors[one.indices].count), 0);
   const positions = new Float32Array(corners * 3);
+  const colours = wanted.every(one => one.attributes.COLOR_0 != null)
+    ? new Float32Array(corners * 3) : null;
   const indices = faces ? new Uint32Array(faces) : null;
   let atCorner = 0, atFace = 0;
   for (const primitive of wanted) {
@@ -96,6 +121,10 @@ function parseGlb(buffer) {
     }
     const raw = glbView(json, buffer, binStart, primitive.attributes.POSITION);
     positions.set(raw, atCorner);
+    if (colours) {
+      colours.set(glbColours(json, buffer, binStart, primitive.attributes.COLOR_0, place.count),
+                  atCorner);
+    }
     if (primitive.indices != null && indices) {
       const numbered = json.accessors[primitive.indices];
       if (numbered.type !== 'SCALAR' || !GLB_INDICES.includes(numbered.componentType)) {
@@ -112,16 +141,16 @@ function parseGlb(buffer) {
     }
     atCorner += raw.length;
   }
-  return meshShape(positions, indices);
+  return meshShape(positions, indices, colours);
 }
 
-const OBJ_VERTEX = /^v\s+(\S+)\s+(\S+)\s+(\S+)/;
+const OBJ_VERTEX = /^v\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+(\S+)\s+(\S+)\s+(\S+))?/;
 
 function parseObj(text) {
   const lines = text.split('\n');
   const positions = new Float32Array(lines.length * 3);
   let taken = new Uint32Array(lines.length * 3);
-  let at = 0, used = 0;
+  let at = 0, used = 0, colours = null;
   for (const line of lines) {
     const kind = line[0];
     if (kind !== 'v' && kind !== 'f') continue;
@@ -131,6 +160,14 @@ function parseObj(text) {
       positions[at] = Number(corner[1]);
       positions[at + 1] = Number(corner[2]);
       positions[at + 2] = Number(corner[3]);
+      if (colours === null && corner[4] !== undefined) {
+        colours = new Float32Array(lines.length * 3).fill(1);  // white is an unpainted point
+      }
+      if (colours !== null) {
+        for (let part = 0; part < 3; part += 1) {
+          colours[at + part] = corner[4 + part] === undefined ? 1 : Number(corner[4 + part]);
+        }
+      }
       at += 3;
       continue;
     }
@@ -158,7 +195,9 @@ function parseObj(text) {
       corners += 1;
     }
   }
-  return meshShape(positions.subarray(0, at), used ? taken.subarray(0, used) : null);
+  return meshShape(positions.subarray(0, at),
+                   used ? taken.subarray(0, used) : null,
+                   colours ? colours.subarray(0, at) : null);
 }
 
 function parseStl(buffer) {
@@ -189,7 +228,7 @@ function parseStl(buffer) {
   return meshShape(positions, null);
 }
 
-function meshShape(positions, indices) {
+function meshShape(positions, indices, colours) {
   if (!positions.length) throw new Error('there are no triangles to look at');
   const floor = [Infinity, Infinity, Infinity];
   const ceiling = [-Infinity, -Infinity, -Infinity];
@@ -203,7 +242,7 @@ function meshShape(positions, indices) {
   }
   const center = floor.map((value, axis) => (value + ceiling[axis]) / 2);
   const radius = Math.max(ceiling[0] - floor[0], ceiling[1] - floor[1], ceiling[2] - floor[2]) / 2;
-  return {positions, indices, vertices: positions.length / 3,
+  return {positions, indices, colours: colours || null, vertices: positions.length / 3,
           triangles: (indices ? indices.length : positions.length / 3) / 3,
           center, radius: Number.isFinite(radius) && radius > 0 ? radius : 1};
 }
@@ -246,6 +285,7 @@ function meshGL() {
     view: gl.getUniformLocation(program, 'u_view'),
     proj: gl.getUniformLocation(program, 'u_proj'),
     tint: gl.getUniformLocation(program, 'u_tint'),
+    painted: gl.getUniformLocation(program, 'u_painted'),
   }});
   return gl;
 }
@@ -260,11 +300,20 @@ function meshBuffers(shape) {
   MESH_VIEW.vbo = vbo;
   MESH_VIEW.taken = shape.indices;
   MESH_VIEW.indexed = shape.indices !== null;
+  MESH_VIEW.painted = shape.colours !== null;
 
   const surface = gl.createVertexArray();
   gl.bindVertexArray(surface);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  if (MESH_VIEW.painted) {
+    const paint = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, paint);
+    gl.bufferData(gl.ARRAY_BUFFER, shape.colours, gl.STATIC_DRAW);
+    MESH_VIEW.holdings.push(paint);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+  }
   if (MESH_VIEW.indexed) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, meshIndexBuffer(gl, shape.indices));
   }
@@ -295,6 +344,7 @@ function meshWireFrame() {
   }
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, MESH_VIEW.vbo);   // a new VAO remembers no buffers
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, meshIndexBuffer(gl, lines));
@@ -369,6 +419,7 @@ function drawMesh() {
   gl.enable(gl.POLYGON_OFFSET_FILL);
   gl.polygonOffset(1, 1);
   gl.uniform3f(MESH_VIEW.uniform.tint, 0.72, 0.78, 0.88);
+  gl.uniform1f(MESH_VIEW.uniform.painted, MESH_VIEW.painted ? 1 : 0);
   gl.bindVertexArray(MESH_VIEW.surface);
   if (MESH_VIEW.indexed) {
     gl.drawElements(gl.TRIANGLES, MESH_VIEW.triangles * 3, gl.UNSIGNED_INT, 0);
@@ -377,6 +428,7 @@ function drawMesh() {
   }
   if (MESH_VIEW.wireframe) {
     gl.uniform3f(MESH_VIEW.uniform.tint, 0.89, 0.7, 0.26);
+    gl.uniform1f(MESH_VIEW.uniform.painted, 0);
     gl.bindVertexArray(MESH_VIEW.wire || meshWireFrame());
     gl.drawElements(gl.LINES, MESH_VIEW.triangles * 6, gl.UNSIGNED_INT, 0);
   }
@@ -435,7 +487,7 @@ function clearMesh() {
     if (vao) gl.deleteVertexArray(vao);
   }
   Object.assign(MESH_VIEW, {holdings: [], surface: null, wire: null, vbo: null, taken: null,
-                            triangles: 0});
+                            triangles: 0, painted: false});
 }
 
 initToggle({

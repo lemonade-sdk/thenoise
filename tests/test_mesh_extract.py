@@ -121,6 +121,22 @@ def test_scaling_a_shape_is_the_same_shape_about_the_origin():
     assert twice.signed_volume() == pytest.approx(shape.signed_volume() * 8)
 
 
+def test_a_colour_is_refused_when_it_is_not_one_row_per_point():
+    """Every writer and every filter reads ``colors`` as one row per position, so a mesh
+    whose paint does not line up is a wrong picture rather than a missing one."""
+    for tint in (torch.zeros((2, 3)), torch.zeros((3, 4))):
+        with pytest.raises(ValueError, match="one colour of three numbers per point"):
+            Mesh(torch.zeros((3, 3)), torch.tensor([[0, 1, 2]]), tint)
+
+
+def test_a_scaled_shape_is_still_the_painted_one():
+    """The run scales the cut before anything else touches it, so a scale that rebuilds the
+    mesh without its colour greys the file before any filter has been asked for."""
+    cut = volume_of(sphere(0.4))
+    tint = torch.linspace(0.0, 1.0, len(cut.vertices))[:, None].expand(-1, 3)
+    assert torch.equal(Mesh(cut.vertices, cut.faces, tint).scaled(2.0).colors, tint)
+
+
 def test_the_face_score_is_one_for_an_equilateral_and_zero_for_a_line():
     """Every refusal is decided against this scale, so the scale is what is worth pinning."""
     for side in (0.001, 1.0, 750.0):
