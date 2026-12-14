@@ -270,7 +270,7 @@ one refuses the second picture.
 | `triangles` | number | Keep this fraction of the surface detail |
 | `smooth` | number | Ease out the roughness the cut leaves, holding creases |
 | `lora_specs` | string[] \| object | Optional LoRAs, as `name:weight`, looked up in `--lora-dir` |
-| `output_format` | string | `glb`, `obj` or `stl` (model default when omitted); `stl` holds positions alone |
+| `output_format` | string | `glb`, `obj` or `stl` (model default when omitted) |
 
 `floaters`, `triangles` and `smooth` are described with their labels, defaults and bounds
 by `GET /postprocess`, which describes a shape's finish chain while a shape model is
