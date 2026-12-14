@@ -1761,7 +1761,7 @@ def case_list(fixtures: list[Fixture], tokens: list[int], refs: int,
 
 def main() -> None:
     torch._dynamo.config.recompile_limit = 256
-    from thenoise.utils.attention import int8_attention_for
+    from thenoise.utils.attention import resolve_attention_kernels
     from thenoise.utils.device_patches import apply_device_patches
 
     ap = argparse.ArgumentParser(
@@ -1818,7 +1818,7 @@ def main() -> None:
           f"{ctx.repeats}x{ctx.iters} timed | {len(cases)} cases")
 
     apply_device_patches(args.device)
-    int8_attention_for(args.device)
+    resolve_attention_kernels(args.device)
     results, failed, last_tokens, case = [], 0, None, None
     stored: set[str] = set()             # fixtures whose bf16 rows carry a relayed store
     started = time.perf_counter()
