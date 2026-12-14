@@ -44,6 +44,8 @@ jobs:
           uv venv --python 3.14 .venv
           uv pip install --python .venv/bin/python \
             --index-url https://download.pytorch.org/whl/cpu torch torchvision
+          # PyPI wheel: the fork's are HIP-only.
+          uv pip install --python .venv/bin/python "comfy-kitchen==0.2.44"
           uv pip install --python .venv/bin/python -e '.[dev]'
           .venv/bin/python - <<'PY'
           import sys

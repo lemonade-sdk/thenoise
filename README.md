@@ -124,6 +124,7 @@ measured after a warmup run at each size.
 | MOSS-Image · BF16 + [8 step DMD LoRA](https://huggingface.co/lodestones/MOSS-Image-SFT-8-steps-dmd) · 8 steps | 12.6s | 48.3s |
 | Fibo 2.0 Turbo Edit · INT8-ConvRot · 4 steps | 9.2s | 35.6s |
 | H3-Image · INT8-ConvRot · 6 steps | 8.8s | 24.8s |
+| Ideogram 4.6 · BF16 · 12 steps | 27.2s | 106.5s |
 
 
 *Image + simple instruction to edited image (editing):*
@@ -137,14 +138,15 @@ measured after a warmup run at each size.
 | Flux 3 Klein · INT8-Convrot · 15 steps | 41.8s | — *(no KV cache)* |
 | Fibo 2.0 Turbo Edit · INT8-ConvRot · 4 steps | 15.5s | 20.6s |
 | H3-Image · INT8-ConvRot · 4 steps | 15s | 11.5s |
+| Ideogram 4.6 · BF16 · 12 steps | 35.3s | — *(no KV cache)* |
 
 *Image to video, 5s clip:*
 
 | Model & settings | 832x480 | 1344x768 |
 |---|---|---|
-| Wan 2.2 I2V-A14B (two experts) · BF16 · 4 steps | 161.7s | 731.4s |
+| Wan 2.2 I2V-A14B (two experts) · BF16 · 4 steps | 161.7s | 611.5s |
 | LTX 2.5 Distilled · INT8-ConvRot · 8 steps + 3 refine steps | 42.3s | 120.2s |
-| MiniMax-H3 Video · BF16 + [6-steps Pika LoRA](https://huggingface.co/Kijai/MiniMax-H3_comfy/tree/main/loras/Pika) · 6 steps | 194.5s | 565.8s |
+| MiniMax-H3 Video · BF16 + [6-steps Pika LoRA](https://huggingface.co/Kijai/MiniMax-H3_comfy/tree/main/loras/Pika) · 6 steps | 177.2s | 464.2s |
 
 ## Quick start
 

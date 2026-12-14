@@ -52,6 +52,10 @@ echo "[cuda] Installing CUDA PyTorch from $TORCH_INDEX"
   --index-url "$TORCH_INDEX" --extra-index-url https://pypi.org/simple \
   "torch==${TORCH_VER}" "torchvision==${TORCHVISION_VER}"
 
+# PyPI wheel: the fork's are HIP-only.
+echo "[cuda] Installing comfy-kitchen (PyPI)"
+"$PY" -m pip install --no-cache-dir "comfy-kitchen==${COMFY_KITCHEN_VER:-0.2.44}"
+
 "$PY" - "$ROOT/cuda-constraints.txt" <<'PY'
 import importlib.metadata as metadata
 import sys

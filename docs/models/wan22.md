@@ -47,7 +47,7 @@ low-noise one.
 I2V-A14B, BF16, @ 4 steps, CFG 1, flow shift 5:
 
 - Generate 832x480, 5s clip: **~161.7 s**
-- Generate 1344x768, 5s clip: **~731.4 s**
+- Generate 1344x768, 5s clip: **~611.5 s**
 
 
 ## TI2V-5B

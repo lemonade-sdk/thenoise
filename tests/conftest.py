@@ -1454,6 +1454,14 @@ def stub_room(monkeypatch, free, *, total=None, reserved: int = 0, live: int = 0
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _dev: live)
 
 
+def kernels_at(*widths: int):
+    """A stand-in for ``sol_attention.available`` on a device with sol kernels at these
+    head widths. Which widths a device has is the backend's answer, so a test states the set
+    rather than that some kernel exists.
+    """
+    return lambda device, head_dim: head_dim in widths
+
+
 class TrackedModule(torch.nn.Module):
     """Weights parked on ``meta`` at a stated size, plus a log of every device move.
 

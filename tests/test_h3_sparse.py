@@ -19,14 +19,20 @@ import thenoise.dit.h3.trunk as trunk
 import thenoise.utils.sol_attention as sol
 from test_dit_h3_av import _av_dit, _av_layout, _run
 from thenoise.dit.h3.layout import Layout
-from thenoise.dit.h3.sparse import SolAttention, sol_plan, sol_sinks, window_sigmas
-from thenoise.utils.sol_attention import (BLOCK, DTYPES, HEAD_DIM, MIN_TOKENS, TAU,
-                                          TOKEN_AUG_MAX, WINDOW, routing_unavailable)
+from thenoise.dit.h3.sparse import (ORDER_REFRESH, STILL_ORDER_REFRESH, STILL_WINDOW, TAU,
+                                    TOKEN_AUG, TOPK, WINDOW, SolAttention, sol_plan,
+                                    sol_sinks, window_sigmas)
+from thenoise.utils.sol_attention import (BLOCK, MIN_TOKENS, TOKEN_AUG_MAX,
+                                          route, routing_unavailable)
+from conftest import kernels_at
 
 #: A box's verdict is memoized on the device, so these are hashable; nothing here needs a
 #: CUDA build, which is why they are not torch devices.
 CUDA = "cuda"
 CPU = "cpu"
+#: The trunk width these plans are written for; which widths a device has is the patched
+#: kernel's answer, not a number this module gates on.
+HEAD_WIDTH = 128
 #: A schedule 20 steps deep, descending, which is what the window percents are read on.
 SCHEDULE = torch.linspace(1.0, 0.0, 20)
 
@@ -56,14 +62,14 @@ def _no_stale_hw_verdict():
 
 @pytest.fixture
 def kernel_present(monkeypatch):
-    monkeypatch.setattr(sol, "available", lambda device: True)
+    monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
 
 
 def _plan(**over) -> Optional[SolAttention]:
     """The plan for a run that passes every gate, with these few details changed."""
     lay = over.pop("layout", _lay())
     args = dict(layout=lay, tokens=lay.seq_len, dtype=torch.bfloat16, device=CUDA,
-                head_dim=HEAD_DIM, sigma=float(SCHEDULE[5]), sample_sigmas=SCHEDULE)
+                head_dim=HEAD_WIDTH, sigma=float(SCHEDULE[5]), sample_sigmas=SCHEDULE)
     return sol_plan(**{**args, **over})
 
 
@@ -105,11 +111,35 @@ def test_a_packing_that_starts_with_the_video_has_nothing_to_protect():
 
 
 def test_the_window_is_read_on_the_schedule_the_run_is_stepping_through():
-    high, low = window_sigmas(SCHEDULE)
-    last = SCHEDULE.shape[0] - 1
-    assert high == pytest.approx(float(SCHEDULE[round(WINDOW[0] * last)]))
-    assert low == pytest.approx(float(SCHEDULE[round(WINDOW[1] * last)]))
-    assert high > low
+    for window in [(0.2, 1.0), (0.35, 0.8), WINDOW]:
+        high, low = window_sigmas(SCHEDULE, window)
+        last = SCHEDULE.shape[0] - 1
+        assert high == pytest.approx(float(SCHEDULE[round(window[0] * last)]))
+        assert low == pytest.approx(float(SCHEDULE[round(window[1] * last)]))
+        assert high >= low
+
+
+def test_every_step_of_a_run_is_routed(kernel_present):
+    """No dense warm-up: the shipped window spans the schedule, so a run's first and last
+    sigma both get a plan.
+
+    The earliest steps used to be held dense because a run decides its structure there. That
+    is not something a per-call metric can weigh -- comparing pixels against a reference that
+    has already diverged cannot rank a step that changes what the clip is about -- so it went
+    on a blind same-seed A/B, and it is the largest speed item left in attention.
+    """
+    for sigma in SCHEDULE.tolist():
+        assert _plan(sigma=sigma) is not None
+
+
+def test_a_sigma_outside_the_window_it_is_handed_keeps_the_step_dense(kernel_present):
+    """The exclusion no shipped window exercises (the clip's spans the schedule) and the
+    stills' warm-up rides on: ``sol_plan`` obeys the window the caller passes. Which windows
+    exist to pass is the constants' business, not this test's.
+    """
+    top = float(SCHEDULE[0])
+    assert _plan(sigma=top, window=(0.15, 1.0)) is None
+    assert _plan(sigma=top, window=(0.0, 1.0)) is not None
 
 
 def test_a_two_step_schedule_leaves_every_step_inside_the_window():
@@ -121,11 +151,43 @@ def test_a_two_step_schedule_leaves_every_step_inside_the_window():
     assert window_sigmas(torch.tensor([1.0, 0.0])) == (1.0, 0.0)
 
 
+# ------------------------------------------------------------ the still's own knobs
+
+_STILL = dict(text_len=300, latent_h=64, latent_w=64)
+
+
+def test_a_still_routes_its_target_behind_an_exact_prompt_prefix(kernel_present):
+    """Sinks from the packing: prompt rows exact, target grouped beyond."""
+    lay = Layout.image(**_STILL)
+    plan = _plan(layout=lay)
+    assert plan is not None
+    assert plan.sink_blocks == (0, -(-lay.video_span[0] // BLOCK))
+    assert plan.key_order_from == plan.sink_blocks[1] * BLOCK
+
+
 # ------------------------------------------------------------------- the gate
 
 
 def test_a_long_bf16_clip_on_a_gpu_with_the_kernel_goes_sparse(kernel_present):
-    assert _plan() == SolAttention(TAU, TOKEN_AUG_MAX, *sol_sinks(_lay()))
+    sinks, dense_rows = sol_sinks(_lay())
+    assert _plan() == SolAttention(TAU, TOKEN_AUG, sinks, dense_rows,
+                                   topk_ratio=TOPK, key_order_from=sinks[1] * BLOCK,
+                                   sigma=float(SCHEDULE[5]), order_refresh=ORDER_REFRESH)
+
+
+def test_grouping_starts_where_the_sinks_stop(kernel_present):
+    """A sink range names rows by position and a row order moves rows, so the two only agree
+    while the protected prefix keeps its places: grouping begins at the first row past it.
+
+    Below that row the kernel reorders queries as well as keys, which is also why a query sink
+    cannot protect a video row by range -- it would name whatever landed there.
+    """
+    lay = _lay()
+    sinks, _ = sol_sinks(lay)
+    plan = _plan(layout=lay)
+    assert plan.key_order_from == sinks[1] * BLOCK
+    assert plan.key_order_from >= lay.video_span[0]
+    assert plan.token_aug == 0
 
 
 def test_fp16_operands_go_sparse_too(kernel_present):
@@ -155,8 +217,15 @@ def test_a_layout_that_does_not_describe_the_call_keeps_it_dense(kernel_present)
 
 
 def test_no_compiled_kernel_means_dense(monkeypatch):
-    monkeypatch.setattr(sol, "available", lambda device: False)
+    monkeypatch.setattr(sol, "available", kernels_at())
     assert _plan() is None
+
+
+def test_a_head_width_the_device_has_no_kernel_for_means_dense(monkeypatch):
+    """The kernel is built per head width, so which widths route is its answer and not ours."""
+    monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
+    assert _plan() is not None
+    assert _plan(head_dim=HEAD_WIDTH * 2) is None
 
 
 def test_a_request_for_full_attention_is_honoured(kernel_present):
@@ -172,11 +241,24 @@ def test_a_request_for_optimized_attention_asks_past_the_crossover(kernel_presen
     assert _plan(layout=tiny, method="optimized") is not None
 
 
-def test_the_defaults_are_the_releases():
-    """Pinned to the reference's, so a local edit is a decision and not a slip."""
-    assert (TAU, MIN_TOKENS, WINDOW) == (1.3, 12288, (0.2, 1.0))
-    assert (HEAD_DIM, BLOCK, TOKEN_AUG_MAX) == (128, 64, 256)
-    assert DTYPES == (torch.bfloat16, torch.float16)
+def test_an_order_and_an_augmentation_are_alternatives(kernel_present):
+    """The kernel takes the pooled tail per row once blocks hold similar keys and refuses the
+    pair, so the refusal belongs here too: a recipe that asks for both is a decision that has
+    to be made, not a combination that quietly loses one of its halves.
+    """
+    with pytest.raises(ValueError, match="alternatives"):
+        route(tokens=MIN_TOKENS, sigma=0.5, method="optimized", sinks=(0, 1), device=CUDA,
+              dtype=torch.bfloat16, head_dim=HEAD_WIDTH, tau=TAU,
+              order_refresh=1, key_order_from=BLOCK, token_aug=64)
+
+
+def test_a_grouping_row_must_be_a_whole_block(kernel_present):
+    """Sinks and grouping are counted in blocks, so a row in the middle of one would make both
+    sides disagree about where a block starts."""
+    with pytest.raises(ValueError, match="multiple of"):
+        route(tokens=MIN_TOKENS, sigma=0.5, method="optimized", sinks=(0, 1), device=CUDA,
+              dtype=torch.bfloat16, head_dim=HEAD_WIDTH, tau=TAU,
+              order_refresh=1, key_order_from=BLOCK + 1)
 
 
 # ---------------------------------------------------------------- the plumbing
@@ -227,8 +309,9 @@ def test_the_sparse_branch_reaches_the_kernel_token_major(monkeypatch):
     monkeypatch.setattr(trunk, "sol_attention", backend)
     plan = SolAttention(TAU, TOKEN_AUG_MAX, (0, 1), (0, 1))
     _attention()(torch.randn(1, TOKENS, HIDDEN), _rope(), None, plan)
-    q, k, v, handed = backend.args
+    q, k, v, handed, cache = backend.args
     assert handed is plan
+    assert isinstance(cache, sol.OrderCache)
     assert q.shape == (1, TOKENS, HEADS, HEAD_DIM_TINY)
 
 
@@ -256,7 +339,7 @@ def test_the_av_trunk_hands_the_steps_plan_to_every_block(monkeypatch):
     plan = SolAttention(TAU, TOKEN_AUG_MAX, (0, 2), (1, 2))
     seen = []
 
-    def kernel(q, k, v, handed):
+    def kernel(q, k, v, handed, *rest):
         seen.append((q.shape[1], handed))
         return torch.zeros_like(q)
 
@@ -273,7 +356,137 @@ def test_a_dense_run_never_reaches_the_kernel(monkeypatch):
     dit, lay = _av_dit(), _av_layout()
     reached = []
     monkeypatch.setattr(trunk, "sol_attention",
-                        lambda q, k, v, plan: reached.append(q) or torch.zeros_like(q))
+                        lambda q, k, v, plan, *rest: reached.append(q) or torch.zeros_like(q))
     out = _run(dit, lay)
     assert not reached
     assert torch.isfinite(out[0]).all() and torch.isfinite(out[1]).all()
+
+
+# --------------------------------------------------------- the reused grouping
+
+
+class Planner:
+    """A stand-in for the backend's ``sol_key_order``: counts plans, hands back one
+    distinguishable grouping per call. The cache never reads the order, so a string
+    will do -- what is under test is who asks the planner and when.
+    """
+
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, q, k, start):
+        self.calls += 1
+        return f"grouping-{self.calls}"
+
+
+def _grouped(sigma: float, refresh: int) -> SolAttention:
+    return SolAttention(TAU, topk_ratio=TOPK, key_order_from=BLOCK,
+                        sigma=sigma, order_refresh=refresh)
+
+
+def test_a_plan_carries_the_identity_the_cache_keys_on(kernel_present):
+    """The grouping outlives the step that planned it, so the plan has to say which step
+    it was: a flow sigma descends, and one that fails to is a new run.
+    """
+    plan = _plan()
+    assert plan.sigma == pytest.approx(float(SCHEDULE[5]))
+    assert plan.order_refresh == ORDER_REFRESH
+
+
+def test_a_still_run_asks_its_plan_for_no_grouping_reuse(monkeypatch):
+    """Cross-step reuse of a grouping was measured on still captures and died there, so
+    the still trunk's call -- not just the constant -- must say replan-every-call.
+    """
+    import thenoise.dit.h3.image as h3_image
+    from test_dit_h3_image import _tiny_dit, _forward
+
+    seen = {}
+    monkeypatch.setattr(h3_image, "sol_plan", lambda **kw: seen.update(kw) or None)
+    dit = _tiny_dit()
+    _forward(dit, torch.randn(1, 4, 6, 6), 0.75,
+             torch.randn(1, 5, dit.params.hidden_size), Layout.image(5, 6, 6),
+             sample_sigmas=torch.tensor([1.0, 0.5, 0.0]))
+    assert seen["window"] == STILL_WINDOW
+    assert seen["order_refresh"] == STILL_ORDER_REFRESH == 1
+
+
+def test_a_grouping_serves_exactly_refresh_steps():
+    cache, planner = sol.OrderCache(), Planner()
+    q = k = torch.zeros(1, 128, 2, 8)
+    served = [cache.order_for(planner, q, k, _grouped(s, 3))
+              for s in (0.9, 0.8, 0.7, 0.6, 0.5, 0.4)]
+    assert planner.calls == 2
+    assert served[0] == served[1] == served[2]
+    assert served[3] == served[4] == served[5] != served[0]
+
+
+def test_refresh_1_is_the_replanning_the_public_api_does():
+    cache, planner = sol.OrderCache(), Planner()
+    q = k = torch.zeros(1, 128, 2, 8)
+    for s in (0.9, 0.8, 0.7):
+        cache.order_for(planner, q, k, _grouped(s, 1))
+    assert planner.calls == 3
+
+
+def test_an_ascending_sigma_drops_the_grouping():
+    """A schedule that fails to descend is a new run, not a fast one: the previous video's
+    tiles name none of this one's rows.
+    """
+    cache, planner = sol.OrderCache(), Planner()
+    q = k = torch.zeros(1, 128, 2, 8)
+    cache.order_for(planner, q, k, _grouped(0.9, 8))
+    cache.order_for(planner, q, k, _grouped(0.8, 8))
+    assert planner.calls == 1
+    cache.order_for(planner, q, k, _grouped(0.95, 8))
+    assert planner.calls == 2
+
+
+def test_a_different_shape_drops_the_grouping():
+    cache, planner = sol.OrderCache(), Planner()
+    plan = _grouped(0.9, 8)
+    cache.order_for(planner, torch.zeros(1, 128, 2, 8), torch.zeros(1, 128, 2, 8), plan)
+    cache.order_for(planner, torch.zeros(1, 256, 2, 8), torch.zeros(1, 256, 2, 8), plan)
+    assert planner.calls == 2
+
+
+def test_a_plan_without_a_descending_sigma_never_reuses():
+    """``SolAttention()`` defaults are the safe answer: without a step identity there is
+    nothing to key on, so every call replans.
+    """
+    cache, planner = sol.OrderCache(), Planner()
+    q = k = torch.zeros(1, 128, 2, 8)
+    for _ in range(3):
+        cache.order_for(planner, q, k, SolAttention(TAU, key_order_from=BLOCK))
+    assert planner.calls == 3
+
+
+def test_a_backend_that_takes_orders_gets_the_cached_grouping(monkeypatch):
+    planned, kernelled = Planner(), []
+
+    def kernel(q, k, v, **kwargs):
+        kernelled.append(kwargs)
+        return torch.zeros_like(q)
+
+    monkeypatch.setattr(sol, "grouped_backend", lambda: (kernel, planned))
+    public = []
+    monkeypatch.setattr(sol, "sol_attn",
+                        lambda q, k, v, **kw: public.append(kw) or torch.zeros_like(q))
+    q = k = v = torch.zeros(1, 128, 2, 8)
+    plan = _grouped(0.9, 2)
+    cache = sol.OrderCache()
+    sol.sol_attention(q, k, v, plan, cache)
+    sol.sol_attention(q, k, v, _grouped(0.8, 2), cache)
+    assert not public
+    assert len(kernelled) == 2 and planned.calls == 1
+    assert kernelled[0]["order"] is kernelled[1]["order"]
+    assert "key_order_from" not in kernelled[0]
+
+
+def test_without_the_order_seam_the_public_entry_point_plans(monkeypatch):
+    monkeypatch.setattr(sol, "grouped_backend", lambda: None)
+    public = []
+    monkeypatch.setattr(sol, "sol_attn",
+                        lambda q, k, v, **kw: public.append(kw) or torch.zeros_like(q))
+    q = k = v = torch.zeros(1, 128, 2, 8)
+    sol.sol_attention(q, k, v, _grouped(0.9, 2), sol.OrderCache())
+    assert public[0]["key_order_from"] == BLOCK

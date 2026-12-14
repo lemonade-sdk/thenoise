@@ -45,6 +45,8 @@ $TorchVer = if ($env:TORCH_VER) { $env:TORCH_VER } else { "2.14" }
 $TorchVisionVer = if ($env:TORCHVISION_VER) { $env:TORCHVISION_VER } else { "0.29" }
 $TorchIndex = if ($env:TORCH_INDEX) { $env:TORCH_INDEX } else { "https://download.pytorch.org/whl/cu132" }
 $TritonPin = if ($env:TRITON_PIN) { $env:TRITON_PIN } else { "triton-windows<3.9" }   # the minor torch 2.14 declares
+# PyPI wheel: the fork's are HIP-only.
+$ComfyVer = if ($env:COMFY_KITCHEN_VER) { $env:COMFY_KITCHEN_VER } else { "0.2.44" }
 
 $SP = "Lib\site-packages"
 $SPDir = Join-Path $Root $SP
@@ -93,6 +95,9 @@ pip-deep install --index-url $TorchIndex `
   --extra-index-url https://pypi.org/simple/ `
   "torchvision==${TorchVisionVer}"
 pip-deep install $TritonPin
+
+say "Installing comfy-kitchen (PyPI)"
+pip-deep install "comfy-kitchen==${ComfyVer}"
 
 say "Installing thenoise + dependencies (from $RepoRoot)"
 # torch is intentionally absent from pyproject.toml. A constraints file is

@@ -178,6 +178,20 @@ install_torch() {
   fi
 }
 
+# ROCm installs the lemonade-sdk fork wheel (rationale: FORK.md in that repo).
+# Called before the project install so the pyproject floor never pulls the
+# upstream wheel on ROCm.
+install_comfy_kitchen() {
+  if [ "$backend" = rocm ]; then
+    echo "Installing comfy-kitchen (ROCm fork wheel) ..."
+    uv pip install --python "$VENV_DIR/bin/python" \
+      "${COMFY_KITCHEN_ROCM_WHEEL:-https://github.com/lemonade-sdk/comfy-kitchen/releases/download/tn1/comfy_kitchen-0.2.44+rocm10.3.0.tn1-cp312-abi3-linux_x86_64.whl}"
+  else
+    uv pip install --python "$VENV_DIR/bin/python" \
+      "comfy-kitchen==${COMFY_KITCHEN_VER:-0.2.44}"
+  fi
+}
+
 # ---- 3. Validate or install the appropriate GPU torch --------------------
 installed=""
 if installed="$(probe_torch 2>/dev/null)"; then
@@ -217,6 +231,12 @@ if [ "$available" != "yes" ]; then
   echo "Error: $backend PyTorch cannot access a GPU. Check GPU drivers." >&2
   exit 1
 fi
+
+# ---- 3b. comfy-kitchen: backend-matched wheel, before the project resolves --
+install_comfy_kitchen || {
+  echo "Error: comfy-kitchen install failed." >&2
+  exit 1
+}
 
 file_digest() {
   local out

@@ -37,6 +37,9 @@ if ! "$VENV_DIR/bin/python" -c "import torch" &>/dev/null; then
     "torchvision==0.29"
 fi
 
+# PyPI wheel: the fork's are HIP-only.
+uv pip install "comfy-kitchen==${COMFY_KITCHEN_VER:-0.2.44}"
+
 # ---- 4. Install the project in editable mode ------------------------------
 uv pip install -e "$PROJECT_DIR"
 

@@ -37,6 +37,8 @@ PYVER="${PYVER:-3.14}"
 TORCH_VER="${TORCH_VER:-2.14.0+rocm10.3.0rc0}"
 TORCHVISION_VER="${TORCHVISION_VER:-0.29.0+rocm10.3.0rc0}"
 TORCH_INDEX="${TORCH_INDEX:-https://rc.repo.amd.com/rocm/whl-next/}"
+# ROCm fork wheel; rationale and gate: FORK.md in lemonade-sdk/comfy-kitchen.
+COMFY_WHEEL="${COMFY_KITCHEN_ROCM_WHEEL:-https://github.com/lemonade-sdk/comfy-kitchen/releases/download/tn1/comfy_kitchen-0.2.44+rocm10.3.0.tn1-cp312-abi3-linux_x86_64.whl}"
 
 SP="lib/python${PYVER}/site-packages"
 SP_DIR="$ROOT/$SP"
@@ -155,6 +157,9 @@ pip_deep install --index-url "$TORCH_INDEX" \
 pip_deep install --index-url "$TORCH_INDEX" \
   --extra-index-url https://pypi.org/simple/ \
   "torchvision[${GFX_DEVICES}]==${TORCHVISION_VER}"
+
+say "Installing comfy-kitchen (ROCm fork wheel)"
+pip_deep install "$COMFY_WHEEL"
 
 say "Installing thenoise + dependencies (from $REPO_ROOT)"
 # torch is intentionally absent from pyproject.toml. But a constraints file is cheap insurance
