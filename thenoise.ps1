@@ -412,6 +412,16 @@ if (-not $torchInstalled) {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
+# ---- 3b. comfy-kitchen (ROCm fork wheel) ----------------------------------
+# Fork wheel; rationale: FORK.md in lemonade-sdk/comfy-kitchen. Before the
+# project install so the floor never pulls the upstream wheel.
+$ComfyWheel = if ($env:COMFY_KITCHEN_ROCM_WHEEL) { $env:COMFY_KITCHEN_ROCM_WHEEL } else {
+  "https://github.com/lemonade-sdk/comfy-kitchen/releases/download/tn1/comfy_kitchen-0.2.44+rocm10.3.0.tn1-cp312-abi3-win_amd64.whl"
+}
+Write-Host "Installing comfy-kitchen (ROCm fork wheel) ..."
+& uv pip install $ComfyWheel
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 # ---- 4. Install the project in editable mode ------------------------------
 & uv pip install -e $ProjectDir
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

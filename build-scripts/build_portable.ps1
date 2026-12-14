@@ -53,6 +53,10 @@ $PyVer = if ($env:PYVER) { $env:PYVER } else { "3.14" }
 $TorchVer = if ($env:TORCH_VER) { $env:TORCH_VER } else { "2.14.0+rocm10.3.0rc0" }
 $TorchVisionVer = if ($env:TORCHVISION_VER) { $env:TORCHVISION_VER } else { "0.29.0+rocm10.3.0rc0" }
 $TorchIndex = if ($env:TORCH_INDEX) { $env:TORCH_INDEX } else { "https://rc.repo.amd.com/rocm/whl-next/" }
+# ROCm fork wheel; rationale and gate: FORK.md in lemonade-sdk/comfy-kitchen.
+$ComfyWheel = if ($env:COMFY_KITCHEN_ROCM_WHEEL) { $env:COMFY_KITCHEN_ROCM_WHEEL } else {
+  "https://github.com/lemonade-sdk/comfy-kitchen/releases/download/tn1/comfy_kitchen-0.2.44+rocm10.3.0.tn1-cp312-abi3-win_amd64.whl"
+}
 
 $SP = "Lib\site-packages"
 $SPDir = Join-Path $Root $SP
@@ -135,6 +139,9 @@ pip-deep install --index-url $TorchIndex `
 # minor and stops a later one being pulled under the installed torch, so it moves
 # together with TORCH_VER.
 pip-deep install "triton-windows<3.10"
+
+say "Installing comfy-kitchen (ROCm fork wheel)"
+pip-deep install $ComfyWheel
 
 say "Installing thenoise + dependencies (from $RepoRoot)"
 # torch is intentionally absent from pyproject.toml. A constraints file is

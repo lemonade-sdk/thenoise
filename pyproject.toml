@@ -20,7 +20,9 @@ dependencies = [
     "einops>=0.7.0",
     "accelerate>=1.6.0",
     "pillow>=11.3.0",
-    "comfy-kitchen==0.2.43",
+    # Floor: ROCm installs swap in the fork wheel (see thenoise.sh and
+    # comfy-kitchen's FORK.md); CUDA/CPU take the PyPI one.
+    "comfy-kitchen>=0.2.43",
     "numpy",
     "fast-simplification>=0.2",
     "tqdm",

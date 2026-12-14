@@ -21,3 +21,6 @@ build/
 # Misc
 .DS_Store
 .pytest_cache/
+
+# Fork of comfy_kitchen, source not necessary at runtime
+/comfy_kitchen
