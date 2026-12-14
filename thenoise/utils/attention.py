@@ -13,6 +13,7 @@ from thenoise.utils.wide_head_attention import (
     wide_head_attention_for,
     wide_head_attention_serves,
 )
+from thenoise.utils.head_major import head_major
 
 #: How a request may ask for attention to be computed. ``optimized`` is whatever lossy
 #: acceleration the architecture has -- block routing today -- so a model offers it only where
@@ -122,14 +123,15 @@ def uniform_layout(
     order costs an order of magnitude. Blocks hand over ``v`` as a transpose of its packed
     projection and, when compiled, possibly q/k too, so the trio is normalised on every
     call. Already-``L``-major tensors copy nothing, and a segment's offset ``q`` keeps the
-    strides of the buffer it slices.
+    strides of the buffer it slices. An eager copy walks the projection in its own order
+    (:func:`~thenoise.utils.head_major.head_major`), which is what keeps it at bandwidth.
     """
     if not l_major(q):
-        q = q.contiguous()
+        q = head_major(q)
     if not l_major(k):
-        k = k.contiguous()
+        k = head_major(k)
     if not l_major(v):
-        v = v.contiguous()
+        v = head_major(v)
     return q, k, v
 
 SCORE_LIMIT_BYTES = 2 << 30   # at or under this a whole matrix is scored at once
