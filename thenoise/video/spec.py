@@ -161,7 +161,7 @@ class VideoSpec(BaseModel):
     image: Picture | None = None
     end_image: Picture | None = None
     references: list[Guide] = []
-    #: ``auto``, ``full`` or ``optimized``.
+    #: ``auto``, ``full``, ``exact`` or ``optimized``.
     attention: str | None = None
     sampler: Annotated[str, Field(min_length=1)] | None = None
     lora_specs: LoraSpecs = None

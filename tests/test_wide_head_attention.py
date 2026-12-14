@@ -73,11 +73,55 @@ def test_a_mask_or_dropout_never_reaches_the_kernel(monkeypatch):
 
     monkeypatch.setattr(attn, "wide_head_attention_serves", lambda q, k, v: True)
     monkeypatch.setattr(attn, "wide_head_attention", refused)
-    monkeypatch.setattr(attn, "int8_attention_kernel", lambda device, head_dim: None)
+    monkeypatch.setattr(attn, "int8_attention_kernel",
+                        lambda device, head_dim, work: None)
     q, k, v = (torch.randn(1, 2, 8, wide.HEAD_DIM) for _ in range(3))
     mask = torch.ones(1, 1, 1, 8, dtype=torch.bool)
     attention([q, k, v], attn_params=AttentionParams(mask))
     attention([q.clone(), k, v], drop_rate=0.1)
+
+
+def _route(monkeypatch, seq: int, *, quantized: bool) -> str:
+    """Which fast answer a 256-wide call gets at ``seq`` rows, servers both stubbed."""
+    taken = []
+
+    def wide_only(q, k, v):
+        taken.append("wide")
+        return torch.zeros(q.shape[0], q.shape[2], q.shape[1] * q.shape[3],
+                           dtype=q.dtype)
+
+    def int8_only(q, k, v):
+        taken.append("int8")
+        return torch.zeros(q.shape, dtype=q.dtype)
+
+    monkeypatch.setattr(attn, "wide_head_attention_serves", lambda q, k, v: True)
+    monkeypatch.setattr(attn, "wide_head_attention", wide_only)
+    monkeypatch.setattr(attn, "int8_attention_kernel",
+                        lambda device, head_dim, work: int8_only if quantized else None)
+    q, k, v = (torch.zeros(1, 2, seq, wide.HEAD_DIM, dtype=torch.bfloat16)
+               for _ in range(3))
+    attention([q, k, v])
+    return taken[0]
+
+
+def test_the_dispatch_prefers_the_quantized_kernel_past_the_bound(monkeypatch):
+    assert _route(monkeypatch, attn.WIDE_MAX_QUERIES, quantized=True) == "wide"
+    assert _route(monkeypatch, attn.WIDE_MAX_QUERIES + 1, quantized=True) == "int8"
+
+
+def test_the_bound_is_waived_where_no_quantized_kernel_exists(monkeypatch):
+    """The server answers a servable head at any length -- the road ``exact`` takes
+    a wide head: no kernel, and still no SDPA's slow path.
+    """
+    assert _route(monkeypatch, attn.WIDE_MAX_QUERIES + 1, quantized=False) == "wide"
+    assert _route(monkeypatch, 8, quantized=False) == "wide"
+
+
+def test_length_is_no_part_of_what_the_kernel_can_take(monkeypatch):
+    """Eligibility is width, dtype, heads and device; the length bound is the
+    dispatch's preference between servers, not a limit of this kernel."""
+    monkeypatch.setattr(wide, "wide_head_attention_for", lambda device: True)
+    assert wide.wide_head_attention_serves(*_meta(tokens=16896)) is True
 
 
 # ---------------------------------------------------------------- on a device it serves

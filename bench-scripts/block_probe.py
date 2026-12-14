@@ -54,6 +54,9 @@ Sections
 ``shapes``   one arm's GEMM and attention calls with the shapes they were given, their
              device time and their implied rate: which projection and which attention
              call, not just which kernel.
+``int8``     quantized attention against exact SDPA and the 256-wide Triton server on the
+             engine's geometries and a sequence ladder, with a strided-read column that
+             prices ``uniform_layout``'s copies on the quantized path.
 
 Every run opens with a ``graph`` line saying how many of the block's attentions the
 compiled graph kept fused or quantized, how many kernels it launched and where its elementwise
@@ -74,6 +77,7 @@ Usage
     .venv/bin/python bench-scripts/block_probe.py --tokens 16384 --section buckets \
         --arms open_graph,sdpa_eager,rope_bf16
     .venv/bin/python bench-scripts/block_probe.py --tokens 16384 --section profile
+    .venv/bin/python bench-scripts/block_probe.py --section int8 --int8-seq 4608,16896
     .venv/bin/python bench-scripts/block_probe.py --tokens 16384 --weights int8
     .venv/bin/python bench-scripts/block_probe.py --block qwen_image21/block --tokens 4096 \
         --section gemm
@@ -946,31 +950,46 @@ def id46_fixture(ctx: bb.Ctx, tokens: int) -> Fixture:
 
 
 def id46_arms() -> dict[str, Arm]:
-    """The arms this block is worth: the kernel it refuses, and the copy in front of it.
+    """The arms this block is worth: the two servers for a 256-wide head, and the copy.
 
-    It is the engine's only attention on a 256-wide head, and a head that wide is off the
-    fused SDPA kernel's fast path: the rate is a cliff in the head width at constant total
-    width, which is what makes this block's TFLOPs fall as the sequence grows -- the
-    quadratic term is the slow one and it is the one that grows.
+    It is the engine's only attention on a head that wide, and a head that wide is off
+    the fused SDPA kernel's fast path: the rate is a cliff in the head width at constant
+    total width, which is what makes this block's TFLOPs fall as the sequence grows --
+    the quadratic term is the slow one and it is the one that grows.
 
-    So the question the camera can ask and a standalone kernel probe cannot is what the
-    exact path would cost, with the fusions around the quantized kernel in the balance.
+    Two answers were written down against that cliff and only one ships: the exact
+    Triton server takes the head before either quantizing or SDPA is asked. It was
+    ranked against a quantized kernel carrying ~700 VGPR of spills on the stock wheel;
+    the fork cleared them, so the ranking is the arm ``int8_attention`` — a 256-wide
+    head quantizes again, inside the compiled block, where the fusions the kernel
+    refuses are in the balance and not assumed away. ``int8_no_copy`` drops
+    ``uniform_layout``'s copies from that path as well: a server that reads strides
+    natively is one claim to check against a kernel that has a strided path too.
     """
-    from thenoise.dit.ideogram46 import models as id46
-
     return {a.name: a for a in (
-        Arm("baseline", "the block as shipped: a head this wide quantizes"),
-        Arm("exact_attention",
-            "SDPA back in by head width, which is what shipped before the cliff was found",
+        Arm("baseline", "the block as shipped: the exact Triton server answers the "
+                        "256-wide head before the other two are asked"),
+        Arm("int8_attention",
+            "the Triton server declines and quantizing takes the head: the order that "
+            "shipped before the server, re-opened by the forked wheel's spill fix",
             terms=("attention",), exact=False,
-            patches=[(attention_mod, "int8_attention_kernel",
-                      lambda device, head_dim: None)]),
-        Arm("no_layout_fixup",
-            "q, k and v handed to the kernel in the order the projection left them, which "
-            "is what ``uniform_layout`` exists to prevent. Same numbers either way; the "
-            "copy is priced against the strided read, and quantizing asks for neither",
-            exact=False,
-            patches=[(attention_mod, "uniform_layout", lambda q, k, v: (q, k, v))]),
+            patches=[(attention_mod, "wide_head_attention_serves",
+                      lambda q, k, v: False)]),
+        Arm("int8_no_copy",
+            "quantized and straight from the order the projection left the operands, "
+            "copies off: prices ``uniform_layout``'s three of them against the "
+            "kernel's strided read, which is what it is for on an exact path only",
+            terms=("attention",), exact=False,
+            patches=[(attention_mod, "wide_head_attention_serves",
+                      lambda q, k, v: False),
+                     (attention_mod, "uniform_layout", lambda q, k, v: (q, k, v))]),
+        Arm("exact_attention",
+            "plain SDPA at a 256-wide head, the fallback from before the cliff was found",
+            terms=("attention",), exact=False,
+            patches=[(attention_mod, "wide_head_attention_serves",
+                      lambda q, k, v: False),
+                     (attention_mod, "int8_attention_kernel",
+                      lambda device, head_dim, work: None)]),
     )}
 
 
@@ -1577,6 +1596,128 @@ def sol_section(ctx: bb.Ctx, iters: int, repeats: int, taus: list[float],
           "  end for routing: no row of those is selective. What a clip tolerates is a run.")
 
 
+# --------------------------------------------------------- quantized attention
+#: Geometries ``--section int8`` prices, as ``(name, heads, head_dim)``. One per head
+#: width the engine dispatches: the 256-wide trunk is the whole question of int8 against
+#: the exact Triton server, the 128-wide ones are where a token gate would bite, the
+#: 64-wide pair says whether the narrow heads the decode trunks run care at all.
+INT8_GEOMS = (("ideogram 18x256", 18, 256), ("qwen21 32x128", 32, 128),
+              ("qwen 24x128", 24, 128), ("flux2 48x64", 48, 64))
+
+#: The ladder is the camera's three lengths (each including its 512 prompt rows) plus
+#: the short end, where a quantization pass amortized over few keys is the question a
+#: ``tokens > N`` gate would decide.
+INT8_SEQ = (512, 1024, 2048, 3072, 4608, 9728, 16896)
+
+#: Rows are sharpened this much past unit variance for the second numerics column:
+#: one attention over unit q, k is near-uniform softmax and averages three orders of
+#: quantization noise away; a normed, peaked trunk row does not, and it is the row a
+#: finished image is made of.
+INT8_PEAK = 3.0
+
+
+def int8_section(ctx: bb.Ctx, iters: int, repeats: int, seqs: list[int],
+                 only: str, verbose: bool = False) -> None:
+    """INT8 attention against exact SDPA and the 256-wide Triton server, eager.
+
+    Three questions in one table, all at shapes the engine runs:
+
+    * ``int8`` beside ``wide``: which server answers each head. The server's whole
+      path is ``wide`` against ``+copy`` (``uniform_layout``'s copies plus SDPA, the
+      way the engine runs exact attention), since it reads packed operands and
+      answers token-major.
+    * ``x`` columns along the sequence ladder: where quantizing starts paying,
+      kernel against kernel — block numbers would divide this by an attention share
+      that itself grows with the square of the length.
+    * ``i8:pk`` hands the kernel the bytes a transposed ``[B, L, H*D]`` projection
+      left, so against ``int8`` it prices the copies on the quantized path.
+
+    ``cos`` is against the SDPA answer on the same operands: ``unit`` rows are what a
+    microbenchmark gives, ``peak`` rows sharpen past the near-uniform softmax that
+    makes them flatter than deployment. A packed read must be bitwise equal to the
+    copied one or the kernel is reading luck, not strides.
+    """
+    from torch.nn.functional import cosine_similarity, scaled_dot_product_attention
+
+    from thenoise.utils.attention import int8_attention_for
+    from thenoise.utils.head_major import head_major
+    from thenoise.utils.wide_head_attention import (
+        wide_head_attention, wide_head_attention_for)
+
+    kernel = int8_attention_for(ctx.tdev)
+    wide = wide_head_attention_for(ctx.tdev)
+    print(f"\nint8: quantized attention against SDPA and the wide-head server, {ctx.dtype}, "
+          f"{iters} iters x {repeats} groups, ms per call\n"
+          + ("  int8 kernel available" if kernel else "  NO INT8 KERNEL ON THIS DEVICE")
+          + (", wide-head server available" if wide else ", no wide-head server"))
+    print(f"\n{'geometry':18s}{'seq':>6s}{'TF/call':>8s}{'sdpa':>9s}{'sdpa:pk':>9s}"
+          f"{'+copy':>9s}{'int8':>9s}{'i8:pk':>9s}{'wide':>9s}{'int8 x':>8s}{'wide xcp':>9s}"
+          f"{'cos':>9s}{'cos pk':>8s}  sdpa:pk / int8:pk")
+    for name, heads, head_dim in INT8_GEOMS:
+        if only and not any(g.strip() == name for g in only.split(",")):
+            continue
+        for seq in seqs:
+            # One logical qkv, built token-major as a projection leaves it: ``pk`` is
+            # the transposed view the block hands ``attention()``, ``lm`` what
+            # ``uniform_layout``'s copies produce from it. Bitwise-equal kernel
+            # answers are what let the two columns be read as a layout question.
+            proj = torch.randn(3, 1, seq, heads * head_dim, device=ctx.tdev,
+                               dtype=torch.float32).to(ctx.dtype)
+            pk = [t.view(1, seq, heads, head_dim).transpose(1, 2) for t in proj]
+            lm = [t.contiguous() for t in pk]
+            flops = 4 * heads * head_dim * seq * seq
+
+            def sdpa(_q, _k, _v):
+                return scaled_dot_product_attention(_q, _k, _v)
+
+            cells = {}
+            cells["sdpa"] = _median_ms(lambda: sdpa(*lm), iters, repeats)
+            cells["sdpa_pk"] = _median_ms(lambda: sdpa(*pk), iters, repeats)
+            copied = lambda: sdpa(*[head_major(t) for t in pk])  # noqa: E731
+            cells["copy"] = _median_ms(copied, iters, repeats)
+            ref = sdpa(*lm).transpose(1, 2).float()
+            note = []
+            note.append("sdpa=" if torch.equal(sdpa(*pk), sdpa(*lm)) else "SDPA PK DIFFERS")
+            if kernel is not None:
+                cells["int8"] = _median_ms(lambda: kernel(*lm), iters, repeats)
+                cells["int8_pk"] = _median_ms(lambda: kernel(*pk), iters, repeats)
+                got = kernel(*lm).transpose(1, 2).float()
+                cos = cosine_similarity(got.flatten(), ref.flatten(), dim=0).item()
+                sharp = [t * INT8_PEAK for t in lm[:2]] + lm[2:]
+                got_pk = kernel(*sharp).transpose(1, 2).float()
+                ref_pk = sdpa(*sharp).transpose(1, 2).float()
+                cos_peak = cosine_similarity(got_pk.flatten(), ref_pk.flatten(), dim=0).item()
+                note.append("equal" if torch.equal(kernel(*pk), kernel(*lm))
+                            else "NOT BITWISE EQUAL")
+            else:
+                cos = cos_peak = float("nan")
+            if wide:
+                cells["wide"] = _median_ms(lambda: wide_head_attention(*pk), iters, repeats)
+                if verbose:
+                    wref = wide_head_attention(*pk).view(1, seq, heads, head_dim).float()
+                    note.append(f"wide maxabs "
+                                f"{(wref - ref).abs().max().item():.2e}")
+            sd = cells["sdpa"]
+            print(f"{name:18s}{seq:6d}{flops / 1e12:8.3f}{sd:9.1f}{cells['sdpa_pk']:9.1f}"
+                  f"{cells['copy']:9.1f}"
+                  f"{cells.get('int8', float('nan')):9.1f}"
+                  f"{cells.get('int8_pk', float('nan')):9.1f}"
+                  f"{cells.get('wide', float('nan')):9.1f}"
+                  f"{(sd / cells['int8'] if 'int8' in cells else float('nan')):8.2f}"
+                  f"{(cells['copy'] / cells['wide'] if 'wide' in cells else float('nan')):9.2f}"
+                  f"{cos:9.5f}{cos_peak:8.4f}  " + " ".join(note))
+            del proj, lm, pk
+            torch.cuda.empty_cache()
+    print("  ``+copy`` is the whole exact path from packed operands: head_major's copies\n"
+          "  then SDPA. ``sdpa:pk`` feeds SDPA the packed views directly, copies skipped —\n"
+          "  where it beats ``+copy``, the copies are not earning their keep for SDPA at\n"
+          "  that shape, which is length- and alignment-dependent: rerun the ladder with\n"
+          "  ragged ``--int8-seq`` rungs before believing an aligned win. ``wide`` is the\n"
+          "  whole wide path — no copies, token-major out — so ``wide xcp`` is pipeline\n"
+          "  against pipeline. ``int8 x`` is kernel against kernel; the engine's quantized\n"
+          "  path pays ``+copy``'s copies on top.")
+
+
 # ------------------------------------------------------------------ eager GEMMs
 def _median_ms(form: Callable[[], object], iters: int, repeats: int) -> float:
     """ms per call: the middle group of ``repeats`` groups of ``iters`` calls.
@@ -2149,7 +2290,12 @@ def main() -> None:
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--section", default="ablate",
                     choices=("ablate", "sdpa", "gemm", "profile", "shapes", "buckets",
-                             "sol", "all"))
+                             "sol", "int8", "all"))
+    ap.add_argument("--int8-seq", default=",".join(str(s) for s in INT8_SEQ),
+                    help="comma-separated sequence lengths for --section int8")
+    ap.add_argument("--int8-geom", default="",
+                    help="comma-separated subset of " + ", ".join(g[0] for g in INT8_GEOMS)
+                         + "; default all of them")
     ap.add_argument("--sol-tau", default="1.0,1.3,2.0",
                     help="routing thresholds to price; higher routes fewer key blocks "
                          "exactly (the reference's default is 1.3)")
@@ -2245,6 +2391,12 @@ def main() -> None:
             sol_section(ctx, args.iters, args.repeats,
                         [float(t) for t in args.sol_tau.split(",") if t.strip()],
                         args.sol_packs, args.sol_sinks, args.verbose)
+        return
+    if args.section == "int8":
+        with torch.no_grad():
+            int8_section(ctx, args.iters, args.repeats,
+                         [int(s) for s in args.int8_seq.split(",") if s.strip()],
+                         args.int8_geom, args.verbose)
         return
     fixture = (FIXTURES[args.block](ctx, args.tokens) if args.block in FIXTURES
                else camera_fixture(ctx, args.block, args.tokens, args.scenario))

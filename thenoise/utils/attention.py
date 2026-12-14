@@ -15,10 +15,12 @@ from thenoise.utils.wide_head_attention import (
 )
 from thenoise.utils.head_major import head_major
 
-#: How a request may ask for attention to be computed. ``optimized`` is whatever lossy
-#: acceleration the architecture has -- block routing today -- so a model offers it only where
-#: one exists; the rest are :data:`ATTENTION_METHODS`.
-ATTENTION_METHODS = ("auto", "full")
+#: How a request may ask for attention to be computed. ``exact`` excludes quantized
+#: and routed kernels; ``full`` is the dense attention as shipped, which does take a
+#: quantized kernel where SDPA serves the head badly. ``optimized`` adds whatever lossy
+#: acceleration the architecture has, so a model offers it only where one exists.
+EXACT_ATTENTION = "exact"
+ATTENTION_METHODS = ("auto", "full", EXACT_ATTENTION)
 LOSSY_ATTENTION = "optimized"
 #: Every word a request may carry, whether a given model answers it or not: what a
 #: client is offered to choose from, before the model and the hardware have answered.
@@ -27,9 +29,9 @@ DEFAULT_ATTENTION = ATTENTION_METHODS[0]
 
 #: One home for what the words mean, which the CLI, the wire and the docs all say.
 ATTENTION_HELP = (
-    "auto leaves it to the model, full is exact attention, optimized is whatever lossy "
-    "acceleration the model has; what the loaded model answers is in /health. Forcing "
-    "optimized asks for it even where the sequence is too short for it to pay off.")
+    "auto lets the model choose, full is the default, exact never quantizes or "
+    "routes, optimized takes the model's lossy speedups even where they do not pay "
+    "off yet; /health lists what the loaded model answers.")
 
 
 @dataclass
@@ -263,20 +265,39 @@ def _memory_efficient_dtype(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
     return (*half, torch.bfloat16)
 
 
-#: Attention wider than this head width loses more to SDPA's kernel than quantizing it
-#: costs. Measured on gfx1151 with the total attention width held at 4608 and only the
-#: head width moved: 33.7 TF/s at 128, 17.4 at 192, 17.7 at 256, where comfy_kitchen's
-#: INT8 kernel runs a 256-wide head at 26.4. The same cliff is on gfx1150, and steeper.
-#: Below it SDPA is both the faster and the exact answer, so this is a statement about the
-#: kernel and not about the cost of quantizing.
-INT8_HEAD_DIM = 128
-#: The INT8 kernel's own ceiling: it pads a head to a 64-, 128- or 256-wide tile and
-#: refuses anything wider outright. A wider head is served, slowly, by SDPA.
-#: Where :mod:`~thenoise.utils.wide_head_attention` serves a 256-wide head, it runs
-#: before either: exact, and faster than both.
+#: Above this head width SDPA is off its fast path at every length, so a wider head
+#: is quantized whatever the call.
+SDPA_CLIFF_HEAD_DIM = 128
+#: The head widths the INT8 kernel tiles and refuses past outright. A narrower head
+#: would be all padding and has never been measured.
+INT8_HEAD_DIM_MIN = 64
 INT8_HEAD_DIM_MAX = 256
+#: A head at or below the cliff stays with SDPA — exact, and faster — until this many
+#: ``queries x keys`` make quantizing win. A workload and not a length: the product
+#: leaves the asymmetric shapes the crossover was not measured on — many queries over
+#: few keys — on SDPA by construction.
+INT8_MIN_WORK = 1 << 24
+#: The preference between the two fast answers to a head above the cliff: up to this
+#: many query rows the exact Triton server is faster whole-path, past them the
+#: quantized kernel. Eligibility is not length-bounded: where no quantized kernel
+#: exists the server answers at any length, still beating SDPA for such a head.
+WIDE_MAX_QUERIES = 4608
 
 _int8_kernels: dict[int, Optional[Callable]] = {}
+
+#: Whether the quantized kernels may answer. ``resolve_attention`` is the only writer:
+#: the ``exact`` word sets it, every other word clears it, always at run setup.
+_quantized_allowed = True
+
+
+def set_quantized_attention(allow: bool) -> None:
+    """Allow or exclude the quantized attention kernels until told otherwise.
+
+    A trace-time read: compiled regions guard on it, so switching retraces the
+    attention-carrying ones once per direction. Call outside a trace.
+    """
+    global _quantized_allowed
+    _quantized_allowed = allow
 
 
 def int8_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
@@ -321,10 +342,17 @@ def resolve_attention_kernels(device: Union[str, torch.device]) -> None:
     wide_head_attention_for(device)
 
 
-def int8_attention_kernel(device: Union[str, torch.device],
-                          head_dim: int) -> Optional[Callable]:
-    """The INT8 kernel, for a head this wide: see :data:`INT8_HEAD_DIM`."""
-    if not INT8_HEAD_DIM < head_dim <= INT8_HEAD_DIM_MAX:
+def int8_attention_kernel(device: Union[str, torch.device], head_dim: int,
+                          work: int) -> Optional[Callable]:
+    """The INT8 kernel for this call, ``None`` when SDPA serves it at least as well.
+
+    ``work`` is ``queries x keys``; the bounds above say who qualifies at how much.
+    """
+    if not _quantized_allowed:
+        return None
+    if not INT8_HEAD_DIM_MIN <= head_dim <= INT8_HEAD_DIM_MAX:
+        return None
+    if head_dim <= SDPA_CLIFF_HEAD_DIM and work < INT8_MIN_WORK:
         return None
     return int8_attention_for(device)
 
@@ -379,10 +407,17 @@ def attention(
 
     q, k, v = _one_dtype(q, k, v)
     mask = attn_params.attention_mask
-    if mask is None and not drop_rate and wide_head_attention_serves(q, k, v):
-        # Reads the operands through their strides, groups heads by index and answers
-        # token-major, so none of the copies below are made for it.
-        return wide_head_attention(q, k, v)
+    kernel = None
+    if mask is None and not drop_rate:
+        # The quantized kernel takes neither: a mask it would read at quantized
+        # precision, and no port of dropout.
+        kernel = int8_attention_kernel(q.device, q.shape[-1],
+                                       q.shape[-2] * k.shape[-2])
+        if wide_head_attention_serves(q, k, v) and (
+                kernel is None or q.shape[-2] <= WIDE_MAX_QUERIES):
+            # Reads strides and answers token-major, so the copies below are never
+            # made for it; it is also the exact fallback where no kernel exists.
+            return wide_head_attention(q, k, v)
 
     # GQA: expand k/v to q's head count. ``enable_gqa`` is the same answer and no
     # cheaper: with a mask it reaches no fused kernel at all, only MATH.
@@ -395,10 +430,6 @@ def attention(
 
     q, k, v = uniform_layout(q, k, v)
 
-    # Quantized attention takes neither a mask nor dropout: the mask is an operand the
-    # kernel would have to read at the quantized precision, and dropout it has no port of.
-    kernel = (int8_attention_kernel(q.device, q.shape[-1])
-              if mask is None and not drop_rate else None)
     if kernel is not None:
         x = kernel(q, k, v)
     else:

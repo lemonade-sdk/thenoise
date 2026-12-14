@@ -19,8 +19,11 @@ from thenoise.utils.device_patches import apply_device_patches
 from thenoise.utils.attention import ATTENTION_METHODS as ATTENTION_WORDS
 from thenoise.utils.attention import (
     DEFAULT_ATTENTION,
+    EXACT_ATTENTION,
     LOSSY_ATTENTION,
+    int8_attention_for,
     resolve_attention_kernels,
+    set_quantized_attention,
 )
 from thenoise.utils.dynamo import apply_recompile_limit
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
@@ -415,20 +418,25 @@ class DiffusionModel(LoRASupport, ABC):
     def attention_methods(self) -> Tuple[str, ...]:
         """The ``attention`` words this model answers on the hardware it is loaded onto.
 
-        :attr:`ATTENTION_METHODS` is the architecture's vocabulary; a lossy path is only
-        worth offering a client when this box can run it.
+        :attr:`ATTENTION_METHODS` is the architecture's vocabulary; a lossy word is
+        offered only where it means something on this box: ``optimized`` where the
+        routing runs, ``exact`` where something would otherwise run lossy.
         """
-        if "optimized" not in self.ATTENTION_METHODS:
-            return self.ATTENTION_METHODS
-        blocked = self.attention_routing_blocked()
-        return self.ATTENTION_METHODS if blocked is None else tuple(
-            w for w in self.ATTENTION_METHODS if w != LOSSY_ATTENTION)
+        methods = self.ATTENTION_METHODS
+        routing = (LOSSY_ATTENTION in methods
+                   and self.attention_routing_blocked() is None)
+        if not routing:
+            methods = tuple(w for w in methods if w != LOSSY_ATTENTION)
+        if (EXACT_ATTENTION in methods and not routing
+                and int8_attention_for(self.device) is None):
+            methods = tuple(w for w in methods if w != EXACT_ATTENTION)
+        return methods
 
     def resolve_attention(self, method: str) -> str:
         """The attention a request asked for, checked against this model and this box.
 
-        The words are the architecture's; whether this box runs the lossy one is only
-        worth asking when the request asked for it.
+        Every request passes here, so this is where ``exact`` sets the run's policy on
+        the quantized kernels and every other word clears it.
         """
         if method not in self.ATTENTION_METHODS:
             raise ValueError(
@@ -439,6 +447,7 @@ class DiffusionModel(LoRASupport, ABC):
         if blocked is not None:
             raise ValueError(
                 f"{self.name} cannot run optimized attention here: {blocked}")
+        set_quantized_attention(method != EXACT_ATTENTION)
         return method
 
     def attention_routing_blocked(self) -> Optional[str]:

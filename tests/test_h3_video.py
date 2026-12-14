@@ -202,10 +202,11 @@ def test_the_lossy_offer_is_about_this_checkpoint_and_this_box(monkeypatch):
         return "no compiled sol_attn kernel for cuda:0"
 
     monkeypatch.setattr(h3_video_module, "routing_unavailable", verdict)
+    monkeypatch.setattr("thenoise.models.base.int8_attention_for", lambda device: None)
     canvas = _canvas()
     canvas.device, canvas.dtype = "cuda:0", torch.bfloat16
     canvas.params = SimpleNamespace(head_dim=128)
-    assert canvas.attention_methods() == ATTENTION_METHODS
+    assert canvas.attention_methods() == ("auto", "full")
     assert asked["ask"] == ("cuda:0", torch.bfloat16, 128)
 
 

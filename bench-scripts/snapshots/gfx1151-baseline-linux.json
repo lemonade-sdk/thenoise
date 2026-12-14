@@ -1,12 +1,12 @@
 {
   "tool": "block_bench",
   "schema": 3,
-  "timestamp": "2026-12-14T15:37:10Z",
-  "elapsed_s": 1154.0,
+  "timestamp": "2026-12-14T17:52:02Z",
+  "elapsed_s": 1217.9,
   "git": {
-    "sha": "bb46b2a6a2e1f97e577a22c85c0c01f58ed9a3db",
-    "describe": "bb46b2a",
-    "dirty": true
+    "sha": "f9d5ac1e910d8d5f07f1c01b18d025f382260884",
+    "describe": "f9d5ac1",
+    "dirty": false
   },
   "env": {
     "python": "3.14.7",
@@ -70,19 +70,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 64.2661,
-      "cov_pct": 0.345,
+      "ms": 64.0292,
+      "cov_pct": 0.513,
       "groups": [
-        64.1628,
-        64.2661,
-        64.6776
+        63.7671,
+        64.0292,
+        64.5577
       ],
-      "compile_s": 1.24,
+      "compile_s": 1.27,
       "tflop": 2.3236,
-      "tflops": 36.16,
+      "tflops": 36.29,
       "peak_gib": 0.874,
       "detail": "prefix=0 cache=0 relayed 1/6",
-      "t_s": 2.3
+      "t_s": 2.4
     },
     {
       "key": "qwen_image21/block/plain/int8@4096",
@@ -93,19 +93,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 63.7171,
-      "cov_pct": 0.206,
+      "ms": 63.616,
+      "cov_pct": 0.143,
       "groups": [
-        63.7034,
-        63.7171,
-        63.9885
+        63.4835,
+        63.616,
+        63.7041
       ],
       "compile_s": 0.22,
       "tflop": 2.3236,
-      "tflops": 36.47,
+      "tflops": 36.53,
       "peak_gib": 0.671,
       "detail": "prefix=0 cache=0 int8 g=256 rot=6",
-      "t_s": 3.4
+      "t_s": 3.5
     },
     {
       "key": "qwen_image21/block/fill/bf16@4096",
@@ -116,19 +116,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 140.1351,
-      "cov_pct": 0.309,
+      "ms": 139.8687,
+      "cov_pct": 0.135,
       "groups": [
-        139.8446,
-        140.1351,
-        140.8757
+        139.6633,
+        139.8687,
+        140.1234
       ],
-      "compile_s": 0.79,
+      "compile_s": 0.8,
       "tflop": 4.6944,
-      "tflops": 33.5,
+      "tflops": 33.56,
       "peak_gib": 1.618,
       "detail": "prefix=4608 cache=8704 relayed 1/6",
-      "t_s": 5.8
+      "t_s": 5.9
     },
     {
       "key": "qwen_image21/block/fill/int8@4096",
@@ -139,16 +139,16 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 135.7097,
-      "cov_pct": 0.059,
+      "ms": 134.4849,
+      "cov_pct": 0.101,
       "groups": [
-        135.5442,
-        135.7097,
-        135.7199
+        134.4613,
+        134.4849,
+        134.7615
       ],
       "compile_s": 0.44,
       "tflop": 4.6944,
-      "tflops": 34.59,
+      "tflops": 34.91,
       "peak_gib": 1.415,
       "detail": "prefix=4608 cache=8704 int8 g=256 rot=6",
       "t_s": 7.9
@@ -162,19 +162,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 69.7617,
-      "cov_pct": 0.134,
+      "ms": 68.8633,
+      "cov_pct": 0.325,
       "groups": [
-        69.6185,
-        69.7617,
-        69.8441
+        68.8217,
+        68.8633,
+        69.3164
       ],
-      "compile_s": 0.73,
+      "compile_s": 0.74,
       "tflop": 2.3708,
-      "tflops": 33.98,
+      "tflops": 34.43,
       "peak_gib": 0.965,
       "detail": "prefix=4608 cache=8704 relayed 1/6",
-      "t_s": 9.5
+      "t_s": 9.6
     },
     {
       "key": "qwen_image21/block/read/int8@4096",
@@ -185,16 +185,16 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 68.3755,
-      "cov_pct": 0.259,
+      "ms": 67.7653,
+      "cov_pct": 0.176,
       "groups": [
-        68.2584,
-        68.3755,
-        68.6789
+        67.5303,
+        67.7653,
+        67.7986
       ],
-      "compile_s": 0.38,
+      "compile_s": 0.37,
       "tflop": 2.3708,
-      "tflops": 34.67,
+      "tflops": 34.99,
       "peak_gib": 0.762,
       "detail": "prefix=4608 cache=8704 int8 g=256 rot=6",
       "t_s": 10.9
@@ -208,19 +208,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 37.5685,
-      "cov_pct": 0.221,
+      "ms": 37.2411,
+      "cov_pct": 0.404,
       "groups": [
-        37.4505,
-        37.5685,
-        37.6524
+        36.9279,
+        37.2411,
+        37.2508
       ],
-      "compile_s": 0.6,
+      "compile_s": 1.13,
       "tflop": 1.3051,
-      "tflops": 34.74,
+      "tflops": 35.04,
       "peak_gib": 0.954,
       "detail": "img=4096 txt=512 refs=0",
-      "t_s": 12.1
+      "t_s": 12.7
     },
     {
       "key": "qwen_image/block/plain/int8@4096",
@@ -231,19 +231,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 38.9271,
-      "cov_pct": 0.181,
+      "ms": 38.778,
+      "cov_pct": 0.274,
       "groups": [
-        38.8769,
-        38.9271,
-        39.0449
+        38.6895,
+        38.778,
+        38.9463
       ],
-      "compile_s": 0.48,
+      "compile_s": 0.93,
       "tflop": 1.3051,
-      "tflops": 33.53,
+      "tflops": 33.66,
       "peak_gib": 0.614,
       "detail": "img=4096 txt=512 refs=0 int8 g=256 rot=14",
-      "t_s": 13.2
+      "t_s": 14.4
     },
     {
       "key": "qwen_image/block/fill/bf16@4096",
@@ -254,19 +254,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 82.6669,
-      "cov_pct": 0.098,
+      "ms": 80.5678,
+      "cov_pct": 0.145,
       "groups": [
-        82.5751,
-        82.6669,
-        82.7739
+        80.5142,
+        80.5678,
+        80.7848
       ],
-      "compile_s": 1.17,
+      "compile_s": 1.18,
       "tflop": 2.9031,
-      "tflops": 35.12,
+      "tflops": 36.03,
       "peak_gib": 1.391,
       "detail": "img=8192 txt=512 refs=4096",
-      "t_s": 15.6
+      "t_s": 16.7
     },
     {
       "key": "qwen_image/block/fill/int8@4096",
@@ -277,19 +277,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 85.9374,
-      "cov_pct": 0.265,
+      "ms": 83.8216,
+      "cov_pct": 0.422,
       "groups": [
-        85.5738,
-        85.9374,
-        86.1216
+        83.2455,
+        83.8216,
+        84.0933
       ],
-      "compile_s": 1.02,
+      "compile_s": 1.03,
       "tflop": 2.9031,
-      "tflops": 33.78,
+      "tflops": 34.63,
       "peak_gib": 1.027,
       "detail": "img=8192 txt=512 refs=4096 int8 g=256 rot=14",
-      "t_s": 17.8
+      "t_s": 18.9
     },
     {
       "key": "qwen_image/block/read/bf16@4096",
@@ -300,19 +300,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 45.633,
-      "cov_pct": 0.234,
+      "ms": 44.74,
+      "cov_pct": 0.251,
       "groups": [
-        45.6118,
-        45.633,
-        45.8486
+        44.6629,
+        44.74,
+        44.9305
       ],
-      "compile_s": 0.64,
+      "compile_s": 0.63,
       "tflop": 1.537,
-      "tflops": 33.68,
+      "tflops": 34.35,
       "peak_gib": 1.085,
       "detail": "img=4096 txt=512 refs=4096",
-      "t_s": 19.2
+      "t_s": 20.4
     },
     {
       "key": "qwen_image/block/read/int8@4096",
@@ -323,19 +323,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 47.3297,
-      "cov_pct": 0.703,
+      "ms": 46.1733,
+      "cov_pct": 0.233,
       "groups": [
-        46.6276,
-        47.3297,
-        47.3299
+        45.9946,
+        46.1733,
+        46.2521
       ],
       "compile_s": 0.53,
       "tflop": 1.537,
-      "tflops": 32.47,
+      "tflops": 33.29,
       "peak_gib": 0.743,
       "detail": "img=4096 txt=512 refs=4096 int8 g=256 rot=14",
-      "t_s": 20.5
+      "t_s": 21.8
     },
     {
       "key": "krea2/block/plain/bf16@4096",
@@ -346,19 +346,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 127.5781,
-      "cov_pct": 0.965,
+      "ms": 127.0977,
+      "cov_pct": 0.773,
       "groups": [
-        127.2563,
-        127.5781,
-        130.028
+        126.7718,
+        127.0977,
+        129.0075
       ],
       "compile_s": 0.36,
       "tflop": 4.5226,
-      "tflops": 35.45,
+      "tflops": 35.58,
       "peak_gib": 1.417,
       "detail": "img=4096 txt=512 pad=0 kv_heads=12",
-      "t_s": 23.1
+      "t_s": 24.4
     },
     {
       "key": "krea2/block/plain/int8@4096",
@@ -369,19 +369,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 114.5593,
-      "cov_pct": 0.028,
+      "ms": 113.8627,
+      "cov_pct": 0.226,
       "groups": [
-        114.5318,
-        114.5593,
-        114.6095
+        113.6174,
+        113.8627,
+        114.2436
       ],
       "compile_s": 0.31,
       "tflop": 4.5226,
-      "tflops": 39.48,
+      "tflops": 39.72,
       "peak_gib": 0.952,
       "detail": "img=4096 txt=512 pad=0 kv_heads=12 int8 g=256 rot=8",
-      "t_s": 25.0
+      "t_s": 26.3
     },
     {
       "key": "krea2/text_fusion/nomask/bf16@4096",
@@ -392,20 +392,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 2.8388,
-      "cov_pct": 0.259,
+      "ms": 2.8246,
+      "cov_pct": 0.301,
       "groups": [
-        2.8281,
-        2.8388,
-        2.846
+        2.814,
+        2.8246,
+        2.8348
       ],
-      "compile_s": 0.03,
+      "compile_s": 0.04,
       "tflop": 0.0906,
-      "tflops": 31.91,
+      "tflops": 32.07,
       "peak_gib": 0.266,
       "detail": "txt=512",
       "fixed_seq": true,
-      "t_s": 25.4
+      "t_s": 26.8
     },
     {
       "key": "krea2/text_fusion/nomask/int8@4096",
@@ -416,20 +416,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 2.7128,
-      "cov_pct": 0.233,
+      "ms": 2.7196,
+      "cov_pct": 0.187,
       "groups": [
-        2.702,
-        2.7128,
-        2.717
+        2.7118,
+        2.7196,
+        2.7241
       ],
       "compile_s": 0.0,
       "tflop": 0.0906,
-      "tflops": 33.4,
+      "tflops": 33.31,
       "peak_gib": 0.186,
       "detail": "txt=512 int8 g=256 rot=8",
       "fixed_seq": true,
-      "t_s": 25.8
+      "t_s": 27.3
     },
     {
       "key": "krea2/text_fusion/masked/bf16@4096",
@@ -440,20 +440,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 2.8245,
-      "cov_pct": 0.782,
+      "ms": 2.8041,
+      "cov_pct": 0.131,
       "groups": [
-        2.7899,
-        2.8245,
-        2.8431
+        2.7977,
+        2.8041,
+        2.8063
       ],
       "compile_s": 0.0,
       "tflop": 0.0906,
-      "tflops": 32.08,
+      "tflops": 32.31,
       "peak_gib": 0.266,
       "detail": "txt=512",
       "fixed_seq": true,
-      "t_s": 26.3
+      "t_s": 27.7
     },
     {
       "key": "krea2/text_fusion/masked/int8@4096",
@@ -464,20 +464,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 2.6874,
-      "cov_pct": 0.542,
+      "ms": 2.7221,
+      "cov_pct": 0.298,
       "groups": [
-        2.6851,
-        2.6874,
-        2.7172
+        2.7064,
+        2.7221,
+        2.7248
       ],
       "compile_s": 0.0,
       "tflop": 0.0906,
-      "tflops": 33.71,
+      "tflops": 33.28,
       "peak_gib": 0.186,
       "detail": "txt=512 int8 g=256 rot=8",
       "fixed_seq": true,
-      "t_s": 26.7
+      "t_s": 28.2
     },
     {
       "key": "anima/block/plain/bf16@4096",
@@ -488,19 +488,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 24.3806,
-      "cov_pct": 0.153,
+      "ms": 24.5236,
+      "cov_pct": 0.314,
       "groups": [
-        24.3098,
-        24.3806,
-        24.3952
+        24.4515,
+        24.5236,
+        24.6384
       ],
-      "compile_s": 0.55,
+      "compile_s": 1.2,
       "tflop": 0.64,
-      "tflops": 26.25,
+      "tflops": 26.1,
       "peak_gib": 0.318,
       "detail": "ctx=512 relayed 4/16",
-      "t_s": 28.0
+      "t_s": 30.1
     },
     {
       "key": "anima/block/plain/int8@4096",
@@ -511,19 +511,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 24.2338,
-      "cov_pct": 0.125,
+      "ms": 24.2464,
+      "cov_pct": 0.139,
       "groups": [
-        24.2318,
-        24.2338,
-        24.297
+        24.2114,
+        24.2464,
+        24.2937
       ],
-      "compile_s": 0.55,
+      "compile_s": 1.18,
       "tflop": 0.64,
-      "tflops": 26.41,
+      "tflops": 26.39,
       "peak_gib": 0.286,
       "detail": "ctx=512 int8 g=256 rot=16",
-      "t_s": 29.2
+      "t_s": 32.1
     },
     {
       "key": "zimage/layer/plain/bf16@4096",
@@ -534,19 +534,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 50.67,
-      "cov_pct": 0.295,
+      "ms": 49.9333,
+      "cov_pct": 0.223,
       "groups": [
-        50.4498,
-        50.67,
-        50.8135
+        49.8216,
+        49.9333,
+        50.0935
       ],
-      "compile_s": 0.21,
+      "compile_s": 0.2,
       "tflop": 1.9569,
-      "tflops": 38.62,
+      "tflops": 39.19,
       "peak_gib": 0.692,
       "detail": "stream=layer modulation=True",
-      "t_s": 30.4
+      "t_s": 33.3
     },
     {
       "key": "zimage/layer/plain/int8@4096",
@@ -557,19 +557,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 51.4447,
-      "cov_pct": 0.236,
+      "ms": 51.0215,
+      "cov_pct": 0.251,
       "groups": [
-        51.1919,
-        51.4447,
-        51.453
+        50.7674,
+        51.0215,
+        51.0528
       ],
       "compile_s": 0.19,
       "tflop": 1.9569,
-      "tflops": 38.04,
+      "tflops": 38.35,
       "peak_gib": 0.541,
       "detail": "stream=layer modulation=True int8 g=256 rot=6",
-      "t_s": 31.5
+      "t_s": 34.4
     },
     {
       "key": "zimage/noise_refiner/plain/bf16@4096",
@@ -580,19 +580,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 43.8968,
-      "cov_pct": 0.389,
+      "ms": 43.4489,
+      "cov_pct": 0.217,
       "groups": [
-        43.8242,
-        43.8968,
-        44.2182
+        43.3045,
+        43.4489,
+        43.5325
       ],
-      "compile_s": 0.34,
+      "compile_s": 0.58,
       "tflop": 1.7073,
-      "tflops": 38.89,
+      "tflops": 39.29,
       "peak_gib": 0.662,
       "detail": "stream=noise_refiner modulation=True",
-      "t_s": 32.7
+      "t_s": 35.9
     },
     {
       "key": "zimage/noise_refiner/plain/int8@4096",
@@ -603,19 +603,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 44.8319,
-      "cov_pct": 0.163,
+      "ms": 44.5616,
+      "cov_pct": 0.233,
       "groups": [
-        44.6829,
-        44.8319,
-        44.8425
+        44.4632,
+        44.5616,
+        44.7159
       ],
-      "compile_s": 0.3,
+      "compile_s": 0.58,
       "tflop": 1.7073,
-      "tflops": 38.08,
+      "tflops": 38.31,
       "peak_gib": 0.509,
       "detail": "stream=noise_refiner modulation=True int8 g=256 rot=6",
-      "t_s": 33.9
+      "t_s": 37.4
     },
     {
       "key": "zimage/context_refiner/plain/bf16@4096",
@@ -626,20 +626,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 4.7362,
-      "cov_pct": 1.154,
+      "ms": 4.6795,
+      "cov_pct": 1.214,
       "groups": [
-        4.6881,
-        4.7362,
-        4.8207
+        4.651,
+        4.6795,
+        4.7838
       ],
-      "compile_s": 0.24,
+      "compile_s": 0.46,
       "tflop": 0.1852,
-      "tflops": 39.11,
+      "tflops": 39.58,
       "peak_gib": 0.439,
       "detail": "stream=context_refiner modulation=False",
       "fixed_seq": true,
-      "t_s": 34.6
+      "t_s": 38.4
     },
     {
       "key": "zimage/context_refiner/plain/int8@4096",
@@ -650,20 +650,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 4.8466,
-      "cov_pct": 0.735,
+      "ms": 4.8275,
+      "cov_pct": 0.117,
       "groups": [
-        4.7883,
-        4.8466,
-        4.8735
+        4.8185,
+        4.8275,
+        4.8321
       ],
-      "compile_s": 0.25,
+      "compile_s": 0.52,
       "tflop": 0.1852,
-      "tflops": 38.22,
+      "tflops": 38.37,
       "peak_gib": 0.277,
       "detail": "stream=context_refiner modulation=False int8 g=256 rot=5",
       "fixed_seq": true,
-      "t_s": 35.3
+      "t_s": 39.4
     },
     {
       "key": "flux2_klein9b/double/plain/bf16@4096",
@@ -674,19 +674,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 64.8408,
-      "cov_pct": 0.21,
+      "ms": 64.5038,
+      "cov_pct": 0.055,
       "groups": [
-        64.6975,
-        64.8408,
-        65.0298
+        64.4764,
+        64.5038,
+        64.5612
       ],
-      "compile_s": 0.59,
+      "compile_s": 0.95,
       "tflop": 2.3579,
-      "tflops": 36.37,
+      "tflops": 36.56,
       "peak_gib": 1.245,
       "detail": "img=4096 txt=512 refs=0 relayed 4/8",
-      "t_s": 37.9
+      "t_s": 42.5
     },
     {
       "key": "flux2_klein9b/double/plain/int8@4096",
@@ -697,19 +697,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 65.0185,
-      "cov_pct": 0.24,
+      "ms": 64.5336,
+      "cov_pct": 0.053,
       "groups": [
-        64.7307,
-        65.0185,
-        65.0916
+        64.5305,
+        64.5336,
+        64.6043
       ],
-      "compile_s": 0.51,
+      "compile_s": 0.86,
       "tflop": 2.3579,
-      "tflops": 36.27,
+      "tflops": 36.54,
       "peak_gib": 0.839,
       "detail": "img=4096 txt=512 refs=0 int8 g=256 rot=8",
-      "t_s": 39.5
+      "t_s": 44.5
     },
     {
       "key": "flux2_klein9b/double/fill/bf16@4096",
@@ -720,19 +720,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 139.4696,
-      "cov_pct": 0.172,
+      "ms": 136.6715,
+      "cov_pct": 0.259,
       "groups": [
-        139.0201,
-        139.4696,
-        139.5716
+        136.2082,
+        136.6715,
+        137.0754
       ],
-      "compile_s": 0.92,
+      "compile_s": 0.93,
       "tflop": 5.038,
-      "tflops": 36.12,
+      "tflops": 36.86,
       "peak_gib": 2.165,
       "detail": "img=8192 txt=512 refs=4096 relayed 4/8",
-      "t_s": 43.2
+      "t_s": 48.3
     },
     {
       "key": "flux2_klein9b/double/fill/int8@4096",
@@ -743,19 +743,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 140.1768,
-      "cov_pct": 0.035,
+      "ms": 137.5544,
+      "cov_pct": 0.311,
       "groups": [
-        140.1761,
-        140.1768,
-        140.2794
+        137.1053,
+        137.5544,
+        138.1487
       ],
       "compile_s": 0.72,
       "tflop": 5.038,
-      "tflops": 35.94,
+      "tflops": 36.63,
       "peak_gib": 1.758,
       "detail": "img=8192 txt=512 refs=4096 int8 g=256 rot=8",
-      "t_s": 45.9
+      "t_s": 50.9
     },
     {
       "key": "flux2_klein9b/double/read/bf16@4096",
@@ -766,19 +766,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 75.1319,
-      "cov_pct": 0.265,
+      "ms": 74.0537,
+      "cov_pct": 0.222,
       "groups": [
-        75.0316,
-        75.1319,
-        75.4955
+        73.8983,
+        74.0537,
+        74.2981
       ],
       "compile_s": 0.68,
       "tflop": 2.6672,
-      "tflops": 35.5,
+      "tflops": 36.02,
       "peak_gib": 1.413,
       "detail": "img=4096 txt=512 refs=4096 relayed 4/8",
-      "t_s": 48.7
+      "t_s": 53.9
     },
     {
       "key": "flux2_klein9b/double/read/int8@4096",
@@ -789,19 +789,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 75.2773,
-      "cov_pct": 0.477,
+      "ms": 74.0906,
+      "cov_pct": 0.131,
       "groups": [
-        74.7093,
-        75.2773,
-        75.5738
+        73.891,
+        74.0906,
+        74.1026
       ],
       "compile_s": 0.67,
       "tflop": 2.6672,
-      "tflops": 35.43,
+      "tflops": 36.0,
       "peak_gib": 1.007,
       "detail": "img=4096 txt=512 refs=4096 int8 g=256 rot=8",
-      "t_s": 50.7
+      "t_s": 55.8
     },
     {
       "key": "flux2_klein9b/single/plain/bf16@4096",
@@ -812,19 +812,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 65.1784,
-      "cov_pct": 1.122,
+      "ms": 64.7641,
+      "cov_pct": 0.269,
       "groups": [
-        64.6685,
-        65.1784,
-        66.4162
+        64.6659,
+        64.7641,
+        65.0747
       ],
-      "compile_s": 0.36,
+      "compile_s": 0.58,
       "tflop": 2.3579,
-      "tflops": 36.18,
-      "peak_gib": 1.014,
+      "tflops": 36.41,
+      "peak_gib": 1.032,
       "detail": "txt+img=4608 relayed 1/2",
-      "t_s": 53.0
+      "t_s": 58.5
     },
     {
       "key": "flux2_klein9b/single/plain/int8@4096",
@@ -835,19 +835,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 61.3971,
-      "cov_pct": 0.189,
+      "ms": 60.771,
+      "cov_pct": 0.193,
       "groups": [
-        61.1901,
-        61.3971,
-        61.4616
+        60.7523,
+        60.771,
+        61.0106
       ],
-      "compile_s": 0.32,
+      "compile_s": 0.54,
       "tflop": 2.3579,
-      "tflops": 38.4,
-      "peak_gib": 0.811,
+      "tflops": 38.8,
+      "peak_gib": 0.829,
       "detail": "txt+img=4608 int8 g=256 rot=2",
-      "t_s": 54.5
+      "t_s": 60.2
     },
     {
       "key": "flux2_klein9b/single/fill/bf16@4096",
@@ -858,19 +858,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 149.7173,
-      "cov_pct": 0.453,
+      "ms": 148.2773,
+      "cov_pct": 0.893,
       "groups": [
-        148.6937,
-        149.7173,
-        150.3381
+        145.5027,
+        148.2773,
+        148.3116
       ],
-      "compile_s": 0.74,
+      "compile_s": 0.75,
       "tflop": 5.038,
-      "tflops": 33.65,
-      "peak_gib": 1.884,
+      "tflops": 33.98,
+      "peak_gib": 1.917,
       "detail": "txt+img=8704 relayed 1/2",
-      "t_s": 58.1
+      "t_s": 63.8
     },
     {
       "key": "flux2_klein9b/single/fill/int8@4096",
@@ -881,19 +881,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 140.8409,
-      "cov_pct": 0.232,
+      "ms": 138.3585,
+      "cov_pct": 0.403,
       "groups": [
-        140.6712,
-        140.8409,
-        141.4331
+        137.7124,
+        138.3585,
+        139.0787
       ],
       "compile_s": 0.45,
       "tflop": 5.038,
-      "tflops": 35.77,
+      "tflops": 36.41,
       "peak_gib": 1.813,
       "detail": "txt+img=8704 int8 g=256 rot=2",
-      "t_s": 60.5
+      "t_s": 66.2
     },
     {
       "key": "flux2_klein9b/single/read/bf16@4096",
@@ -904,19 +904,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 78.4292,
-      "cov_pct": 0.4,
+      "ms": 77.6569,
+      "cov_pct": 0.476,
       "groups": [
-        78.2538,
-        78.4292,
-        78.9912
+        76.9965,
+        77.6569,
+        77.8613
       ],
       "compile_s": 0.52,
       "tflop": 2.6672,
-      "tflops": 34.01,
-      "peak_gib": 1.182,
+      "tflops": 34.35,
+      "peak_gib": 1.231,
       "detail": "txt+img=4608 relayed 1/2",
-      "t_s": 63.2
+      "t_s": 69.0
     },
     {
       "key": "flux2_klein9b/single/read/int8@4096",
@@ -927,19 +927,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 74.2789,
-      "cov_pct": 0.128,
+      "ms": 72.9865,
+      "cov_pct": 0.16,
       "groups": [
-        74.132,
-        74.2789,
-        74.3619
+        72.9785,
+        72.9865,
+        73.2302
       ],
       "compile_s": 0.37,
       "tflop": 2.6672,
-      "tflops": 35.91,
+      "tflops": 36.54,
       "peak_gib": 1.049,
       "detail": "txt+img=4608 int8 g=256 rot=2",
-      "t_s": 64.8
+      "t_s": 70.7
     },
     {
       "key": "flux2_klein4b/double/plain/bf16@4096",
@@ -950,19 +950,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 37.278,
-      "cov_pct": 0.266,
+      "ms": 36.8097,
+      "cov_pct": 0.275,
       "groups": [
-        37.0742,
-        37.278,
-        37.2896
+        36.6187,
+        36.8097,
+        36.8513
       ],
-      "compile_s": 0.6,
+      "compile_s": 0.92,
       "tflop": 1.3916,
-      "tflops": 37.33,
+      "tflops": 37.8,
       "peak_gib": 0.803,
       "detail": "img=4096 txt=512 refs=0 relayed 4/8",
-      "t_s": 66.5
+      "t_s": 72.7
     },
     {
       "key": "flux2_klein4b/double/plain/int8@4096",
@@ -973,19 +973,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 38.7232,
-      "cov_pct": 0.267,
+      "ms": 38.3606,
+      "cov_pct": 0.168,
       "groups": [
-        38.5152,
-        38.7232,
-        38.7434
+        38.2403,
+        38.3606,
+        38.3892
       ],
-      "compile_s": 0.53,
+      "compile_s": 0.91,
       "tflop": 1.3916,
-      "tflops": 35.94,
+      "tflops": 36.28,
       "peak_gib": 0.574,
       "detail": "img=4096 txt=512 refs=0 int8 g=256 rot=8",
-      "t_s": 68.0
+      "t_s": 74.6
     },
     {
       "key": "flux2_klein4b/double/fill/bf16@4096",
@@ -996,19 +996,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 85.1265,
-      "cov_pct": 0.128,
+      "ms": 82.5528,
+      "cov_pct": 0.134,
       "groups": [
-        84.9056,
-        85.1265,
-        85.1462
+        82.3578,
+        82.5528,
+        82.6175
       ],
       "compile_s": 1.07,
       "tflop": 3.0666,
-      "tflops": 36.02,
+      "tflops": 37.15,
       "peak_gib": 1.492,
       "detail": "img=8192 txt=512 refs=4096 relayed 4/8",
-      "t_s": 70.7
+      "t_s": 77.3
     },
     {
       "key": "flux2_klein4b/double/fill/int8@4096",
@@ -1019,19 +1019,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 87.2386,
-      "cov_pct": 0.037,
+      "ms": 84.7964,
+      "cov_pct": 0.034,
       "groups": [
-        87.231,
-        87.2386,
-        87.303
+        84.7717,
+        84.7964,
+        84.8409
       ],
       "compile_s": 0.84,
       "tflop": 3.0666,
-      "tflops": 35.15,
+      "tflops": 36.16,
       "peak_gib": 1.263,
       "detail": "img=8192 txt=512 refs=4096 int8 g=256 rot=8",
-      "t_s": 73.0
+      "t_s": 79.7
     },
     {
       "key": "flux2_klein4b/double/read/bf16@4096",
@@ -1042,19 +1042,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 44.7921,
-      "cov_pct": 0.215,
+      "ms": 44.0324,
+      "cov_pct": 0.188,
       "groups": [
-        44.642,
-        44.7921,
-        44.875
+        43.8594,
+        44.0324,
+        44.0362
       ],
-      "compile_s": 0.74,
+      "compile_s": 0.73,
       "tflop": 1.6235,
-      "tflops": 36.25,
+      "tflops": 36.87,
       "peak_gib": 0.928,
       "detail": "img=4096 txt=512 refs=4096 relayed 4/8",
-      "t_s": 75.0
+      "t_s": 81.7
     },
     {
       "key": "flux2_klein4b/double/read/int8@4096",
@@ -1065,19 +1065,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 46.1451,
-      "cov_pct": 0.107,
+      "ms": 45.4384,
+      "cov_pct": 0.181,
       "groups": [
-        46.0712,
-        46.1451,
-        46.1905
+        45.4155,
+        45.4384,
+        45.6006
       ],
       "compile_s": 0.74,
       "tflop": 1.6235,
-      "tflops": 35.18,
+      "tflops": 35.73,
       "peak_gib": 0.7,
       "detail": "img=4096 txt=512 refs=4096 int8 g=256 rot=8",
-      "t_s": 76.8
+      "t_s": 83.5
     },
     {
       "key": "flux2_klein4b/single/plain/bf16@4096",
@@ -1088,19 +1088,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 37.1065,
-      "cov_pct": 0.462,
+      "ms": 36.6863,
+      "cov_pct": 0.062,
       "groups": [
-        36.754,
-        37.1065,
-        37.1262
+        36.6761,
+        36.6863,
+        36.729
       ],
-      "compile_s": 0.35,
+      "compile_s": 0.57,
       "tflop": 1.3916,
-      "tflops": 37.5,
-      "peak_gib": 0.705,
+      "tflops": 37.93,
+      "peak_gib": 0.719,
       "detail": "txt+img=4608 relayed 1/2",
-      "t_s": 78.2
+      "t_s": 85.2
     },
     {
       "key": "flux2_klein4b/single/plain/int8@4096",
@@ -1111,19 +1111,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 37.1096,
-      "cov_pct": 0.455,
+      "ms": 36.6624,
+      "cov_pct": 0.217,
       "groups": [
-        36.7613,
-        37.1096,
-        37.1268
+        36.6576,
+        36.6624,
+        36.8292
       ],
-      "compile_s": 0.31,
+      "compile_s": 0.52,
       "tflop": 1.3916,
-      "tflops": 37.5,
-      "peak_gib": 0.59,
+      "tflops": 37.96,
+      "peak_gib": 0.604,
       "detail": "txt+img=4608 int8 g=256 rot=2",
-      "t_s": 79.5
+      "t_s": 86.8
     },
     {
       "key": "flux2_klein4b/single/fill/bf16@4096",
@@ -1134,19 +1134,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 86.9683,
-      "cov_pct": 0.289,
+      "ms": 84.2738,
+      "cov_pct": 0.111,
       "groups": [
-        86.6127,
-        86.9683,
-        87.225
+        84.1444,
+        84.2738,
+        84.3717
       ],
-      "compile_s": 0.81,
+      "compile_s": 0.8,
       "tflop": 3.0666,
-      "tflops": 35.26,
-      "peak_gib": 1.362,
+      "tflops": 36.39,
+      "peak_gib": 1.388,
       "detail": "txt+img=8704 relayed 1/2",
-      "t_s": 81.9
+      "t_s": 89.2
     },
     {
       "key": "flux2_klein4b/single/fill/int8@4096",
@@ -1157,19 +1157,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 86.6538,
-      "cov_pct": 0.154,
+      "ms": 84.2569,
+      "cov_pct": 0.023,
       "groups": [
-        86.4336,
-        86.6538,
-        86.7535
+        84.2185,
+        84.2569,
+        84.2632
       ],
       "compile_s": 0.47,
       "tflop": 3.0666,
-      "tflops": 35.39,
+      "tflops": 36.4,
       "peak_gib": 1.343,
       "detail": "txt+img=8704 int8 g=256 rot=2",
-      "t_s": 83.9
+      "t_s": 91.2
     },
     {
       "key": "flux2_klein4b/single/read/bf16@4096",
@@ -1180,19 +1180,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 46.1941,
-      "cov_pct": 0.389,
+      "ms": 45.5685,
+      "cov_pct": 0.183,
       "groups": [
-        45.9604,
-        46.1941,
-        46.4005
+        45.4777,
+        45.5685,
+        45.682
       ],
       "compile_s": 0.48,
       "tflop": 1.6235,
-      "tflops": 35.15,
-      "peak_gib": 0.831,
+      "tflops": 35.63,
+      "peak_gib": 0.868,
       "detail": "txt+img=4608 relayed 1/2",
-      "t_s": 85.6
+      "t_s": 92.9
     },
     {
       "key": "flux2_klein4b/single/read/int8@4096",
@@ -1203,19 +1203,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 45.9134,
-      "cov_pct": 0.342,
+      "ms": 45.2865,
+      "cov_pct": 0.178,
       "groups": [
-        45.7505,
-        45.9134,
-        46.1341
+        45.1527,
+        45.2865,
+        45.3448
       ],
-      "compile_s": 0.42,
+      "compile_s": 0.41,
       "tflop": 1.6235,
-      "tflops": 35.36,
+      "tflops": 35.85,
       "peak_gib": 0.769,
       "detail": "txt+img=4608 int8 g=256 rot=2",
-      "t_s": 87.1
+      "t_s": 94.5
     },
     {
       "key": "flux3/joint/plain/bf16@4096",
@@ -1226,19 +1226,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 35.7305,
-      "cov_pct": 0.243,
+      "ms": 35.3624,
+      "cov_pct": 0.144,
       "groups": [
-        35.5896,
-        35.7305,
-        35.7982
+        35.2775,
+        35.3624,
+        35.3986
       ],
-      "compile_s": 0.23,
+      "compile_s": 0.21,
       "tflop": 1.3916,
-      "tflops": 38.95,
+      "tflops": 39.35,
       "peak_gib": 0.599,
       "detail": "img=4096 txt=512 spans=2 relayed 2/4",
-      "t_s": 88.3
+      "t_s": 95.8
     },
     {
       "key": "flux3/joint/plain/int8@4096",
@@ -1249,19 +1249,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 37.3242,
-      "cov_pct": 0.379,
+      "ms": 36.8545,
+      "cov_pct": 0.271,
       "groups": [
-        37.2948,
-        37.3242,
-        37.6092
+        36.6914,
+        36.8545,
+        36.9301
       ],
-      "compile_s": 0.21,
+      "compile_s": 0.19,
       "tflop": 1.3916,
-      "tflops": 37.28,
+      "tflops": 37.76,
       "peak_gib": 0.485,
       "detail": "img=4096 txt=512 spans=2 int8 g=256 rot=4",
-      "t_s": 89.6
+      "t_s": 97.0
     },
     {
       "key": "flux3/joint/edit/bf16@4096",
@@ -1272,19 +1272,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 80.9868,
-      "cov_pct": 0.068,
+      "ms": 78.3502,
+      "cov_pct": 0.252,
       "groups": [
-        80.9849,
-        80.9868,
-        81.1032
+        78.0944,
+        78.3502,
+        78.5776
       ],
-      "compile_s": 0.48,
+      "compile_s": 0.7,
       "tflop": 3.0666,
-      "tflops": 37.87,
+      "tflops": 39.14,
       "peak_gib": 0.86,
       "detail": "img=4096 refs=4096 txt=512 spans=3 relayed 2/4",
-      "t_s": 91.5
+      "t_s": 99.2
     },
     {
       "key": "flux3/joint/edit/int8@4096",
@@ -1295,19 +1295,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 82.7113,
-      "cov_pct": 0.144,
+      "ms": 80.2499,
+      "cov_pct": 0.119,
       "groups": [
-        82.529,
-        82.7113,
-        82.8183
+        80.101,
+        80.2499,
+        80.3324
       ],
-      "compile_s": 0.4,
+      "compile_s": 0.66,
       "tflop": 3.0666,
-      "tflops": 37.08,
+      "tflops": 38.21,
       "peak_gib": 0.745,
       "detail": "img=4096 refs=4096 txt=512 spans=3 int8 g=256 rot=4",
-      "t_s": 93.4
+      "t_s": 101.4
     },
     {
       "key": "flux3/early_image/plain/bf16@4096",
@@ -1318,19 +1318,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 31.1255,
-      "cov_pct": 0.092,
+      "ms": 31.0778,
+      "cov_pct": 0.133,
       "groups": [
-        31.0849,
-        31.1255,
-        31.1543
+        31.0339,
+        31.0778,
+        31.1349
       ],
-      "compile_s": 0.31,
+      "compile_s": 0.49,
       "tflop": 1.2112,
-      "tflops": 38.91,
+      "tflops": 38.97,
       "peak_gib": 0.566,
       "detail": "img=4096 spans=1 relayed 2/4",
-      "t_s": 94.7
+      "t_s": 102.9
     },
     {
       "key": "flux3/early_image/plain/int8@4096",
@@ -1341,19 +1341,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 32.4024,
-      "cov_pct": 0.176,
+      "ms": 32.2001,
+      "cov_pct": 0.058,
       "groups": [
-        32.3004,
-        32.4024,
-        32.4334
+        32.17,
+        32.2001,
+        32.2149
       ],
-      "compile_s": 0.31,
+      "compile_s": 0.52,
       "tflop": 1.2112,
-      "tflops": 37.38,
+      "tflops": 37.61,
       "peak_gib": 0.452,
       "detail": "img=4096 spans=1 int8 g=256 rot=4",
-      "t_s": 96.0
+      "t_s": 104.5
     },
     {
       "key": "flux3/early_txt/plain/bf16@4096",
@@ -1364,20 +1364,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 3.2116,
-      "cov_pct": 0.48,
+      "ms": 3.2403,
+      "cov_pct": 0.762,
       "groups": [
-        3.2081,
-        3.2116,
-        3.2425
+        3.2026,
+        3.2403,
+        3.2623
       ],
-      "compile_s": 0.27,
+      "compile_s": 0.45,
       "tflop": 0.1288,
-      "tflops": 40.12,
+      "tflops": 39.76,
       "peak_gib": 0.34,
       "detail": "txt=512 spans=1 relayed 2/4",
       "fixed_seq": true,
-      "t_s": 97.0
+      "t_s": 105.7
     },
     {
       "key": "flux3/early_txt/plain/int8@4096",
@@ -1388,20 +1388,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 3.7435,
-      "cov_pct": 0.768,
+      "ms": 3.7523,
+      "cov_pct": 0.204,
       "groups": [
-        3.7243,
-        3.7435,
-        3.7927
+        3.7415,
+        3.7523,
+        3.7601
       ],
-      "compile_s": 0.01,
+      "compile_s": 0.48,
       "tflop": 0.1288,
-      "tflops": 34.42,
+      "tflops": 34.34,
       "peak_gib": 0.226,
       "detail": "txt=512 spans=1 int8 g=256 rot=4",
       "fixed_seq": true,
-      "t_s": 97.7
+      "t_s": 106.9
     },
     {
       "key": "moss_image/joint/plain/bf16@4096",
@@ -1412,19 +1412,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 35.6082,
-      "cov_pct": 0.152,
+      "ms": 35.3492,
+      "cov_pct": 0.165,
       "groups": [
-        35.5001,
-        35.6082,
-        35.6206
+        35.2316,
+        35.3492,
+        35.3604
       ],
-      "compile_s": 0.23,
+      "compile_s": 0.32,
       "tflop": 1.3046,
-      "tflops": 36.64,
+      "tflops": 36.91,
       "peak_gib": 0.554,
       "detail": "img=4096 txt=512",
-      "t_s": 98.9
+      "t_s": 108.4
     },
     {
       "key": "moss_image/joint/plain/int8@4096",
@@ -1435,19 +1435,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 35.8971,
-      "cov_pct": 0.019,
+      "ms": 35.5714,
+      "cov_pct": 0.013,
       "groups": [
-        35.8863,
-        35.8971,
-        35.9032
+        35.5662,
+        35.5714,
+        35.5773
       ],
-      "compile_s": 0.22,
+      "compile_s": 0.3,
       "tflop": 1.3046,
-      "tflops": 36.34,
+      "tflops": 36.68,
       "peak_gib": 0.449,
       "detail": "img=4096 txt=512 int8 g=256 rot=4",
-      "t_s": 100.2
+      "t_s": 109.7
     },
     {
       "key": "moss_image/text_block/plain/bf16@4096",
@@ -1458,20 +1458,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 4.2023,
-      "cov_pct": 1.212,
+      "ms": 4.1824,
+      "cov_pct": 0.464,
       "groups": [
-        4.1538,
-        4.2023,
-        4.2779
+        4.1507,
+        4.1824,
+        4.1971
       ],
       "compile_s": 0.01,
       "tflop": 0.1192,
-      "tflops": 28.37,
+      "tflops": 28.5,
       "peak_gib": 0.348,
       "detail": "txt=512",
       "fixed_seq": true,
-      "t_s": 100.9
+      "t_s": 110.5
     },
     {
       "key": "moss_image/text_block/plain/int8@4096",
@@ -1482,20 +1482,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 4.6289,
-      "cov_pct": 1.164,
+      "ms": 4.6658,
+      "cov_pct": 0.673,
       "groups": [
-        4.6267,
-        4.6289,
-        4.743
+        4.6408,
+        4.6658,
+        4.7165
       ],
       "compile_s": 0.01,
       "tflop": 0.1192,
-      "tflops": 25.76,
+      "tflops": 25.55,
       "peak_gib": 0.241,
       "detail": "txt=512 int8 g=256 rot=5",
       "fixed_seq": true,
-      "t_s": 101.7
+      "t_s": 111.3
     },
     {
       "key": "fibo2/block/plain/bf16@4096",
@@ -1506,19 +1506,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4416,
-      "ms": 40.9647,
-      "cov_pct": 0.297,
+      "ms": 40.5805,
+      "cov_pct": 0.208,
       "groups": [
-        40.8346,
-        40.9647,
-        41.1316
+        40.4316,
+        40.5805,
+        40.6306
       ],
-      "compile_s": 0.33,
+      "compile_s": 0.54,
       "tflop": 1.6572,
-      "tflops": 40.45,
+      "tflops": 40.84,
       "peak_gib": 0.68,
       "detail": "gist=320 img=4096 refs=0 rows=1 relayed 3/5",
-      "t_s": 103.1
+      "t_s": 113.0
     },
     {
       "key": "fibo2/block/plain/int8@4096",
@@ -1529,19 +1529,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4416,
-      "ms": 43.759,
-      "cov_pct": 0.131,
+      "ms": 43.3563,
+      "cov_pct": 0.176,
       "groups": [
-        43.6378,
-        43.759,
-        43.7593
+        43.2045,
+        43.3563,
+        43.3744
       ],
-      "compile_s": 0.3,
+      "compile_s": 0.55,
       "tflop": 1.6572,
-      "tflops": 37.87,
+      "tflops": 38.22,
       "peak_gib": 0.531,
       "detail": "gist=320 img=4096 refs=0 rows=1 int8 g=256 rot=5",
-      "t_s": 104.5
+      "t_s": 114.8
     },
     {
       "key": "fibo2/block/fill/bf16@4096",
@@ -1552,19 +1552,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8512,
-      "ms": 96.8903,
-      "cov_pct": 0.203,
+      "ms": 94.2875,
+      "cov_pct": 0.217,
       "groups": [
-        96.882,
-        96.8903,
-        97.304
+        94.0521,
+        94.2875,
+        94.5539
       ],
       "compile_s": 0.66,
       "tflop": 3.694,
-      "tflops": 38.13,
+      "tflops": 39.18,
       "peak_gib": 1.132,
       "detail": "gist=320 img=4096 refs=4096 rows=2 cache=8512 relayed 3/5",
-      "t_s": 106.9
+      "t_s": 117.1
     },
     {
       "key": "fibo2/block/fill/int8@4096",
@@ -1575,19 +1575,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8512,
-      "ms": 101.2932,
-      "cov_pct": 0.009,
+      "ms": 99.1594,
+      "cov_pct": 0.07,
       "groups": [
-        101.2851,
-        101.2932,
-        101.3082
+        99.1386,
+        99.1594,
+        99.2948
       ],
       "compile_s": 0.59,
       "tflop": 3.694,
-      "tflops": 36.47,
+      "tflops": 37.25,
       "peak_gib": 0.983,
       "detail": "gist=320 img=4096 refs=4096 rows=2 cache=8512 int8 g=256 rot=5",
-      "t_s": 109.2
+      "t_s": 119.5
     },
     {
       "key": "fibo2/block/read/bf16@4096",
@@ -1598,19 +1598,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4416,
-      "ms": 50.4695,
-      "cov_pct": 0.359,
+      "ms": 49.5931,
+      "cov_pct": 0.386,
       "groups": [
-        50.1553,
-        50.4695,
-        50.5837
+        49.2625,
+        49.5931,
+        49.7157
       ],
       "compile_s": 0.65,
       "tflop": 1.9165,
-      "tflops": 37.97,
+      "tflops": 38.64,
       "peak_gib": 0.827,
       "detail": "gist=320 img=4096 refs=4096 rows=2 cache=8512 relayed 3/5",
-      "t_s": 111.0
+      "t_s": 121.4
     },
     {
       "key": "fibo2/block/read/int8@4096",
@@ -1621,19 +1621,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4416,
-      "ms": 53.126,
-      "cov_pct": 0.21,
+      "ms": 52.335,
+      "cov_pct": 0.085,
       "groups": [
-        53.1079,
-        53.126,
-        53.3539
+        52.2419,
+        52.335,
+        52.3369
       ],
-      "compile_s": 0.62,
+      "compile_s": 0.61,
       "tflop": 1.9165,
-      "tflops": 36.07,
+      "tflops": 36.62,
       "peak_gib": 0.678,
       "detail": "gist=320 img=4096 refs=4096 rows=2 cache=8512 int8 g=256 rot=5",
-      "t_s": 112.9
+      "t_s": 123.3
     },
     {
       "key": "fibo2/injection/plain/bf16@4096",
@@ -1644,19 +1644,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4416,
-      "ms": 49.5276,
-      "cov_pct": 0.249,
+      "ms": 49.1462,
+      "cov_pct": 0.123,
       "groups": [
-        49.3115,
-        49.5276,
-        49.6026
+        49.1441,
+        49.1462,
+        49.274
       ],
-      "compile_s": 0.38,
+      "compile_s": 2.91,
       "tflop": 1.9728,
-      "tflops": 39.83,
+      "tflops": 40.14,
       "peak_gib": 0.837,
       "detail": "gist=320 img=4096 refs=0 txt=512 rows=1 relayed 3/8",
-      "t_s": 114.5
+      "t_s": 127.5
     },
     {
       "key": "fibo2/injection/plain/int8@4096",
@@ -1667,19 +1667,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4416,
-      "ms": 52.9644,
-      "cov_pct": 0.288,
+      "ms": 52.4942,
+      "cov_pct": 0.077,
       "groups": [
-        52.8036,
-        52.9644,
-        53.176
+        52.4826,
+        52.4942,
+        52.5731
       ],
-      "compile_s": 0.38,
+      "compile_s": 1.79,
       "tflop": 1.9728,
-      "tflops": 37.25,
+      "tflops": 37.58,
       "peak_gib": 0.615,
       "detail": "gist=320 img=4096 refs=0 txt=512 rows=1 int8 g=256 rot=8",
-      "t_s": 116.2
+      "t_s": 130.7
     },
     {
       "key": "fibo2/injection/fill/bf16@4096",
@@ -1690,19 +1690,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8512,
-      "ms": 112.7829,
-      "cov_pct": 0.376,
+      "ms": 109.7021,
+      "cov_pct": 0.344,
       "groups": [
-        111.9399,
-        112.7829,
-        112.8819
+        109.1997,
+        109.7021,
+        110.1234
       ],
-      "compile_s": 0.3,
+      "compile_s": 0.49,
       "tflop": 4.2502,
-      "tflops": 37.69,
+      "tflops": 38.74,
       "peak_gib": 1.288,
       "detail": "gist=320 img=4096 refs=4096 txt=512 rows=2 cache=8512 relayed 3/8",
-      "t_s": 118.4
+      "t_s": 133.1
     },
     {
       "key": "fibo2/injection/fill/int8@4096",
@@ -1713,19 +1713,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8512,
-      "ms": 117.8997,
-      "cov_pct": 0.154,
+      "ms": 115.4702,
+      "cov_pct": 0.165,
       "groups": [
-        117.6161,
-        117.8997,
-        118.0544
+        115.1057,
+        115.4702,
+        115.5414
       ],
-      "compile_s": 0.3,
+      "compile_s": 0.51,
       "tflop": 4.2502,
-      "tflops": 36.05,
+      "tflops": 36.81,
       "peak_gib": 1.067,
       "detail": "gist=320 img=4096 refs=4096 txt=512 rows=2 cache=8512 int8 g=256 rot=8",
-      "t_s": 120.6
+      "t_s": 135.6
     },
     {
       "key": "fibo2/injection/read/bf16@4096",
@@ -1736,19 +1736,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4416,
-      "ms": 59.0992,
-      "cov_pct": 0.299,
+      "ms": 58.2543,
+      "cov_pct": 0.547,
       "groups": [
-        58.7636,
-        59.0992,
-        59.1674
+        57.7847,
+        58.2543,
+        58.5589
       ],
-      "compile_s": 0.26,
+      "compile_s": 0.36,
       "tflop": 2.2321,
-      "tflops": 37.77,
+      "tflops": 38.32,
       "peak_gib": 0.984,
       "detail": "gist=320 img=4096 refs=4096 txt=512 rows=2 cache=8512 relayed 3/8",
-      "t_s": 122.2
+      "t_s": 137.5
     },
     {
       "key": "fibo2/injection/read/int8@4096",
@@ -1759,19 +1759,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4416,
-      "ms": 62.2715,
-      "cov_pct": 0.203,
+      "ms": 61.4709,
+      "cov_pct": 0.059,
       "groups": [
-        62.053,
-        62.2715,
-        62.3518
+        61.4437,
+        61.4709,
+        61.5304
       ],
-      "compile_s": 0.27,
+      "compile_s": 0.38,
       "tflop": 2.2321,
-      "tflops": 35.85,
+      "tflops": 36.31,
       "peak_gib": 0.762,
       "detail": "gist=320 img=4096 refs=4096 txt=512 rows=2 cache=8512 int8 g=256 rot=8",
-      "t_s": 123.9
+      "t_s": 139.3
     },
     {
       "key": "fibo2/noise_refiner/plain/bf16@4096",
@@ -1782,19 +1782,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 37.6493,
-      "cov_pct": 0.45,
+      "ms": 37.3449,
+      "cov_pct": 0.682,
       "groups": [
-        37.2971,
-        37.6493,
-        37.6616
+        37.0889,
+        37.3449,
+        37.7101
       ],
       "compile_s": 0.09,
       "tflop": 1.5183,
-      "tflops": 40.33,
+      "tflops": 40.66,
       "peak_gib": 0.658,
       "detail": "img=4096 refs=0 rows=1 span=none relayed 3/5",
-      "t_s": 125.1
+      "t_s": 140.6
     },
     {
       "key": "fibo2/noise_refiner/plain/int8@4096",
@@ -1805,19 +1805,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 39.4832,
-      "cov_pct": 0.416,
+      "ms": 39.4447,
+      "cov_pct": 0.128,
       "groups": [
-        39.3205,
-        39.4832,
-        39.7211
+        39.3738,
+        39.4447,
+        39.4968
       ],
       "compile_s": 0.04,
       "tflop": 1.5183,
-      "tflops": 38.45,
+      "tflops": 38.49,
       "peak_gib": 0.51,
       "detail": "img=4096 refs=0 rows=1 span=none int8 g=256 rot=5",
-      "t_s": 126.4
+      "t_s": 141.9
     },
     {
       "key": "fibo2/noise_refiner/fill/bf16@4096",
@@ -1828,19 +1828,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8192,
-      "ms": 91.9228,
-      "cov_pct": 0.236,
+      "ms": 89.6259,
+      "cov_pct": 0.376,
       "groups": [
-        91.6875,
-        91.9228,
-        92.217
+        89.3104,
+        89.6259,
+        90.1285
       ],
-      "compile_s": 0.47,
+      "compile_s": 0.48,
       "tflop": 3.5176,
-      "tflops": 38.27,
+      "tflops": 39.25,
       "peak_gib": 1.103,
       "detail": "img=4096 refs=4096 rows=2 cache=8192 span=0-4096 relayed 3/5",
-      "t_s": 128.5
+      "t_s": 144.2
     },
     {
       "key": "fibo2/noise_refiner/fill/int8@4096",
@@ -1851,19 +1851,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8192,
-      "ms": 96.2568,
-      "cov_pct": 0.191,
+      "ms": 94.1545,
+      "cov_pct": 0.161,
       "groups": [
-        95.9841,
-        96.2568,
-        96.4298
+        94.1102,
+        94.1545,
+        94.4519
       ],
       "compile_s": 0.43,
       "tflop": 3.5176,
-      "tflops": 36.54,
+      "tflops": 37.36,
       "peak_gib": 0.955,
       "detail": "img=4096 refs=4096 rows=2 cache=8192 span=0-4096 int8 g=256 rot=5",
-      "t_s": 130.7
+      "t_s": 146.4
     },
     {
       "key": "fibo2/noise_refiner/read/bf16@4096",
@@ -1874,19 +1874,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 45.3658,
-      "cov_pct": 0.561,
+      "ms": 45.0713,
+      "cov_pct": 0.431,
       "groups": [
-        45.0594,
-        45.3658,
-        45.6829
+        44.6855,
+        45.0713,
+        45.1185
       ],
-      "compile_s": 0.41,
+      "compile_s": 0.4,
       "tflop": 1.7588,
-      "tflops": 38.77,
+      "tflops": 39.02,
       "peak_gib": 0.798,
       "detail": "img=4096 refs=4096 rows=2 cache=8192 span=0-4096 relayed 3/5",
-      "t_s": 132.3
+      "t_s": 148.2
     },
     {
       "key": "fibo2/noise_refiner/read/int8@4096",
@@ -1897,19 +1897,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4096,
-      "ms": 47.7875,
-      "cov_pct": 0.672,
+      "ms": 47.0974,
+      "cov_pct": 0.201,
       "groups": [
-        47.7014,
-        47.7875,
-        48.424
+        46.9138,
+        47.0974,
+        47.1277
       ],
       "compile_s": 0.39,
       "tflop": 1.7588,
-      "tflops": 36.8,
+      "tflops": 37.34,
       "peak_gib": 0.65,
       "detail": "img=4096 refs=4096 rows=2 cache=8192 span=0-4096 int8 g=256 rot=5",
-      "t_s": 134.0
+      "t_s": 149.9
     },
     {
       "key": "fibo2/perceiver/plain/bf16@4096",
@@ -1920,20 +1920,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 320,
-      "ms": 5.0654,
-      "cov_pct": 0.629,
+      "ms": 5.0215,
+      "cov_pct": 0.305,
       "groups": [
-        5.0056,
-        5.0654,
-        5.0786
+        5.0071,
+        5.0215,
+        5.0443
       ],
-      "compile_s": 0.16,
+      "compile_s": 0.25,
       "tflop": 0.1765,
-      "tflops": 34.84,
+      "tflops": 35.14,
       "peak_gib": 0.555,
       "detail": "gist=320 txt=512 relayed 1/8",
       "fixed_seq": true,
-      "t_s": 135.0
+      "t_s": 151.1
     },
     {
       "key": "fibo2/perceiver/plain/int8@4096",
@@ -1944,20 +1944,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 320,
-      "ms": 5.3374,
-      "cov_pct": 0.477,
+      "ms": 5.327,
+      "cov_pct": 0.114,
       "groups": [
-        5.3043,
-        5.3374,
-        5.3666
+        5.3174,
+        5.327,
+        5.332
       ],
-      "compile_s": 0.15,
+      "compile_s": 0.27,
       "tflop": 0.1765,
-      "tflops": 33.06,
+      "tflops": 33.12,
       "peak_gib": 0.33,
       "detail": "gist=320 txt=512 int8 g=256 rot=8",
       "fixed_seq": true,
-      "t_s": 136.0
+      "t_s": 152.3
     },
     {
       "key": "ideogram46/joint/plain/bf16@4096",
@@ -1968,19 +1968,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 68.0528,
-      "cov_pct": 0.091,
+      "ms": 67.893,
+      "cov_pct": 0.215,
       "groups": [
-        68.0476,
-        68.0528,
-        68.1816
+        67.722,
+        67.893,
+        68.0793
       ],
       "compile_s": 0.28,
       "tflop": 2.8268,
-      "tflops": 41.54,
+      "tflops": 41.64,
       "peak_gib": 0.969,
       "detail": "txt=512 img=4096 relayed 2/6",
-      "t_s": 137.8
+      "t_s": 154.2
     },
     {
       "key": "ideogram46/joint/plain/int8@4096",
@@ -1991,19 +1991,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 72.9735,
-      "cov_pct": 0.36,
+      "ms": 72.8441,
+      "cov_pct": 0.148,
       "groups": [
-        72.7541,
-        72.9735,
-        73.3875
+        72.6927,
+        72.8441,
+        72.9549
       ],
-      "compile_s": 0.28,
+      "compile_s": 0.27,
       "tflop": 2.8268,
-      "tflops": 38.74,
+      "tflops": 38.81,
       "peak_gib": 0.678,
       "detail": "txt=512 img=4096 int8 g=256 rot=6",
-      "t_s": 139.6
+      "t_s": 156.1
     },
     {
       "key": "ideogram46/joint/edit/bf16@4096",
@@ -2014,19 +2014,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 5632,
-      "ms": 88.4066,
-      "cov_pct": 0.487,
+      "ms": 88.6726,
+      "cov_pct": 0.108,
       "groups": [
-        88.0264,
-        88.4066,
-        89.0702
+        88.6525,
+        88.6726,
+        88.8656
       ],
-      "compile_s": 0.38,
+      "compile_s": 0.68,
       "tflop": 3.5613,
-      "tflops": 40.28,
+      "tflops": 40.16,
       "peak_gib": 1.057,
       "detail": "txt=512 refs=1024 img=4096 relayed 2/6",
-      "t_s": 141.7
+      "t_s": 158.6
     },
     {
       "key": "ideogram46/joint/edit/int8@4096",
@@ -2037,19 +2037,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 5632,
-      "ms": 92.8151,
-      "cov_pct": 0.246,
+      "ms": 93.0943,
+      "cov_pct": 0.152,
       "groups": [
-        92.5458,
-        92.8151,
-        93.1046
+        92.9883,
+        93.0943,
+        93.3281
       ],
-      "compile_s": 0.38,
+      "compile_s": 0.65,
       "tflop": 3.5613,
-      "tflops": 38.37,
+      "tflops": 38.25,
       "peak_gib": 0.756,
       "detail": "txt=512 refs=1024 img=4096 int8 g=256 rot=6",
-      "t_s": 143.8
+      "t_s": 161.1
     },
     {
       "key": "h3_image/block/plain/bf16@4096",
@@ -2060,19 +2060,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 103.2736,
-      "cov_pct": 0.836,
+      "ms": 102.89,
+      "cov_pct": 0.439,
       "groups": [
-        102.3258,
-        103.2736,
-        104.4391
+        102.8269,
+        102.89,
+        103.8176
       ],
-      "compile_s": 0.3,
+      "compile_s": 0.41,
       "tflop": 4.1682,
-      "tflops": 40.36,
+      "tflops": 40.51,
       "peak_gib": 1.311,
       "detail": "2 spans of 4608 relayed 3/5",
-      "t_s": 146.1
+      "t_s": 163.5
     },
     {
       "key": "h3_image/block/plain/int8@4096",
@@ -2083,19 +2083,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 105.5907,
-      "cov_pct": 0.404,
+      "ms": 104.9664,
+      "cov_pct": 0.087,
       "groups": [
-        105.4088,
-        105.5907,
-        106.3933
+        104.7857,
+        104.9664,
+        104.9914
       ],
-      "compile_s": 0.29,
+      "compile_s": 0.42,
       "tflop": 4.1682,
-      "tflops": 39.48,
+      "tflops": 39.71,
       "peak_gib": 0.953,
       "detail": "2 spans of 4608 int8 g=256 rot=4",
-      "t_s": 148.3
+      "t_s": 166.0
     },
     {
       "key": "h3_image/block/fill/bf16@4096",
@@ -2106,19 +2106,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 234.5715,
-      "cov_pct": 0.106,
+      "ms": 229.4937,
+      "cov_pct": 0.471,
       "groups": [
-        234.1345,
-        234.5715,
-        234.718
+        227.9535,
+        229.4937,
+        230.5851
       ],
       "compile_s": 0.51,
       "tflop": 8.8955,
-      "tflops": 37.92,
-      "peak_gib": 2.025,
+      "tflops": 38.76,
+      "peak_gib": 2.086,
       "detail": "3 spans of 8704 relayed 3/5",
-      "t_s": 152.0
+      "t_s": 169.8
     },
     {
       "key": "h3_image/block/fill/int8@4096",
@@ -2129,19 +2129,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 8704,
-      "ms": 235.0266,
-      "cov_pct": 0.154,
+      "ms": 229.5958,
+      "cov_pct": 0.018,
       "groups": [
-        235.0024,
-        235.0266,
-        235.7845
+        229.5292,
+        229.5958,
+        229.6298
       ],
       "compile_s": 0.33,
       "tflop": 8.8955,
-      "tflops": 37.85,
-      "peak_gib": 1.665,
+      "tflops": 38.74,
+      "peak_gib": 1.724,
       "detail": "3 spans of 8704 int8 g=256 rot=4",
-      "t_s": 155.6
+      "t_s": 173.4
     },
     {
       "key": "h3_image/block/read/bf16@4096",
@@ -2152,19 +2152,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 122.8185,
-      "cov_pct": 0.144,
+      "ms": 120.6996,
+      "cov_pct": 0.221,
       "groups": [
-        122.568,
-        122.8185,
-        123.0
+        120.38,
+        120.6996,
+        121.032
       ],
-      "compile_s": 0.59,
+      "compile_s": 0.58,
       "tflop": 4.7094,
-      "tflops": 38.34,
-      "peak_gib": 1.557,
+      "tflops": 39.02,
+      "peak_gib": 1.643,
       "detail": "2 spans of 8704 relayed 3/5",
-      "t_s": 158.3
+      "t_s": 176.2
     },
     {
       "key": "h3_image/block/read/int8@4096",
@@ -2175,19 +2175,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4608,
-      "ms": 124.6125,
-      "cov_pct": 0.164,
+      "ms": 122.6655,
+      "cov_pct": 0.03,
       "groups": [
-        124.3675,
-        124.6125,
-        124.8684
+        122.6096,
+        122.6655,
+        122.698
       ],
-      "compile_s": 0.43,
+      "compile_s": 0.42,
       "tflop": 4.7094,
-      "tflops": 37.79,
-      "peak_gib": 1.198,
+      "tflops": 38.39,
+      "peak_gib": 1.285,
       "detail": "2 spans of 8704 int8 g=256 rot=4",
-      "t_s": 160.9
+      "t_s": 178.8
     },
     {
       "key": "h3_image/refiner/plain/bf16@4096",
@@ -2198,20 +2198,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 10.8797,
-      "cov_pct": 0.328,
+      "ms": 10.9877,
+      "cov_pct": 1.844,
       "groups": [
-        10.8477,
-        10.8797,
-        10.9343
+        10.7364,
+        10.9877,
+        11.2327
       ],
       "compile_s": 0.07,
       "tflop": 0.4021,
-      "tflops": 36.96,
+      "tflops": 36.6,
       "peak_gib": 0.867,
       "detail": "txt=512 relayed 2/4",
       "fixed_seq": true,
-      "t_s": 162.0
+      "t_s": 180.0
     },
     {
       "key": "h3_image/refiner/plain/int8@4096",
@@ -2222,20 +2222,20 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 512,
-      "ms": 10.3799,
-      "cov_pct": 0.542,
+      "ms": 10.3681,
+      "cov_pct": 0.163,
       "groups": [
-        10.3418,
-        10.3799,
-        10.4758
+        10.3333,
+        10.3681,
+        10.3701
       ],
       "compile_s": 0.03,
       "tflop": 0.4021,
-      "tflops": 38.74,
+      "tflops": 38.78,
       "peak_gib": 0.509,
       "detail": "txt=512 int8 g=256 rot=4",
       "fixed_seq": true,
-      "t_s": 163.0
+      "t_s": 181.1
     },
     {
       "key": "wan22/block/plain/bf16@4096",
@@ -2246,19 +2246,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4116,
-      "ms": 75.5858,
-      "cov_pct": 0.095,
+      "ms": 75.1246,
+      "cov_pct": 0.207,
       "groups": [
-        75.4418,
-        75.5858,
-        75.6001
+        74.8601,
+        75.1246,
+        75.2296
       ],
-      "compile_s": 0.48,
+      "compile_s": 1.36,
       "tflop": 2.9043,
-      "tflops": 38.42,
+      "tflops": 38.66,
       "peak_gib": 1.033,
       "detail": "5120w 21x14x14 txt=512",
-      "t_s": 165.1
+      "t_s": 184.2
     },
     {
       "key": "wan22/block/plain/int8@4096",
@@ -2269,19 +2269,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4116,
-      "ms": 79.462,
-      "cov_pct": 0.053,
+      "ms": 79.4042,
+      "cov_pct": 0.044,
       "groups": [
-        79.3849,
-        79.462,
-        79.4818
+        79.3727,
+        79.4042,
+        79.4566
       ],
-      "compile_s": 0.44,
+      "compile_s": 1.35,
       "tflop": 2.9043,
-      "tflops": 36.55,
+      "tflops": 36.58,
       "peak_gib": 0.692,
       "detail": "5120w 21x14x14 txt=512 int8 g=256 rot=10",
-      "t_s": 167.2
+      "t_s": 187.3
     },
     {
       "key": "wan22/block_i2v/plain/bf16@4096",
@@ -2292,19 +2292,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4116,
-      "ms": 77.1984,
-      "cov_pct": 0.387,
+      "ms": 76.6563,
+      "cov_pct": 0.232,
       "groups": [
-        76.6248,
-        77.1984,
-        77.3023
+        76.5498,
+        76.6563,
+        76.9698
       ],
-      "compile_s": 0.48,
+      "compile_s": 1.38,
       "tflop": 2.9043,
-      "tflops": 37.62,
+      "tflops": 37.89,
       "peak_gib": 1.269,
       "detail": "5120w 21x14x14 txt=512",
-      "t_s": 169.3
+      "t_s": 190.5
     },
     {
       "key": "wan22/block_i2v/plain/int8@4096",
@@ -2315,19 +2315,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4116,
-      "ms": 81.62,
-      "cov_pct": 0.275,
+      "ms": 80.9524,
+      "cov_pct": 0.075,
       "groups": [
-        81.232,
-        81.62,
-        81.7629
+        80.9431,
+        80.9524,
+        81.076
       ],
-      "compile_s": 0.46,
+      "compile_s": 1.4,
       "tflop": 2.9043,
-      "tflops": 35.58,
+      "tflops": 35.88,
       "peak_gib": 0.928,
       "detail": "5120w 21x14x14 txt=512 int8 g=256 rot=10",
-      "t_s": 171.5
+      "t_s": 193.8
     },
     {
       "key": "wan22/block_5b/plain/bf16@4096",
@@ -2338,19 +2338,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4116,
-      "ms": 43.6874,
-      "cov_pct": 0.722,
+      "ms": 43.1532,
+      "cov_pct": 0.162,
       "groups": [
-        43.5327,
-        43.6874,
-        44.2676
+        43.0755,
+        43.1532,
+        43.247
       ],
-      "compile_s": 0.44,
+      "compile_s": 1.35,
       "tflop": 1.4449,
-      "tflops": 33.07,
+      "tflops": 33.48,
       "peak_gib": 0.658,
       "detail": "3072w 21x14x14 txt=512 relayed 1/10",
-      "t_s": 173.3
+      "t_s": 196.6
     },
     {
       "key": "wan22/block_5b/plain/int8@4096",
@@ -2361,19 +2361,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4116,
-      "ms": 42.9657,
-      "cov_pct": 0.198,
+      "ms": 42.8701,
+      "cov_pct": 0.14,
       "groups": [
-        42.9054,
-        42.9657,
-        43.1086
+        42.7647,
+        42.8701,
+        42.9064
       ],
-      "compile_s": 0.41,
+      "compile_s": 1.33,
       "tflop": 1.4449,
-      "tflops": 33.63,
+      "tflops": 33.7,
       "peak_gib": 0.474,
       "detail": "3072w 21x14x14 txt=512 int8 g=256 rot=10",
-      "t_s": 175.0
+      "t_s": 199.5
     },
     {
       "key": "ltx/av/plain/bf16@4096",
@@ -2384,19 +2384,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4222,
-      "ms": 84.0337,
-      "cov_pct": 0.348,
+      "ms": 84.5232,
+      "cov_pct": 0.414,
       "groups": [
-        83.9834,
-        84.0337,
-        84.6295
+        84.4862,
+        84.5232,
+        85.2474
       ],
-      "compile_s": 0.88,
+      "compile_s": 2.94,
       "tflop": 2.5831,
-      "tflops": 30.74,
+      "tflops": 30.56,
       "peak_gib": 1.245,
       "detail": "4096+2048w 16x16x16 a=126 txt=512 relayed 2/34",
-      "t_s": 177.8
+      "t_s": 204.5
     },
     {
       "key": "ltx/av/plain/int8@4096",
@@ -2407,19 +2407,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4222,
-      "ms": 83.176,
-      "cov_pct": 0.224,
+      "ms": 83.2792,
+      "cov_pct": 0.193,
       "groups": [
-        82.8123,
-        83.176,
-        83.2317
+        82.9803,
+        83.2792,
+        83.3502
       ],
-      "compile_s": 1.07,
+      "compile_s": 2.83,
       "tflop": 2.5831,
-      "tflops": 31.06,
+      "tflops": 31.02,
       "peak_gib": 0.854,
       "detail": "4096+2048w 16x16x16 a=126 txt=512 int8 g=256 rot=34",
-      "t_s": 180.7
+      "t_s": 209.4
     },
     {
       "key": "ltx/av_i2v/plain/bf16@4096",
@@ -2430,19 +2430,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4222,
-      "ms": 86.1681,
-      "cov_pct": 0.868,
+      "ms": 85.2654,
+      "cov_pct": 0.626,
       "groups": [
-        84.74,
-        86.1681,
-        86.4372
+        85.0424,
+        85.2654,
+        86.2727
       ],
-      "compile_s": 0.9,
+      "compile_s": 2.72,
       "tflop": 2.5831,
-      "tflops": 29.98,
+      "tflops": 30.29,
       "peak_gib": 1.526,
       "detail": "4096+2048w 16x16x16 a=126 txt=512 relayed 2/34",
-      "t_s": 183.6
+      "t_s": 214.4
     },
     {
       "key": "ltx/av_i2v/plain/int8@4096",
@@ -2453,19 +2453,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4222,
-      "ms": 84.9404,
-      "cov_pct": 0.073,
+      "ms": 84.794,
+      "cov_pct": 0.126,
       "groups": [
-        84.8559,
-        84.9404,
-        85.0072
+        84.7641,
+        84.794,
+        85.0037
       ],
-      "compile_s": 0.95,
+      "compile_s": 2.86,
       "tflop": 2.5831,
-      "tflops": 30.41,
+      "tflops": 30.46,
       "peak_gib": 1.135,
       "detail": "4096+2048w 16x16x16 a=126 txt=512 int8 g=256 rot=34",
-      "t_s": 186.4
+      "t_s": 219.3
     },
     {
       "key": "hunyuan3d21/block/plain/bf16@4096",
@@ -2476,19 +2476,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4097,
-      "ms": 26.7516,
-      "cov_pct": 0.184,
+      "ms": 26.8036,
+      "cov_pct": 0.379,
       "groups": [
-        26.6932,
-        26.7516,
-        26.8139
+        26.6909,
+        26.8036,
+        26.9395
       ],
-      "compile_s": 0.39,
+      "compile_s": 1.28,
       "tflop": 0.6763,
-      "tflops": 25.28,
+      "tflops": 25.23,
       "peak_gib": 0.323,
       "detail": "2048w 16x128 pic=1370",
-      "t_s": 188.0
+      "t_s": 222.1
     },
     {
       "key": "hunyuan3d21/block/plain/int8@4096",
@@ -2499,19 +2499,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4097,
-      "ms": 26.0391,
-      "cov_pct": 0.064,
+      "ms": 26.0189,
+      "cov_pct": 0.401,
       "groups": [
-        26.0244,
-        26.0391,
-        26.0646
+        25.8418,
+        26.0189,
+        26.0898
       ],
-      "compile_s": 0.35,
+      "compile_s": 1.18,
       "tflop": 0.6763,
-      "tflops": 25.97,
+      "tflops": 25.99,
       "peak_gib": 0.296,
       "detail": "2048w 16x128 pic=1370 int8 g=256 rot=10",
-      "t_s": 189.6
+      "t_s": 224.6
     },
     {
       "key": "hunyuan3d21/block_skip/plain/bf16@4096",
@@ -2522,19 +2522,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4097,
-      "ms": 29.2903,
-      "cov_pct": 0.288,
+      "ms": 29.3245,
+      "cov_pct": 0.343,
       "groups": [
-        29.1915,
-        29.2903,
-        29.3983
+        29.1229,
+        29.3245,
+        29.3461
       ],
-      "compile_s": 0.38,
+      "compile_s": 1.18,
       "tflop": 0.745,
-      "tflops": 25.44,
+      "tflops": 25.41,
       "peak_gib": 0.37,
       "detail": "2048w 16x128 pic=1370 +skip",
-      "t_s": 191.2
+      "t_s": 227.2
     },
     {
       "key": "hunyuan3d21/block_skip/plain/int8@4096",
@@ -2545,19 +2545,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4097,
-      "ms": 28.6844,
-      "cov_pct": 0.329,
+      "ms": 28.6309,
+      "cov_pct": 0.39,
       "groups": [
-        28.5772,
-        28.6844,
-        28.808
+        28.5796,
+        28.6309,
+        28.8383
       ],
-      "compile_s": 0.37,
+      "compile_s": 1.25,
       "tflop": 0.745,
-      "tflops": 25.97,
+      "tflops": 26.02,
       "peak_gib": 0.335,
       "detail": "2048w 16x128 pic=1370 +skip int8 g=256 rot=11",
-      "t_s": 192.9
+      "t_s": 229.9
     },
     {
       "key": "hunyuan3d21/block_moe/plain/bf16@4096",
@@ -2568,19 +2568,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4097,
-      "ms": 56.3842,
-      "cov_pct": 0.226,
+      "ms": 56.358,
+      "cov_pct": 0.319,
       "groups": [
-        56.2044,
-        56.3842,
-        56.5156
+        56.2685,
+        56.358,
+        56.6869
       ],
-      "compile_s": 1.2,
+      "compile_s": 1.96,
       "tflop": 1.2952,
-      "tflops": 22.97,
+      "tflops": 22.98,
       "peak_gib": 0.901,
       "detail": "2048w 16x128 pic=1370 +skip",
-      "t_s": 195.6
+      "t_s": 233.6
     },
     {
       "key": "hunyuan3d21/block_moe/plain/int8@4096",
@@ -2591,19 +2591,19 @@
       "image_tokens": 4096,
       "status": "ok",
       "seq": 4097,
-      "ms": 53.3024,
-      "cov_pct": 0.228,
+      "ms": 53.0215,
+      "cov_pct": 0.203,
       "groups": [
-        53.1791,
-        53.3024,
-        53.4759
+        52.8075,
+        53.0215,
+        53.0465
       ],
-      "compile_s": 0.61,
+      "compile_s": 1.43,
       "tflop": 1.2952,
-      "tflops": 24.3,
+      "tflops": 24.43,
       "peak_gib": 0.585,
       "detail": "2048w 16x128 pic=1370 +skip int8 g=256 rot=28",
-      "t_s": 197.8
+      "t_s": 236.8
     },
     {
       "key": "qwen_image21/block/plain/bf16@9216",
@@ -2614,19 +2614,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 161.53,
-      "cov_pct": 0.328,
+      "ms": 157.6446,
+      "cov_pct": 0.171,
       "groups": [
-        161.0912,
-        161.53,
-        162.3676
+        157.4268,
+        157.6446,
+        158.0744
       ],
-      "compile_s": 0.54,
+      "compile_s": 0.53,
       "tflop": 5.7166,
-      "tflops": 35.39,
+      "tflops": 36.26,
       "peak_gib": 1.306,
       "detail": "prefix=0 cache=0 relayed 1/6",
-      "t_s": 200.9
+      "t_s": 240.0
     },
     {
       "key": "qwen_image21/block/plain/int8@9216",
@@ -2637,19 +2637,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 156.2415,
-      "cov_pct": 0.088,
+      "ms": 152.3817,
+      "cov_pct": 0.142,
       "groups": [
-        156.1652,
-        156.2415,
-        156.4878
+        152.2645,
+        152.3817,
+        152.7711
       ],
       "compile_s": 0.16,
       "tflop": 5.7166,
-      "tflops": 36.59,
+      "tflops": 37.52,
       "peak_gib": 1.103,
       "detail": "prefix=0 cache=0 int8 g=256 rot=6",
-      "t_s": 203.7
+      "t_s": 242.9
     },
     {
       "key": "qwen_image21/block/fill/bf16@9216",
@@ -2660,19 +2660,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 373.5468,
-      "cov_pct": 0.242,
+      "ms": 363.0456,
+      "cov_pct": 0.199,
       "groups": [
-        373.0001,
-        373.5468,
-        375.1366
+        362.4593,
+        363.0456,
+        364.2014
       ],
       "compile_s": 0.75,
       "tflop": 12.5971,
-      "tflops": 33.72,
+      "tflops": 34.7,
       "peak_gib": 2.951,
       "detail": "prefix=9728 cache=18944 relayed 1/6",
-      "t_s": 209.2
+      "t_s": 248.4
     },
     {
       "key": "qwen_image21/block/fill/int8@9216",
@@ -2683,19 +2683,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 363.5697,
-      "cov_pct": 0.108,
+      "ms": 350.7765,
+      "cov_pct": 0.007,
       "groups": [
-        362.8948,
-        363.5697,
-        363.828
+        350.7532,
+        350.7765,
+        350.813
       ],
-      "compile_s": 0.37,
+      "compile_s": 0.36,
       "tflop": 12.5971,
-      "tflops": 34.65,
+      "tflops": 35.91,
       "peak_gib": 2.748,
       "detail": "prefix=9728 cache=18944 int8 g=256 rot=6",
-      "t_s": 214.3
+      "t_s": 253.5
     },
     {
       "key": "qwen_image21/block/read/bf16@9216",
@@ -2706,19 +2706,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 202.2317,
-      "cov_pct": 0.235,
+      "ms": 194.2669,
+      "cov_pct": 0.336,
       "groups": [
-        201.9997,
-        202.2317,
-        203.1038
+        193.4779,
+        194.2669,
+        195.0782
       ],
       "compile_s": 0.58,
       "tflop": 6.8805,
-      "tflops": 34.02,
+      "tflops": 35.42,
       "peak_gib": 1.556,
       "detail": "prefix=9728 cache=18944 relayed 1/6",
-      "t_s": 217.9
+      "t_s": 257.1
     },
     {
       "key": "qwen_image21/block/read/int8@9216",
@@ -2729,19 +2729,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 198.7242,
-      "cov_pct": 0.192,
+      "ms": 190.8929,
+      "cov_pct": 0.109,
       "groups": [
-        198.2007,
-        198.7242,
-        199.1338
+        190.4543,
+        190.8929,
+        190.8999
       ],
-      "compile_s": 0.21,
+      "compile_s": 0.2,
       "tflop": 6.8805,
-      "tflops": 34.62,
+      "tflops": 36.04,
       "peak_gib": 1.353,
       "detail": "prefix=9728 cache=18944 int8 g=256 rot=6",
-      "t_s": 221.1
+      "t_s": 260.4
     },
     {
       "key": "qwen_image/block/plain/bf16@9216",
@@ -2752,19 +2752,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 95.907,
-      "cov_pct": 0.129,
+      "ms": 92.697,
+      "cov_pct": 0.208,
       "groups": [
-        95.8861,
-        95.907,
-        96.1594
+        92.3303,
+        92.697,
+        92.771
       ],
       "compile_s": 0.1,
       "tflop": 3.3669,
-      "tflops": 35.11,
+      "tflops": 36.32,
       "peak_gib": 1.249,
       "detail": "img=9216 txt=512 refs=0",
-      "t_s": 223.2
+      "t_s": 262.6
     },
     {
       "key": "qwen_image/block/plain/int8@9216",
@@ -2775,19 +2775,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 97.6298,
-      "cov_pct": 0.047,
+      "ms": 94.0973,
+      "cov_pct": 0.061,
       "groups": [
-        97.5645,
-        97.6298,
-        97.6769
+        93.9996,
+        94.0973,
+        94.1367
       ],
       "compile_s": 0.11,
       "tflop": 3.3669,
-      "tflops": 34.49,
+      "tflops": 35.78,
       "peak_gib": 0.881,
       "detail": "img=9216 txt=512 refs=0 int8 g=256 rot=14",
-      "t_s": 225.3
+      "t_s": 264.8
     },
     {
       "key": "qwen_image/block/fill/bf16@9216",
@@ -2798,19 +2798,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 250.3416,
-      "cov_pct": 0.14,
+      "ms": 237.6583,
+      "cov_pct": 0.188,
       "groups": [
-        249.8557,
-        250.3416,
-        250.7137
+        237.3394,
+        237.6583,
+        238.4053
       ],
       "compile_s": 0.36,
       "tflop": 8.7019,
-      "tflops": 34.76,
+      "tflops": 36.62,
       "peak_gib": 2.215,
       "detail": "img=18432 txt=512 refs=9216",
-      "t_s": 229.2
+      "t_s": 268.7
     },
     {
       "key": "qwen_image/block/fill/int8@9216",
@@ -2821,19 +2821,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 254.7324,
-      "cov_pct": 0.195,
+      "ms": 241.7137,
+      "cov_pct": 0.035,
       "groups": [
-        253.8673,
-        254.7324,
-        255.0365
+        241.5633,
+        241.7137,
+        241.7586
       ],
-      "compile_s": 0.27,
+      "compile_s": 0.28,
       "tflop": 8.7019,
-      "tflops": 34.16,
+      "tflops": 36.0,
       "peak_gib": 1.794,
       "detail": "img=18432 txt=512 refs=9216 int8 g=256 rot=14",
-      "t_s": 233.0
+      "t_s": 272.5
     },
     {
       "key": "qwen_image/block/read/bf16@9216",
@@ -2844,19 +2844,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 130.3379,
-      "cov_pct": 0.293,
+      "ms": 124.2274,
+      "cov_pct": 0.103,
       "groups": [
-        130.2949,
-        130.3379,
-        131.1272
+        124.0967,
+        124.2274,
+        124.4088
       ],
-      "compile_s": 0.14,
+      "compile_s": 0.13,
       "tflop": 4.4686,
-      "tflops": 34.28,
+      "tflops": 35.97,
       "peak_gib": 1.525,
       "detail": "img=9216 txt=512 refs=9216",
-      "t_s": 235.5
+      "t_s": 275.1
     },
     {
       "key": "qwen_image/block/read/int8@9216",
@@ -2867,19 +2867,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 132.5832,
-      "cov_pct": 0.108,
+      "ms": 126.1015,
+      "cov_pct": 0.086,
       "groups": [
-        132.2956,
-        132.5832,
-        132.6148
+        126.0742,
+        126.1015,
+        126.3161
       ],
       "compile_s": 0.14,
       "tflop": 4.4686,
-      "tflops": 33.7,
+      "tflops": 35.44,
       "peak_gib": 1.157,
       "detail": "img=9216 txt=512 refs=9216 int8 g=256 rot=14",
-      "t_s": 238.0
+      "t_s": 277.7
     },
     {
       "key": "krea2/block/plain/bf16@9216",
@@ -2890,19 +2890,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 315.0146,
-      "cov_pct": 0.733,
+      "ms": 306.3702,
+      "cov_pct": 0.308,
       "groups": [
-        311.3619,
-        315.0146,
-        316.9204
+        306.0344,
+        306.3702,
+        308.1881
       ],
-      "compile_s": 0.73,
+      "compile_s": 1.07,
       "tflop": 10.7718,
-      "tflops": 34.19,
+      "tflops": 35.16,
       "peak_gib": 2.005,
       "detail": "img=9216 txt=512 pad=0 kv_heads=12",
-      "t_s": 242.9
+      "t_s": 283.0
     },
     {
       "key": "krea2/block/plain/int8@9216",
@@ -2913,19 +2913,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 276.9112,
-      "cov_pct": 0.138,
+      "ms": 270.2933,
+      "cov_pct": 0.198,
       "groups": [
-        276.5278,
-        276.9112,
-        277.4565
+        270.1013,
+        270.2933,
+        271.3219
       ],
-      "compile_s": 0.65,
+      "compile_s": 0.98,
       "tflop": 10.7718,
-      "tflops": 38.9,
+      "tflops": 39.85,
       "peak_gib": 1.471,
       "detail": "img=9216 txt=512 pad=0 kv_heads=12 int8 g=256 rot=8",
-      "t_s": 247.4
+      "t_s": 287.9
     },
     {
       "key": "anima/block/plain/bf16@9216",
@@ -2936,19 +2936,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 63.7974,
-      "cov_pct": 0.1,
+      "ms": 62.3807,
+      "cov_pct": 0.332,
       "groups": [
-        63.6981,
-        63.7974,
-        63.8529
+        62.1109,
+        62.3807,
+        62.6183
       ],
-      "compile_s": 0.77,
+      "compile_s": 1.77,
       "tflop": 1.8211,
-      "tflops": 28.54,
+      "tflops": 29.19,
       "peak_gib": 0.457,
       "detail": "ctx=512 relayed 4/16",
-      "t_s": 249.9
+      "t_s": 291.5
     },
     {
       "key": "anima/block/plain/int8@9216",
@@ -2959,19 +2959,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 61.3115,
-      "cov_pct": 0.084,
+      "ms": 59.5576,
+      "cov_pct": 0.017,
       "groups": [
-        61.2122,
-        61.3115,
-        61.3289
+        59.5455,
+        59.5576,
+        59.5697
       ],
-      "compile_s": 0.75,
+      "compile_s": 1.77,
       "tflop": 1.8211,
-      "tflops": 29.7,
+      "tflops": 30.58,
       "peak_gib": 0.464,
       "detail": "ctx=512 int8 g=256 rot=16",
-      "t_s": 252.4
+      "t_s": 295.2
     },
     {
       "key": "zimage/layer/plain/bf16@9216",
@@ -2982,19 +2982,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 129.1023,
-      "cov_pct": 0.257,
+      "ms": 124.536,
+      "cov_pct": 0.29,
       "groups": [
-        128.9137,
-        129.1023,
-        129.6941
+        124.4988,
+        124.536,
+        125.2841
       ],
       "compile_s": 0.13,
       "tflop": 4.8963,
-      "tflops": 37.93,
+      "tflops": 39.32,
       "peak_gib": 1.0,
       "detail": "stream=layer modulation=True",
-      "t_s": 254.9
+      "t_s": 297.8
     },
     {
       "key": "zimage/layer/plain/int8@9216",
@@ -3005,19 +3005,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 131.1593,
-      "cov_pct": 0.102,
+      "ms": 127.1586,
+      "cov_pct": 0.213,
       "groups": [
-        131.0593,
-        131.1593,
-        131.3801
+        126.9374,
+        127.1586,
+        127.5908
       ],
-      "compile_s": 0.14,
+      "compile_s": 0.13,
       "tflop": 4.8963,
-      "tflops": 37.33,
+      "tflops": 38.51,
       "peak_gib": 0.868,
       "detail": "stream=layer modulation=True int8 g=256 rot=6",
-      "t_s": 257.4
+      "t_s": 300.4
     },
     {
       "key": "zimage/noise_refiner/plain/bf16@9216",
@@ -3028,19 +3028,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 119.794,
-      "cov_pct": 0.05,
+      "ms": 116.1555,
+      "cov_pct": 0.132,
       "groups": [
-        119.748,
-        119.794,
-        119.8923
+        115.9412,
+        116.1555,
+        116.3139
       ],
       "compile_s": 0.12,
       "tflop": 4.5661,
-      "tflops": 38.12,
+      "tflops": 39.31,
       "peak_gib": 0.969,
       "detail": "stream=noise_refiner modulation=True",
-      "t_s": 259.7
+      "t_s": 302.9
     },
     {
       "key": "zimage/noise_refiner/plain/int8@9216",
@@ -3051,19 +3051,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 121.852,
-      "cov_pct": 0.392,
+      "ms": 118.7656,
+      "cov_pct": 0.213,
       "groups": [
-        121.8494,
-        121.852,
-        122.8668
+        118.2598,
+        118.7656,
+        118.8207
       ],
-      "compile_s": 0.13,
+      "compile_s": 0.12,
       "tflop": 4.5661,
-      "tflops": 37.47,
+      "tflops": 38.45,
       "peak_gib": 0.835,
       "detail": "stream=noise_refiner modulation=True int8 g=256 rot=6",
-      "t_s": 262.2
+      "t_s": 305.4
     },
     {
       "key": "flux2_klein9b/double/plain/bf16@9216",
@@ -3074,19 +3074,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 160.6331,
-      "cov_pct": 0.23,
+      "ms": 155.9175,
+      "cov_pct": 0.094,
       "groups": [
-        159.9819,
-        160.6331,
-        160.8492
+        155.7825,
+        155.9175,
+        156.1387
       ],
       "compile_s": 0.16,
       "tflop": 5.7939,
-      "tflops": 36.07,
+      "tflops": 37.16,
       "peak_gib": 1.677,
       "detail": "img=9216 txt=512 refs=0 relayed 4/8",
-      "t_s": 265.9
+      "t_s": 309.3
     },
     {
       "key": "flux2_klein9b/double/plain/int8@9216",
@@ -3097,19 +3097,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 158.693,
-      "cov_pct": 0.058,
+      "ms": 154.2233,
+      "cov_pct": 0.029,
       "groups": [
-        158.5811,
-        158.693,
-        158.8059
+        154.181,
+        154.2233,
+        154.2881
       ],
       "compile_s": 0.16,
       "tflop": 5.7939,
-      "tflops": 36.51,
+      "tflops": 37.57,
       "peak_gib": 1.271,
       "detail": "img=9216 txt=512 refs=0 int8 g=256 rot=8",
-      "t_s": 268.7
+      "t_s": 312.2
     },
     {
       "key": "flux2_klein9b/double/fill/bf16@9216",
@@ -3120,19 +3120,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 403.6041,
-      "cov_pct": 0.226,
+      "ms": 386.2732,
+      "cov_pct": 0.182,
       "groups": [
-        402.2478,
-        403.6041,
-        404.4675
+        384.8856,
+        386.2732,
+        386.4623
       ],
       "compile_s": 0.42,
       "tflop": 14.1433,
-      "tflops": 35.04,
+      "tflops": 36.61,
       "peak_gib": 3.732,
       "detail": "img=18432 txt=512 refs=9216 relayed 4/8",
-      "t_s": 275.1
+      "t_s": 318.7
     },
     {
       "key": "flux2_klein9b/double/fill/int8@9216",
@@ -3143,19 +3143,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 397.4623,
-      "cov_pct": 0.023,
+      "ms": 380.6836,
+      "cov_pct": 0.119,
       "groups": [
-        397.3886,
-        397.4623,
-        397.6083
+        379.7767,
+        380.6836,
+        380.7814
       ],
-      "compile_s": 0.41,
+      "compile_s": 0.39,
       "tflop": 14.1433,
-      "tflops": 35.58,
+      "tflops": 37.15,
       "peak_gib": 3.326,
       "detail": "img=18432 txt=512 refs=9216 int8 g=256 rot=8",
-      "t_s": 280.6
+      "t_s": 324.1
     },
     {
       "key": "flux2_klein9b/double/read/bf16@9216",
@@ -3166,19 +3166,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 205.1606,
-      "cov_pct": 0.186,
+      "ms": 197.742,
+      "cov_pct": 0.066,
       "groups": [
-        204.8751,
-        205.1606,
-        205.7878
+        197.7046,
+        197.742,
+        197.9979
       ],
-      "compile_s": 0.21,
+      "compile_s": 0.2,
       "tflop": 7.2628,
-      "tflops": 35.4,
+      "tflops": 36.73,
       "peak_gib": 2.04,
       "detail": "img=9216 txt=512 refs=9216 relayed 4/8",
-      "t_s": 284.9
+      "t_s": 328.4
     },
     {
       "key": "flux2_klein9b/double/read/int8@9216",
@@ -3189,19 +3189,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 204.3055,
-      "cov_pct": 0.067,
+      "ms": 196.128,
+      "cov_pct": 0.134,
       "groups": [
-        204.1069,
-        204.3055,
-        204.4409
+        195.5853,
+        196.128,
+        196.1576
       ],
-      "compile_s": 0.21,
+      "compile_s": 0.2,
       "tflop": 7.2628,
-      "tflops": 35.55,
+      "tflops": 37.03,
       "peak_gib": 1.634,
       "detail": "img=9216 txt=512 refs=9216 int8 g=256 rot=8",
-      "t_s": 288.2
+      "t_s": 331.8
     },
     {
       "key": "flux2_klein9b/single/plain/bf16@9216",
@@ -3212,19 +3212,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 167.589,
-      "cov_pct": 0.288,
+      "ms": 164.8223,
+      "cov_pct": 0.493,
       "groups": [
-        167.2445,
-        167.589,
-        168.3964
+        163.3683,
+        164.8223,
+        165.2683
       ],
       "compile_s": 0.18,
       "tflop": 5.7939,
-      "tflops": 34.57,
-      "peak_gib": 1.602,
+      "tflops": 35.15,
+      "peak_gib": 1.641,
       "detail": "txt+img=9728 relayed 1/2",
-      "t_s": 291.9
+      "t_s": 335.7
     },
     {
       "key": "flux2_klein9b/single/plain/int8@9216",
@@ -3235,19 +3235,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 153.0545,
-      "cov_pct": 0.116,
+      "ms": 148.7493,
+      "cov_pct": 0.07,
       "groups": [
-        152.7551,
-        153.0545,
-        153.177
+        148.5712,
+        148.7493,
+        148.8195
       ],
-      "compile_s": 0.17,
+      "compile_s": 0.16,
       "tflop": 5.7939,
-      "tflops": 37.86,
-      "peak_gib": 1.399,
+      "tflops": 38.95,
+      "peak_gib": 1.438,
       "detail": "txt+img=9728 int8 g=256 rot=2",
-      "t_s": 294.7
+      "t_s": 338.5
     },
     {
       "key": "flux2_klein9b/single/fill/bf16@9216",
@@ -3258,19 +3258,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 434.1894,
-      "cov_pct": 0.082,
+      "ms": 418.438,
+      "cov_pct": 0.345,
       "groups": [
-        434.0251,
-        434.1894,
-        434.8526
+        415.4271,
+        418.438,
+        418.5289
       ],
-      "compile_s": 0.45,
+      "compile_s": 0.44,
       "tflop": 14.1433,
-      "tflops": 32.57,
-      "peak_gib": 3.529,
+      "tflops": 33.8,
+      "peak_gib": 3.603,
       "detail": "txt+img=18944 relayed 1/2",
-      "t_s": 301.4
+      "t_s": 345.2
     },
     {
       "key": "flux2_klein9b/single/fill/int8@9216",
@@ -3281,19 +3281,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 400.3153,
-      "cov_pct": 0.07,
+      "ms": 384.1439,
+      "cov_pct": 0.198,
       "groups": [
-        399.8648,
-        400.3153,
-        400.5344
+        383.0462,
+        384.1439,
+        384.9027
       ],
-      "compile_s": 0.42,
+      "compile_s": 0.41,
       "tflop": 14.1433,
-      "tflops": 35.33,
+      "tflops": 36.82,
       "peak_gib": 3.615,
       "detail": "txt+img=18944 int8 g=256 rot=2",
-      "t_s": 306.9
+      "t_s": 350.7
     },
     {
       "key": "flux2_klein9b/single/read/bf16@9216",
@@ -3304,19 +3304,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 222.0871,
-      "cov_pct": 0.178,
+      "ms": 214.0756,
+      "cov_pct": 0.497,
       "groups": [
-        221.525,
-        222.0871,
-        222.4888
+        212.2702,
+        214.0756,
+        214.7959
       ],
-      "compile_s": 0.24,
+      "compile_s": 0.23,
       "tflop": 7.2628,
-      "tflops": 32.7,
-      "peak_gib": 1.966,
+      "tflops": 33.93,
+      "peak_gib": 2.074,
       "detail": "txt+img=9728 relayed 1/2",
-      "t_s": 311.3
+      "t_s": 355.1
     },
     {
       "key": "flux2_klein9b/single/read/int8@9216",
@@ -3327,19 +3327,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 206.1909,
-      "cov_pct": 0.249,
+      "ms": 198.6903,
+      "cov_pct": 0.18,
       "groups": [
-        206.1844,
-        206.1909,
-        207.2793
+        198.366,
+        198.6903,
+        199.2321
       ],
-      "compile_s": 0.22,
+      "compile_s": 0.21,
       "tflop": 7.2628,
-      "tflops": 35.22,
+      "tflops": 36.55,
       "peak_gib": 1.911,
       "detail": "txt+img=9728 int8 g=256 rot=2",
-      "t_s": 314.7
+      "t_s": 358.5
     },
     {
       "key": "flux2_klein4b/double/plain/bf16@9216",
@@ -3350,19 +3350,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 96.584,
-      "cov_pct": 0.088,
+      "ms": 93.4989,
+      "cov_pct": 0.298,
       "groups": [
-        96.5831,
-        96.584,
-        96.7641
+        92.9857,
+        93.4989,
+        93.6318
       ],
       "compile_s": 0.1,
       "tflop": 3.5498,
-      "tflops": 36.75,
+      "tflops": 37.97,
       "peak_gib": 1.127,
       "detail": "img=9216 txt=512 refs=0 relayed 4/8",
-      "t_s": 317.0
+      "t_s": 360.9
     },
     {
       "key": "flux2_klein4b/double/plain/int8@9216",
@@ -3373,19 +3373,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 99.3284,
-      "cov_pct": 0.127,
+      "ms": 96.0561,
+      "cov_pct": 0.126,
       "groups": [
-        99.2087,
-        99.3284,
-        99.5145
+        95.8365,
+        96.0561,
+        96.1192
       ],
       "compile_s": 0.1,
       "tflop": 3.5498,
-      "tflops": 35.74,
+      "tflops": 36.96,
       "peak_gib": 0.898,
       "detail": "img=9216 txt=512 refs=0 int8 g=256 rot=8",
-      "t_s": 319.1
+      "t_s": 363.2
     },
     {
       "key": "flux2_klein4b/double/fill/bf16@9216",
@@ -3396,19 +3396,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 255.2205,
-      "cov_pct": 0.026,
+      "ms": 242.334,
+      "cov_pct": 0.208,
       "groups": [
-        255.1663,
-        255.2205,
-        255.327
+        241.9016,
+        242.334,
+        243.1193
       ],
-      "compile_s": 0.26,
+      "compile_s": 0.25,
       "tflop": 9.0581,
-      "tflops": 35.49,
+      "tflops": 37.38,
       "peak_gib": 2.671,
       "detail": "img=18432 txt=512 refs=9216 relayed 4/8",
-      "t_s": 323.2
+      "t_s": 367.3
     },
     {
       "key": "flux2_klein4b/double/fill/int8@9216",
@@ -3419,19 +3419,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 260.3961,
-      "cov_pct": 0.089,
+      "ms": 248.0236,
+      "cov_pct": 0.053,
       "groups": [
-        259.9357,
-        260.3961,
-        260.454
+        247.8166,
+        248.0236,
+        248.1338
       ],
-      "compile_s": 0.26,
+      "compile_s": 0.25,
       "tflop": 9.0581,
-      "tflops": 34.79,
+      "tflops": 36.52,
       "peak_gib": 2.442,
       "detail": "img=18432 txt=512 refs=9216 int8 g=256 rot=8",
-      "t_s": 327.2
+      "t_s": 371.3
     },
     {
       "key": "flux2_klein4b/double/read/bf16@9216",
@@ -3442,19 +3442,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 130.8699,
-      "cov_pct": 0.353,
+      "ms": 124.7004,
+      "cov_pct": 0.108,
       "groups": [
-        130.3246,
-        130.8699,
-        131.4573
+        124.695,
+        124.7004,
+        124.9828
       ],
       "compile_s": 0.13,
       "tflop": 4.6514,
-      "tflops": 35.54,
+      "tflops": 37.3,
       "peak_gib": 1.4,
       "detail": "img=9216 txt=512 refs=9216 relayed 4/8",
-      "t_s": 329.8
+      "t_s": 374.0
     },
     {
       "key": "flux2_klein4b/double/read/int8@9216",
@@ -3465,19 +3465,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 133.6387,
-      "cov_pct": 0.148,
+      "ms": 127.5326,
+      "cov_pct": 0.314,
       "groups": [
-        133.3879,
-        133.6387,
-        133.8733
+        127.5174,
+        127.5326,
+        128.3768
       ],
-      "compile_s": 0.14,
+      "compile_s": 0.13,
       "tflop": 4.6514,
-      "tflops": 34.81,
+      "tflops": 36.47,
       "peak_gib": 1.17,
       "detail": "img=9216 txt=512 refs=9216 int8 g=256 rot=8",
-      "t_s": 332.4
+      "t_s": 376.7
     },
     {
       "key": "flux2_klein4b/single/plain/bf16@9216",
@@ -3488,19 +3488,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 96.6157,
-      "cov_pct": 1.072,
+      "ms": 93.1049,
+      "cov_pct": 0.026,
       "groups": [
-        96.5096,
-        96.6157,
-        98.7744
+        93.0722,
+        93.1049,
+        93.1318
       ],
       "compile_s": 0.1,
       "tflop": 3.5498,
-      "tflops": 36.74,
-      "peak_gib": 1.147,
+      "tflops": 38.13,
+      "peak_gib": 1.176,
       "detail": "txt+img=9728 relayed 1/2",
-      "t_s": 334.6
+      "t_s": 379.0
     },
     {
       "key": "flux2_klein4b/single/plain/int8@9216",
@@ -3511,19 +3511,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 95.9292,
-      "cov_pct": 0.152,
+      "ms": 92.7825,
+      "cov_pct": 0.328,
       "groups": [
-        95.8838,
-        95.9292,
-        96.2126
+        92.5746,
+        92.7825,
+        93.2989
       ],
       "compile_s": 0.1,
       "tflop": 3.5498,
-      "tflops": 37.0,
-      "peak_gib": 1.033,
+      "tflops": 38.26,
+      "peak_gib": 1.062,
       "detail": "txt+img=9728 int8 g=256 rot=2",
-      "t_s": 336.7
+      "t_s": 381.3
     },
     {
       "key": "flux2_klein4b/single/fill/bf16@9216",
@@ -3534,19 +3534,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 259.0692,
-      "cov_pct": 0.182,
+      "ms": 245.7266,
+      "cov_pct": 0.178,
       "groups": [
-        258.2249,
-        259.0692,
-        259.3285
+        245.1572,
+        245.7266,
+        246.2293
       ],
-      "compile_s": 0.27,
+      "compile_s": 0.26,
       "tflop": 9.0581,
-      "tflops": 34.96,
-      "peak_gib": 2.6,
+      "tflops": 36.86,
+      "peak_gib": 2.656,
       "detail": "txt+img=18944 relayed 1/2",
-      "t_s": 340.8
+      "t_s": 385.3
     },
     {
       "key": "flux2_klein4b/single/fill/int8@9216",
@@ -3557,19 +3557,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 259.1415,
-      "cov_pct": 0.156,
+      "ms": 246.3456,
+      "cov_pct": 0.351,
       "groups": [
-        258.595,
-        259.1415,
-        259.5856
+        245.8929,
+        246.3456,
+        247.9114
       ],
-      "compile_s": 0.27,
+      "compile_s": 0.26,
       "tflop": 9.0581,
-      "tflops": 34.95,
+      "tflops": 36.77,
       "peak_gib": 2.701,
       "detail": "txt+img=18944 int8 g=256 rot=2",
-      "t_s": 344.7
+      "t_s": 389.2
     },
     {
       "key": "flux2_klein4b/single/read/bf16@9216",
@@ -3580,19 +3580,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 133.8574,
-      "cov_pct": 0.228,
+      "ms": 127.6581,
+      "cov_pct": 0.105,
       "groups": [
-        133.7774,
-        133.8574,
-        134.4631
+        127.5287,
+        127.6581,
+        127.8554
       ],
       "compile_s": 0.14,
       "tflop": 4.6514,
-      "tflops": 34.75,
-      "peak_gib": 1.425,
+      "tflops": 36.44,
+      "peak_gib": 1.507,
       "detail": "txt+img=9728 relayed 1/2",
-      "t_s": 347.3
+      "t_s": 391.9
     },
     {
       "key": "flux2_klein4b/single/read/int8@9216",
@@ -3603,19 +3603,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 133.8691,
-      "cov_pct": 0.334,
+      "ms": 127.7768,
+      "cov_pct": 0.111,
       "groups": [
-        133.6583,
-        133.8691,
-        134.6947
+        127.5231,
+        127.7768,
+        127.8567
       ],
-      "compile_s": 0.14,
+      "compile_s": 0.13,
       "tflop": 4.6514,
-      "tflops": 34.75,
+      "tflops": 36.4,
       "peak_gib": 1.418,
       "detail": "txt+img=9728 int8 g=256 rot=2",
-      "t_s": 349.9
+      "t_s": 394.6
     },
     {
       "key": "flux3/joint/plain/bf16@9216",
@@ -3626,19 +3626,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 95.6616,
-      "cov_pct": 0.415,
+      "ms": 91.2963,
+      "cov_pct": 0.116,
       "groups": [
-        94.8915,
-        95.6616,
-        95.7883
+        91.2152,
+        91.2963,
+        91.4692
       ],
-      "compile_s": 0.7,
+      "compile_s": 0.88,
       "tflop": 3.5498,
-      "tflops": 37.11,
-      "peak_gib": 0.926,
+      "tflops": 38.88,
+      "peak_gib": 0.925,
       "detail": "img=9216 txt=512 spans=2 relayed 2/4",
-      "t_s": 352.6
+      "t_s": 397.6
     },
     {
       "key": "flux3/joint/plain/int8@9216",
@@ -3649,19 +3649,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 96.9201,
-      "cov_pct": 0.044,
+      "ms": 93.6091,
+      "cov_pct": 0.043,
       "groups": [
-        96.856,
-        96.9201,
-        96.9589
+        93.5357,
+        93.6091,
+        93.6287
       ],
-      "compile_s": 0.5,
+      "compile_s": 0.77,
       "tflop": 3.5498,
-      "tflops": 36.63,
+      "tflops": 37.92,
       "peak_gib": 0.81,
       "detail": "img=9216 txt=512 spans=2 int8 g=256 rot=4",
-      "t_s": 355.2
+      "t_s": 400.5
     },
     {
       "key": "flux3/joint/edit/bf16@9216",
@@ -3672,19 +3672,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 248.4882,
-      "cov_pct": 0.237,
+      "ms": 235.5631,
+      "cov_pct": 0.298,
       "groups": [
-        247.4834,
-        248.4882,
-        248.8791
+        234.1025,
+        235.5631,
+        235.6115
       ],
-      "compile_s": 0.9,
+      "compile_s": 1.13,
       "tflop": 9.0581,
-      "tflops": 36.45,
-      "peak_gib": 1.511,
+      "tflops": 38.45,
+      "peak_gib": 1.51,
       "detail": "img=9216 refs=9216 txt=512 spans=3 relayed 2/4",
-      "t_s": 359.6
+      "t_s": 405.2
     },
     {
       "key": "flux3/joint/edit/int8@9216",
@@ -3695,19 +3695,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 252.0535,
-      "cov_pct": 0.059,
+      "ms": 239.4016,
+      "cov_pct": 0.136,
       "groups": [
-        251.947,
-        252.0535,
-        252.304
+        238.7395,
+        239.4016,
+        239.4556
       ],
-      "compile_s": 0.74,
+      "compile_s": 1.03,
       "tflop": 9.0581,
-      "tflops": 35.94,
-      "peak_gib": 1.396,
+      "tflops": 37.84,
+      "peak_gib": 1.395,
       "detail": "img=9216 refs=9216 txt=512 spans=3 int8 g=256 rot=4",
-      "t_s": 364.0
+      "t_s": 409.9
     },
     {
       "key": "flux3/early_image/plain/bf16@9216",
@@ -3718,19 +3718,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 87.2426,
-      "cov_pct": 0.272,
+      "ms": 84.8393,
+      "cov_pct": 0.504,
       "groups": [
-        87.1813,
-        87.2426,
-        87.7137
+        84.2192,
+        84.8393,
+        85.2603
       ],
       "compile_s": 0.17,
       "tflop": 3.305,
-      "tflops": 37.88,
+      "tflops": 38.96,
       "peak_gib": 0.891,
       "detail": "img=9216 spans=1 relayed 2/4",
-      "t_s": 366.1
+      "t_s": 412.2
     },
     {
       "key": "flux3/early_image/plain/int8@9216",
@@ -3741,19 +3741,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 89.4201,
-      "cov_pct": 0.043,
+      "ms": 86.5749,
+      "cov_pct": 0.085,
       "groups": [
-        89.3674,
-        89.4201,
-        89.4607
+        86.5552,
+        86.5749,
+        86.7203
       ],
       "compile_s": 0.09,
       "tflop": 3.305,
-      "tflops": 36.96,
+      "tflops": 38.17,
       "peak_gib": 0.777,
       "detail": "img=9216 spans=1 int8 g=256 rot=4",
-      "t_s": 368.2
+      "t_s": 414.4
     },
     {
       "key": "moss_image/joint/plain/bf16@9216",
@@ -3764,19 +3764,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 93.5019,
-      "cov_pct": 0.239,
+      "ms": 90.4218,
+      "cov_pct": 0.105,
       "groups": [
-        93.249,
-        93.5019,
-        93.7961
+        90.2917,
+        90.4218,
+        90.5227
       ],
-      "compile_s": 0.38,
+      "compile_s": 0.61,
       "tflop": 3.3662,
-      "tflops": 36.0,
+      "tflops": 37.23,
       "peak_gib": 0.848,
       "detail": "img=9216 txt=512",
-      "t_s": 370.6
+      "t_s": 417.1
     },
     {
       "key": "moss_image/joint/plain/int8@9216",
@@ -3787,19 +3787,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 92.7978,
-      "cov_pct": 0.068,
+      "ms": 89.3834,
+      "cov_pct": 0.024,
       "groups": [
-        92.784,
-        92.7978,
-        92.9238
+        89.3602,
+        89.3834,
+        89.4131
       ],
-      "compile_s": 0.35,
+      "compile_s": 0.62,
       "tflop": 3.3662,
-      "tflops": 36.27,
+      "tflops": 37.66,
       "peak_gib": 0.743,
       "detail": "img=9216 txt=512 int8 g=256 rot=4",
-      "t_s": 373.0
+      "t_s": 419.9
     },
     {
       "key": "fibo2/block/plain/bf16@9216",
@@ -3810,19 +3810,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9536,
-      "ms": 109.6911,
-      "cov_pct": 0.279,
+      "ms": 106.1206,
+      "cov_pct": 0.15,
       "groups": [
-        109.5401,
-        109.6911,
-        110.2533
+        105.8241,
+        106.1206,
+        106.1922
       ],
       "compile_s": 0.16,
       "tflop": 4.2784,
-      "tflops": 39.0,
+      "tflops": 40.32,
       "peak_gib": 1.031,
       "detail": "gist=320 img=9216 refs=0 rows=1 relayed 3/5",
-      "t_s": 375.3
+      "t_s": 422.3
     },
     {
       "key": "fibo2/block/plain/int8@9216",
@@ -3833,19 +3833,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9536,
-      "ms": 114.8221,
-      "cov_pct": 0.097,
+      "ms": 111.7335,
+      "cov_pct": 0.072,
       "groups": [
-        114.8052,
-        114.8221,
-        115.0506
+        111.6426,
+        111.7335,
+        111.8405
       ],
       "compile_s": 0.12,
       "tflop": 4.2784,
-      "tflops": 37.26,
+      "tflops": 38.29,
       "peak_gib": 0.883,
       "detail": "gist=320 img=9216 refs=0 rows=1 int8 g=256 rot=5",
-      "t_s": 377.7
+      "t_s": 424.8
     },
     {
       "key": "fibo2/block/fill/bf16@9216",
@@ -3856,19 +3856,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18752,
-      "ms": 295.5898,
-      "cov_pct": 0.292,
+      "ms": 280.4069,
+      "cov_pct": 0.142,
       "groups": [
-        294.4042,
-        295.5898,
-        296.5104
+        279.9916,
+        280.4069,
+        280.9617
       ],
-      "compile_s": 0.6,
+      "compile_s": 0.59,
       "tflop": 10.8908,
-      "tflops": 36.84,
+      "tflops": 38.84,
       "peak_gib": 2.04,
       "detail": "gist=320 img=9216 refs=9216 rows=2 cache=18752 relayed 3/5",
-      "t_s": 382.3
+      "t_s": 429.5
     },
     {
       "key": "fibo2/block/fill/int8@9216",
@@ -3879,19 +3879,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18752,
-      "ms": 305.893,
-      "cov_pct": 0.085,
+      "ms": 292.6311,
+      "cov_pct": 0.109,
       "groups": [
-        305.4627,
-        305.893,
-        306.0863
+        292.1189,
+        292.6311,
+        292.887
       ],
-      "compile_s": 0.56,
+      "compile_s": 0.55,
       "tflop": 10.8908,
-      "tflops": 35.6,
+      "tflops": 37.22,
       "peak_gib": 1.891,
       "detail": "gist=320 img=9216 refs=9216 rows=2 cache=18752 int8 g=256 rot=5",
-      "t_s": 387.1
+      "t_s": 434.2
     },
     {
       "key": "fibo2/block/read/bf16@9216",
@@ -3902,19 +3902,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9536,
-      "ms": 151.6599,
-      "cov_pct": 0.295,
+      "ms": 144.8784,
+      "cov_pct": 0.354,
       "groups": [
-        151.2558,
-        151.6599,
-        152.3395
+        144.4897,
+        144.8784,
+        145.7194
       ],
       "compile_s": 0.47,
       "tflop": 5.5383,
-      "tflops": 36.52,
+      "tflops": 38.23,
       "peak_gib": 1.356,
       "detail": "gist=320 img=9216 refs=9216 rows=2 cache=18752 relayed 3/5",
-      "t_s": 390.2
+      "t_s": 437.4
     },
     {
       "key": "fibo2/block/read/int8@9216",
@@ -3925,19 +3925,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9536,
-      "ms": 156.6285,
-      "cov_pct": 0.088,
+      "ms": 150.7884,
+      "cov_pct": 0.115,
       "groups": [
-        156.4,
-        156.6285,
-        156.7286
+        150.4681,
+        150.7884,
+        150.872
       ],
       "compile_s": 0.45,
       "tflop": 5.5383,
-      "tflops": 35.36,
+      "tflops": 36.73,
       "peak_gib": 1.207,
       "detail": "gist=320 img=9216 refs=9216 rows=2 cache=18752 int8 g=256 rot=5",
-      "t_s": 393.3
+      "t_s": 440.7
     },
     {
       "key": "fibo2/injection/plain/bf16@9216",
@@ -3948,19 +3948,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9536,
-      "ms": 127.0951,
-      "cov_pct": 0.163,
+      "ms": 123.7839,
+      "cov_pct": 0.083,
       "groups": [
-        126.6709,
-        127.0951,
-        127.1214
+        123.6184,
+        123.7839,
+        123.8667
       ],
-      "compile_s": 0.18,
+      "compile_s": 0.17,
       "tflop": 4.8948,
-      "tflops": 38.51,
+      "tflops": 39.54,
       "peak_gib": 1.188,
       "detail": "gist=320 img=9216 refs=0 txt=512 rows=1 relayed 3/8",
-      "t_s": 395.9
+      "t_s": 443.3
     },
     {
       "key": "fibo2/injection/plain/int8@9216",
@@ -3971,19 +3971,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9536,
-      "ms": 133.557,
-      "cov_pct": 0.157,
+      "ms": 130.0724,
+      "cov_pct": 0.101,
       "groups": [
-        133.3063,
-        133.557,
-        133.8206
+        130.0181,
+        130.0724,
+        130.3188
       ],
       "compile_s": 0.14,
       "tflop": 4.8948,
-      "tflops": 36.65,
+      "tflops": 37.63,
       "peak_gib": 0.967,
       "detail": "gist=320 img=9216 refs=0 txt=512 rows=1 int8 g=256 rot=8",
-      "t_s": 398.5
+      "t_s": 446.1
     },
     {
       "key": "fibo2/injection/fill/bf16@9216",
@@ -3994,19 +3994,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18752,
-      "ms": 326.1993,
-      "cov_pct": 0.202,
+      "ms": 312.1561,
+      "cov_pct": 0.101,
       "groups": [
-        325.7355,
-        326.1993,
-        327.3076
+        312.1317,
+        312.1561,
+        312.8156
       ],
-      "compile_s": 0.39,
+      "compile_s": 0.6,
       "tflop": 12.0483,
-      "tflops": 36.94,
+      "tflops": 38.6,
       "peak_gib": 2.197,
       "detail": "gist=320 img=9216 refs=9216 txt=512 rows=2 cache=18752 relayed 3/8",
-      "t_s": 403.3
+      "t_s": 451.1
     },
     {
       "key": "fibo2/injection/fill/int8@9216",
@@ -4017,19 +4017,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18752,
-      "ms": 340.1253,
-      "cov_pct": 0.079,
+      "ms": 326.3476,
+      "cov_pct": 0.07,
       "groups": [
-        339.7816,
-        340.1253,
-        340.4358
+        326.0081,
+        326.3476,
+        326.5653
       ],
-      "compile_s": 0.41,
+      "compile_s": 0.65,
       "tflop": 12.0483,
-      "tflops": 35.42,
+      "tflops": 36.92,
       "peak_gib": 1.975,
       "detail": "gist=320 img=9216 refs=9216 txt=512 rows=2 cache=18752 int8 g=256 rot=8",
-      "t_s": 408.2
+      "t_s": 456.3
     },
     {
       "key": "fibo2/injection/read/bf16@9216",
@@ -4040,19 +4040,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9536,
-      "ms": 168.4913,
-      "cov_pct": 0.246,
+      "ms": 161.9268,
+      "cov_pct": 0.031,
       "groups": [
-        168.2312,
-        168.4913,
-        169.2137
+        161.8236,
+        161.9268,
+        161.9316
       ],
-      "compile_s": 0.33,
+      "compile_s": 0.56,
       "tflop": 6.1547,
-      "tflops": 36.53,
+      "tflops": 38.01,
       "peak_gib": 1.513,
       "detail": "gist=320 img=9216 refs=9216 txt=512 rows=2 cache=18752 relayed 3/8",
-      "t_s": 411.4
+      "t_s": 459.8
     },
     {
       "key": "fibo2/injection/read/int8@9216",
@@ -4063,19 +4063,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9536,
-      "ms": 175.2227,
-      "cov_pct": 0.071,
+      "ms": 168.4726,
+      "cov_pct": 0.066,
       "groups": [
-        175.0514,
-        175.2227,
-        175.3544
+        168.4654,
+        168.4726,
+        168.7047
       ],
-      "compile_s": 0.34,
+      "compile_s": 0.58,
       "tflop": 6.1547,
-      "tflops": 35.12,
-      "peak_gib": 1.29,
+      "tflops": 36.53,
+      "peak_gib": 1.291,
       "detail": "gist=320 img=9216 refs=9216 txt=512 rows=2 cache=18752 int8 g=256 rot=8",
-      "t_s": 414.6
+      "t_s": 463.4
     },
     {
       "key": "fibo2/noise_refiner/plain/bf16@9216",
@@ -4086,19 +4086,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 105.0156,
-      "cov_pct": 0.221,
+      "ms": 101.0183,
+      "cov_pct": 0.049,
       "groups": [
-        104.5768,
-        105.0156,
-        105.1071
+        100.9884,
+        101.0183,
+        101.1046
       ],
       "compile_s": 0.15,
       "tflop": 4.0926,
-      "tflops": 38.97,
+      "tflops": 40.51,
       "peak_gib": 1.009,
       "detail": "img=9216 refs=0 rows=1 span=none relayed 3/5",
-      "t_s": 417.0
+      "t_s": 465.8
     },
     {
       "key": "fibo2/noise_refiner/plain/int8@9216",
@@ -4109,19 +4109,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 109.6235,
-      "cov_pct": 0.062,
+      "ms": 106.6502,
+      "cov_pct": 0.068,
       "groups": [
-        109.5233,
-        109.6235,
-        109.6886
+        106.5019,
+        106.6502,
+        106.6625
       ],
-      "compile_s": 0.12,
+      "compile_s": 0.11,
       "tflop": 4.0926,
-      "tflops": 37.33,
+      "tflops": 38.37,
       "peak_gib": 0.861,
       "detail": "img=9216 refs=0 rows=1 span=none int8 g=256 rot=5",
-      "t_s": 419.4
+      "t_s": 468.3
     },
     {
       "key": "fibo2/noise_refiner/fill/bf16@9216",
@@ -4132,19 +4132,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18432,
-      "ms": 287.281,
-      "cov_pct": 0.14,
+      "ms": 272.9346,
+      "cov_pct": 0.389,
       "groups": [
-        286.7956,
-        287.281,
-        287.7798
+        272.427,
+        272.9346,
+        274.8967
       ],
-      "compile_s": 0.33,
+      "compile_s": 0.32,
       "tflop": 10.6204,
-      "tflops": 36.97,
+      "tflops": 38.91,
       "peak_gib": 2.011,
       "detail": "img=9216 refs=9216 rows=2 cache=18432 span=0-9216 relayed 3/5",
-      "t_s": 423.7
+      "t_s": 472.7
     },
     {
       "key": "fibo2/noise_refiner/fill/int8@9216",
@@ -4155,19 +4155,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18432,
-      "ms": 298.2088,
-      "cov_pct": 0.067,
+      "ms": 285.0553,
+      "cov_pct": 0.039,
       "groups": [
-        297.875,
-        298.2088,
-        298.3511
+        284.9436,
+        285.0553,
+        285.217
       ],
-      "compile_s": 0.3,
+      "compile_s": 0.29,
       "tflop": 10.6204,
-      "tflops": 35.61,
+      "tflops": 37.26,
       "peak_gib": 1.863,
       "detail": "img=9216 refs=9216 rows=2 cache=18432 span=0-9216 int8 g=256 rot=5",
-      "t_s": 428.1
+      "t_s": 477.1
     },
     {
       "key": "fibo2/noise_refiner/read/bf16@9216",
@@ -4178,19 +4178,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 143.6769,
-      "cov_pct": 0.213,
+      "ms": 137.0344,
+      "cov_pct": 0.301,
       "groups": [
-        143.2462,
-        143.6769,
-        143.9937
+        136.5525,
+        137.0344,
+        137.5636
       ],
       "compile_s": 0.19,
       "tflop": 5.3102,
-      "tflops": 36.96,
+      "tflops": 38.75,
       "peak_gib": 1.328,
       "detail": "img=9216 refs=9216 rows=2 cache=18432 span=0-9216 relayed 3/5",
-      "t_s": 430.9
+      "t_s": 480.0
     },
     {
       "key": "fibo2/noise_refiner/read/int8@9216",
@@ -4201,19 +4201,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9216,
-      "ms": 148.2564,
-      "cov_pct": 0.112,
+      "ms": 141.9966,
+      "cov_pct": 0.031,
       "groups": [
-        148.1982,
-        148.2564,
-        148.5771
+        141.9423,
+        141.9966,
+        142.0517
       ],
       "compile_s": 0.15,
       "tflop": 5.3102,
-      "tflops": 35.82,
+      "tflops": 37.4,
       "peak_gib": 1.179,
       "detail": "img=9216 refs=9216 rows=2 cache=18432 span=0-9216 int8 g=256 rot=5",
-      "t_s": 433.7
+      "t_s": 482.9
     },
     {
       "key": "ideogram46/joint/plain/bf16@9216",
@@ -4224,19 +4224,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 180.3659,
-      "cov_pct": 0.215,
+      "ms": 177.056,
+      "cov_pct": 0.212,
       "groups": [
-        179.6841,
-        180.3659,
-        180.5992
+        176.4538,
+        177.056,
+        177.3545
       ],
-      "compile_s": 0.22,
+      "compile_s": 0.21,
       "tflop": 6.8857,
-      "tflops": 38.18,
+      "tflops": 38.89,
       "peak_gib": 1.41,
       "detail": "txt=512 img=9216 relayed 2/6",
-      "t_s": 436.9
+      "t_s": 486.2
     },
     {
       "key": "ideogram46/joint/plain/int8@9216",
@@ -4247,19 +4247,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 188.0116,
-      "cov_pct": 0.093,
+      "ms": 184.644,
+      "cov_pct": 0.074,
       "groups": [
-        187.8651,
-        188.0116,
-        188.2879
+        184.4889,
+        184.644,
+        184.8243
       ],
       "compile_s": 0.2,
       "tflop": 6.8857,
-      "tflops": 36.62,
+      "tflops": 37.29,
       "peak_gib": 1.069,
       "detail": "txt=512 img=9216 int8 g=256 rot=6",
-      "t_s": 440.1
+      "t_s": 489.5
     },
     {
       "key": "ideogram46/joint/edit/bf16@9216",
@@ -4270,19 +4270,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 12032,
-      "ms": 242.2024,
-      "cov_pct": 0.111,
+      "ms": 233.8004,
+      "cov_pct": 0.048,
       "groups": [
-        242.0174,
-        242.2024,
-        242.6579
+        233.6463,
+        233.8004,
+        233.9195
       ],
-      "compile_s": 0.28,
+      "compile_s": 0.27,
       "tflop": 9.0275,
-      "tflops": 37.27,
+      "tflops": 38.61,
       "peak_gib": 1.609,
       "detail": "txt=512 refs=2304 img=9216 relayed 2/6",
-      "t_s": 444.0
+      "t_s": 493.4
     },
     {
       "key": "ideogram46/joint/edit/int8@9216",
@@ -4293,19 +4293,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 12032,
-      "ms": 252.7355,
-      "cov_pct": 0.058,
+      "ms": 244.4225,
+      "cov_pct": 0.272,
       "groups": [
-        252.5887,
-        252.7355,
-        252.9485
+        244.3412,
+        244.4225,
+        245.7942
       ],
-      "compile_s": 0.27,
+      "compile_s": 0.26,
       "tflop": 9.0275,
-      "tflops": 35.72,
+      "tflops": 36.93,
       "peak_gib": 1.245,
       "detail": "txt=512 refs=2304 img=9216 int8 g=256 rot=6",
-      "t_s": 447.9
+      "t_s": 497.4
     },
     {
       "key": "h3_image/block/plain/bf16@9216",
@@ -4316,19 +4316,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 271.4113,
-      "cov_pct": 0.324,
+      "ms": 262.8253,
+      "cov_pct": 0.407,
       "groups": [
-        270.586,
-        271.4113,
-        272.7213
+        261.5702,
+        262.8253,
+        264.1918
       ],
-      "compile_s": 0.69,
+      "compile_s": 1.03,
       "tflop": 10.2277,
-      "tflops": 37.68,
+      "tflops": 38.91,
       "peak_gib": 1.88,
       "detail": "2 spans of 9728 relayed 3/5",
-      "t_s": 452.5
+      "t_s": 502.5
     },
     {
       "key": "h3_image/block/plain/int8@9216",
@@ -4339,19 +4339,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 266.4614,
-      "cov_pct": 0.096,
+      "ms": 259.4423,
+      "cov_pct": 0.197,
       "groups": [
-        266.0545,
-        266.4614,
-        266.6682
+        259.1338,
+        259.4423,
+        260.3406
       ],
-      "compile_s": 0.61,
+      "compile_s": 0.96,
       "tflop": 10.2277,
-      "tflops": 38.38,
+      "tflops": 39.42,
       "peak_gib": 1.52,
       "detail": "2 spans of 9728 int8 g=256 rot=4",
-      "t_s": 457.0
+      "t_s": 507.4
     },
     {
       "key": "h3_image/block/fill/bf16@9216",
@@ -4362,19 +4362,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 697.4556,
-      "cov_pct": 0.3,
+      "ms": 665.6682,
+      "cov_pct": 0.189,
       "groups": [
-        693.4531,
-        697.4556,
-        698.216
+        663.3278,
+        665.6682,
+        666.241
       ],
-      "compile_s": 1.12,
+      "compile_s": 1.11,
       "tflop": 24.9229,
-      "tflops": 35.73,
-      "peak_gib": 3.465,
+      "tflops": 37.44,
+      "peak_gib": 3.596,
       "detail": "3 spans of 18944 relayed 3/5",
-      "t_s": 466.3
+      "t_s": 516.5
     },
     {
       "key": "h3_image/block/fill/int8@9216",
@@ -4385,19 +4385,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 18944,
-      "ms": 682.4143,
-      "cov_pct": 0.984,
+      "ms": 652.4664,
+      "cov_pct": 0.868,
       "groups": [
-        680.6861,
-        682.4143,
-        695.7982
+        651.7288,
+        652.4664,
+        664.1608
       ],
-      "compile_s": 0.69,
+      "compile_s": 0.66,
       "tflop": 24.9229,
-      "tflops": 36.52,
-      "peak_gib": 3.106,
+      "tflops": 38.2,
+      "peak_gib": 3.236,
       "detail": "3 spans of 18944 int8 g=256 rot=4",
-      "t_s": 475.1
+      "t_s": 525.1
     },
     {
       "key": "h3_image/block/read/bf16@9216",
@@ -4408,19 +4408,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 355.616,
-      "cov_pct": 0.355,
+      "ms": 341.5085,
+      "cov_pct": 0.408,
       "groups": [
-        353.898,
-        355.616,
-        356.9811
+        340.5912,
+        341.5085,
+        343.9013
       ],
-      "compile_s": 0.62,
+      "compile_s": 0.6,
       "tflop": 12.7982,
-      "tflops": 35.99,
-      "peak_gib": 2.417,
+      "tflops": 37.48,
+      "peak_gib": 2.608,
       "detail": "2 spans of 18944 relayed 3/5",
-      "t_s": 480.5
+      "t_s": 530.6
     },
     {
       "key": "h3_image/block/read/int8@9216",
@@ -4431,19 +4431,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9728,
-      "ms": 352.9989,
-      "cov_pct": 0.231,
+      "ms": 338.5562,
+      "cov_pct": 0.061,
       "groups": [
-        351.3071,
-        352.9989,
-        353.0634
+        338.3857,
+        338.5562,
+        338.8861
       ],
-      "compile_s": 0.36,
+      "compile_s": 0.34,
       "tflop": 12.7982,
-      "tflops": 36.26,
-      "peak_gib": 2.058,
+      "tflops": 37.8,
+      "peak_gib": 2.249,
       "detail": "2 spans of 18944 int8 g=256 rot=4",
-      "t_s": 485.6
+      "t_s": 535.7
     },
     {
       "key": "wan22/block/plain/bf16@9216",
@@ -4454,19 +4454,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9261,
-      "ms": 196.2357,
-      "cov_pct": 0.046,
+      "ms": 191.025,
+      "cov_pct": 0.096,
       "groups": [
-        196.0559,
-        196.2357,
-        196.2582
+        190.8564,
+        191.025,
+        191.3007
       ],
       "compile_s": 0.2,
       "tflop": 7.4434,
-      "tflops": 37.93,
+      "tflops": 38.97,
       "peak_gib": 1.401,
       "detail": "5120w 21x21x21 txt=512",
-      "t_s": 489.0
+      "t_s": 539.2
     },
     {
       "key": "wan22/block/plain/int8@9216",
@@ -4477,19 +4477,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9261,
-      "ms": 204.7794,
-      "cov_pct": 0.062,
+      "ms": 200.0637,
+      "cov_pct": 0.048,
       "groups": [
-        204.53,
-        204.7794,
-        204.8186
+        199.9999,
+        200.0637,
+        200.2293
       ],
-      "compile_s": 0.22,
+      "compile_s": 0.21,
       "tflop": 7.4434,
-      "tflops": 36.35,
+      "tflops": 37.21,
       "peak_gib": 1.043,
       "detail": "5120w 21x21x21 txt=512 int8 g=256 rot=10",
-      "t_s": 492.5
+      "t_s": 542.8
     },
     {
       "key": "wan22/block_i2v/plain/bf16@9216",
@@ -4500,19 +4500,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9261,
-      "ms": 200.0291,
-      "cov_pct": 0.374,
+      "ms": 195.012,
+      "cov_pct": 0.082,
       "groups": [
-        198.9218,
-        200.0291,
-        200.7405
+        194.7258,
+        195.012,
+        195.1033
       ],
       "compile_s": 0.2,
       "tflop": 7.4434,
-      "tflops": 37.21,
+      "tflops": 38.17,
       "peak_gib": 1.931,
       "detail": "5120w 21x21x21 txt=512",
-      "t_s": 495.9
+      "t_s": 546.3
     },
     {
       "key": "wan22/block_i2v/plain/int8@9216",
@@ -4523,19 +4523,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9261,
-      "ms": 209.1206,
-      "cov_pct": 0.191,
+      "ms": 205.263,
+      "cov_pct": 0.258,
       "groups": [
-        208.5897,
-        209.1206,
-        209.5688
+        204.2635,
+        205.263,
+        205.4744
       ],
       "compile_s": 0.21,
       "tflop": 7.4434,
-      "tflops": 35.59,
+      "tflops": 36.26,
       "peak_gib": 1.573,
       "detail": "5120w 21x21x21 txt=512 int8 g=256 rot=10",
-      "t_s": 499.4
+      "t_s": 550.0
     },
     {
       "key": "wan22/block_5b/plain/bf16@9216",
@@ -4546,19 +4546,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9261,
-      "ms": 112.7691,
-      "cov_pct": 0.081,
+      "ms": 109.5266,
+      "cov_pct": 0.312,
       "groups": [
-        112.6609,
-        112.7691,
-        112.8834
+        109.2265,
+        109.5266,
+        110.0534
       ],
-      "compile_s": 0.16,
+      "compile_s": 0.15,
       "tflop": 3.8124,
-      "tflops": 33.81,
+      "tflops": 34.81,
       "peak_gib": 0.998,
       "detail": "3072w 21x21x21 txt=512 relayed 1/10",
-      "t_s": 501.9
+      "t_s": 552.6
     },
     {
       "key": "wan22/block_5b/plain/int8@9216",
@@ -4569,19 +4569,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9261,
-      "ms": 111.0833,
-      "cov_pct": 0.049,
+      "ms": 108.5454,
+      "cov_pct": 0.039,
       "groups": [
-        111.0071,
-        111.0833,
-        111.1397
+        108.4795,
+        108.5454,
+        108.5811
       ],
-      "compile_s": 0.12,
+      "compile_s": 0.11,
       "tflop": 3.8124,
-      "tflops": 34.32,
+      "tflops": 35.12,
       "peak_gib": 0.773,
       "detail": "3072w 21x21x21 txt=512 int8 g=256 rot=10",
-      "t_s": 504.3
+      "t_s": 555.1
     },
     {
       "key": "ltx/av/plain/bf16@9216",
@@ -4592,19 +4592,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9342,
-      "ms": 211.2121,
-      "cov_pct": 0.27,
+      "ms": 207.7152,
+      "cov_pct": 0.4,
       "groups": [
-        210.4661,
-        211.2121,
-        211.8638
+        207.6405,
+        207.7152,
+        209.442
       ],
-      "compile_s": 1.29,
+      "compile_s": 3.82,
       "tflop": 6.5067,
-      "tflops": 30.81,
+      "tflops": 31.33,
       "peak_gib": 1.792,
       "detail": "4096+2048w 16x24x24 a=126 txt=512 relayed 2/34",
-      "t_s": 509.1
+      "t_s": 562.5
     },
     {
       "key": "ltx/av/plain/int8@9216",
@@ -4615,19 +4615,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9342,
-      "ms": 199.4382,
-      "cov_pct": 0.067,
+      "ms": 195.6567,
+      "cov_pct": 0.089,
       "groups": [
-        199.2486,
-        199.4382,
-        199.5743
+        195.5679,
+        195.6567,
+        195.9749
       ],
-      "compile_s": 1.3,
+      "compile_s": 3.79,
       "tflop": 6.5067,
-      "tflops": 32.63,
+      "tflops": 33.26,
       "peak_gib": 1.362,
       "detail": "4096+2048w 16x24x24 a=126 txt=512 int8 g=256 rot=34",
-      "t_s": 513.7
+      "t_s": 569.8
     },
     {
       "key": "ltx/av_i2v/plain/bf16@9216",
@@ -4638,19 +4638,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9342,
-      "ms": 214.1003,
-      "cov_pct": 0.244,
+      "ms": 212.7184,
+      "cov_pct": 0.381,
       "groups": [
-        213.6225,
-        214.1003,
-        214.891
+        211.0984,
+        212.7184,
+        212.8945
       ],
-      "compile_s": 1.33,
+      "compile_s": 3.72,
       "tflop": 6.5067,
-      "tflops": 30.39,
+      "tflops": 30.59,
       "peak_gib": 2.425,
       "detail": "4096+2048w 16x24x24 a=126 txt=512 relayed 2/34",
-      "t_s": 518.6
+      "t_s": 577.4
     },
     {
       "key": "ltx/av_i2v/plain/int8@9216",
@@ -4661,19 +4661,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9342,
-      "ms": 203.583,
-      "cov_pct": 0.04,
+      "ms": 199.6588,
+      "cov_pct": 0.041,
       "groups": [
-        203.4805,
-        203.583,
-        203.6789
+        199.5294,
+        199.6588,
+        199.7273
       ],
-      "compile_s": 1.3,
+      "compile_s": 3.75,
       "tflop": 6.5067,
-      "tflops": 31.96,
+      "tflops": 32.59,
       "peak_gib": 1.995,
       "detail": "4096+2048w 16x24x24 a=126 txt=512 int8 g=256 rot=34",
-      "t_s": 523.3
+      "t_s": 584.8
     },
     {
       "key": "hunyuan3d21/block/plain/bf16@9216",
@@ -4684,19 +4684,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9217,
-      "ms": 68.6594,
-      "cov_pct": 0.237,
+      "ms": 66.9117,
+      "cov_pct": 0.137,
       "groups": [
-        68.6197,
-        68.6594,
-        68.984
+        66.8379,
+        66.9117,
+        67.059
       ],
       "compile_s": 0.07,
       "tflop": 1.8936,
-      "tflops": 27.58,
+      "tflops": 28.3,
       "peak_gib": 0.479,
       "detail": "2048w 16x128 pic=1370",
-      "t_s": 525.3
+      "t_s": 587.2
     },
     {
       "key": "hunyuan3d21/block/plain/int8@9216",
@@ -4707,19 +4707,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9217,
-      "ms": 65.3073,
-      "cov_pct": 0.1,
+      "ms": 63.6086,
+      "cov_pct": 0.136,
       "groups": [
-        65.2201,
-        65.3073,
-        65.3806
+        63.533,
+        63.6086,
+        63.7419
       ],
       "compile_s": 0.07,
       "tflop": 1.8936,
-      "tflops": 29.0,
+      "tflops": 29.77,
       "peak_gib": 0.491,
       "detail": "2048w 16x128 pic=1370 int8 g=256 rot=10",
-      "t_s": 527.3
+      "t_s": 589.4
     },
     {
       "key": "hunyuan3d21/block_skip/plain/bf16@9216",
@@ -4730,19 +4730,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9217,
-      "ms": 73.7475,
-      "cov_pct": 0.09,
+      "ms": 71.9983,
+      "cov_pct": 0.184,
       "groups": [
-        73.6611,
-        73.7475,
-        73.8227
+        71.9428,
+        71.9983,
+        72.247
       ],
-      "compile_s": 0.08,
+      "compile_s": 0.07,
       "tflop": 2.0483,
-      "tflops": 27.77,
+      "tflops": 28.45,
       "peak_gib": 0.565,
       "detail": "2048w 16x128 pic=1370 +skip",
-      "t_s": 529.3
+      "t_s": 591.7
     },
     {
       "key": "hunyuan3d21/block_skip/plain/int8@9216",
@@ -4753,19 +4753,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9217,
-      "ms": 70.4973,
-      "cov_pct": 0.231,
+      "ms": 68.7592,
+      "cov_pct": 0.16,
       "groups": [
-        70.2931,
-        70.4973,
-        70.6928
+        68.5819,
+        68.7592,
+        68.8459
       ],
       "compile_s": 0.07,
       "tflop": 2.0483,
-      "tflops": 29.05,
+      "tflops": 29.79,
       "peak_gib": 0.569,
       "detail": "2048w 16x128 pic=1370 +skip int8 g=256 rot=11",
-      "t_s": 531.4
+      "t_s": 594.0
     },
     {
       "key": "hunyuan3d21/block_moe/plain/bf16@9216",
@@ -4776,19 +4776,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9217,
-      "ms": 127.7041,
-      "cov_pct": 0.129,
+      "ms": 126.4439,
+      "cov_pct": 0.067,
       "groups": [
-        127.5612,
-        127.7041,
-        127.9597
+        126.3119,
+        126.4439,
+        126.5171
       ],
       "compile_s": 0.16,
       "tflop": 3.286,
-      "tflops": 25.73,
+      "tflops": 25.99,
       "peak_gib": 1.136,
       "detail": "2048w 16x128 pic=1370 +skip",
-      "t_s": 534.1
+      "t_s": 596.9
     },
     {
       "key": "hunyuan3d21/block_moe/plain/int8@9216",
@@ -4799,19 +4799,19 @@
       "image_tokens": 9216,
       "status": "ok",
       "seq": 9217,
-      "ms": 117.2589,
-      "cov_pct": 0.127,
+      "ms": 115.3288,
+      "cov_pct": 0.217,
       "groups": [
-        117.0765,
-        117.2589,
-        117.4423
+        115.2091,
+        115.3288,
+        115.7898
       ],
       "compile_s": 0.13,
       "tflop": 3.286,
-      "tflops": 28.02,
+      "tflops": 28.49,
       "peak_gib": 0.82,
       "detail": "2048w 16x128 pic=1370 +skip int8 g=256 rot=28",
-      "t_s": 536.7
+      "t_s": 599.7
     },
     {
       "key": "qwen_image21/block/plain/bf16@16384",
@@ -4822,19 +4822,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 338.6496,
-      "cov_pct": 0.111,
+      "ms": 325.4565,
+      "cov_pct": 0.04,
       "groups": [
-        338.6246,
-        338.6496,
-        339.4318
+        325.429,
+        325.4565,
+        325.7203
       ],
-      "compile_s": 0.71,
+      "compile_s": 0.7,
       "tflop": 11.9099,
-      "tflops": 35.17,
+      "tflops": 36.59,
       "peak_gib": 1.911,
       "detail": "prefix=0 cache=0 relayed 1/6",
-      "t_s": 542.0
+      "t_s": 605.2
     },
     {
       "key": "qwen_image21/block/plain/int8@16384",
@@ -4845,19 +4845,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 330.0385,
-      "cov_pct": 0.068,
+      "ms": 315.7311,
+      "cov_pct": 0.337,
       "groups": [
-        330.0236,
-        330.0385,
-        330.5041
+        315.1391,
+        315.7311,
+        317.6388
       ],
-      "compile_s": 0.34,
+      "compile_s": 0.33,
       "tflop": 11.9099,
-      "tflops": 36.09,
+      "tflops": 37.72,
       "peak_gib": 1.708,
       "detail": "prefix=0 cache=0 int8 g=256 rot=6",
-      "t_s": 547.0
+      "t_s": 610.2
     },
     {
       "key": "qwen_image21/block/fill/bf16@16384",
@@ -4868,19 +4868,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 833.7018,
-      "cov_pct": 0.524,
+      "ms": 796.187,
+      "cov_pct": 0.106,
       "groups": [
-        832.2611,
-        833.7018,
-        842.1905
+        794.6289,
+        796.187,
+        796.5841
       ],
-      "compile_s": 1.21,
+      "compile_s": 1.18,
       "tflop": 27.9903,
-      "tflops": 33.57,
+      "tflops": 35.16,
       "peak_gib": 4.817,
       "detail": "prefix=16896 cache=33280 relayed 1/6",
-      "t_s": 557.8
+      "t_s": 620.9
     },
     {
       "key": "qwen_image21/block/fill/int8@16384",
@@ -4891,19 +4891,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 818.0771,
-      "cov_pct": 0.645,
+      "ms": 772.8645,
+      "cov_pct": 0.737,
       "groups": [
-        814.5678,
-        818.0771,
-        827.1229
+        771.3653,
+        772.8645,
+        784.1725
       ],
-      "compile_s": 0.82,
+      "compile_s": 0.78,
       "tflop": 27.9903,
-      "tflops": 34.21,
+      "tflops": 36.22,
       "peak_gib": 4.614,
       "detail": "prefix=16896 cache=33280 int8 g=256 rot=6",
-      "t_s": 568.1
+      "t_s": 631.0
     },
     {
       "key": "qwen_image21/block/read/bf16@16384",
@@ -4914,19 +4914,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 475.5052,
-      "cov_pct": 0.235,
+      "ms": 450.3099,
+      "cov_pct": 0.078,
       "groups": [
-        475.4144,
-        475.5052,
-        477.8375
+        449.7827,
+        450.3099,
+        450.636
       ],
-      "compile_s": 0.86,
+      "compile_s": 0.84,
       "tflop": 16.0804,
-      "tflops": 33.82,
+      "tflops": 35.71,
       "peak_gib": 2.383,
       "detail": "prefix=16896 cache=33280 relayed 1/6",
-      "t_s": 575.0
+      "t_s": 637.8
     },
     {
       "key": "qwen_image21/block/read/int8@16384",
@@ -4937,19 +4937,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 467.9506,
-      "cov_pct": 0.072,
+      "ms": 443.542,
+      "cov_pct": 0.172,
       "groups": [
-        467.5139,
-        467.9506,
-        468.34
+        441.9781,
+        443.542,
+        443.646
       ],
-      "compile_s": 0.47,
+      "compile_s": 0.45,
       "tflop": 16.0804,
-      "tflops": 34.36,
+      "tflops": 36.25,
       "peak_gib": 2.18,
       "detail": "prefix=16896 cache=33280 int8 g=256 rot=6",
-      "t_s": 581.5
+      "t_s": 644.3
     },
     {
       "key": "qwen_image/block/plain/bf16@16384",
@@ -4960,19 +4960,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 208.8153,
-      "cov_pct": 0.189,
+      "ms": 198.4845,
+      "cov_pct": 0.291,
       "groups": [
-        208.2749,
-        208.8153,
-        209.2415
+        198.0475,
+        198.4845,
+        199.4306
       ],
-      "compile_s": 0.22,
+      "compile_s": 0.21,
       "tflop": 7.3359,
-      "tflops": 35.13,
+      "tflops": 36.96,
       "peak_gib": 1.663,
       "detail": "img=16384 txt=512 refs=0",
-      "t_s": 585.1
+      "t_s": 648.0
     },
     {
       "key": "qwen_image/block/plain/int8@16384",
@@ -4983,19 +4983,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 211.7762,
-      "cov_pct": 0.029,
+      "ms": 201.7008,
+      "cov_pct": 0.1,
       "groups": [
-        211.6597,
-        211.7762,
-        211.7983
+        201.4314,
+        201.7008,
+        201.9241
       ],
-      "compile_s": 0.23,
+      "compile_s": 0.21,
       "tflop": 7.3359,
-      "tflops": 34.64,
+      "tflops": 36.37,
       "peak_gib": 1.255,
       "detail": "img=16384 txt=512 refs=0 int8 g=256 rot=14",
-      "t_s": 588.7
+      "t_s": 651.7
     },
     {
       "key": "qwen_image/block/fill/bf16@16384",
@@ -5006,19 +5006,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 618.6727,
-      "cov_pct": 0.3,
+      "ms": 573.9721,
+      "cov_pct": 0.206,
       "groups": [
-        617.4054,
-        618.6727,
-        621.8311
+        573.1701,
+        573.9721,
+        575.9824
       ],
-      "compile_s": 0.63,
+      "compile_s": 0.58,
       "tflop": 21.1495,
-      "tflops": 34.19,
+      "tflops": 36.85,
       "peak_gib": 3.372,
       "detail": "img=32768 txt=512 refs=16384",
-      "t_s": 596.8
+      "t_s": 659.6
     },
     {
       "key": "qwen_image/block/fill/int8@16384",
@@ -5029,19 +5029,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 624.9086,
-      "cov_pct": 0.932,
+      "ms": 581.9472,
+      "cov_pct": 0.784,
       "groups": [
-        624.2112,
-        624.9086,
-        636.9792
+        579.5926,
+        581.9472,
+        590.2688
       ],
-      "compile_s": 0.63,
+      "compile_s": 0.59,
       "tflop": 21.1495,
-      "tflops": 33.84,
+      "tflops": 36.34,
       "peak_gib": 2.867,
       "detail": "img=32768 txt=512 refs=16384 int8 g=256 rot=14",
-      "t_s": 605.0
+      "t_s": 667.5
     },
     {
       "key": "qwen_image/block/read/bf16@16384",
@@ -5052,19 +5052,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 313.5999,
-      "cov_pct": 0.062,
+      "ms": 293.2749,
+      "cov_pct": 0.039,
       "groups": [
-        313.3359,
-        313.5999,
-        313.8124
+        293.0487,
+        293.2749,
+        293.306
       ],
-      "compile_s": 0.32,
+      "compile_s": 0.3,
       "tflop": 10.7375,
-      "tflops": 34.24,
+      "tflops": 36.61,
       "peak_gib": 2.144,
       "detail": "img=16384 txt=512 refs=16384",
-      "t_s": 609.7
+      "t_s": 672.3
     },
     {
       "key": "qwen_image/block/read/int8@16384",
@@ -5075,19 +5075,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 316.5985,
-      "cov_pct": 0.091,
+      "ms": 297.2916,
+      "cov_pct": 0.075,
       "groups": [
-        316.5505,
-        316.5985,
-        317.1819
+        297.1077,
+        297.2916,
+        297.6469
       ],
-      "compile_s": 0.33,
+      "compile_s": 0.31,
       "tflop": 10.7375,
-      "tflops": 33.92,
-      "peak_gib": 1.736,
+      "tflops": 36.12,
+      "peak_gib": 1.735,
       "detail": "img=16384 txt=512 refs=16384 int8 g=256 rot=14",
-      "t_s": 614.5
+      "t_s": 677.1
     },
     {
       "key": "krea2/block/plain/bf16@16384",
@@ -5098,19 +5098,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 635.8558,
-      "cov_pct": 0.744,
+      "ms": 615.7759,
+      "cov_pct": 0.249,
       "groups": [
-        634.438,
-        635.8558,
-        645.1483
+        615.4477,
+        615.7759,
+        618.8571
       ],
-      "compile_s": 0.65,
+      "compile_s": 0.62,
       "tflop": 21.6853,
-      "tflops": 34.1,
+      "tflops": 35.22,
       "peak_gib": 2.829,
       "detail": "img=16384 txt=512 pad=0 kv_heads=12",
-      "t_s": 622.8
+      "t_s": 685.4
     },
     {
       "key": "krea2/block/plain/int8@16384",
@@ -5121,19 +5121,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 569.4732,
-      "cov_pct": 1.069,
+      "ms": 550.9474,
+      "cov_pct": 0.452,
       "groups": [
-        569.4559,
-        569.4732,
-        582.4718
+        550.4748,
+        550.9474,
+        555.9942
       ],
-      "compile_s": 0.57,
+      "compile_s": 0.55,
       "tflop": 21.6853,
-      "tflops": 38.08,
+      "tflops": 39.36,
       "peak_gib": 2.199,
       "detail": "img=16384 txt=512 pad=0 kv_heads=12 int8 g=256 rot=8",
-      "t_s": 630.5
+      "t_s": 693.1
     },
     {
       "key": "anima/block/plain/bf16@16384",
@@ -5144,19 +5144,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 140.5833,
-      "cov_pct": 0.221,
+      "ms": 133.9358,
+      "cov_pct": 0.126,
       "groups": [
-        140.1071,
-        140.5833,
-        140.8593
+        133.6023,
+        133.9358,
+        133.9785
       ],
-      "compile_s": 0.16,
+      "compile_s": 0.15,
       "tflop": 4.1962,
-      "tflops": 29.85,
+      "tflops": 31.33,
       "peak_gib": 0.649,
       "detail": "ctx=512 relayed 4/16",
-      "t_s": 633.4
+      "t_s": 696.1
     },
     {
       "key": "anima/block/plain/int8@16384",
@@ -5167,19 +5167,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 133.8823,
-      "cov_pct": 0.07,
+      "ms": 127.2186,
+      "cov_pct": 0.016,
       "groups": [
-        133.7342,
-        133.8823,
-        133.9611
+        127.196,
+        127.2186,
+        127.2465
       ],
-      "compile_s": 0.14,
+      "compile_s": 0.13,
       "tflop": 4.1962,
-      "tflops": 31.34,
+      "tflops": 32.98,
       "peak_gib": 0.712,
       "detail": "ctx=512 int8 g=256 rot=16",
-      "t_s": 636.1
+      "t_s": 699.1
     },
     {
       "key": "zimage/layer/plain/bf16@16384",
@@ -5190,19 +5190,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 280.1482,
-      "cov_pct": 0.18,
+      "ms": 267.3913,
+      "cov_pct": 0.129,
       "groups": [
-        279.1058,
-        280.1482,
-        280.2005
+        266.7249,
+        267.3913,
+        267.5057
       ],
-      "compile_s": 0.29,
+      "compile_s": 0.27,
       "tflop": 10.3643,
-      "tflops": 37.0,
+      "tflops": 38.76,
       "peak_gib": 1.431,
       "detail": "stream=layer modulation=True",
-      "t_s": 640.5
+      "t_s": 703.5
     },
     {
       "key": "zimage/layer/plain/int8@16384",
@@ -5213,19 +5213,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 284.4531,
-      "cov_pct": 0.074,
+      "ms": 271.1666,
+      "cov_pct": 0.08,
       "groups": [
-        284.0203,
-        284.4531,
-        284.484
+        270.9947,
+        271.1666,
+        271.5136
       ],
-      "compile_s": 0.29,
+      "compile_s": 0.28,
       "tflop": 10.3643,
-      "tflops": 36.44,
+      "tflops": 38.22,
       "peak_gib": 1.324,
       "detail": "stream=layer modulation=True int8 g=256 rot=6",
-      "t_s": 644.9
+      "t_s": 708.0
     },
     {
       "key": "zimage/noise_refiner/plain/bf16@16384",
@@ -5236,19 +5236,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 267.3344,
-      "cov_pct": 0.097,
+      "ms": 255.8392,
+      "cov_pct": 0.154,
       "groups": [
-        266.9467,
-        267.3344,
-        267.574
+        255.6647,
+        255.8392,
+        256.573
       ],
-      "compile_s": 0.27,
+      "compile_s": 0.26,
       "tflop": 9.9214,
-      "tflops": 37.11,
+      "tflops": 38.78,
       "peak_gib": 1.4,
       "detail": "stream=noise_refiner modulation=True",
-      "t_s": 649.1
+      "t_s": 712.4
     },
     {
       "key": "zimage/noise_refiner/plain/int8@16384",
@@ -5259,19 +5259,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 271.2996,
-      "cov_pct": 0.598,
+      "ms": 260.4579,
+      "cov_pct": 0.029,
       "groups": [
-        271.292,
-        271.2996,
-        274.7497
+        260.3244,
+        260.4579,
+        260.5041
       ],
-      "compile_s": 0.27,
+      "compile_s": 0.26,
       "tflop": 9.9214,
-      "tflops": 36.57,
+      "tflops": 38.09,
       "peak_gib": 1.291,
       "detail": "stream=noise_refiner modulation=True int8 g=256 rot=6",
-      "t_s": 653.4
+      "t_s": 716.7
     },
     {
       "key": "flux2_klein9b/double/plain/bf16@16384",
@@ -5282,19 +5282,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 339.4344,
-      "cov_pct": 0.292,
+      "ms": 324.4919,
+      "cov_pct": 0.186,
       "groups": [
-        338.9569,
-        339.4344,
-        341.2572
+        324.3317,
+        324.4919,
+        325.688
       ],
-      "compile_s": 0.35,
+      "compile_s": 0.33,
       "tflop": 12.0474,
-      "tflops": 35.49,
+      "tflops": 37.13,
       "peak_gib": 2.282,
       "detail": "img=16384 txt=512 refs=0 relayed 4/8",
-      "t_s": 659.3
+      "t_s": 722.8
     },
     {
       "key": "flux2_klein9b/double/plain/int8@16384",
@@ -5305,19 +5305,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 332.8631,
-      "cov_pct": 0.102,
+      "ms": 319.7209,
+      "cov_pct": 0.13,
       "groups": [
-        332.8503,
-        332.8631,
-        333.5787
+        318.9777,
+        319.7209,
+        319.9547
       ],
-      "compile_s": 0.34,
+      "compile_s": 0.33,
       "tflop": 12.0474,
-      "tflops": 36.19,
+      "tflops": 37.68,
       "peak_gib": 1.876,
       "detail": "img=16384 txt=512 refs=0 int8 g=256 rot=8",
-      "t_s": 664.3
+      "t_s": 727.8
     },
     {
       "key": "flux2_klein9b/double/fill/bf16@16384",
@@ -5328,19 +5328,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 952.158,
-      "cov_pct": 0.657,
+      "ms": 891.0045,
+      "cov_pct": 0.684,
       "groups": [
-        946.1395,
-        952.158,
-        961.3646
+        890.2455,
+        891.0045,
+        903.5964
       ],
-      "compile_s": 0.96,
+      "compile_s": 0.91,
       "tflop": 32.6632,
-      "tflops": 34.3,
+      "tflops": 36.66,
       "peak_gib": 5.927,
       "detail": "img=32768 txt=512 refs=16384 relayed 4/8",
-      "t_s": 676.9
+      "t_s": 740.1
     },
     {
       "key": "flux2_klein9b/double/fill/int8@16384",
@@ -5351,19 +5351,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 952.2454,
-      "cov_pct": 0.976,
+      "ms": 886.5306,
+      "cov_pct": 0.789,
       "groups": [
-        933.0226,
-        952.2454,
-        952.9488
+        877.5173,
+        886.5306,
+        894.6295
       ],
-      "compile_s": 0.94,
+      "compile_s": 0.89,
       "tflop": 32.6632,
-      "tflops": 34.3,
+      "tflops": 36.84,
       "peak_gib": 5.52,
       "detail": "img=32768 txt=512 refs=16384 int8 g=256 rot=8",
-      "t_s": 688.7
+      "t_s": 751.4
     },
     {
       "key": "flux2_klein9b/double/read/bf16@16384",
@@ -5374,19 +5374,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 477.2381,
-      "cov_pct": 0.328,
+      "ms": 450.948,
+      "cov_pct": 0.12,
       "groups": [
-        476.0025,
-        477.2381,
-        479.7683
+        450.0907,
+        450.948,
+        451.3883
       ],
-      "compile_s": 0.49,
+      "compile_s": 0.46,
       "tflop": 16.5829,
-      "tflops": 34.75,
+      "tflops": 36.77,
       "peak_gib": 2.919,
       "detail": "img=16384 txt=512 refs=16384 relayed 4/8",
-      "t_s": 696.1
+      "t_s": 758.9
     },
     {
       "key": "flux2_klein9b/double/read/int8@16384",
@@ -5397,19 +5397,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 472.884,
-      "cov_pct": 0.239,
+      "ms": 445.513,
+      "cov_pct": 0.062,
       "groups": [
-        472.1945,
-        472.884,
-        474.8652
+        445.3311,
+        445.513,
+        445.9904
       ],
-      "compile_s": 0.48,
+      "compile_s": 0.45,
       "tflop": 16.5829,
-      "tflops": 35.07,
+      "tflops": 37.22,
       "peak_gib": 2.512,
       "detail": "img=16384 txt=512 refs=16384 int8 g=256 rot=8",
-      "t_s": 702.6
+      "t_s": 765.3
     },
     {
       "key": "flux2_klein9b/single/plain/bf16@16384",
@@ -5420,19 +5420,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 355.7126,
-      "cov_pct": 0.339,
+      "ms": 340.1741,
+      "cov_pct": 0.341,
       "groups": [
-        354.4904,
-        355.7126,
-        357.4307
+        339.5164,
+        340.1741,
+        342.2421
       ],
-      "compile_s": 0.38,
+      "compile_s": 0.36,
       "tflop": 12.0474,
-      "tflops": 33.87,
-      "peak_gib": 2.426,
+      "tflops": 35.42,
+      "peak_gib": 2.493,
       "detail": "txt+img=16896 relayed 1/2",
-      "t_s": 708.7
+      "t_s": 771.4
     },
     {
       "key": "flux2_klein9b/single/plain/int8@16384",
@@ -5443,19 +5443,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 324.7538,
-      "cov_pct": 0.462,
+      "ms": 310.906,
+      "cov_pct": 0.069,
       "groups": [
-        324.4664,
-        324.7538,
-        327.7952
+        310.7909,
+        310.906,
+        311.2915
       ],
-      "compile_s": 0.34,
+      "compile_s": 0.33,
       "tflop": 12.0474,
-      "tflops": 37.1,
-      "peak_gib": 2.223,
+      "tflops": 38.75,
+      "peak_gib": 2.29,
       "detail": "txt+img=16896 int8 g=256 rot=2",
-      "t_s": 713.5
+      "t_s": 776.4
     },
     {
       "key": "flux2_klein9b/single/fill/bf16@16384",
@@ -5466,19 +5466,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 1013.4208,
-      "cov_pct": 0.496,
+      "ms": 947.9392,
+      "cov_pct": 0.681,
       "groups": [
-        1003.9786,
-        1013.4208,
-        1015.5102
+        945.4967,
+        947.9392,
+        960.3051
       ],
-      "compile_s": 1.03,
+      "compile_s": 0.98,
       "tflop": 32.6632,
-      "tflops": 32.23,
-      "peak_gib": 5.833,
+      "tflops": 34.46,
+      "peak_gib": 5.963,
       "detail": "txt+img=33280 relayed 1/2",
-      "t_s": 726.8
+      "t_s": 789.3
     },
     {
       "key": "flux2_klein9b/single/fill/int8@16384",
@@ -5489,19 +5489,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 954.2857,
-      "cov_pct": 0.98,
+      "ms": 890.2325,
+      "cov_pct": 0.711,
       "groups": [
-        936.1841,
-        954.2857,
-        957.2335
+        883.9528,
+        890.2325,
+        899.376
       ],
-      "compile_s": 0.97,
+      "compile_s": 0.91,
       "tflop": 32.6632,
-      "tflops": 34.23,
+      "tflops": 36.69,
       "peak_gib": 6.137,
       "detail": "txt+img=33280 int8 g=256 rot=2",
-      "t_s": 738.6
+      "t_s": 800.6
     },
     {
       "key": "flux2_klein9b/single/read/bf16@16384",
@@ -5512,19 +5512,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 509.1364,
-      "cov_pct": 0.161,
+      "ms": 480.7271,
+      "cov_pct": 0.119,
       "groups": [
-        508.8778,
-        509.1364,
-        510.7338
+        479.5399,
+        480.7271,
+        480.7763
       ],
-      "compile_s": 0.53,
+      "compile_s": 0.5,
       "tflop": 16.5829,
-      "tflops": 32.57,
-      "peak_gib": 3.063,
+      "tflops": 34.5,
+      "peak_gib": 3.254,
       "detail": "txt+img=16896 relayed 1/2",
-      "t_s": 746.3
+      "t_s": 808.3
     },
     {
       "key": "flux2_klein9b/single/read/int8@16384",
@@ -5535,19 +5535,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 476.7092,
-      "cov_pct": 0.125,
+      "ms": 451.7187,
+      "cov_pct": 0.071,
       "groups": [
-        475.6119,
-        476.7092,
-        476.9937
+        451.594,
+        451.7187,
+        452.3331
       ],
-      "compile_s": 0.49,
+      "compile_s": 0.47,
       "tflop": 16.5829,
-      "tflops": 34.79,
+      "tflops": 36.71,
       "peak_gib": 3.118,
       "detail": "txt+img=16896 int8 g=256 rot=2",
-      "t_s": 752.8
+      "t_s": 814.8
     },
     {
       "key": "flux2_klein4b/double/plain/bf16@16384",
@@ -5558,19 +5558,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 212.0441,
-      "cov_pct": 0.278,
+      "ms": 201.5568,
+      "cov_pct": 0.108,
       "groups": [
-        211.7664,
-        212.0441,
-        213.1327
+        201.5263,
+        201.5568,
+        202.0047
       ],
-      "compile_s": 0.22,
+      "compile_s": 0.21,
       "tflop": 7.6536,
-      "tflops": 36.09,
+      "tflops": 37.97,
       "peak_gib": 1.581,
       "detail": "img=16384 txt=512 refs=0 relayed 4/8",
-      "t_s": 756.6
+      "t_s": 818.7
     },
     {
       "key": "flux2_klein4b/double/plain/int8@16384",
@@ -5581,19 +5581,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 216.2962,
-      "cov_pct": 0.096,
+      "ms": 206.0093,
+      "cov_pct": 0.049,
       "groups": [
-        215.864,
-        216.2962,
-        216.3148
+        205.7966,
+        206.0093,
+        206.0157
       ],
-      "compile_s": 0.22,
+      "compile_s": 0.21,
       "tflop": 7.6536,
-      "tflops": 35.38,
+      "tflops": 37.15,
       "peak_gib": 1.353,
       "detail": "img=16384 txt=512 refs=0 int8 g=256 rot=8",
-      "t_s": 760.3
+      "t_s": 822.5
     },
     {
       "key": "flux2_klein4b/double/fill/bf16@16384",
@@ -5604,19 +5604,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 627.3785,
-      "cov_pct": 0.46,
+      "ms": 582.9886,
+      "cov_pct": 0.115,
       "groups": [
-        625.2265,
-        627.3785,
-        632.1471
+        581.6886,
+        582.9886,
+        583.2127
       ],
-      "compile_s": 0.63,
+      "compile_s": 0.59,
       "tflop": 21.7755,
-      "tflops": 34.71,
+      "tflops": 37.35,
       "peak_gib": 4.319,
       "detail": "img=32768 txt=512 refs=16384 relayed 4/8",
-      "t_s": 768.7
+      "t_s": 830.6
     },
     {
       "key": "flux2_klein4b/double/fill/int8@16384",
@@ -5627,19 +5627,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 634.6137,
-      "cov_pct": 0.972,
+      "ms": 592.5779,
+      "cov_pct": 0.401,
       "groups": [
-        634.2119,
-        634.6137,
-        647.5806
+        592.2814,
+        592.5779,
+        597.4816
       ],
-      "compile_s": 0.64,
+      "compile_s": 0.6,
       "tflop": 21.7755,
-      "tflops": 34.31,
+      "tflops": 36.75,
       "peak_gib": 4.089,
       "detail": "img=32768 txt=512 refs=16384 int8 g=256 rot=8",
-      "t_s": 777.0
+      "t_s": 838.7
     },
     {
       "key": "flux2_klein4b/double/read/bf16@16384",
@@ -5650,19 +5650,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 317.6812,
-      "cov_pct": 0.039,
+      "ms": 295.6821,
+      "cov_pct": 0.14,
       "groups": [
-        317.4373,
-        317.6812,
-        317.7184
+        295.5469,
+        295.6821,
+        296.4869
       ],
-      "compile_s": 0.32,
+      "compile_s": 0.3,
       "tflop": 11.0552,
-      "tflops": 34.8,
+      "tflops": 37.39,
       "peak_gib": 2.06,
       "detail": "img=16384 txt=512 refs=16384 relayed 4/8",
-      "t_s": 782.0
+      "t_s": 843.7
     },
     {
       "key": "flux2_klein4b/double/read/int8@16384",
@@ -5673,19 +5673,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 321.069,
-      "cov_pct": 0.154,
+      "ms": 300.3512,
+      "cov_pct": 0.138,
       "groups": [
-        320.1435,
-        321.069,
-        321.2804
+        300.2903,
+        300.3512,
+        301.2001
       ],
-      "compile_s": 0.32,
+      "compile_s": 0.3,
       "tflop": 11.0552,
-      "tflops": 34.43,
+      "tflops": 36.81,
       "peak_gib": 1.83,
       "detail": "img=16384 txt=512 refs=16384 int8 g=256 rot=8",
-      "t_s": 786.8
+      "t_s": 848.5
     },
     {
       "key": "flux2_klein4b/single/plain/bf16@16384",
@@ -5696,19 +5696,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 210.2265,
-      "cov_pct": 0.371,
+      "ms": 199.6348,
+      "cov_pct": 0.091,
       "groups": [
-        209.7007,
-        210.2265,
-        211.5573
+        199.268,
+        199.6348,
+        199.6714
       ],
-      "compile_s": 0.22,
+      "compile_s": 0.21,
       "tflop": 7.6536,
-      "tflops": 36.41,
-      "peak_gib": 1.766,
+      "tflops": 38.34,
+      "peak_gib": 1.816,
       "detail": "txt+img=16896 relayed 1/2",
-      "t_s": 790.5
+      "t_s": 852.4
     },
     {
       "key": "flux2_klein4b/single/plain/int8@16384",
@@ -5719,19 +5719,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 210.5002,
-      "cov_pct": 0.209,
+      "ms": 199.898,
+      "cov_pct": 0.1,
       "groups": [
-        210.0532,
-        210.5002,
-        211.1275
+        199.8436,
+        199.898,
+        200.2925
       ],
-      "compile_s": 0.22,
+      "compile_s": 0.21,
       "tflop": 7.6536,
-      "tflops": 36.36,
-      "peak_gib": 1.652,
+      "tflops": 38.29,
+      "peak_gib": 1.703,
       "detail": "txt+img=16896 int8 g=256 rot=2",
-      "t_s": 794.1
+      "t_s": 856.1
     },
     {
       "key": "flux2_klein4b/single/fill/bf16@16384",
@@ -5742,19 +5742,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 630.3343,
-      "cov_pct": 0.222,
+      "ms": 586.5918,
+      "cov_pct": 0.304,
       "groups": [
-        629.5185,
-        630.3343,
-        632.8076
+        586.0765,
+        586.5918,
+        590.0987
       ],
-      "compile_s": 0.65,
+      "compile_s": 0.61,
       "tflop": 21.7755,
-      "tflops": 34.55,
-      "peak_gib": 4.332,
+      "tflops": 37.12,
+      "peak_gib": 4.43,
       "detail": "txt+img=33280 relayed 1/2",
-      "t_s": 802.4
+      "t_s": 864.2
     },
     {
       "key": "flux2_klein4b/single/fill/int8@16384",
@@ -5765,19 +5765,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 631.8252,
-      "cov_pct": 1.042,
+      "ms": 589.86,
+      "cov_pct": 0.377,
       "groups": [
-        631.3642,
-        631.8252,
-        645.6563
+        588.8048,
+        589.86,
+        593.9664
       ],
-      "compile_s": 0.66,
+      "compile_s": 0.61,
       "tflop": 21.7755,
-      "tflops": 34.46,
+      "tflops": 36.92,
       "peak_gib": 4.594,
       "detail": "txt+img=33280 int8 g=256 rot=2",
-      "t_s": 810.8
+      "t_s": 872.2
     },
     {
       "key": "flux2_klein4b/single/read/bf16@16384",
@@ -5788,19 +5788,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 321.5418,
-      "cov_pct": 0.323,
+      "ms": 300.4272,
+      "cov_pct": 0.196,
       "groups": [
-        319.7541,
-        321.5418,
-        322.2093
+        299.8144,
+        300.4272,
+        301.2542
       ],
-      "compile_s": 0.33,
+      "compile_s": 0.31,
       "tflop": 11.0552,
-      "tflops": 34.38,
-      "peak_gib": 2.248,
+      "tflops": 36.8,
+      "peak_gib": 2.393,
       "detail": "txt+img=16896 relayed 1/2",
-      "t_s": 815.7
+      "t_s": 877.2
     },
     {
       "key": "flux2_klein4b/single/read/int8@16384",
@@ -5811,19 +5811,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 320.8682,
-      "cov_pct": 0.16,
+      "ms": 300.7061,
+      "cov_pct": 0.046,
       "groups": [
-        320.5231,
-        320.8682,
-        321.7414
+        300.5083,
+        300.7061,
+        300.8459
       ],
-      "compile_s": 0.33,
+      "compile_s": 0.31,
       "tflop": 11.0552,
-      "tflops": 34.45,
+      "tflops": 36.76,
       "peak_gib": 2.325,
       "detail": "txt+img=16896 int8 g=256 rot=2",
-      "t_s": 820.5
+      "t_s": 882.0
     },
     {
       "key": "flux3/joint/plain/bf16@16384",
@@ -5834,19 +5834,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 208.4509,
-      "cov_pct": 0.238,
+      "ms": 197.4907,
+      "cov_pct": 0.017,
       "groups": [
-        207.9723,
-        208.4509,
-        209.1776
+        197.4582,
+        197.4907,
+        197.5383
       ],
-      "compile_s": 0.29,
+      "compile_s": 0.28,
       "tflop": 7.6536,
-      "tflops": 36.72,
-      "peak_gib": 1.381,
+      "tflops": 38.75,
+      "peak_gib": 1.38,
       "detail": "img=16384 txt=512 spans=2 relayed 2/4",
-      "t_s": 824.1
+      "t_s": 885.8
     },
     {
       "key": "flux3/joint/plain/int8@16384",
@@ -5857,19 +5857,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 212.3952,
-      "cov_pct": 0.058,
+      "ms": 201.8668,
+      "cov_pct": 0.11,
       "groups": [
-        212.1963,
-        212.3952,
-        212.4913
+        201.5694,
+        201.8668,
+        202.1141
       ],
-      "compile_s": 0.22,
+      "compile_s": 0.21,
       "tflop": 7.6536,
-      "tflops": 36.03,
-      "peak_gib": 1.267,
+      "tflops": 37.91,
+      "peak_gib": 1.266,
       "detail": "img=16384 txt=512 spans=2 int8 g=256 rot=4",
-      "t_s": 827.8
+      "t_s": 889.5
     },
     {
       "key": "flux3/joint/edit/bf16@16384",
@@ -5880,19 +5880,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 614.8754,
-      "cov_pct": 0.443,
+      "ms": 570.0679,
+      "cov_pct": 0.023,
       "groups": [
-        611.8664,
-        614.8754,
-        618.5335
+        569.9058,
+        570.0679,
+        570.2266
       ],
-      "compile_s": 0.69,
+      "compile_s": 0.65,
       "tflop": 21.7755,
-      "tflops": 35.41,
-      "peak_gib": 2.42,
+      "tflops": 38.2,
+      "peak_gib": 2.419,
       "detail": "img=16384 refs=16384 txt=512 spans=3 relayed 2/4",
-      "t_s": 835.9
+      "t_s": 897.4
     },
     {
       "key": "flux3/joint/edit/int8@16384",
@@ -5903,19 +5903,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 620.4637,
-      "cov_pct": 1.149,
+      "ms": 578.2402,
+      "cov_pct": 0.598,
       "groups": [
-        619.4966,
-        620.4637,
-        635.1929
+        577.7029,
+        578.2402,
+        585.322
       ],
-      "compile_s": 0.63,
+      "compile_s": 0.59,
       "tflop": 21.7755,
-      "tflops": 35.1,
-      "peak_gib": 2.305,
+      "tflops": 37.66,
+      "peak_gib": 2.304,
       "detail": "img=16384 refs=16384 txt=512 spans=3 int8 g=256 rot=4",
-      "t_s": 844.0
+      "t_s": 905.3
     },
     {
       "key": "flux3/early_image/plain/bf16@16384",
@@ -5926,19 +5926,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 198.6851,
-      "cov_pct": 0.136,
+      "ms": 189.6669,
+      "cov_pct": 0.193,
       "groups": [
-        198.5957,
-        198.6851,
-        199.2074
+        188.9441,
+        189.6669,
+        189.7652
       ],
-      "compile_s": 0.28,
+      "compile_s": 0.27,
       "tflop": 7.3186,
-      "tflops": 36.84,
+      "tflops": 38.59,
       "peak_gib": 1.346,
       "detail": "img=16384 spans=1 relayed 2/4",
-      "t_s": 847.6
+      "t_s": 909.0
     },
     {
       "key": "flux3/early_image/plain/int8@16384",
@@ -5949,19 +5949,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 202.4007,
-      "cov_pct": 0.279,
+      "ms": 192.9857,
+      "cov_pct": 0.148,
       "groups": [
-        202.3448,
-        202.4007,
-        203.5739
+        192.6133,
+        192.9857,
+        193.3135
       ],
-      "compile_s": 0.21,
+      "compile_s": 0.2,
       "tflop": 7.3186,
-      "tflops": 36.16,
+      "tflops": 37.92,
       "peak_gib": 1.232,
       "detail": "img=16384 spans=1 int8 g=256 rot=4",
-      "t_s": 851.1
+      "t_s": 912.6
     },
     {
       "key": "moss_image/joint/plain/bf16@16384",
@@ -5972,19 +5972,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 206.1367,
-      "cov_pct": 0.179,
+      "ms": 195.6856,
+      "cov_pct": 0.312,
       "groups": [
-        205.6288,
-        206.1367,
-        206.5284
+        195.1897,
+        195.6856,
+        196.6609
       ],
-      "compile_s": 0.21,
+      "compile_s": 0.2,
       "tflop": 7.3347,
-      "tflops": 35.58,
+      "tflops": 37.48,
       "peak_gib": 1.26,
       "detail": "img=16384 txt=512",
-      "t_s": 854.6
+      "t_s": 916.2
     },
     {
       "key": "moss_image/joint/plain/int8@16384",
@@ -5995,19 +5995,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 205.6557,
-      "cov_pct": 0.263,
+      "ms": 194.9582,
+      "cov_pct": 0.043,
       "groups": [
-        205.1011,
-        205.6557,
-        206.4192
+        194.8673,
+        194.9582,
+        195.0736
       ],
-      "compile_s": 0.21,
+      "compile_s": 0.2,
       "tflop": 7.3347,
-      "tflops": 35.67,
+      "tflops": 37.62,
       "peak_gib": 1.155,
       "detail": "img=16384 txt=512 int8 g=256 rot=4",
-      "t_s": 858.1
+      "t_s": 919.9
     },
     {
       "key": "fibo2/block/plain/bf16@16384",
@@ -6018,19 +6018,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16704,
-      "ms": 243.0208,
-      "cov_pct": 0.273,
+      "ms": 231.9429,
+      "cov_pct": 0.171,
       "groups": [
-        242.6984,
-        243.0208,
-        244.242
+        231.6092,
+        231.9429,
+        232.567
       ],
-      "compile_s": 0.29,
+      "compile_s": 0.28,
       "tflop": 9.2109,
-      "tflops": 37.9,
+      "tflops": 39.71,
       "peak_gib": 1.524,
       "detail": "gist=320 img=16384 refs=0 rows=1 relayed 3/5",
-      "t_s": 862.1
+      "t_s": 924.0
     },
     {
       "key": "fibo2/block/plain/int8@16384",
@@ -6041,19 +6041,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16704,
-      "ms": 253.2521,
-      "cov_pct": 0.088,
+      "ms": 242.3793,
+      "cov_pct": 0.159,
       "groups": [
-        252.8366,
-        253.2521,
-        253.3496
+        241.6241,
+        242.3793,
+        242.4914
       ],
-      "compile_s": 0.26,
+      "compile_s": 0.25,
       "tflop": 9.2109,
-      "tflops": 36.37,
+      "tflops": 38.0,
       "peak_gib": 1.375,
       "detail": "gist=320 img=16384 refs=0 rows=1 int8 g=256 rot=5",
-      "t_s": 866.2
+      "t_s": 928.2
     },
     {
       "key": "fibo2/block/fill/bf16@16384",
@@ -6064,19 +6064,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33088,
-      "ms": 724.488,
-      "cov_pct": 1.222,
+      "ms": 679.8054,
+      "cov_pct": 0.386,
       "groups": [
-        724.2466,
-        724.488,
-        743.3051
+        679.5733,
+        679.8054,
+        685.2703
       ],
-      "compile_s": 0.77,
+      "compile_s": 0.72,
       "tflop": 26.0171,
-      "tflops": 35.91,
+      "tflops": 38.27,
       "peak_gib": 3.311,
       "detail": "gist=320 img=16384 refs=16384 rows=2 cache=33088 relayed 3/5",
-      "t_s": 875.5
+      "t_s": 937.2
     },
     {
       "key": "fibo2/block/fill/int8@16384",
@@ -6087,19 +6087,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33088,
-      "ms": 754.1213,
-      "cov_pct": 1.177,
+      "ms": 701.9379,
+      "cov_pct": 1.039,
       "groups": [
-        745.1363,
-        754.1213,
-        766.811
+        700.9565,
+        701.9379,
+        717.0031
       ],
-      "compile_s": 0.76,
+      "compile_s": 0.71,
       "tflop": 26.0171,
-      "tflops": 34.5,
+      "tflops": 37.06,
       "peak_gib": 3.163,
       "detail": "gist=320 img=16384 refs=16384 rows=2 cache=33088 int8 g=256 rot=5",
-      "t_s": 885.1
+      "t_s": 946.5
     },
     {
       "key": "fibo2/block/read/bf16@16384",
@@ -6110,19 +6110,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16704,
-      "ms": 367.278,
-      "cov_pct": 0.031,
+      "ms": 346.9049,
+      "cov_pct": 0.131,
       "groups": [
-        367.1691,
-        367.278,
-        367.4471
+        346.1927,
+        346.9049,
+        347.2901
       ],
-      "compile_s": 0.41,
+      "compile_s": 0.39,
       "tflop": 13.1344,
-      "tflops": 35.76,
+      "tflops": 37.86,
       "peak_gib": 2.093,
       "detail": "gist=320 img=16384 refs=16384 rows=2 cache=33088 relayed 3/5",
-      "t_s": 890.5
+      "t_s": 951.9
     },
     {
       "key": "fibo2/block/read/int8@16384",
@@ -6133,19 +6133,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16704,
-      "ms": 377.6601,
-      "cov_pct": 0.311,
+      "ms": 357.1529,
+      "cov_pct": 0.107,
       "groups": [
-        377.5189,
-        377.6601,
-        380.0803
+        356.7134,
+        357.1529,
+        357.6479
       ],
-      "compile_s": 0.38,
+      "compile_s": 0.37,
       "tflop": 13.1344,
-      "tflops": 34.78,
+      "tflops": 36.78,
       "peak_gib": 1.944,
       "detail": "gist=320 img=16384 refs=16384 rows=2 cache=33088 int8 g=256 rot=5",
-      "t_s": 895.9
+      "t_s": 957.4
     },
     {
       "key": "fibo2/injection/plain/bf16@16384",
@@ -6156,19 +6156,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16704,
-      "ms": 272.3127,
-      "cov_pct": 0.091,
+      "ms": 261.6189,
+      "cov_pct": 0.11,
       "groups": [
-        272.0729,
-        272.3127,
-        272.6786
+        261.442,
+        261.6189,
+        262.1232
       ],
-      "compile_s": 0.32,
+      "compile_s": 0.31,
       "tflop": 10.2482,
-      "tflops": 37.63,
+      "tflops": 39.17,
       "peak_gib": 1.68,
       "detail": "gist=320 img=16384 refs=0 txt=512 rows=1 relayed 3/8",
-      "t_s": 900.2
+      "t_s": 961.8
     },
     {
       "key": "fibo2/injection/plain/int8@16384",
@@ -6179,19 +6179,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16704,
-      "ms": 284.6711,
-      "cov_pct": 0.139,
+      "ms": 273.1555,
+      "cov_pct": 0.121,
       "groups": [
-        283.8501,
-        284.6711,
-        284.7039
+        272.6948,
+        273.1555,
+        273.5018
       ],
-      "compile_s": 0.29,
+      "compile_s": 0.28,
       "tflop": 10.2482,
-      "tflops": 36.0,
+      "tflops": 37.52,
       "peak_gib": 1.459,
       "detail": "gist=320 img=16384 refs=0 txt=512 rows=1 int8 g=256 rot=8",
-      "t_s": 904.6
+      "t_s": 966.3
     },
     {
       "key": "fibo2/injection/fill/bf16@16384",
@@ -6202,19 +6202,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33088,
-      "ms": 786.9731,
-      "cov_pct": 1.082,
+      "ms": 733.3396,
+      "cov_pct": 0.9,
       "groups": [
-        778.6099,
-        786.9731,
-        799.368
+        732.9721,
+        733.3396,
+        747.2412
       ],
-      "compile_s": 0.82,
+      "compile_s": 0.79,
       "tflop": 28.0164,
-      "tflops": 35.6,
+      "tflops": 38.2,
       "peak_gib": 3.468,
       "detail": "gist=320 img=16384 refs=16384 txt=512 rows=2 cache=33088 relayed 3/8",
-      "t_s": 914.6
+      "t_s": 976.0
     },
     {
       "key": "fibo2/injection/fill/int8@16384",
@@ -6225,19 +6225,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33088,
-      "ms": 816.9205,
-      "cov_pct": 0.912,
+      "ms": 763.4882,
+      "cov_pct": 1.132,
       "groups": [
-        805.0935,
-        816.9205,
-        823.0048
+        759.7866,
+        763.4882,
+        779.798
       ],
-      "compile_s": 0.81,
+      "compile_s": 0.78,
       "tflop": 28.0164,
-      "tflops": 34.3,
+      "tflops": 36.7,
       "peak_gib": 3.246,
       "detail": "gist=320 img=16384 refs=16384 txt=512 rows=2 cache=33088 int8 g=256 rot=8",
-      "t_s": 924.8
+      "t_s": 986.0
     },
     {
       "key": "fibo2/injection/read/bf16@16384",
@@ -6248,19 +6248,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16704,
-      "ms": 395.5586,
-      "cov_pct": 0.219,
+      "ms": 375.0923,
+      "cov_pct": 0.054,
       "groups": [
-        394.3444,
-        395.5586,
-        396.4543
+        375.0743,
+        375.0923,
+        375.5119
       ],
-      "compile_s": 0.44,
+      "compile_s": 0.42,
       "tflop": 14.1716,
-      "tflops": 35.83,
+      "tflops": 37.78,
       "peak_gib": 2.249,
       "detail": "gist=320 img=16384 refs=16384 txt=512 rows=2 cache=33088 relayed 3/8",
-      "t_s": 930.5
+      "t_s": 991.7
     },
     {
       "key": "fibo2/injection/read/int8@16384",
@@ -6271,19 +6271,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16704,
-      "ms": 408.4999,
-      "cov_pct": 0.044,
+      "ms": 386.8502,
+      "cov_pct": 0.046,
       "groups": [
-        408.1653,
-        408.4999,
-        408.5763
+        386.6769,
+        386.8502,
+        387.1078
       ],
-      "compile_s": 0.42,
+      "compile_s": 0.4,
       "tflop": 14.1716,
-      "tflops": 34.69,
+      "tflops": 36.63,
       "peak_gib": 2.028,
       "detail": "gist=320 img=16384 refs=16384 txt=512 rows=2 cache=33088 int8 g=256 rot=8",
-      "t_s": 936.3
+      "t_s": 997.5
     },
     {
       "key": "fibo2/noise_refiner/plain/bf16@16384",
@@ -6294,19 +6294,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 236.4479,
-      "cov_pct": 0.103,
+      "ms": 225.6572,
+      "cov_pct": 0.21,
       "groups": [
-        236.1335,
-        236.4479,
-        236.7323
+        225.4676,
+        225.6572,
+        226.553
       ],
-      "compile_s": 0.28,
+      "compile_s": 0.27,
       "tflop": 8.9593,
-      "tflops": 37.89,
+      "tflops": 39.7,
       "peak_gib": 1.502,
       "detail": "img=16384 refs=0 rows=1 span=none relayed 3/5",
-      "t_s": 940.2
+      "t_s": 1001.6
     },
     {
       "key": "fibo2/noise_refiner/plain/int8@16384",
@@ -6317,19 +6317,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 245.6459,
-      "cov_pct": 0.06,
+      "ms": 235.3937,
+      "cov_pct": 0.204,
       "groups": [
-        245.3411,
-        245.6459,
-        245.6644
+        235.2323,
+        235.3937,
+        236.325
       ],
-      "compile_s": 0.25,
+      "compile_s": 0.24,
       "tflop": 8.9593,
-      "tflops": 36.47,
+      "tflops": 38.06,
       "peak_gib": 1.353,
       "detail": "img=16384 refs=0 rows=1 span=none int8 g=256 rot=5",
-      "t_s": 944.2
+      "t_s": 1005.7
     },
     {
       "key": "fibo2/noise_refiner/fill/bf16@16384",
@@ -6340,19 +6340,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 32768,
-      "ms": 714.1399,
-      "cov_pct": 1.183,
+      "ms": 669.7145,
+      "cov_pct": 0.479,
       "groups": [
-        713.2273,
-        714.1399,
-        731.7333
+        668.5932,
+        669.7145,
+        675.9133
       ],
-      "compile_s": 0.75,
+      "compile_s": 0.71,
       "tflop": 25.6152,
-      "tflops": 35.87,
+      "tflops": 38.25,
       "peak_gib": 3.283,
       "detail": "img=16384 refs=16384 rows=2 cache=32768 span=0-16384 relayed 3/5",
-      "t_s": 953.4
+      "t_s": 1014.7
     },
     {
       "key": "fibo2/noise_refiner/fill/int8@16384",
@@ -6363,19 +6363,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 32768,
-      "ms": 741.7191,
-      "cov_pct": 1.19,
+      "ms": 690.3517,
+      "cov_pct": 1.08,
       "groups": [
-        733.2015,
-        741.7191,
-        754.705
+        688.7276,
+        690.3517,
+        705.4023
       ],
-      "compile_s": 0.74,
+      "compile_s": 0.7,
       "tflop": 25.6152,
-      "tflops": 34.53,
+      "tflops": 37.1,
       "peak_gib": 3.134,
       "detail": "img=16384 refs=16384 rows=2 cache=32768 span=0-16384 int8 g=256 rot=5",
-      "t_s": 962.9
+      "t_s": 1023.8
     },
     {
       "key": "fibo2/noise_refiner/read/bf16@16384",
@@ -6386,19 +6386,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 356.0135,
-      "cov_pct": 0.049,
+      "ms": 335.4788,
+      "cov_pct": 0.09,
       "groups": [
-        355.6635,
-        356.0135,
-        356.0489
+        334.9795,
+        335.4788,
+        335.6979
       ],
-      "compile_s": 0.4,
+      "compile_s": 0.38,
       "tflop": 12.8076,
-      "tflops": 35.98,
+      "tflops": 38.18,
       "peak_gib": 2.064,
       "detail": "img=16384 refs=16384 rows=2 cache=32768 span=0-16384 relayed 3/5",
-      "t_s": 968.1
+      "t_s": 1029.1
     },
     {
       "key": "fibo2/noise_refiner/read/int8@16384",
@@ -6409,19 +6409,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16384,
-      "ms": 365.0151,
-      "cov_pct": 0.108,
+      "ms": 345.1065,
+      "cov_pct": 0.049,
       "groups": [
-        364.1818,
-        365.0151,
-        365.0197
+        344.8154,
+        345.1065,
+        345.2187
       ],
-      "compile_s": 0.37,
+      "compile_s": 0.35,
       "tflop": 12.8076,
-      "tflops": 35.09,
+      "tflops": 37.11,
       "peak_gib": 1.916,
       "detail": "img=16384 refs=16384 rows=2 cache=32768 span=0-16384 int8 g=256 rot=5",
-      "t_s": 973.4
+      "t_s": 1034.5
     },
     {
       "key": "ideogram46/joint/plain/bf16@16384",
@@ -6432,19 +6432,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 396.707,
-      "cov_pct": 0.087,
+      "ms": 375.6714,
+      "cov_pct": 0.072,
       "groups": [
-        396.147,
-        396.707,
-        396.9767
+        375.2289,
+        375.6714,
+        375.8801
       ],
-      "compile_s": 0.43,
+      "compile_s": 0.4,
       "tflop": 14.1917,
-      "tflops": 35.77,
+      "tflops": 37.78,
       "peak_gib": 2.029,
       "detail": "txt=512 img=16384 relayed 2/6",
-      "t_s": 979.0
+      "t_s": 1040.2
     },
     {
       "key": "ideogram46/joint/plain/int8@16384",
@@ -6455,19 +6455,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 411.0887,
-      "cov_pct": 0.331,
+      "ms": 391.6015,
+      "cov_pct": 0.11,
       "groups": [
-        409.272,
-        411.0887,
-        412.5978
+        390.7201,
+        391.6015,
+        391.669
       ],
-      "compile_s": 0.42,
+      "compile_s": 0.4,
       "tflop": 14.1917,
-      "tflops": 34.52,
+      "tflops": 36.24,
       "peak_gib": 1.617,
       "detail": "txt=512 img=16384 int8 g=256 rot=6",
-      "t_s": 984.9
+      "t_s": 1046.0
     },
     {
       "key": "ideogram46/joint/edit/bf16@16384",
@@ -6478,19 +6478,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 20992,
-      "ms": 545.9831,
-      "cov_pct": 0.855,
+      "ms": 515.521,
+      "cov_pct": 0.029,
       "groups": [
-        544.7205,
-        545.9831,
-        555.2428
+        515.2277,
+        515.521,
+        515.5635
       ],
-      "compile_s": 0.58,
+      "compile_s": 0.55,
       "tflop": 19.217,
-      "tflops": 35.2,
+      "tflops": 37.28,
       "peak_gib": 2.382,
       "detail": "txt=512 refs=4096 img=16384 relayed 2/6",
-      "t_s": 992.2
+      "t_s": 1053.2
     },
     {
       "key": "ideogram46/joint/edit/int8@16384",
@@ -6501,19 +6501,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 20992,
-      "ms": 568.9884,
-      "cov_pct": 1.212,
+      "ms": 534.8877,
+      "cov_pct": 0.324,
       "groups": [
-        561.2783,
-        568.9884,
-        578.1647
+        534.3383,
+        534.8877,
+        538.2622
       ],
-      "compile_s": 0.57,
+      "compile_s": 0.54,
       "tflop": 19.217,
-      "tflops": 33.77,
+      "tflops": 35.93,
       "peak_gib": 1.928,
       "detail": "txt=512 refs=4096 img=16384 int8 g=256 rot=6",
-      "t_s": 999.7
+      "t_s": 1060.7
     },
     {
       "key": "h3_image/block/plain/bf16@16384",
@@ -6524,19 +6524,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 584.3289,
-      "cov_pct": 0.609,
+      "ms": 555.8375,
+      "cov_pct": 0.058,
       "groups": [
-        577.4384,
-        584.3289,
-        585.4607
+        555.1638,
+        555.8375,
+        555.8504
       ],
-      "compile_s": 0.59,
+      "compile_s": 0.56,
       "tflop": 21.2364,
-      "tflops": 36.34,
+      "tflops": 38.21,
       "peak_gib": 2.675,
       "detail": "2 spans of 16896 relayed 3/5",
-      "t_s": 1007.5
+      "t_s": 1068.4
     },
     {
       "key": "h3_image/block/plain/int8@16384",
@@ -6547,19 +6547,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 578.1702,
-      "cov_pct": 0.497,
+      "ms": 546.1968,
+      "cov_pct": 0.155,
       "groups": [
-        573.7367,
-        578.1702,
-        580.678
+        544.6983,
+        546.1968,
+        546.6902
       ],
-      "compile_s": 0.57,
+      "compile_s": 0.55,
       "tflop": 21.2364,
-      "tflops": 36.73,
+      "tflops": 38.88,
       "peak_gib": 2.314,
       "detail": "2 spans of 16896 int8 g=256 rot=4",
-      "t_s": 1015.2
+      "t_s": 1076.0
     },
     {
       "key": "h3_image/block/fill/bf16@16384",
@@ -6570,19 +6570,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 1684.1614,
-      "cov_pct": 0.703,
+      "ms": 1571.3756,
+      "cov_pct": 0.665,
       "groups": [
-        1669.6225,
-        1684.1614,
-        1698.6195
+        1550.4132,
+        1571.3756,
+        1573.4689
       ],
-      "compile_s": 1.66,
+      "compile_s": 1.57,
       "tflop": 57.4629,
-      "tflops": 34.12,
-      "peak_gib": 5.479,
+      "tflops": 36.57,
+      "peak_gib": 5.708,
       "detail": "3 spans of 33280 relayed 3/5",
-      "t_s": 1035.0
+      "t_s": 1094.8
     },
     {
       "key": "h3_image/block/fill/int8@16384",
@@ -6593,19 +6593,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 33280,
-      "ms": 1691.0857,
-      "cov_pct": 0.519,
+      "ms": 1544.8023,
+      "cov_pct": 0.585,
       "groups": [
-        1680.4816,
-        1691.0857,
-        1701.9914
+        1526.2205,
+        1544.8023,
+        1545.7748
       ],
-      "compile_s": 1.65,
+      "compile_s": 1.53,
       "tflop": 57.4629,
-      "tflops": 33.98,
-      "peak_gib": 5.119,
+      "tflops": 37.2,
+      "peak_gib": 5.348,
       "detail": "3 spans of 33280 int8 g=256 rot=4",
-      "t_s": 1054.9
+      "t_s": 1113.3
     },
     {
       "key": "h3_image/block/read/bf16@16384",
@@ -6616,19 +6616,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 861.6786,
-      "cov_pct": 0.26,
+      "ms": 789.5279,
+      "cov_pct": 0.357,
       "groups": [
-        856.9524,
-        861.6786,
-        861.7088
+        786.4643,
+        789.5279,
+        793.3539
       ],
-      "compile_s": 0.83,
+      "compile_s": 0.8,
       "tflop": 29.1735,
-      "tflops": 33.86,
-      "peak_gib": 3.615,
+      "tflops": 36.95,
+      "peak_gib": 3.951,
       "detail": "2 spans of 33280 relayed 3/5",
-      "t_s": 1065.7
+      "t_s": 1123.6
     },
     {
       "key": "h3_image/block/read/int8@16384",
@@ -6639,19 +6639,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16896,
-      "ms": 856.7343,
-      "cov_pct": 0.25,
+      "ms": 780.5378,
+      "cov_pct": 0.774,
       "groups": [
-        853.9848,
-        856.7343,
-        859.2261
+        776.8989,
+        780.5378,
+        791.1783
       ],
-      "compile_s": 0.83,
+      "compile_s": 0.78,
       "tflop": 29.1735,
-      "tflops": 34.05,
-      "peak_gib": 3.257,
+      "tflops": 37.38,
+      "peak_gib": 3.593,
       "detail": "2 spans of 33280 int8 g=256 rot=4",
-      "t_s": 1076.4
+      "t_s": 1133.8
     },
     {
       "key": "wan22/block/plain/bf16@16384",
@@ -6662,19 +6662,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16464,
-      "ms": 434.7049,
-      "cov_pct": 0.177,
+      "ms": 401.8906,
+      "cov_pct": 0.049,
       "groups": [
-        433.8143,
-        434.7049,
-        435.6941
+        401.577,
+        401.8906,
+        402.0549
       ],
-      "compile_s": 0.42,
+      "compile_s": 0.4,
       "tflop": 15.6197,
-      "tflops": 35.93,
+      "tflops": 38.87,
       "peak_gib": 1.917,
       "detail": "5120w 21x28x28 txt=512",
-      "t_s": 1082.5
+      "t_s": 1139.8
     },
     {
       "key": "wan22/block/plain/int8@16384",
@@ -6685,19 +6685,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16464,
-      "ms": 447.5794,
-      "cov_pct": 0.243,
+      "ms": 418.2637,
+      "cov_pct": 0.073,
       "groups": [
-        446.2129,
-        447.5794,
-        448.8802
+        418.2267,
+        418.2637,
+        418.896
       ],
-      "compile_s": 0.44,
+      "compile_s": 0.43,
       "tflop": 15.6197,
-      "tflops": 34.9,
+      "tflops": 37.34,
       "peak_gib": 1.534,
       "detail": "5120w 21x28x28 txt=512 int8 g=256 rot=10",
-      "t_s": 1088.7
+      "t_s": 1146.0
     },
     {
       "key": "wan22/block_i2v/plain/bf16@16384",
@@ -6708,19 +6708,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16464,
-      "ms": 436.4549,
-      "cov_pct": 0.236,
+      "ms": 408.4175,
+      "cov_pct": 0.156,
       "groups": [
-        435.3414,
-        436.4549,
-        437.8569
+        408.3264,
+        408.4175,
+        409.7247
       ],
-      "compile_s": 0.43,
+      "compile_s": 0.42,
       "tflop": 15.6197,
-      "tflops": 35.79,
+      "tflops": 38.24,
       "peak_gib": 2.859,
       "detail": "5120w 21x28x28 txt=512",
-      "t_s": 1094.8
+      "t_s": 1152.1
     },
     {
       "key": "wan22/block_i2v/plain/int8@16384",
@@ -6731,19 +6731,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16464,
-      "ms": 451.7188,
-      "cov_pct": 0.375,
+      "ms": 426.5009,
+      "cov_pct": 0.066,
       "groups": [
-        448.9919,
-        451.7188,
-        453.0645
+        425.9687,
+        426.5009,
+        426.6086
       ],
-      "compile_s": 0.45,
+      "compile_s": 0.44,
       "tflop": 15.6197,
-      "tflops": 34.58,
+      "tflops": 36.62,
       "peak_gib": 2.477,
       "detail": "5120w 21x28x28 txt=512 int8 g=256 rot=10",
-      "t_s": 1101.1
+      "t_s": 1158.4
     },
     {
       "key": "wan22/block_5b/plain/bf16@16384",
@@ -6754,19 +6754,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16464,
-      "ms": 245.6658,
-      "cov_pct": 0.941,
+      "ms": 232.1892,
+      "cov_pct": 0.209,
       "groups": [
-        241.6983,
-        245.6658,
-        247.1579
+        231.3824,
+        232.1892,
+        232.5381
       ],
-      "compile_s": 0.28,
+      "compile_s": 0.27,
       "tflop": 8.2197,
-      "tflops": 33.46,
+      "tflops": 35.4,
       "peak_gib": 1.47,
       "detail": "3072w 21x28x28 txt=512 relayed 1/10",
-      "t_s": 1105.1
+      "t_s": 1162.5
     },
     {
       "key": "wan22/block_5b/plain/int8@16384",
@@ -6777,19 +6777,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16464,
-      "ms": 241.3092,
-      "cov_pct": 1.045,
+      "ms": 229.1575,
+      "cov_pct": 0.08,
       "groups": [
-        236.6646,
-        241.3092,
-        242.476
+        228.9183,
+        229.1575,
+        229.3683
       ],
-      "compile_s": 0.24,
+      "compile_s": 0.23,
       "tflop": 8.2197,
-      "tflops": 34.06,
+      "tflops": 35.87,
       "peak_gib": 1.193,
       "detail": "3072w 21x28x28 txt=512 int8 g=256 rot=10",
-      "t_s": 1109.0
+      "t_s": 1166.5
     },
     {
       "key": "ltx/av/plain/bf16@16384",
@@ -6800,19 +6800,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16510,
-      "ms": 431.9189,
-      "cov_pct": 0.432,
+      "ms": 418.4103,
+      "cov_pct": 0.094,
       "groups": [
-        428.5869,
-        431.9189,
-        432.9498
+        417.9827,
+        418.4103,
+        418.9478
       ],
-      "compile_s": 0.45,
+      "compile_s": 0.44,
       "tflop": 13.4428,
-      "tflops": 31.12,
+      "tflops": 32.13,
       "peak_gib": 2.558,
       "detail": "4096+2048w 16x32x32 a=126 txt=512 relayed 2/34",
-      "t_s": 1115.3
+      "t_s": 1172.9
     },
     {
       "key": "ltx/av/plain/int8@16384",
@@ -6823,19 +6823,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16510,
-      "ms": 403.9674,
-      "cov_pct": 0.523,
+      "ms": 393.8555,
+      "cov_pct": 0.189,
       "groups": [
-        403.5751,
-        403.9674,
-        408.2521
+        392.6046,
+        393.8555,
+        394.3769
       ],
-      "compile_s": 0.42,
+      "compile_s": 0.41,
       "tflop": 13.4428,
-      "tflops": 33.28,
+      "tflops": 34.13,
       "peak_gib": 2.073,
       "detail": "4096+2048w 16x32x32 a=126 txt=512 int8 g=256 rot=34",
-      "t_s": 1121.1
+      "t_s": 1178.8
     },
     {
       "key": "ltx/av_i2v/plain/bf16@16384",
@@ -6846,19 +6846,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16510,
-      "ms": 435.5451,
-      "cov_pct": 0.172,
+      "ms": 424.3687,
+      "cov_pct": 0.403,
       "groups": [
-        435.2208,
-        435.5451,
-        436.9512
+        422.086,
+        424.3687,
+        426.2649
       ],
       "compile_s": 0.44,
       "tflop": 13.4428,
-      "tflops": 30.86,
+      "tflops": 31.68,
       "peak_gib": 3.683,
       "detail": "4096+2048w 16x32x32 a=126 txt=512 relayed 2/34",
-      "t_s": 1127.5
+      "t_s": 1185.3
     },
     {
       "key": "ltx/av_i2v/plain/int8@16384",
@@ -6869,19 +6869,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16510,
-      "ms": 411.1719,
-      "cov_pct": 0.415,
+      "ms": 401.1951,
+      "cov_pct": 0.016,
       "groups": [
-        410.7855,
-        411.1719,
-        414.5922
+        401.1549,
+        401.1951,
+        401.3052
       ],
-      "compile_s": 0.42,
+      "compile_s": 0.41,
       "tflop": 13.4428,
-      "tflops": 32.69,
+      "tflops": 33.51,
       "peak_gib": 3.198,
       "detail": "4096+2048w 16x32x32 a=126 txt=512 int8 g=256 rot=34",
-      "t_s": 1133.4
+      "t_s": 1191.3
     },
     {
       "key": "hunyuan3d21/block/plain/bf16@16384",
@@ -6892,19 +6892,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16385,
-      "ms": 146.7988,
-      "cov_pct": 0.102,
+      "ms": 140.8615,
+      "cov_pct": 0.13,
       "groups": [
-        146.512,
-        146.7988,
-        146.8526
+        140.7259,
+        140.8615,
+        141.1641
       ],
-      "compile_s": 0.15,
+      "compile_s": 0.8,
       "tflop": 4.3194,
-      "tflops": 29.42,
+      "tflops": 30.66,
       "peak_gib": 0.698,
       "detail": "2048w 16x128 pic=1370",
-      "t_s": 1136.3
+      "t_s": 1195.1
     },
     {
       "key": "hunyuan3d21/block/plain/int8@16384",
@@ -6915,19 +6915,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16385,
-      "ms": 139.7868,
-      "cov_pct": 0.068,
+      "ms": 133.8537,
+      "cov_pct": 0.082,
       "groups": [
-        139.6964,
-        139.7868,
-        139.927
+        133.784,
+        133.8537,
+        134.0443
       ],
-      "compile_s": 0.14,
+      "compile_s": 0.78,
       "tflop": 4.3194,
-      "tflops": 30.9,
+      "tflops": 32.27,
       "peak_gib": 0.765,
       "detail": "2048w 16x128 pic=1370 int8 g=256 rot=10",
-      "t_s": 1139.1
+      "t_s": 1198.7
     },
     {
       "key": "hunyuan3d21/block_skip/plain/bf16@16384",
@@ -6938,19 +6938,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16385,
-      "ms": 156.0558,
-      "cov_pct": 0.237,
+      "ms": 149.493,
+      "cov_pct": 0.019,
       "groups": [
-        155.9813,
-        156.0558,
-        156.8024
+        149.4652,
+        149.493,
+        149.5333
       ],
-      "compile_s": 0.16,
+      "compile_s": 0.8,
       "tflop": 4.5944,
-      "tflops": 29.44,
+      "tflops": 30.73,
       "peak_gib": 0.839,
       "detail": "2048w 16x128 pic=1370 +skip",
-      "t_s": 1142.1
+      "t_s": 1202.6
     },
     {
       "key": "hunyuan3d21/block_skip/plain/int8@16384",
@@ -6961,19 +6961,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16385,
-      "ms": 149.3767,
-      "cov_pct": 0.106,
+      "ms": 142.8887,
+      "cov_pct": 0.092,
       "groups": [
-        149.3157,
-        149.3767,
-        149.6779
+        142.7866,
+        142.8887,
+        143.1038
       ],
-      "compile_s": 0.15,
+      "compile_s": 0.83,
       "tflop": 4.5944,
-      "tflops": 30.76,
+      "tflops": 32.15,
       "peak_gib": 0.897,
       "detail": "2048w 16x128 pic=1370 +skip int8 g=256 rot=11",
-      "t_s": 1145.0
+      "t_s": 1206.4
     },
     {
       "key": "hunyuan3d21/block_moe/plain/bf16@16384",
@@ -6984,19 +6984,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16385,
-      "ms": 247.3533,
-      "cov_pct": 0.094,
+      "ms": 240.9454,
+      "cov_pct": 0.214,
       "groups": [
-        247.0754,
-        247.3533,
-        247.6469
+        240.6123,
+        240.9454,
+        241.8326
       ],
-      "compile_s": 0.25,
+      "compile_s": 1.08,
       "tflop": 6.7947,
-      "tflops": 27.47,
+      "tflops": 28.2,
       "peak_gib": 1.464,
       "detail": "2048w 16x128 pic=1370 +skip",
-      "t_s": 1149.0
+      "t_s": 1211.5
     },
     {
       "key": "hunyuan3d21/block_moe/plain/int8@16384",
@@ -7007,19 +7007,19 @@
       "image_tokens": 16384,
       "status": "ok",
       "seq": 16385,
-      "ms": 224.6748,
-      "cov_pct": 0.172,
+      "ms": 217.7331,
+      "cov_pct": 0.105,
       "groups": [
-        224.021,
-        224.6748,
-        224.9375
+        217.3698,
+        217.7331,
+        217.9217
       ],
-      "compile_s": 0.24,
+      "compile_s": 1.1,
       "tflop": 6.7947,
-      "tflops": 30.24,
+      "tflops": 31.21,
       "peak_gib": 1.148,
       "detail": "2048w 16x128 pic=1370 +skip int8 g=256 rot=28",
-      "t_s": 1152.8
+      "t_s": 1216.4
     }
   ]
 }
