@@ -330,7 +330,10 @@ def test_a_reference_names_its_frame_in_the_argument():
 
 
 def test_a_box_without_the_kernel_answers_no_lossy_attention(tmp_path):
-    """The words are the architecture's; the offer is the box's, and /health reads this."""
+    """The words are the architecture's; the offer is the box's, and /health reads this.
+
+    No routing and no quantized kernel, so ``optimized`` and ``exact`` both say nothing.
+    """
     class Lossy(StubVideo):
         ATTENTION_METHODS = (*StubVideo.ATTENTION_METHODS, "optimized")
 
@@ -339,7 +342,38 @@ def test_a_box_without_the_kernel_answers_no_lossy_attention(tmp_path):
 
     model = Lossy(config=_stub_config(tmp_path))
     assert model.ATTENTION_METHODS != model.attention_methods()
+    assert model.attention_methods() == ("auto", "full")
+
+
+def test_exact_is_offered_where_something_on_the_box_is_lossy(tmp_path, monkeypatch):
+    """A quantized kernel on the board, or routing the model can run, and /health says so."""
+    monkeypatch.setattr("thenoise.models.base.int8_attention_for", lambda device: object())
+    model = StubVideo(config=_stub_config(tmp_path))
     assert model.attention_methods() == ATTENTION_METHODS
+
+    class Lossy(StubVideo):
+        ATTENTION_METHODS = (*StubVideo.ATTENTION_METHODS, "optimized")
+
+    monkeypatch.setattr("thenoise.models.base.int8_attention_for", lambda device: None)
+    routing = Lossy(config=_stub_config(tmp_path))
+    assert routing.attention_methods() == (*ATTENTION_METHODS, "optimized")
+
+
+def test_resolving_a_word_sets_the_policy_on_quantizing(tmp_path):
+    """``exact`` writes the flag from the resolve gate; a refused word changes nothing."""
+    from thenoise.utils import attention as attn_mod
+
+    model = StubVideo(config=_stub_config(tmp_path))
+    try:
+        assert model.resolve_attention("exact") == "exact"
+        assert attn_mod._quantized_allowed is False
+        assert model.resolve_attention("auto") == "auto"
+        assert attn_mod._quantized_allowed is True
+        with pytest.raises(ValueError):
+            model.resolve_attention("optimized")
+        assert attn_mod._quantized_allowed is True
+    finally:
+        attn_mod.set_quantized_attention(True)
 
 
 def test_a_refused_optimized_says_what_the_box_lacks(tmp_path):

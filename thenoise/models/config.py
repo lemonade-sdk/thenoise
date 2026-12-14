@@ -139,7 +139,8 @@ class GenerateRequest:
     kv_cache: Optional[bool] = None
     # Reference conditioning method for editing (edit only); None = auto.
     ref_method: Optional[str] = None
-    # How attention is computed (``auto`` / ``full`` / ``optimized``); None = auto.
+    # How attention is computed (``auto`` / ``full`` / ``exact`` / ``optimized``);
+    # None = auto.
     attention: Optional[str] = None
 
     def postprocess_options(self) -> PostprocessOptions:
@@ -157,7 +158,8 @@ class SamplingParams:
     seed: int
     guidance_scale: float
     sampler: str
-    #: ``auto`` / ``full`` / ``optimized``, as the request asked and the model answered.
+    #: ``auto`` / ``full`` / ``exact`` / ``optimized``, as the request asked and the
+    #: model answered.
     #: Every medium carries it; a trunk with one way of computing attention simply never
     #: reads it, and such a model does not offer ``optimized``.
     attention: str = DEFAULT_ATTENTION

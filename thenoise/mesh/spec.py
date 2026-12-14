@@ -63,7 +63,7 @@ class _MeshBody(BaseModel):
     flow_shift: PositiveFinite | None = None
     guidance_scale: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     sampler: Annotated[str, Field(min_length=1)] | None = None
-    #: ``auto``, ``full`` or ``optimized``.
+    #: ``auto``, ``full``, ``exact`` or ``optimized``.
     attention: str | None = None
     seed: Seed = None
     output_format: Literal["glb", "obj", "stl"] | None = None
