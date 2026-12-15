@@ -118,7 +118,7 @@ def test_a_model_with_two_segments_gets_one_progress_clock(tmp_path, monkeypatch
     monkeypatch.setattr(model.memory, "stage",
                         lambda *names, **kw: staged.append(names[0]) or real_stage(*names, **kw))
     monkeypatch.setattr("thenoise.video.controller.encode_video",
-                        lambda frames, spec, token, dest, progress: dest.write_bytes(b"v"))
+                        lambda frames, spec, token, dest, progress, **kw: dest.write_bytes(b"v"))
 
     events = []
     spec = model.resolve_video(VideoSpec(prompt="x", steps=4))
@@ -222,7 +222,7 @@ def test_references_reach_the_conditioner_and_the_packing(tmp_path, monkeypatch)
 
     model = RefVideo(config=_stub_config(tmp_path))
     monkeypatch.setattr("thenoise.video.controller.encode_video",
-                        lambda frames, spec, token, dest, progress: dest.write_bytes(b"v"))
+                        lambda frames, spec, token, dest, progress, **kw: dest.write_bytes(b"v"))
     spec = model.resolve_video(VideoSpec(prompt="a fox, like this",
                                          references=[Guide(media=_png_bytes(), frame=-1)]))
     VideoPipelineController(model).render(spec, Cancellation(), lambda *_: None,

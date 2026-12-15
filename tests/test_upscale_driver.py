@@ -58,7 +58,7 @@ def _clip_stage(tmp_path, monkeypatch, cls=_ClipAdapter):
     monkeypatch.setattr(model.memory, "stage",
                         lambda *names, **kw: staged.append(names) or real_stage(*names, **kw))
 
-    def writing(frames, spec, token, dest, progress):
+    def writing(frames, spec, token, dest, progress, **kw):
         # The container's own check, without the container: what the codec handed back has
         # to be the canvas the file says it holds.
         assert all(frame.size == tuple(spec.delivered) for frame in frames)

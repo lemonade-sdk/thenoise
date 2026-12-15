@@ -842,7 +842,7 @@ def fake_video(tmp_path, monkeypatch):
     monkeypatch.setattr("thenoise.models.wan_video.load_wan_text_encoder",
                         lambda _path, _device: calls.append("load_text") or (Text(), Tokenizer()))
 
-    def stub_encode_video(frames, _spec, _token, dest, _progress):
+    def stub_encode_video(frames, _spec, _token, dest, _progress, **kw):
         for _ in frames:  # a real muxer pulls frames lazily; so must this stub
             pass
         dest.write_bytes(b"video")

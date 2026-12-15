@@ -5,6 +5,7 @@ The output becomes visible only after close/trailer and an atomic rename.
 """
 from __future__ import annotations
 
+import json
 import os
 from fractions import Fraction
 from pathlib import Path
@@ -40,6 +41,10 @@ VIDEO_ENCODERS = {
 #: The registered muxer name where it differs from the file suffix.
 CONTAINER_NAMES = {"mkv": "matroska"}
 
+#: Muxer options the containers need for what we write: an mp4 keeps arbitrary
+#: metadata keys only when the mov muxer is told to use keyed tags.
+CONTAINER_OPTIONS = {"mp4": {"movflags": "use_metadata_tags"}}
+
 
 def _prepare_audio(audio, sample_rate):
     if not isinstance(sample_rate, int) or not 8000 <= sample_rate <= 192000:
@@ -48,7 +53,14 @@ def _prepare_audio(audio, sample_rate):
 
 
 def encode_video(frames: Iterable, spec: ResolvedVideo, token: Cancellation, out: Path,
-                 progress, *, audio=None, sample_rate: int | None = None) -> None:
+                 progress, *, audio=None, sample_rate: int | None = None,
+                 metadata=None) -> None:
+    """Decode into the container: the clip never exists all at once.
+
+    ``metadata`` is the resolved generation record, written whole under
+    ``generation_data``, the key the images use. Matroska uppercases tag keys on
+    the way back out; mp4 and webm give them as written.
+    """
     samples = _prepare_audio(audio, sample_rate) if audio is not None else None
     audio_codec, audio_rate, audio_frame = AUDIO_CODECS[spec.output_format]
     layout = ""
@@ -68,7 +80,10 @@ def encode_video(frames: Iterable, spec: ResolvedVideo, token: Cancellation, out
     tmp = out.with_name(out.name + ".part")
     frame_count = 0
     try:
-        with av.open(str(tmp), mode="w", format=muxer) as container:
+        with av.open(str(tmp), mode="w", format=muxer,
+                     options=CONTAINER_OPTIONS.get(spec.output_format)) as container:
+            if metadata is not None:
+                container.metadata["generation_data"] = json.dumps(metadata)
             stream = container.add_stream(codec, rate=spec.fps)
             # The canvas the file holds, not the one the DiT sampled.
             stream.width, stream.height = spec.delivered

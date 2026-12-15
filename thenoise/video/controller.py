@@ -361,11 +361,16 @@ class VideoPipelineController:
                     yield pixels_to_pil(frame)
 
         progress("encoding", 0, total)
+        record = {"model": self.model.name,
+                  "prompt": spec.prompt,
+                  "negative_prompt": spec.negative_prompt,
+                  **spec.public()}
         if audio is None:
-            encode_video(frames(), spec, token, output, progress)
+            encode_video(frames(), spec, token, output, progress, metadata=record)
         else:
             encode_video(frames(), spec, token, output, progress,
-                         audio=audio.samples, sample_rate=audio.sample_rate)
+                         audio=audio.samples, sample_rate=audio.sample_rate,
+                         metadata=record)
 
 
 __all__ = ["VideoPipelineController"]
