@@ -17,7 +17,8 @@ from thenoise.video_cli import one_reference
 from thenoise.jobs import Cancellation
 from thenoise.utils.attention import (ATTENTION_METHODS,
                                   DEFAULT_ATTENTION)
-from thenoise.video.spec import Guide, ResolvedVideo, VideoSpec, mode_of
+from thenoise.video.spec import (
+    DEFAULT_OUTPUT_FORMAT, Guide, ResolvedVideo, VideoSpec, mode_of)
 
 
 def test_video_model_contract_and_shared_latent_statistics():
@@ -76,8 +77,8 @@ def test_every_released_variant_answers_every_request_preference():
         for key, value in variant.prefs.items():
             if key != "frames":  # rounded onto the model's temporal grid
                 assert getattr(resolved, key) == value, f"{variant.name}: {key}"
-        # What the class answers for, no release restates.
-        assert resolved.output_format == VideoModel.DEFAULT_PREFS["output_format"]
+        # The container is answered by the medium, not by any release.
+        assert resolved.output_format == DEFAULT_OUTPUT_FORMAT
 
 
 def test_an_adapter_declines_the_features_it_does_not_implement():

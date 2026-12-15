@@ -20,9 +20,25 @@ from .spec import ResolvedVideo
 #: The audio codec each container carries, the rate its encoder is opened at, and the
 #: frame length that encoder consumes. Opus opens only at 8, 12, 16, 24 or 48 kHz and eats
 #: 20 ms at a time, so WebM encodes at 48 kHz whatever rate the model's codec answered
-#: (H3's is 32 kHz) and the samples are moved there first; AAC takes the rate it is handed
-#: and frames itself at 1024 samples.
-AUDIO_CODECS = {"mp4": ("aac", None, 1024), "webm": ("libopus", 48000, 960)}
+#: (H3's is 32 kHz) and the samples are moved there first; AAC and FLAC take the rate they
+#: are handed and frame themselves at 1024 samples, FLAC mastering the float to 16 bit.
+AUDIO_CODECS = {"mp4": ("aac", None, 1024), "webm": ("libopus", 48000, 960),
+                "mkv": ("flac", None, 1024)}
+
+#: Container -> video codec, pixel format and encoder options. mp4 and webm are written
+#: for watching; mkv is the master copy: FFV1, bit-exact from the delivered pixels, for
+#: re-encoding and editing pipelines. FFV1 takes bgr0 because some libav builds have no
+#: 8-bit gbrp in their FFV1 encoder, and bgr0 repacks RGB24 bit for bit. vp9's cpu-used
+#: stays at or below 4: above it libvpx leaves the deadline mode where crf rate control
+#: lives.
+VIDEO_ENCODERS = {
+    "mp4": ("libx264", "yuv420p", {"crf": "23"}),
+    "webm": ("libvpx-vp9", "yuv420p", {"cpu-used": "4", "row-mt": "1", "crf": "32"}),
+    "mkv": ("ffv1", "bgr0", {}),
+}
+
+#: The registered muxer name where it differs from the file suffix.
+CONTAINER_NAMES = {"mkv": "matroska"}
 
 
 def _prepare_audio(audio, sample_rate):
@@ -47,17 +63,18 @@ def encode_video(frames: Iterable, spec: ResolvedVideo, token: Cancellation, out
             samples = np.pad(samples, ((0, 0), (0, wanted - samples.shape[1])))
         else:
             samples = np.ascontiguousarray(samples[:, :wanted])
-    codec = "libx264" if spec.output_format == "mp4" else "libvpx-vp9"
+    codec, pix_fmt, options = VIDEO_ENCODERS[spec.output_format]
+    muxer = CONTAINER_NAMES.get(spec.output_format, spec.output_format)
     tmp = out.with_name(out.name + ".part")
     frame_count = 0
     try:
-        with av.open(str(tmp), mode="w", format=spec.output_format) as container:
+        with av.open(str(tmp), mode="w", format=muxer) as container:
             stream = container.add_stream(codec, rate=spec.fps)
             # The canvas the file holds, not the one the DiT sampled.
             stream.width, stream.height = spec.delivered
-            stream.pix_fmt = "yuv420p"
-            if codec == "libx264":
-                stream.options = {"crf": "17"}
+            stream.pix_fmt = pix_fmt
+            if options:
+                stream.options = dict(options)
             audio_stream = None
             audio_pos = 0
             if samples is not None:

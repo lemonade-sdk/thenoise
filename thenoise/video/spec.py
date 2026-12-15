@@ -127,7 +127,8 @@ class ResolvedVideo:
 
 
 #: The containers the muxer writes.
-OUTPUT_FORMATS = ("mp4", "webm")
+OUTPUT_FORMATS = ("mp4", "webm", "mkv")
+DEFAULT_OUTPUT_FORMAT = "mp4"
 
 
 class VideoSpec(BaseModel):
@@ -157,7 +158,8 @@ class VideoSpec(BaseModel):
     refine_sigmas: list[float] | None = None
     flow_shift: PositiveFinite | None = None
     seed: Seed = None
-    output_format: Literal["mp4", "webm"] | None = None
+    #: The one field a model is not asked about: unset takes DEFAULT_OUTPUT_FORMAT.
+    output_format: Literal["mp4", "webm", "mkv"] | None = None
     image: Picture | None = None
     end_image: Picture | None = None
     references: list[Guide] = []
@@ -191,7 +193,8 @@ class VideoSpec(BaseModel):
         width, height = pref("width"), pref("height")
         fps = pref("fps")
         guidance_scale = pref("guidance_scale")
-        output_format, sampler = pref("output_format"), pref("sampler")
+        sampler = pref("sampler")
+        output_format = self.output_format or DEFAULT_OUTPUT_FORMAT
         # The ladder, and the step count that follows it: ``resolve_ladder``.
         sigmas, steps = resolve_ladder(self, pref, rivals=("flow_shift",))
         if min(width, height, fps, steps) <= 0:
@@ -202,7 +205,8 @@ class VideoSpec(BaseModel):
         if not sampler:
             raise ValueError("sampler must not be empty")
         if output_format not in OUTPUT_FORMATS:
-            raise ValueError("output_format must be mp4 or webm")
+            raise ValueError(
+                f"output_format must be one of {', '.join(OUTPUT_FORMATS)}")
         frames = (self.frames if self.frames is not None else
                   max(1, math.floor(self.duration * fps + 0.5))
                   if self.duration is not None else defaults["frames"])

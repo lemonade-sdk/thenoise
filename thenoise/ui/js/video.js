@@ -158,7 +158,7 @@ function showVideoResult(url) {
   $('v_video').play().catch(() => {});
 }
 $('vdownload').addEventListener('click', () => {
-  const fmt = vOutMeta && vOutMeta.output_format === 'mp4' ? 'mp4' : 'webm';
+  const fmt = (vOutMeta && vOutMeta.output_format) || 'webm';
   download(vOutUrl, `thenoise_video_${seedName(vOutMeta, 'x')}.${fmt}`);
 });
 $('vinfo_btn').addEventListener('click', () => openInfo('Video info', renderVideoInfo));

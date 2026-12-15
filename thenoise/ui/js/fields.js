@@ -94,7 +94,7 @@ const FIELDS = {
                     ['extra fatten', 4]]},
 
   output_format: {label: 'Output', group: 'output', kind: 'select',
-                  options: {video_: ['webm', 'mp4'], mesh_: ['glb', 'obj', 'stl']}},
+                  options: {video_: ['mp4', 'webm', 'mkv'], mesh_: ['glb', 'obj', 'stl']}},
   scale: {label: 'Export scale', group: 'output', tier: 'fine', kind: 'real'},
 };
 

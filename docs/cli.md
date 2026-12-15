@@ -303,7 +303,7 @@ bars the solver's steps and the written frames as it goes.
 | `--reference` | no | — | something for the clip to look like rather than a frame it starts or ends on; repeatable. A picture, a clip or a sound — the file is asked which. `path@FRAME` pins it to that frame instead, counted from the end when negative. Needs a model that answers `ref2v` ([references](models/h3-video.md#references)) |
 | `--lora` | no | — | LoRA for the primary transformer; repeatable, `file:weight` |
 | `--lora-low` | no | — | LoRA for the low-noise expert of a `--dit-low` model; a LoRA meant for the whole clip goes to both flags |
-| `--output-format` | no | model default | `mp4` or `webm`; `--out`'s extension answers when this is left out |
+| `--output-format` | no | `mp4` | `mp4`, `webm` or `mkv` (FFV1 lossless, for editing); `--out`'s extension answers when this is left out |
 | `--out` | no | `out.mp4` | Output clip path; with no extension, the container the clip was written in |
 
 Waiting for a clip is the difference from the job API: queue the same render with

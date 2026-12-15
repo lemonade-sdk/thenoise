@@ -188,7 +188,7 @@ defaults when optional fields are omitted.
 | `flow_shift` | number | The model's ladder walked at this bend instead (see [Ladder shifts](#ladder-shifts)) |
 | `sampler` | string | Denoising solver, model default when omitted — one of `GET /health`'s `samplers` |
 | `lora_specs` | string[] \| object | Optional LoRAs, as `name:weight`, looked up in `--lora-dir`. A model with more than one LoRA-able component also takes them by component: `{"dit": ["a:0.8"], "dit_low": ["b"]}` |
-| `output_format` | string | `mp4` or `webm` (model default when omitted) |
+| `output_format` | string | `mp4`, `webm` or `mkv` (FFV1 lossless; default `mp4`) |
 
 For a synchronous MP4 response:
 
