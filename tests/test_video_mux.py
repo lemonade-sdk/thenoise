@@ -1,6 +1,7 @@
 """Cancellation and atomic file publishing in the video encoder, with fake AV."""
 from __future__ import annotations
 
+import json
 import types
 from pathlib import Path
 
@@ -9,9 +10,9 @@ import numpy as np
 import pytest
 
 from thenoise.utils.media import pcm_resample
-from thenoise.video.container import AUDIO_CODECS, encode_video
+from thenoise.video.container import AUDIO_CODECS, VIDEO_ENCODERS, encode_video
 from thenoise.jobs import Cancellation, JobCancelled
-from thenoise.video.spec import OUTPUT_FORMATS, VideoSpec
+from thenoise.video.spec import DEFAULT_OUTPUT_FORMAT, OUTPUT_FORMATS, VideoSpec
 from conftest import wan_prefs
 
 
@@ -44,7 +45,7 @@ def fake_av(monkeypatch, *, with_audio=False):
             if codec == "aac":
                 assert with_audio and rate == 48000
             else:
-                assert codec in ("libx264", "libvpx-vp9")
+                assert codec in {c for c, _, _ in VIDEO_ENCODERS.values()}
                 assert rate == (24 if with_audio else 8)
             return Stream(codec)
 
@@ -52,7 +53,7 @@ def fake_av(monkeypatch, *, with_audio=False):
             self.file.write(packet)
 
     fake = types.ModuleType("av")
-    fake.open = lambda path, mode, format: Container(path)
+    fake.open = lambda path, mode, format, options=None: Container(path)
     fake.VideoFrame = types.SimpleNamespace(from_ndarray=lambda data, format: data)
     fake.AudioFrame = types.SimpleNamespace(
         from_ndarray=lambda data, format, layout: types.SimpleNamespace(
@@ -123,6 +124,51 @@ def test_mp4_audio_video_mux_and_atomic_publish(tmp_path, monkeypatch):
 def test_every_container_the_request_allows_carries_sound():
     """The codec table must cover every container the request allows."""
     assert set(OUTPUT_FORMATS) == set(AUDIO_CODECS)
+
+
+#: Matroska uppercases tag keys on the way back out; the record is the same
+#: bytes whatever case the container gives the key.
+def _generation_data(media):
+    return {key.lower(): value for key, value in media.metadata.items()}.get("generation_data")
+
+
+@pytest.mark.parametrize("container", OUTPUT_FORMATS)
+def test_the_record_the_server_echoes_is_written_into_the_file(tmp_path, container):
+    """A clip on disk must answer who made it, to whoever finds it without the server."""
+    clip = VideoSpec(prompt="a fox trots", negative_prompt="blur", width=64, height=64,
+                     frames=9, fps=24, output_format=container).resolve(wan_prefs())
+    target = tmp_path / f"clip.{container}"
+    frames = (np.zeros((clip.height, clip.width, 3), dtype=np.uint8)
+              for _ in range(clip.frame_count))
+    record = {"model": "stub", "prompt": clip.prompt,
+              "negative_prompt": clip.negative_prompt, **clip.public()}
+    encode_video(frames, clip, Cancellation(), target, lambda *_: None,
+                 metadata=record)
+    with av.open(str(target)) as media:
+        written = json.loads(_generation_data(media))
+    assert written == json.loads(json.dumps(record))
+    assert written["seed"] == clip.seed and written["prompt"] == "a fox trots"
+
+
+def test_no_model_answers_the_container():
+    """An unset request takes the global default even with a pref naming another."""
+    clip = VideoSpec(prompt="fox", width=64, height=64, frames=1,
+                     fps=8).resolve({**wan_prefs(), "output_format": "webm"})
+    assert clip.output_format == DEFAULT_OUTPUT_FORMAT
+
+
+def test_the_lossless_container_round_trips_the_delivered_pixels(tmp_path):
+    """mkv is the master copy: a decoded frame must equal the encoded one bit for bit."""
+    frame = np.random.default_rng(3).integers(0, 256, size=(64, 96, 3), dtype=np.uint8)
+    clip = VideoSpec(prompt="fox", width=96, height=64, frames=3, fps=24,
+                     output_format="mkv").resolve(wan_prefs())
+    target = tmp_path / "clip.mkv"
+    encode_video([frame] * clip.frame_count, clip, Cancellation(), target,
+                 lambda *_: None)
+    with av.open(str(target)) as media:
+        decoded = [f.to_ndarray(format="rgb24") for f in media.decode(video=0)]
+    assert len(decoded) == clip.frame_count
+    assert all(np.array_equal(frame, back) for back in decoded)
 
 
 #: 32 kHz is a model's own rate (H3's audio codec) rather than one every container's codec

@@ -102,7 +102,7 @@ def run_generate(args) -> None:
 
     image = runtime.run(lambda pipeline: pipeline.generate(request))
 
-    out_path = save_output(image, args.out)
+    out_path = save_output(image, args.out, args.output_format)
     logger.info("saved %s (model=%s, seed=%s)", out_path, runtime.model_name, seed)
 
 
@@ -145,5 +145,5 @@ def run_edit(args) -> None:
     request.image = [load_image(p) for p in args.image]
     image = runtime.run(lambda pipeline: pipeline.edit(request))
 
-    out_path = save_output(image, args.out)
+    out_path = save_output(image, args.out, args.output_format)
     logger.info("saved %s (model=%s, seed=%s)", out_path, runtime.model_name, seed)

@@ -17,7 +17,8 @@ from thenoise.video_cli import one_reference
 from thenoise.jobs import Cancellation
 from thenoise.utils.attention import (ATTENTION_METHODS,
                                   DEFAULT_ATTENTION)
-from thenoise.video.spec import Guide, ResolvedVideo, VideoSpec, mode_of
+from thenoise.video.spec import (
+    DEFAULT_OUTPUT_FORMAT, Guide, ResolvedVideo, VideoSpec, mode_of)
 
 
 def test_video_model_contract_and_shared_latent_statistics():
@@ -76,8 +77,8 @@ def test_every_released_variant_answers_every_request_preference():
         for key, value in variant.prefs.items():
             if key != "frames":  # rounded onto the model's temporal grid
                 assert getattr(resolved, key) == value, f"{variant.name}: {key}"
-        # What the class answers for, no release restates.
-        assert resolved.output_format == VideoModel.DEFAULT_PREFS["output_format"]
+        # The container is answered by the medium, not by any release.
+        assert resolved.output_format == DEFAULT_OUTPUT_FORMAT
 
 
 def test_an_adapter_declines_the_features_it_does_not_implement():
@@ -117,7 +118,7 @@ def test_a_model_with_two_segments_gets_one_progress_clock(tmp_path, monkeypatch
     monkeypatch.setattr(model.memory, "stage",
                         lambda *names, **kw: staged.append(names[0]) or real_stage(*names, **kw))
     monkeypatch.setattr("thenoise.video.controller.encode_video",
-                        lambda frames, spec, token, dest, progress: dest.write_bytes(b"v"))
+                        lambda frames, spec, token, dest, progress, **kw: dest.write_bytes(b"v"))
 
     events = []
     spec = model.resolve_video(VideoSpec(prompt="x", steps=4))
@@ -221,7 +222,7 @@ def test_references_reach_the_conditioner_and_the_packing(tmp_path, monkeypatch)
 
     model = RefVideo(config=_stub_config(tmp_path))
     monkeypatch.setattr("thenoise.video.controller.encode_video",
-                        lambda frames, spec, token, dest, progress: dest.write_bytes(b"v"))
+                        lambda frames, spec, token, dest, progress, **kw: dest.write_bytes(b"v"))
     spec = model.resolve_video(VideoSpec(prompt="a fox, like this",
                                          references=[Guide(media=_png_bytes(), frame=-1)]))
     VideoPipelineController(model).render(spec, Cancellation(), lambda *_: None,

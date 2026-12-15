@@ -78,7 +78,7 @@ bindSwap('swap', 'width', 'height');
 bindSwap('edit_swap', 'edit_width', 'edit_height');
 
 $('download').addEventListener('click', () =>
-  download(currentUrl, `thenoise_${seedName(currentMeta, 'x')}.png`));
+  download(currentUrl, `thenoise_${seedName(currentMeta, 'x')}.${(currentMeta && currentMeta.output_format) || 'png'}`));
 
 let upscalerScales = {};
 
@@ -287,6 +287,7 @@ $('generate').addEventListener('click', () => {
       setStageActions($('download'), $('info_btn'), true);
       showResult('image', 'placeholder', currentUrl);
       const meta = await decodeMeta(blob, 'generation_data');
+      if (meta) meta.output_format = blobExt(blob);
       currentMeta = meta;
       renderInfo(meta);
       genHist.add(currentUrl, meta);
@@ -468,6 +469,7 @@ $('edit_btn').addEventListener('click', () => {
       showResult('e_img', 'eplaceholder', eOutUrl);
       setStageActions($('edownload'), $('einfo_btn'), true);
       eOutMeta = await decodeMeta(blob, 'edit_data');
+      if (eOutMeta) eOutMeta.output_format = blobExt(blob);
       renderInfo(eOutMeta, PANES.edit_);
       editHist.add(eOutUrl, eOutMeta);
     },
@@ -475,7 +477,7 @@ $('edit_btn').addEventListener('click', () => {
 });
 $('editcancel').addEventListener('click', () => cancelJob(editJob, $('editcancel')));
 $('edownload').addEventListener('click', () =>
-  download(eOutUrl, `thenoise_edit_${seedName(eOutMeta, 'x')}.png`));
+  download(eOutUrl, `thenoise_edit_${seedName(eOutMeta, 'x')}.${(eOutMeta && eOutMeta.output_format) || 'png'}`));
 $('info_btn').addEventListener('click', () => openInfo('Image info', () => renderInfo(currentMeta)));
 $('uinfo_btn').addEventListener('click', () => openInfo('Upscale info', () => renderUpscaleInfo(uOutMeta)));
 $('einfo_btn').addEventListener('click', () =>

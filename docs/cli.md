@@ -215,7 +215,8 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 | `--flow-shift` | no | model default | The model's ladder walked at this bend instead; refused beside `--sigmas` (see [Ladder shifts](api.md#ladder-shifts)) |
 | `--guidance-scale` | no | model default | CFG scale (≤ 1.0 disables CFG) |
 | `--seed` | no | random | Random seed |
-| `--out` | no | `out.png` | Output file path |
+| `--out` | no | `out.png` | Output file path; its extension answers the container |
+| `--output-format` | no | `png` | Image container: `png` (lossless), `webp` or `avif` (lossy); `--out`'s extension answers when this is left out |
 | `--lora` | no | — | LoRA to apply (repeatable, format: `file:weight`) |
 | `--upscale` | no | the model's answer | Run the model's latent upscale pass: its own transform of the latent, then the low-strength refine that cleans it (see [Upscaling](#upscaling)) |
 | `--no-upscale` | no | — | Decode what the DiT sampled rather than a pass's product (see [Upscaling](#upscaling)) |
@@ -258,7 +259,8 @@ A model whose only way with a picture is the text encoder — MOSS-Image — lis
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
 | `--image` | yes | — | Input image(s) to edit; repeatable for multiple reference images (first sets the output size) |
-| `--out` | no | `out_edit.png` | Output file path |
+| `--out` | no | `out_edit.png` | Output file path; its extension answers the container |
+| `--output-format` | no | `png` | Image container: `png` (lossless), `webp` or `avif` (lossy); `--out`'s extension answers when this is left out |
 
 ## Generate a single clip
 
@@ -303,7 +305,7 @@ bars the solver's steps and the written frames as it goes.
 | `--reference` | no | — | something for the clip to look like rather than a frame it starts or ends on; repeatable. A picture, a clip or a sound — the file is asked which. `path@FRAME` pins it to that frame instead, counted from the end when negative. Needs a model that answers `ref2v` ([references](models/h3-video.md#references)) |
 | `--lora` | no | — | LoRA for the primary transformer; repeatable, `file:weight` |
 | `--lora-low` | no | — | LoRA for the low-noise expert of a `--dit-low` model; a LoRA meant for the whole clip goes to both flags |
-| `--output-format` | no | model default | `mp4` or `webm`; `--out`'s extension answers when this is left out |
+| `--output-format` | no | `mp4` | `mp4`, `webm` or `mkv` (FFV1 lossless, for editing); `--out`'s extension answers when this is left out |
 | `--out` | no | `out.mp4` | Output clip path; with no extension, the container the clip was written in |
 
 Waiting for a clip is the difference from the job API: queue the same render with

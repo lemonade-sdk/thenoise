@@ -78,8 +78,8 @@ class VideoModel(PixelModel):
     #: which release it is, so this is answered by the architecture, not by a filename.
 
     #: The prefs every video variant must answer, whatever its own defaults are.
-    DEFAULT_PREFS = {**PixelModel.DEFAULT_PREFS,
-                     "negative_prompt": "", "output_format": "webm"}
+    #: The output container is deliberately absent: a model has no say in it.
+    DEFAULT_PREFS = {**PixelModel.DEFAULT_PREFS, "negative_prompt": ""}
 
     #: Per-run state, set between steps and never carried across a component swap.
     _segment: Optional[Segment] = None

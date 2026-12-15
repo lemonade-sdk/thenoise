@@ -44,7 +44,8 @@ from thenoise.postprocess.options import (
 from thenoise.samplers import SAMPLERS
 from thenoise.utils.image_tensor import load_image
 from thenoise.utils.options import options_schema, wire_fields
-from thenoise.utils.png import pnginfo_of
+from thenoise.utils.png import (DEFAULT_IMAGE_FORMAT, IMAGE_MEDIA_TYPES,
+                                encode_image)
 from thenoise import __version__
 
 logger = logging.getLogger(__name__)
@@ -92,7 +93,7 @@ class _ImageBody(BaseModel):
     kv_cache: Optional[bool] = None  # T2I opt-in, compatible edits auto; null = auto
     ref_method: Optional[str] = None  # reference conditioning (edit only; null = auto)
     attention: Optional[str] = None  # auto / full / exact / optimized; null = auto
-    out: Literal["png", "json"] = "png"
+    output_format: Literal["png", "webp", "avif"] = DEFAULT_IMAGE_FORMAT  # container of the bytes; not a generation choice
 
 ImageSpec = create_model("ImageSpec", __base__=_ImageBody,
                          **wire_fields(PostprocessOptions))
@@ -101,19 +102,18 @@ ImageSpec = create_model("ImageSpec", __base__=_ImageBody,
 class Text2ImageRequest(MediaRequest, ImageSpec):
     """The HTTP body of a generation: the image spec, plus what only the wire carries.
 
-    ``out`` asks for the bytes as base64 inside JSON instead of a PNG body, which is a
-    choice about the response and not about the generation, so the spec is built without it.
+    ``output_format`` is a choice about the bytes and not about the generation, so
+    the spec is built without it.
     """
 
     SPEC: ClassVar[type] = GenerateRequest
-    WIRE_ONLY: ClassVar[tuple[str, ...]] = ("out",)
+    WIRE_ONLY: ClassVar[tuple[str, ...]] = ("output_format",)
 
 
 class UpscaleRequest(BaseModel):
     image_b64: str  # base64-encoded input image
     upscale_factor: float = 0.0  # desired final factor; 0.0 = detected native scale
     pixel_upscaler: str  # name (no .safetensors) in upscaler_dir
-    out: Literal["png", "json"] = "png"
 
 
 class ControlMapRequest(BaseModel):
@@ -128,7 +128,6 @@ class ControlMapRequest(BaseModel):
     pose: Optional[PoseOptions] = None
     lineart: Optional[LineartOptions] = None
     softedge: Optional[SoftedgeOptions] = None
-    out: Literal["png", "json"] = "png"
 
     @model_validator(mode="after")
     def _only_the_chosen_kind(self) -> "ControlMapRequest":
@@ -189,27 +188,17 @@ def _is_options_problem(error: dict) -> bool:
     return not where or where[0] in OPTIONS_BY_KIND or where[0] in POSTPROCESS_NAMES
 
 
-def png_bytes(image) -> bytes:
-    """The PNG a controller's image is, with the provenance the controller attached."""
-    content = io.BytesIO()
-    image.save(content, format="PNG", pnginfo=pnginfo_of(image))
-    return content.getvalue()
-
-
-def image_response(image, out: str):
-    """PNG bytes, or the same bytes base64-wrapped, with the image's own metadata."""
-    content = png_bytes(image)
-    if out == "json":
-        return {"b64_json": base64.b64encode(content).decode("ascii")}
-    return Response(content=content, media_type="image/png")
+def image_response(image, output_format: str = DEFAULT_IMAGE_FORMAT):
+    """The encoded image, with its metadata."""
+    return Response(content=encode_image(image, output_format),
+                    media_type=IMAGE_MEDIA_TYPES[output_format])
 
 
 def install_image_job_routes(app: FastAPI, jobs: JobQueue, runtime) -> None:
     """Queue an image, from the same body the synchronous endpoint answers.
 
-    An async caller is a synchronous one that chose to poll, so only ``out`` has no
-    meaning here: a job's content route hands out PNG bytes at its own address and
-    cannot hand out anything else.
+    An async caller is a synchronous one that chose to poll: a job's content route
+    hands out the encoded image at its own address and cannot hand out anything else.
     """
 
     def render(payload, token, progress, target) -> None:
@@ -217,10 +206,10 @@ def install_image_job_routes(app: FastAPI, jobs: JobQueue, runtime) -> None:
         later, by a different request, so they have to outlive the one that made them. A
         synchronous request keeps its bytes in memory and answers with them.
         """
-        request, resolved = payload
+        request, resolved, output_format = payload
         image = runtime.run(lambda pipeline: pipeline.produce(
             request, resolved, token=token, progress=progress))
-        target.write_bytes(png_bytes(image))
+        target.write_bytes(encode_image(image, output_format))
 
     def plan(req: Union[Text2ImageRequest, EditRequest]) -> JobPlan:
         """Resolve first: what a request means costs nothing to learn, and a request
@@ -230,14 +219,13 @@ def install_image_job_routes(app: FastAPI, jobs: JobQueue, runtime) -> None:
         if controller is None:
             raise RuntimeError("no model is loaded")
         require("image", runtime)
-        if req.out != "png":
-            raise ValueError("out=json is synchronous only: a job's content is PNG bytes")
         is_edit = isinstance(req, EditRequest)
         request = req.to_spec()
         request, resolved = controller.resolve(request, is_edit=is_edit)
         return JobPlan(kind="image", model=runtime.model_name,
-                       payload=(request, resolved), public=resolved.public(),
-                       suffix=".png", render=render)
+                       payload=(request, resolved, req.output_format),
+                       public=resolved.public(),
+                       suffix=f".{req.output_format}", render=render)
 
     @app.post("/jobs/text2image", status_code=202)
     def queue_generation(req: Text2ImageRequest):
@@ -270,9 +258,10 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
         install_model_routes(app, jobs, runtime)
         install_pool_routes(app, jobs, runtime, pools)
 
-    def image_job(failure: str, action, out: str):
+    def image_job(failure: str, action, output_format: str = DEFAULT_IMAGE_FORMAT):
         """Run one image-producing request, answering with the image or the failure."""
-        return guarded(failure, action, lambda image: image_response(image, out),
+        return guarded(failure, action,
+                       lambda image: image_response(image, output_format),
                        envelope=error, statuses=WRONG_MEDIUM)
 
     @app.exception_handler(RequestValidationError)
@@ -376,7 +365,7 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
             require("image", runtime)
             return runtime.run(lambda pipeline: pipeline.generate(req.to_spec()))
 
-        return image_job("generation", produce, req.out)
+        return image_job("generation", produce, req.output_format)
 
     @app.post("/edit")
     def edit(req: EditRequest):
@@ -389,7 +378,7 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
             # A ValueError here is "this model does not edit" or "an edit needs an image".
             return runtime.run(lambda pipeline: pipeline.edit(req.to_spec()))
 
-        return image_job("edit", produce, req.out)
+        return image_job("edit", produce, req.output_format)
 
     @app.post("/upscale")
     def upscale(req: UpscaleRequest):
@@ -399,7 +388,6 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
             lambda: runtime.upscaler.upscale(
                 decode_image(req.image_b64), req.upscale_factor, req.pixel_upscaler
             ),
-            req.out,
         )
 
     @app.post("/controlmap")
@@ -413,7 +401,6 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
                 req.to_options(),
                 req.model or "",
             ),
-            req.out,
         )
 
     return app

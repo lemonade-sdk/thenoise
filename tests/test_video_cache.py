@@ -26,7 +26,7 @@ def video(tmp_path) -> StubVideo:
 @pytest.fixture
 def controller(video, monkeypatch) -> VideoPipelineController:
     monkeypatch.setattr("thenoise.video.controller.encode_video",
-                        lambda frames, spec, token, dest, progress: dest.write_bytes(b"v"))
+                        lambda frames, spec, token, dest, progress, **kw: dest.write_bytes(b"v"))
     return VideoPipelineController(video)
 
 
@@ -116,7 +116,7 @@ def test_a_larger_canvas_reencodes_the_reference(render, video):
 
 def test_the_cache_lives_and_dies_with_the_controller(video, tmp_path, monkeypatch):
     monkeypatch.setattr("thenoise.video.controller.encode_video",
-                        lambda frames, spec, token, dest, progress: dest.write_bytes(b"v"))
+                        lambda frames, spec, token, dest, progress, **kw: dest.write_bytes(b"v"))
     spec = video.resolve_video(VideoSpec(prompt="a fox"))
     for _ in range(2):
         VideoPipelineController(video).render(
