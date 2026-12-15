@@ -18,6 +18,12 @@
 #   * ROCm runtime DLLs live in _rocm_sdk_core\bin (amdhip64_7.dll, hiprtc,
 #     amd_comgr.dll, ...) and are kept on PATH by the launcher; unlike the
 #     Linux build, _rocm_sdk_core\bin must NOT be removed.
+#   * Triton's HIP launch glue (hip_utils) is precompiled here, the way the
+#     Linux build precompiles it with gcc: triton-windows would otherwise
+#     build it on the user's machine with the ROCm wheel's clang-cl, which
+#     needs an MSVC + Windows SDK install. The build machine needs the VC
+#     toolchain (GitHub runners carry it). Kernel compilation itself stays
+#     at runtime, inside libtriton.pyd.
 #
 # Usage: build_portable.ps1 <gfx_target>
 #   <gfx_target> is either an exact device (gfx1151) or a family name that
@@ -149,6 +155,31 @@ say "Installing thenoise + dependencies (from $RepoRoot)"
 $Constraints = Join-Path $env:TEMP "thenoise-constraints.txt"
 Set-Content -Path $Constraints -Value "torch==${TorchVer}`ntorchvision==${TorchVisionVer}"
 pip-deep install --constraint $Constraints $RepoRoot
+
+# ------------------------------------------ 2b. precompile Triton HIP glue --
+# The bundle's triton JIT-compiles hip_utils — the CPython shim over the HIP
+# driver every first triton.jit launch needs — and on the AMD backend that
+# build runs the ROCm wheel's clang-cl against HIP headers, which pull in
+# windows.h: it dies on a machine with no MSVC + Windows SDK. Build it once
+# here (the runner has the VC toolchain) with the bundle's own interpreter,
+# then patch driver.py to load the artifact instead of compiling — the
+# Windows counterpart of build_portable.sh's gcc precompile. Failures are
+# not fatal: the bundle falls back to the runtime JIT, which is what worked
+# on hosts that do have MSVC.
+say "Pre-compiling Triton hip_utils for ${GfxTarget}"
+$VsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$VsInstall = if (Test-Path $VsWhere) {
+  & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+}
+if (-not $VsInstall) {
+  warn "no Visual C++ toolchain on the build machine; hip_utils stays a runtime JIT (needs MSVC on the target)"
+} else {
+  & (Join-Path $VsInstall "Common7\Tools\Launch-VsDevShell.ps1") -Arch amd64 -SkipAutomaticLocation | Out-Null
+  & $Py (Join-Path $PSScriptRoot "precompile_hip_utils_windows.py")
+  if ($LASTEXITCODE -ne 0) {
+    warn "hip_utils precompile failed; kernels will need MSVC on the target"
+  }
+}
 
 # The recipe set, so `--recipe NAME` and `thenoise models list` work with no checkout
 # next to the bundle (built_in_dir() looks for recipes/ beside the bundle root, which is
