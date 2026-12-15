@@ -14,11 +14,17 @@ libraries match a runtime build, then:
   * patches ``HIPUtils.__init__`` to load that file when present, falling
     back to the runtime JIT when it is not.
 
-The HIP runtime path baked into the source is the bare ``amdhip64.dll``:
-LoadLibraryA prefers the copy torch has already loaded and otherwise
-resolves through PATH, which thenoise.bat and the Lemonade launcher fill
-with the bundle's ROCm directories. Kernel compilation needs none of this —
-the AMD backend compiles inside libtriton.pyd — and stays at runtime.
+A runtime build bakes an absolute HIP-runtime path (rocm_sdk resolves it),
+but the bundle relocates, so what this build can bake is the base name.
+LoadLibraryA then binds to the copy torch has already loaded (matched by
+base name, whatever directory torch pulled it from) and otherwise finds it
+on the PATH that thenoise.bat and the Lemonade launcher fill with the
+bundle's ROCm directories. The name must be the SONAME the bundle actually
+ships — ``amdhip64_7.dll``, not a bare ``amdhip64.dll``, which exists on
+nothing and would fail the load the way an absolute CI path would.
+
+Kernel compilation needs none of this — the AMD backend compiles inside
+libtriton.pyd — and stays at runtime.
 
 Run with the BUNDLE's interpreter (the .pyd links against that CPython),
 after importing a Visual Studio developer shell so triton finds the
@@ -29,6 +35,7 @@ import ctypes
 import os
 import shutil
 import sys
+import sysconfig
 from pathlib import Path
 
 import triton
@@ -49,6 +56,29 @@ PATCHED = (
     "            _sp.loader.exec_module(mod)\n"
     "        else:\n"
     "            {load}").format(name=PREBUILT, load=LOAD_CALL)
+# driver.c leaves `lib` uninitialized; when every dlopen fails, `if (!lib)`
+# passes on garbage and the module AVs inside GetProcAddress at import,
+# hiding the clean "cannot open" error behind an access violation.
+UNINIT_LIB = "  void *lib;"
+
+
+def hip_runtime_dll() -> str:
+    """The base name of the HIP runtime DLL this bundle ships.
+
+    Same source of truth as driver.py's runtime lookup, reduced to the
+    file name; the globs only stand in for a bundle without rocm_sdk.
+    """
+    try:
+        import rocm_sdk
+        return Path(str(rocm_sdk.find_libraries("amdhip64")[0])).name
+    except Exception:
+        pass
+    platlib = Path(sysconfig.get_path("platlib"))
+    for sub in ("_rocm_sdk_core/bin", "torch/lib"):
+        found = sorted(platlib.glob(sub + "/amdhip64*.dll"))
+        if found:
+            return found[0].name
+    raise FileNotFoundError("no amdhip64*.dll in the bundle")
 
 
 def main() -> int:
@@ -72,9 +102,21 @@ def main() -> int:
         print("hip_utils: the hip_utils build call is not where this script expects it")
         return 1
 
-    print(f"hip_utils: triton {triton.__version__}, compiler {tbuild._find_compiler('c')}")
-    built = tbuild.compile_so_from_src(src=src.replace(MARKER, "amdhip64.dll", 1),
-                                       name="hip_utils",
+    try:
+        dll_name = hip_runtime_dll()
+    except FileNotFoundError as exc:
+        print(f"hip_utils: {exc}; cannot bake a resolvable runtime name")
+        return 1
+    src = src.replace(MARKER, dll_name, 1)
+    if src.count(UNINIT_LIB) == 1:
+        src = src.replace(UNINIT_LIB, "  void *lib = NULL;", 1)
+    else:
+        print("hip_utils: note: the lib initialization fix did not apply; "
+              "a failed runtime load will crash instead of erroring")
+
+    print(f"hip_utils: triton {triton.__version__}, compiler {tbuild._find_compiler('c')}, "
+          f"runtime {dll_name}")
+    built = tbuild.compile_so_from_src(src=src, name="hip_utils",
                                        include_dirs=driver.include_dirs)
 
     # PyInit_hip_utils opens the HIP runtime, and this build box has no AMD
