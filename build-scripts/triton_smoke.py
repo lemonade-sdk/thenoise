@@ -5,6 +5,8 @@ Triton cache: the first launch then builds the HIP glue and the kernels
 from what the bundle carries alone, which is the whole runtime path a
 user gets. Run by qualify_thenoise.sh / qualify_thenoise.ps1.
 """
+import glob
+import os
 import sys
 
 import torch
@@ -42,12 +44,28 @@ def check_wide_head(device):
     return "wide_head_attention kernel OK"
 
 
+def glue_note():
+    """Report where the HIP glue came from, while the triton cache is visible.
+
+    The portable bundles ship a prebuilt hip_utils and patch driver.py to
+    load it, so a hip_utils build artifact appearing in this run's cache
+    means the runtime JIT ran anyway — on a box with MSVC that fails loudly
+    nowhere, which is why the smoke says it out loud.
+    """
+    cache = os.environ.get("TRITON_CACHE_DIR")
+    if not cache:
+        return
+    hits = glob.glob(os.path.join(cache, "**", "hip_utils*"), recursive=True)
+    print("glue: JIT-compiled at runtime" if hits else "glue: prebuilt")
+
+
 def main():
     if not torch.cuda.is_available() or torch.cuda.device_count() == 0:
         print("no usable GPU", file=sys.stderr)
         return 1
     device = torch.device("cuda")
     print("; ".join([check_head_major(device), check_wide_head(device)]))
+    glue_note()
     return 0
 
 
