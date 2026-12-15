@@ -94,7 +94,8 @@ const FIELDS = {
                     ['extra fatten', 4]]},
 
   output_format: {label: 'Output', group: 'output', kind: 'select',
-                  options: {video_: ['mp4', 'webm', 'mkv'], mesh_: ['glb', 'obj', 'stl']}},
+                  options: {video_: ['mp4', 'webm', 'mkv'], mesh_: ['glb', 'obj', 'stl'],
+                            default: ['png', 'webp', 'avif']}},
   scale: {label: 'Export scale', group: 'output', tier: 'fine', kind: 'real'},
 };
 
@@ -103,11 +104,12 @@ const FIELDS = {
 const PANES = {
   '': ['prompt', 'negative_prompt', 'lora_specs', 'seed', 'width', 'height', 'steps',
        'guidance_scale', 'sampler', 'attention', 'flow_shift', 'sigmas', 'upscale',
-       'refine_steps', 'refine_denoise', 'refine_sigmas', 'pixel_upscaler'],
+       'refine_steps', 'refine_denoise', 'refine_sigmas', 'pixel_upscaler',
+       'output_format'],
   'edit_': ['ref_method', 'kv_cache', 'prompt', 'negative_prompt', 'lora_specs', 'seed',
             'width', 'height', 'steps', 'guidance_scale', 'sampler', 'attention',
             'flow_shift', 'sigmas', 'upscale', 'refine_steps', 'refine_denoise',
-            'refine_sigmas', 'pixel_upscaler'],
+            'refine_sigmas', 'pixel_upscaler', 'output_format'],
   'video_': ['prompt', 'negative_prompt', 'lora_specs', 'seed', 'width', 'height',
              'duration', 'frames', 'fps', 'steps', 'guidance_scale', 'sampler',
              'attention', 'flow_shift', 'sigmas', 'upscale', 'refine_steps',

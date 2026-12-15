@@ -12,6 +12,7 @@ from thenoise.mesh.options import ShapeOptions
 from thenoise.postprocess.options import PostprocessOptions
 from thenoise.utils.attention import ATTENTION_CHOICES, ATTENTION_HELP
 from thenoise.utils.options import add_flags
+from thenoise.utils.png import IMAGE_ENCODERS
 from thenoise.video.spec import OUTPUT_FORMATS
 
 
@@ -193,6 +194,9 @@ def _add_generation_args(p: argparse.ArgumentParser, out_default: str = "out.png
     p.add_argument("--height", type=int)
     _add_solver_args(p)
     p.add_argument("--out", default=out_default)
+    p.add_argument("--output-format", choices=list(IMAGE_ENCODERS),
+                   help="image container; --out's extension answers when this is left "
+                        "out (png is lossless, webp and avif are lossy)")
     p.add_argument("--lora", action="append", default=[],
                    metavar="FILE[:WEIGHT]",
                    help="LoRA to apply (format: 'style:0.8' or 'sub/style', "

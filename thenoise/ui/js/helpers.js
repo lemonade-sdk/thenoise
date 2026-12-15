@@ -442,12 +442,37 @@ function decodeLatin1(bytes) {
 }
 
 async function decodeMeta(blob, keyword) {
-  const buf = await blob.arrayBuffer();
-  const texts = readPngText(new Uint8Array(buf));
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const texts = readPngText(bytes);
+  Object.assign(texts, readXmpChunks(bytes));
   let meta = null;
   try { meta = texts[keyword] ? JSON.parse(texts[keyword]) : null; }
   catch { meta = null; }
   return meta;
+}
+
+/* Our XMP packet, wherever the container hides it: the element is scanned for
+   directly, so webp and avif need no container parser. The JSON is written
+   ASCII-safe, so a latin-1 view of the bytes carries it whole. */
+function readXmpChunks(bytes) {
+  const s = decodeLatin1(bytes);
+  const start = s.indexOf('<tn:chunks');
+  if (start < 0) return {};
+  const open = s.indexOf('>', start);
+  const end = s.indexOf('</tn:chunks>', open);
+  if (open < 0 || end < 0) return {};
+  const body = s.slice(open + 1, end)
+    .replaceAll('&lt;', '<').replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&');
+  try {
+    const chunks = JSON.parse(body);
+    return chunks && typeof chunks === 'object' ? chunks : {};
+  } catch { return {}; }
+}
+
+/* The extension the container's media type promises. */
+function blobExt(blob) {
+  return (blob.type || '').split('/')[1] || 'png';
 }
 
 function addRow(grid, label, value, cls) {

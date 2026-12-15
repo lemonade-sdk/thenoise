@@ -215,7 +215,8 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 | `--flow-shift` | no | model default | The model's ladder walked at this bend instead; refused beside `--sigmas` (see [Ladder shifts](api.md#ladder-shifts)) |
 | `--guidance-scale` | no | model default | CFG scale (≤ 1.0 disables CFG) |
 | `--seed` | no | random | Random seed |
-| `--out` | no | `out.png` | Output file path |
+| `--out` | no | `out.png` | Output file path; its extension answers the container |
+| `--output-format` | no | `png` | Image container: `png` (lossless), `webp` or `avif` (lossy); `--out`'s extension answers when this is left out |
 | `--lora` | no | — | LoRA to apply (repeatable, format: `file:weight`) |
 | `--upscale` | no | the model's answer | Run the model's latent upscale pass: its own transform of the latent, then the low-strength refine that cleans it (see [Upscaling](#upscaling)) |
 | `--no-upscale` | no | — | Decode what the DiT sampled rather than a pass's product (see [Upscaling](#upscaling)) |
@@ -258,7 +259,8 @@ A model whose only way with a picture is the text encoder — MOSS-Image — lis
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
 | `--image` | yes | — | Input image(s) to edit; repeatable for multiple reference images (first sets the output size) |
-| `--out` | no | `out_edit.png` | Output file path |
+| `--out` | no | `out_edit.png` | Output file path; its extension answers the container |
+| `--output-format` | no | `png` | Image container: `png` (lossless), `webp` or `avif` (lossy); `--out`'s extension answers when this is left out |
 
 ## Generate a single clip
 

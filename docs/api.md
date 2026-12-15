@@ -100,8 +100,7 @@ exits; a restart empties it and the files under `<cache-dir>/jobs` with it. A re
 outlives its bytes: a fetched job stays `completed` while its content answers 404.
 
 Only generation and editing are queueable: `/upscale` and `/controlmap` have no queued
-twin. `out`, the synchronous endpoints' `png`-or-`json` switch, is refused with **400**
-by a submit.
+twin.
 
 ```bash
 id=$(curl -sS localhost:8000/jobs/text2image -H 'content-type: application/json' \
@@ -550,6 +549,7 @@ may imply a value, and failing that the model's own default applies.
 | `pixel_upscaler` | `string` | `null` | Pixel upscaler name (no `.safetensors` suffix) from `--upscaler-dir`, run after the decode. Its own scale comes off its file |
 | `sampler` | `string` | model default | Denoising solver — one of `GET /health`'s `samplers` |
 | `attention` | `string` | model default | How attention is computed — one of `GET /health`'s `attention_methods`. Every medium takes it; a model with one way to compute it answers only `auto` and `full` |
+| `output_format` | `string` | `png` | Container of the answer: `png` (lossless), `webp` or `avif` (lossy). The generation data rides along in all three — tEXt chunks in PNG, an XMP packet in the others |
 | `kv_cache` | `boolean` | auto | Reuse step-invariant K/V across denoising steps. T2I defaults off (opt-in); compatible edits auto-enable based on `ref_method`. Explicit `true` requires model support |
 | `qwen_vae_enhance` | `bool` | `false` | Nyquist notch post-filter (removes 2px grid artifacts) |
 | `saturation` | `float` | `0.0` | Colour saturation around neutral `0.0`: -1.0 greyscales, 1.0 doubles |
@@ -671,7 +671,6 @@ upscaler configured via `--upscaler-dir`.
 | `image_b64` | `string` | *(required)* | Base64-encoded input image |
 | `upscale_factor` | `float` | `0.0` | Desired final factor (`0.0` = the upscaler's detected native scale; must be in [1, that scale]; larger values are rejected) |
 | `pixel_upscaler` | `string` | *(required)* | Pixel upscaler name (no `.safetensors` suffix) from `--upscaler-dir` |
-| `out` | `string` | `png` | `png` (returns an image) or `json` (returns `b64_json`) |
 
 ### Response
 
@@ -774,7 +773,6 @@ needs no diffusion model loaded.
 | `softedge` | `object` | defaults | `threshold` (0.2) soft edge cutoff, `blur` (1.5) smoothing sigma |
 | `depth` | `object` | defaults | `invert` (false: near is bright), `colormap` (`gray` or `turbo`) |
 | `pose` | `object` | defaults | `detector` ("": the first one listed by `/controlmaps`), `threshold` (0.5) for a person to count, `kp_threshold` (0.3) for a joint to be drawn, `line_width` (4), `radius` (4), `background` (`black`, or `green` for the original openpose canvas) |
-| `out` | `string` | `png` | `png` (returns an image) or `json` (returns `b64_json`) |
 
 The map comes back the size of the image it was extracted from, so it can be paired
 with that same image later - whoever conditions on it does its own resizing.

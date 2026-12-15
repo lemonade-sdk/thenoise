@@ -96,6 +96,24 @@ def test_a_queued_generation_is_rendered_and_handed_out(tmp_path):
         jobs.close()
 
 
+def test_a_queued_generation_keeps_the_container_it_was_asked_for(tmp_path):
+    runtime, jobs = _runtime(), JobQueue(tmp_path / "jobs")
+    try:
+        with _client(runtime, jobs) as c:
+            r = c.post("/jobs/text2image",
+                       json={"prompt": "a fox", "output_format": "webp"})
+            assert r.status_code == 202
+            ident = r.json()["id"]
+            until(lambda: c.get(f"/jobs/{ident}").json()["status"] == "completed")
+            assert c.get(f"/jobs/{ident}").json()["mime_type"] == "image/webp"
+            assert [p.name for p in (tmp_path / "jobs").glob("job_*")] == [ident + ".webp"]
+            content = c.get(f"/jobs/{ident}/content")
+            assert content.headers["content-type"] == "image/webp"
+            assert content.content[:4] == b"RIFF"
+    finally:
+        jobs.close()
+
+
 def test_a_queued_edit_says_so_and_carries_its_reference_image(tmp_path):
     runtime, jobs = _runtime(EditingStubModel()), JobQueue(tmp_path / "jobs")
     try:
@@ -155,18 +173,6 @@ def test_a_request_the_model_cannot_serve_is_refused_before_it_is_queued(tmp_pat
             r = c.post("/jobs/edit", json={"prompt": "a fox", "image": _png_b64()})
             assert r.status_code == 400
             assert "does not support image editing" in r.json()["error"]
-        assert jobs._jobs == {}
-    finally:
-        jobs.close()
-
-
-def test_out_json_has_no_meaning_for_a_job(tmp_path):
-    runtime, jobs = _runtime(), JobQueue(tmp_path / "jobs")
-    try:
-        with _client(runtime, jobs) as c:
-            r = c.post("/jobs/text2image", json={"prompt": "a fox", "out": "json"})
-            assert r.status_code == 400
-            assert "out" in r.json()["error"]
         assert jobs._jobs == {}
     finally:
         jobs.close()

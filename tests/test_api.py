@@ -406,18 +406,18 @@ def test_text2image_returns_400_for_an_invalid_field_value(client):
 
 
 def test_text2image_returns_png_bytes_by_default(client):
-    res = client(_runtime()).post("/text2image", json={"prompt": "a fox", "out": "png"})
+    res = client(_runtime()).post("/text2image", json={"prompt": "a fox"})
     assert res.status_code == 200
     assert res.headers["content-type"] == "image/png"
     assert res.content.startswith(b"\x89PNG")
 
 
-def test_text2image_json_returns_decodable_b64(client):
-    res = client(_runtime()).post("/text2image", json={"prompt": "a fox", "out": "json"})
+def test_text2image_honours_the_requested_container(client):
+    res = client(_runtime()).post("/text2image",
+                                  json={"prompt": "a fox", "output_format": "webp"})
     assert res.status_code == 200
-    payload = res.json()
-    assert set(payload) == {"b64_json"}
-    assert base64.b64decode(payload["b64_json"]).startswith(b"\x89PNG")
+    assert res.headers["content-type"] == "image/webp"
+    assert res.content[:4] == b"RIFF" and res.content[8:12] == b"WEBP"
 
 
 def test_text2image_without_model_is_503(client):
@@ -542,15 +542,7 @@ def test_upscale_backend_failure_is_500(client, monkeypatch):
     assert "upscale failed" in res.text
 
 
-@pytest.mark.parametrize(
-    "out,assert_result",
-    [
-        ("png", lambda res: res.headers["content-type"] == "image/png" and bool(res.content)),
-        ("json", lambda res: "b64_json" in res.json()),
-    ],
-    ids=["png", "json"],
-)
-def test_upscale_success_payloads(client, monkeypatch, out, assert_result):
+def test_upscale_success_payloads(client, monkeypatch):
     from PIL import Image
 
     runtime = _runtime()
@@ -558,10 +550,10 @@ def test_upscale_success_payloads(client, monkeypatch, out, assert_result):
         runtime.upscaler, "upscale", lambda image, f, name: Image.new("RGB", (4, 4))
     )
     res = client(runtime).post(
-        "/upscale", json={"image_b64": _png_b64(), "pixel_upscaler": "x4", "out": out}
+        "/upscale", json={"image_b64": _png_b64(), "pixel_upscaler": "x4"}
     )
     assert res.status_code == 200
-    assert assert_result(res)
+    assert res.headers["content-type"] == "image/png" and res.content
 
 
 def test_upscale_works_without_a_model(client, monkeypatch):
@@ -710,15 +702,6 @@ def test_controlmap_applies_the_requested_options(client):
     }
 
 
-def test_controlmap_json_returns_decodable_b64(client):
-    res = client(_cpu_runtime()).post(
-        "/controlmap",
-        json={"image_b64": _edged_png_b64(), "type": "canny", "out": "json"},
-    )
-    assert set(res.json()) == {"b64_json"}
-    assert base64.b64decode(res.json()["b64_json"]).startswith(b"\x89PNG")
-
-
 def test_controlmap_rejects_an_unknown_implementation(client):
     res = client(_cpu_runtime()).post(
         "/controlmap", json={"image_b64": _edged_png_b64(), "type": "canny", "model": "canny-xl"}
@@ -817,8 +800,8 @@ def test_controlmap_backend_failure_is_500(client, monkeypatch):
 @pytest.mark.parametrize(
     "path,payload",
     [
-        # ``out`` is a Literal["png", "json"].
-        ("/text2image", {"prompt": "x", "out": "webp"}),
+        # ``output_format`` is a Literal["png", "webp", "avif"].
+        ("/text2image", {"prompt": "x", "output_format": "gif"}),
         # ``pixel_upscaler`` is required on /upscale.
         ("/upscale", {"image_b64": "abc"}),
         # ``image`` is required on /edit.
@@ -831,7 +814,7 @@ def test_controlmap_backend_failure_is_500(client, monkeypatch):
         # ``type`` only accepts the implemented control-map kinds.
         ("/controlmap", {"image_b64": "abc", "type": "normals"}),
     ],
-    ids=["bad-out", "missing-upscaler", "missing-image",
+    ids=["bad-container", "missing-upscaler", "missing-image",
          "sigmas-string", "sigmas-not-numbers", "missing-map-image", "unknown-map-type"],
 )
 def test_invalid_payload_is_rejected_by_pydantic(client, path, payload):
