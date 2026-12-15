@@ -2,7 +2,8 @@
 # qualify_thenoise.sh — GPU smoke test for a portable thenoise bundle.
 #
 # Runs on a real Strix Halo / Strix Point box (gfx1151) or NVIDIA GPU. Verifies
-# the launcher runs, the bundle imports, the GPU is visible, the Anima recipe
+# the launcher runs, the bundle imports, the GPU is visible, the bundle's own
+# Triton kernels launch with a cold cache and no compiler, the Anima recipe
 # fetches, and one real generation completes. Writes a small JSON report.
 #
 # Every step that a user would perform goes through the bundle launcher with the
@@ -28,6 +29,7 @@ REPORT="${REPORT:-${STORE_DIR}/../qualification.json}"
 
 PY="$ROOT/bin/python3"
 LAUNCHER="$ROOT/bin/thenoise"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SP="$(echo "$ROOT"/lib/python3.*/site-packages)"
 OUT="$(dirname "$REPORT")"
 mkdir -p "$OUT"
@@ -84,6 +86,17 @@ if ! bundle_env "$PY" -c "import torch; assert torch.cuda.is_available() and tor
   cat "$OUT/gpu.txt"; report "$FAIL" "no usable GPU"; exit 1
 fi
 cat "$OUT/gpu.txt"
+
+echo "=== triton kernels ==="
+# Cold cache and no compiler in the environment: the first launch has to
+# build the HIP glue and the kernels from what the bundle carries alone.
+mkdir -p "$CACHE/kernels-triton"
+if ! env LD_LIBRARY_PATH="$LIBDIRS" -u CC -u CXX \
+        TRITON_CACHE_DIR="$CACHE/kernels-triton" \
+        "$PY" "$SCRIPT_DIR/triton_smoke.py" > "$OUT/triton.txt" 2>&1; then
+  cat "$OUT/triton.txt"; report "$FAIL" "bundle triton kernels did not run"; exit 1
+fi
+cat "$OUT/triton.txt"
 
 echo "=== download $RECIPE ==="
 # Idempotent: what the store has is not fetched again.

@@ -3,10 +3,11 @@
 # Windows counterpart of build-scripts/qualify_thenoise.sh.
 #
 # Runs on a real Strix Halo / Strix Point Windows box (gfx1151). Verifies the
-# bundle imports, sees the GPU, fetches the Anima recipe, and runs the same small
-# generation once eagerly and once with torch.compile, both with nothing but the
-# bundle and the system on PATH: the machine being qualified is one with no C
-# toolchain. Both generations have to pass. Writes a small JSON report.
+# bundle imports, sees the GPU, launches its own Triton kernels with a cold
+# cache and no compiler, fetches the Anima recipe, and runs the same small
+# generation once eagerly and once with torch.compile, both with nothing but
+# the bundle and the system on PATH: the machine being qualified is one with
+# no C toolchain. Both generations have to pass. Writes a small JSON report.
 #
 # Usage: qualify_thenoise.ps1 -Root <bundle_root> -StoreDir <dir>
 #                            [-Out <report.json>] [-Recipe <name>]
@@ -92,6 +93,18 @@ function New-EmptyDir {
   New-Item -ItemType Directory -Force $dir | Out-Null
   return $dir
 }
+
+Write-Host "=== triton kernels ==="
+# Cold triton cache and no compiler in the environment: the first launch has
+# to build the HIP glue and the kernels from what the bundle carries alone.
+foreach ($v in @("CC", "CXX", "CUDACXX", "INCLUDE", "LIB")) {
+  Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+}
+$env:TRITON_CACHE_DIR = New-EmptyDir "cache-kernels-triton"
+& $Py (Join-Path $PSScriptRoot "triton_smoke.py")
+$smoke = $LASTEXITCODE
+Remove-Item "Env:TRITON_CACHE_DIR" -ErrorAction SilentlyContinue
+if ($smoke -ne 0) { Fail-Report "bundle triton kernels did not run" }
 
 function Invoke-Generation {
   param([string]$Label, [Parameter(Mandatory = $true)][string]$DynamoDisable)
