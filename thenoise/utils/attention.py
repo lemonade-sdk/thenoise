@@ -2,7 +2,6 @@
 # the VAE decoders use instead of SDPA, and the wrapper with compilation off for it.
 
 from dataclasses import dataclass
-import math
 import torch
 import torch.nn.functional as F
 from typing import Callable, Optional, Union
@@ -168,24 +167,21 @@ def single_head_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
     ever dropped, the answer stays correct and only the footprint returns.
     """
     n, embed = q.shape[-2], q.shape[-1]
-    scale = math.sqrt(embed)
+    keys_t = (k * embed ** -0.5).transpose(-2, -1)
     if rows is None:
         rows = score_tile_rows(n)
 
     if rows >= n:
-        scores = q @ k.transpose(-2, -1)
-        scores.div_(scale)
+        scores = q @ keys_t
         return torch.softmax(scores, -1, out=scores) @ v
 
     rows = max(MIN_TILE_ROWS, rows)
     out = torch.empty((*q.shape[:-1], v.shape[-1]), dtype=q.dtype, device=q.device)
     scratch = torch.empty((*q.shape[:-2], rows, n), dtype=q.dtype, device=q.device)
-    keys_t = k.transpose(-2, -1)
     for start in range(0, n, rows):
         stop = min(start + rows, n)
         tile = scratch[..., : stop - start, :]
         torch.matmul(q[..., start:stop, :], keys_t, out=tile)
-        tile.div_(scale)
         probs = torch.softmax(tile, -1, out=tile)
         torch.matmul(probs, v, out=out[..., start:stop, :])
     return out

@@ -42,9 +42,12 @@ Fixed, and recorded in the JSON: numbers are only comparable between runs of the
 protocol *and* environment, which the JSON records next to them.
 
 * batch 1, ``torch.inference_mode()`` — the mode the engine renders in, so that a kernel or a
-  cache which only works outside it fails here rather than in a job — the codec's own eager
-  forward, nothing compiled,
-  and no codec ships a ``@torch.compile``.
+  cache which only works outside it fails here rather than in a job — each codec's own
+  forward, eager except for the ``@torch.compile`` regions a codec ships: H3's blocks
+  compile the pointwise halves around an eager attention call, as they do in the engine.
+  ``torch._dynamo.config.recompile_limit`` is raised for the ladder the way ``block_bench``
+  does it, because every rung and frame count is a new shape guard and the default limit
+  would silently run later rungs eager.
 * dtype ``auto``: each codec in the ``compute_dtype`` it declares, recorded per case, as a
   model runs it. ``--dtype bf16`` pins one dtype to price them against each other.
 * weights are seeded from the codec's name (so a codec gets identical weights at every
@@ -770,6 +773,10 @@ def case_list(fixtures: list[Fixture], ladder: list[Res], ops: tuple[str, ...],
 
 
 def main() -> None:
+    # The ladder hands H3's compiled regions a new shape guard per rung and frame
+    # count; past the default limit Dynamo would fall back to eager mid-snapshot
+    # without the row saying so (block_bench raises it for the same reason).
+    torch._dynamo.config.recompile_limit = 256
     ap = argparse.ArgumentParser(
         description="Snapshot the cost of every VAE codec.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -821,6 +828,14 @@ def main() -> None:
         raise SystemExit("no cuda/rocm device visible — run this on the GPU box")
     ctx = Ctx(device=args.device, warmup=args.warmup, iters=args.iters,
               repeats=args.repeats, dtype=DTYPES[args.dtype])
+
+    # Codecs with trunk-style attention (H3) consult the per-device kernel answers a
+    # server load writes eagerly (models/base.py), and the read is trace-time: a
+    # compiled region that finds the device unanswered keeps the exact path for the
+    # life of its graph. Ask once, here, so the cases measure the availability the
+    # server would have had.
+    from thenoise.utils.attention import resolve_attention_kernels
+    resolve_attention_kernels(args.device)
 
     env = env_info(args.device)
     print(f"{env.get('gpu', args.device)} | torch {torch.__version__} | hip {env.get('hip')}")
@@ -894,7 +909,8 @@ def main() -> None:
         "git": git_info(),
         "env": env,
         "protocol": {"dtype": args.dtype, "batch": 1, "grad": False,
-                     "compile": "none (no codec ships one)",
+                     "compile": "per codec: h3 ships @torch.compile(fullgraph=True) "
+                                "regions, the rest eager; recompile_limit 256",
                      "resolutions": [str(r) for r in ladder], "ops": list(ops),
                     "frames": list(counts),
                      "warmup": ctx.warmup, "iters": ctx.iters, "repeats": ctx.repeats,
