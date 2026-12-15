@@ -18,20 +18,17 @@ from thenoise.jobs import Cancellation
 from thenoise.utils.media import pcm_array, pcm_resample
 from .spec import ResolvedVideo
 
-#: The audio codec each container carries, the rate its encoder is opened at, and the
-#: frame length that encoder consumes. Opus opens only at 8, 12, 16, 24 or 48 kHz and eats
-#: 20 ms at a time, so WebM encodes at 48 kHz whatever rate the model's codec answered
-#: (H3's is 32 kHz) and the samples are moved there first; AAC and FLAC take the rate they
-#: are handed and frame themselves at 1024 samples, FLAC mastering the float to 16 bit.
+#: The audio codec each container carries, the rate its encoder is opened at, and
+#: the frame length it consumes. Opus opens only at 8, 12, 16, 24 or 48 kHz and
+#: eats 20 ms at a time, so WebM encodes at 48 kHz whatever rate the model's codec
+#: answered (H3's is 32 kHz) and the samples are moved there first.
 AUDIO_CODECS = {"mp4": ("aac", None, 1024), "webm": ("libopus", 48000, 960),
                 "mkv": ("flac", None, 1024)}
 
-#: Container -> video codec, pixel format and encoder options. mp4 and webm are written
-#: for watching; mkv is the master copy: FFV1, bit-exact from the delivered pixels, for
-#: re-encoding and editing pipelines. FFV1 takes bgr0 because some libav builds have no
-#: 8-bit gbrp in their FFV1 encoder, and bgr0 repacks RGB24 bit for bit. vp9's cpu-used
-#: stays at or below 4: above it libvpx leaves the deadline mode where crf rate control
-#: lives.
+#: mkv is the master copy: FFV1, bit-exact from the delivered pixels. FFV1 takes
+#: bgr0 because some libav builds have no 8-bit gbrp in their FFV1 encoder, and
+#: bgr0 repacks RGB24 bit for bit. vp9's cpu-used stays at or below 4: above it
+#: libvpx leaves the deadline mode where crf rate control lives.
 VIDEO_ENCODERS = {
     "mp4": ("libx264", "yuv420p", {"crf": "23"}),
     "webm": ("libvpx-vp9", "yuv420p", {"cpu-used": "4", "row-mt": "1", "crf": "32"}),
@@ -41,8 +38,7 @@ VIDEO_ENCODERS = {
 #: The registered muxer name where it differs from the file suffix.
 CONTAINER_NAMES = {"mkv": "matroska"}
 
-#: Muxer options the containers need for what we write: an mp4 keeps arbitrary
-#: metadata keys only when the mov muxer is told to use keyed tags.
+#: The mov muxer drops arbitrary metadata keys unless told to use keyed tags.
 CONTAINER_OPTIONS = {"mp4": {"movflags": "use_metadata_tags"}}
 
 
@@ -55,11 +51,12 @@ def _prepare_audio(audio, sample_rate):
 def encode_video(frames: Iterable, spec: ResolvedVideo, token: Cancellation, out: Path,
                  progress, *, audio=None, sample_rate: int | None = None,
                  metadata=None) -> None:
-    """Decode into the container: the clip never exists all at once.
+    """Mux ``frames`` into the container one at a time; the clip never exists all
+    at once.
 
-    ``metadata`` is the resolved generation record, written whole under
-    ``generation_data``, the key the images use. Matroska uppercases tag keys on
-    the way back out; mp4 and webm give them as written.
+    ``metadata`` is written whole under ``generation_data``, the key the images
+    use. Matroska uppercases tag keys on the way back out; mp4 and webm give them
+    as written.
     """
     samples = _prepare_audio(audio, sample_rate) if audio is not None else None
     audio_codec, audio_rate, audio_frame = AUDIO_CODECS[spec.output_format]

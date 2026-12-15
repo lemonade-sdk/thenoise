@@ -1,9 +1,9 @@
 """Image output: containers, and the provenance metadata that survives them.
 
-Controllers attach a :class:`PngInfo` to their result as the container-independent
-record of text chunks; the writers here render it into the container being written
--- tEXt chunks in PNG, one XMP packet in the lossy containers. A1111 compatibility
-is a PNG affordance: webp and avif carry the machine-readable chunks, not the text.
+Controllers attach a :class:`PngInfo` as the container-independent record of text
+chunks; the writers here render it into the container being written -- tEXt
+chunks in PNG, one XMP packet elsewhere. A1111 compatibility is a PNG affordance:
+webp and avif carry the machine-readable chunks, not the text.
 """
 from __future__ import annotations
 
@@ -23,9 +23,8 @@ from thenoise.utils.options import option_values
 if TYPE_CHECKING:  # pragma: no cover - only for annotations
     from thenoise.upscale import UpscalePlan
 
-#: The containers an image can be written in, and the kwargs each encoder is asked
-#: with. PNG is the lossless default; webp and avif are lossy. ``exact`` keeps webp
-#: from premultiplying alpha, which a matte cannot survive.
+#: Encoder kwargs per container. ``exact`` keeps webp from premultiplying alpha,
+#: which a matte cannot survive.
 IMAGE_ENCODERS = {
     "png": {},
     "webp": {"quality": 85, "exact": True},
@@ -34,7 +33,6 @@ IMAGE_ENCODERS = {
 
 DEFAULT_IMAGE_FORMAT = "png"
 
-#: What each container answers with on the wire.
 IMAGE_MEDIA_TYPES = {"png": "image/png", "webp": "image/webp", "avif": "image/avif"}
 
 #: Side limits of the lossy formats, above which the encoder would fail opaquely.
@@ -68,11 +66,7 @@ def _read_xmp(blob) -> dict:
 
 
 def text_chunks(image) -> dict:
-    """The provenance chunks of an image, whichever container it was read from.
-
-    PNG keeps each chunk on ``info`` under its own key; webp and avif carry the whole
-    set in one XMP packet, which answers wherever both are present.
-    """
+    """The provenance chunks of an image, whichever container it was read from."""
     info = getattr(image, "info", {})
     chunks = {key: value for key, value in info.items()
               if isinstance(key, str) and (isinstance(value, str)
@@ -84,8 +78,9 @@ def text_chunks(image) -> dict:
 
 
 def _provenance(image, keyword: str, data: dict) -> PngInfo:
-    """A :class:`PngInfo` of ``image``'s own chunks plus ``data`` under ``keyword``.
-    The chunk about to be written is dropped, so repeated operations replace it.
+    """A :class:`PngInfo` of ``image``'s own chunks plus ``data`` under ``keyword``;
+    a chunk of that keyword already on the image is dropped, so repeated operations
+    replace rather than accumulate.
     """
     chunks = text_chunks(image)
     chunks.pop(keyword, None)
@@ -130,7 +125,6 @@ def build_pnginfo(
         "seed": seed,
         "upscale": upscale.describe(),
         "sampler": sampler,
-        # Every post-decode knob, flat and by its declared name.
         **option_values(postprocess),
         "lora_specs": lora_specs,
         "sigmas": sigmas,
@@ -145,8 +139,7 @@ def build_pnginfo(
     pnginfo = PngInfo()
     pnginfo.add_text("generation_data", json.dumps(record))
 
-    # Human-readable "parameters" text (A1111-compatible): prompt lines, optional
-    # "Negative prompt: " line, then one line of comma-separated "Key: value" pairs.
+    # A1111 expects exactly this shape, so it is pinned rather than stylized.
     parts: list[str] = [prompt]
     if negative_prompt:
         parts.append(f"Negative prompt: {negative_prompt}")
@@ -190,11 +183,9 @@ def _check_lossy_fit(image, output_format: str) -> None:
 
 
 def _pnginfo_chunks(pnginfo) -> dict:
-    """The text chunks a :class:`PngInfo` carries, as a dict.
-
-    Pillow keeps a PngInfo as encoded ``(cid, data, after_idat)`` tuples; only the
-    text chunks travel to the lossy containers, and anything else a caller stuffed
-    in with ``add()`` is dropped rather than guessed at.
+    """The text chunks a :class:`PngInfo` carries, as a dict. Pillow keeps a
+    PngInfo as encoded ``(cid, data, after_idat)`` tuples; anything that is not a
+    text chunk is dropped rather than guessed at.
     """
     out = {}
     for cid, data, *_ in pnginfo.chunks:
@@ -206,9 +197,8 @@ def _pnginfo_chunks(pnginfo) -> dict:
                 key, _method, blob = data.split(b"\0", 2)
                 out[key.decode("latin-1")] = zlib.decompress(blob).decode("latin-1")
             elif cid == b"iTXt":
-                # keyword, compression flag, compression method, language, translated
-                # keyword, text -- add_itxt uses no compression, and the flags are
-                # single bytes, so the text is what remains.
+                # keyword, compression flag, method, language, translated keyword,
+                # text; add_itxt writes none compressed, so text is what remains.
                 key, _flag, _method, _lang, _desc, text = data.split(b"\0", 5)
                 out[key.decode("utf-8")] = text.decode("utf-8")
         except Exception:
@@ -217,10 +207,9 @@ def _pnginfo_chunks(pnginfo) -> dict:
 
 
 def _save_kwargs(image, output_format: str, explicit_format: bool) -> dict:
-    """What ``image.save`` is asked with for ``output_format``.
-
-    ``explicit_format`` names the format even to a path, which a file name already
-    says through its extension; a buffer has no extension and needs the naming.
+    """``image.save`` asked for ``output_format``. ``explicit_format`` names the
+    format even to a path, which a file name already says through its extension;
+    a buffer has no extension and needs the naming.
     """
     try:
         options = IMAGE_ENCODERS[output_format]
@@ -239,9 +228,7 @@ def _save_kwargs(image, output_format: str, explicit_format: bool) -> dict:
 
 
 def encode_image(image, output_format: str = DEFAULT_IMAGE_FORMAT) -> bytes:
-    """The bytes of ``image`` in ``output_format``, carrying the provenance the
-    controller attached: tEXt chunks in PNG, the same chunk set as XMP elsewhere.
-    """
+    """The bytes of ``image`` in ``output_format``, with its attached provenance."""
     content = io.BytesIO()
     image.save(content, **_save_kwargs(image, output_format, explicit_format=True))
     return content.getvalue()
@@ -286,8 +273,8 @@ def build_controlmap_pnginfo(
     model: str,
     options: dict,
 ) -> PngInfo:
-    """The source's chunks plus this extraction's ``controlmap_data`` record. The map
-    is its input's size, so the PNG header already states the geometry.
+    """The source's chunks plus this extraction's ``controlmap_data`` record; the
+    map is its input's size, so the PNG header already states the geometry.
     """
     return _provenance(source, "controlmap_data", {
         "type": control_type,

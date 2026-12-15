@@ -44,7 +44,8 @@ from thenoise.postprocess.options import (
 from thenoise.samplers import SAMPLERS
 from thenoise.utils.image_tensor import load_image
 from thenoise.utils.options import options_schema, wire_fields
-from thenoise.utils.png import IMAGE_MEDIA_TYPES, encode_image
+from thenoise.utils.png import (DEFAULT_IMAGE_FORMAT, IMAGE_MEDIA_TYPES,
+                                encode_image)
 from thenoise import __version__
 
 logger = logging.getLogger(__name__)
@@ -92,9 +93,7 @@ class _ImageBody(BaseModel):
     kv_cache: Optional[bool] = None  # T2I opt-in, compatible edits auto; null = auto
     ref_method: Optional[str] = None  # reference conditioning (edit only; null = auto)
     attention: Optional[str] = None  # auto / full / exact / optimized; null = auto
-    #: The container of the image itself. A choice about bytes, not about the
-    #: generation, so it stays out of the spec.
-    output_format: Literal["png", "webp", "avif"] = "png"
+    output_format: Literal["png", "webp", "avif"] = DEFAULT_IMAGE_FORMAT  # container of the bytes; not a generation choice
 
 ImageSpec = create_model("ImageSpec", __base__=_ImageBody,
                          **wire_fields(PostprocessOptions))
@@ -189,7 +188,7 @@ def _is_options_problem(error: dict) -> bool:
     return not where or where[0] in OPTIONS_BY_KIND or where[0] in POSTPROCESS_NAMES
 
 
-def image_response(image, output_format: str = "png"):
+def image_response(image, output_format: str = DEFAULT_IMAGE_FORMAT):
     """The encoded image, with its metadata."""
     return Response(content=encode_image(image, output_format),
                     media_type=IMAGE_MEDIA_TYPES[output_format])
@@ -259,7 +258,7 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
         install_model_routes(app, jobs, runtime)
         install_pool_routes(app, jobs, runtime, pools)
 
-    def image_job(failure: str, action, output_format: str = "png"):
+    def image_job(failure: str, action, output_format: str = DEFAULT_IMAGE_FORMAT):
         """Run one image-producing request, answering with the image or the failure."""
         return guarded(failure, action,
                        lambda image: image_response(image, output_format),

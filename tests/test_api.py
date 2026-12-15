@@ -800,7 +800,7 @@ def test_controlmap_backend_failure_is_500(client, monkeypatch):
 @pytest.mark.parametrize(
     "path,payload",
     [
-        # ``output_format`` is a Literal["png", "webp", "avif"].
+        # ``output_format`` only takes containers we can write.
         ("/text2image", {"prompt": "x", "output_format": "gif"}),
         # ``pixel_upscaler`` is required on /upscale.
         ("/upscale", {"image_b64": "abc"}),

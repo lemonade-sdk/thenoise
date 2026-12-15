@@ -158,7 +158,6 @@ class VideoSpec(BaseModel):
     refine_sigmas: list[float] | None = None
     flow_shift: PositiveFinite | None = None
     seed: Seed = None
-    #: The one field a model is not asked about: unset takes DEFAULT_OUTPUT_FORMAT.
     output_format: Literal["mp4", "webm", "mkv"] | None = None
     image: Picture | None = None
     end_image: Picture | None = None
