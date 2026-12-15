@@ -21,7 +21,12 @@ base name, whatever directory torch pulled it from) and otherwise finds it
 on the PATH that thenoise.bat and the Lemonade launcher fill with the
 bundle's ROCm directories. The name must be the SONAME the bundle actually
 ships — ``amdhip64_7.dll``, not a bare ``amdhip64.dll``, which exists on
-nothing and would fail the load the way an absolute CI path would.
+nothing and would fail the load the way an absolute CI path would. A
+path-less name also needs one fix to triton's Windows dlopen shim, which
+takes the base name with ``strrchr(filename, '\\\\') + 1``: NULL+1 for a bare
+name, and ``GetModuleHandleA`` faults. The substitution below teaches it the
+path-less case; ALM then binds the copy torch already loaded, or the
+LoadLibraryA below it finds the DLL on the launcher's PATH.
 
 Kernel compilation needs none of this — the AMD backend compiles inside
 libtriton.pyd — and stays at runtime.
@@ -60,6 +65,12 @@ PATCHED = (
 # passes on garbage and the module AVs inside GetProcAddress at import,
 # hiding the clean "cannot open" error behind an access violation.
 UNINIT_LIB = "  void *lib;"
+# And the Windows dlopen shim dereferences NULL+1 on a path-less filename,
+# so the baked bare name would fault in GetModuleHandleA before ever
+# reaching LoadLibraryA.
+BARENAME = r"const char *basename = strrchr(filename, '\\') + 1;"
+BARENAME_FIX = ("const char *_tn_bs = strrchr(filename, '\\\\');\n"
+                "  const char *basename = _tn_bs ? _tn_bs + 1 : filename;")
 
 
 def hip_runtime_dll() -> str:
@@ -113,6 +124,12 @@ def main() -> int:
     else:
         print("hip_utils: note: the lib initialization fix did not apply; "
               "a failed runtime load will crash instead of erroring")
+    if src.count(BARENAME) == 1:
+        src = src.replace(BARENAME, BARENAME_FIX, 1)
+    else:
+        print("hip_utils: the dlopen shim's base-name line is not where this "
+              "script expects it; a path-less runtime name would crash")
+        return 1
 
     print(f"hip_utils: triton {triton.__version__}, compiler {tbuild._find_compiler('c')}, "
           f"runtime {dll_name}")
