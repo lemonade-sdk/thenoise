@@ -3,7 +3,7 @@
 
 const MEDIA = {
   refs: {field: 'image', many: true, accept: 'image/*', label: 'Edit a picture',
-         note: 'the first sets the size', upTo: 4, fold: 'Edit a picture',
+         note: 'the first sets the size', upTo: 4, fold: 'Editing',
          word: 'Edit', wordless: 'Generate'},
   first: {field: 'image', accept: 'image/*', label: 'Initial frame'},
   last: {field: 'end_image', accept: 'image/*', label: 'Last frame'},
@@ -52,9 +52,10 @@ function slotHtml(prefix, id) {
   </div>
   <div class="ref-thumbs" id="${slotId(prefix, id, 'thumbs')}"></div>
 </div>`;
+  /* The bar names what the block is for and never changes its mind, so the dropzone keeps
+     its own words for what to put in it. */
   return slot.fold
-    ? foldHtml(`${prefix}${id}`, {closed: slot.fold, open: slot.label,
-                                  used: () => heldWords(prefix, id)}, box)
+    ? foldHtml(`${prefix}${id}`, {closed: slot.fold, used: () => heldWords(prefix, id)}, box)
     : box;
 }
 

@@ -13,24 +13,25 @@
 <header class="bar">
   <img class="logo" src="static/logo.png" alt="TheNoise" title="TheNoise">
   <nav class="bar-tabs">
-    <button class="tab ctrl active" id="generate_tab">Generate</button>
-    <button class="tab ctrl" data-tab="upscale">Upscale</button>
-    <button class="tab ctrl" data-tab="controlmap">Control Maps</button>
+    <button class="tab ctrl active" id="generate_tab" data-tab="generate"
+      data-icon="wand-sparkles">Generate</button>
+    <button class="tab ctrl" data-tab="upscale" data-icon="image-up">Upscale</button>
+    <button class="tab ctrl" data-tab="controlmap" data-icon="layers">Control Maps</button>
   </nav>
   <button class="model-chip" id="model_chip" title="Which model is loaded, and the one to load instead">
     <span class="model-dot" aria-hidden="true"></span>
     <span id="model_chip_name">no model</span>
     <span class="model-chip-state" id="model_chip_state"></span>
-    <span class="model-caret" aria-hidden="true">&#9662;</span>
+    <span class="model-caret" aria-hidden="true" data-icon="chevron-down"></span>
   </button>
   <button class="menu-btn ctrl" id="menu_btn" aria-label="Preferences"
-    aria-expanded="false" title="Preferences">&#9776;</button>
+    aria-expanded="false" title="Preferences" data-icon="settings-2"></button>
   <div class="menu hidden" id="menu_pop">
     <button class="menu-item ctrl" id="theme_toggle">
       <span class="menu-icon" id="theme_icon"></span><span id="theme_label">Dark</span>
     </button>
     <button class="menu-item ctrl" id="sidebar_toggle">
-      <span class="menu-icon" id="sidebar_icon">&#8680;</span><span id="sidebar_label">Left</span>
+      <span class="menu-icon" id="sidebar_icon"></span><span id="sidebar_label">Left</span>
     </button>
   </div>
 </header>
@@ -96,8 +97,8 @@
       <img id="u_img" alt="upscaled">
     </div>
     <div class="actions">
-      <button class="dl ctrl" id="udownload" disabled title="Download PNG">&#8595; Download</button>
-      <button class="info ctrl" id="uinfo_btn" disabled title="Upscale info" aria-label="Upscale info">&#9432;</button>
+      <button class="dl ctrl" id="udownload" disabled title="Download PNG" data-icon="download"> Download</button>
+      <button class="info ctrl" id="uinfo_btn" disabled title="Upscale info" aria-label="Upscale info" data-icon="info"></button>
     </div>
     <div class="overlay hidden" id="uoverlay"><div class="spinner"></div></div>
   </div>
@@ -153,8 +154,8 @@
       <img id="cm_img" alt="extracted map">
     </div>
     <div class="actions">
-      <button class="dl ctrl" id="cm_download" disabled title="Download PNG">&#8595; Download</button>
-      <button class="info ctrl" id="cm_info_btn" disabled title="Extraction info" aria-label="Extraction info">&#9432;</button>
+      <button class="dl ctrl" id="cm_download" disabled title="Download PNG" data-icon="download"> Download</button>
+      <button class="info ctrl" id="cm_info_btn" disabled title="Extraction info" aria-label="Extraction info" data-icon="info"></button>
     </div>
     <div class="overlay hidden" id="cm_overlay"><div class="spinner"></div></div>
   </div>
@@ -169,7 +170,7 @@
   <div class="modal-box model-box">
     <div class="modal-head">
       <span class="modal-title">Model</span>
-      <button class="modal-close" id="model_close" title="Close" aria-label="Close">&#10005;</button>
+      <button class="modal-close" id="model_close" title="Close" aria-label="Close" data-icon="x"></button>
     </div>
 
     <div class="model-resident">
@@ -213,7 +214,7 @@
   <div class="modal-box">
     <div class="modal-head">
       <span class="modal-title" id="info_modal_title"></span>
-      <button class="modal-close" id="info_modal_close" title="Close" aria-label="Close">&#10005;</button>
+      <button class="modal-close" id="info_modal_close" title="Close" aria-label="Close" data-icon="x"></button>
     </div>
     <dl class="info-grid" id="info_modal_grid"></dl>
   </div>

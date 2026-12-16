@@ -14,8 +14,8 @@ function initToggle({ key, btnId, initial, current, apply, next }) {
 }
 
 const THEME_UI = {
-  light: { icon: '\u2600', label: 'Light' },
-  dark: { icon: '\u263E', label: 'Dark' },
+  light: { icon: 'sun', label: 'Light' },
+  dark: { icon: 'moon', label: 'Dark' },
 };
 
 function applyTheme(theme) {
@@ -24,8 +24,8 @@ function applyTheme(theme) {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', getComputedStyle(document.body).getPropertyValue('--bg').trim());
   const ui = THEME_UI[theme];
-  const icon = $('theme_icon');
-  if (icon) icon.textContent = ui.icon;
+  const mark = $('theme_icon');
+  if (mark) mark.innerHTML = icon(ui.icon);
   const label = $('theme_label');
   if (label) label.textContent = ui.label;
 }
@@ -39,8 +39,8 @@ initToggle({
 });
 
 const SIDEBAR_UI = {
-  left: { icon: '\u21E5' },
-  right: { icon: '\u21E4' },
+  left: { icon: 'panel-left' },
+  right: { icon: 'panel-right' },
 };
 
 function applySidebar(side) {
@@ -48,8 +48,8 @@ function applySidebar(side) {
   document.body.classList.toggle('sidebar-right', right);
   const label = $('sidebar_label');
   if (label) label.textContent = right ? 'Right' : 'Left';
-  const icon = $('sidebar_icon');
-  if (icon) icon.textContent = right ? SIDEBAR_UI.right.icon : SIDEBAR_UI.left.icon;
+  const mark = $('sidebar_icon');
+  if (mark) mark.innerHTML = icon(right ? SIDEBAR_UI.right.icon : SIDEBAR_UI.left.icon);
 }
 
 initToggle({
@@ -78,7 +78,6 @@ function checkControl(prefix, option) {
   input.type = 'checkbox';
   input.id = prefix + option.name;
   input.checked = option.default === true;
-  input.addEventListener('change', refreshKnobNotes);
   label.append(input, document.createTextNode(' ' + option.label));
   if (option.hint) label.append(hintSpan(option.hint));
   return label;
@@ -120,10 +119,7 @@ function rangeControl(prefix, option) {
     input.step = 1;
     input.value = Math.round(option.default * unit);
   }
-  input.addEventListener('input', () => {
-    showRangeValue(prefix, option.name);
-    refreshKnobNotes();
-  });
+  input.addEventListener('input', () => showRangeValue(prefix, option.name));
 
   box.append(head, input);
   return box;
@@ -138,32 +134,6 @@ function buildKnobs(name, prefix) {
       ? checkControl(prefix, option) : rangeControl(prefix, option));
   }
   tuck(box, !knobSets[name].options.length);
-}
-
-function knobNote(name, prefix) {
-  const active = [];
-  for (const option of knobSets[name].options) {
-    const input = $(prefix + option.name);
-    if (!input) continue;
-    if (option.type === 'boolean') {
-      if (input.checked !== option.default) active.push(option.label);
-      continue;
-    }
-    const value = knobValue(input);
-    if (Number.isFinite(value) && value !== option.default) {
-      active.push(option.label + ' ' + value.toFixed(knobUnit(input).decimals));
-    }
-  }
-  return active.join(' · ');
-}
-
-function refreshKnobNotes() {
-  for (const [name, set] of Object.entries(knobSets)) {
-    for (const prefix of set.prefixes) {
-      const note = $(`${prefix}tabnote_${KNOB_TAB[prefix + name]}`);
-      if (note) note.textContent = knobNote(name, prefix);
-    }
-  }
 }
 
 function ticks(step) {
@@ -206,7 +176,6 @@ function restoreKnobs(name, prefix, meta) {
       showRangeValue(prefix, option.name);
     }
   }
-  refreshKnobNotes();
 }
 
 function knobInfoRows(name, meta) {
@@ -223,7 +192,6 @@ async function loadKnobs(name, prefixes) {
   knobSets[name].options = (data && data.options) || [];
   knobSets[name].prefixes = prefixes;
   for (const prefix of prefixes) buildKnobs(name, prefix);
-  refreshKnobNotes();
   refreshForm();
 }
 

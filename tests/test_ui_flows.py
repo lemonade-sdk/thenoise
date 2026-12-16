@@ -81,6 +81,79 @@ def _marked(state: dict, medium: str) -> list:
     return [one["id"] for one in state["tabs"][medium] if one["active"]]
 
 
+def test_every_group_is_named_and_in_the_order_the_flow_decides():
+    """A tab of unlabelled knobs makes the user ask what each one is *for*; the headings are
+    the decisions, in the order they are made: what to make, how big, then how to render it."""
+    assert _tab(_first("image"), "image", "main")["heads"] == [
+        "Prompt", "Size", "LoRA", "Seed", "Output"]
+    assert _tab(_first("image"), "image", "sampling")["heads"] == [
+        "Render", "Sampler", "Reference"]
+    assert _tab(_first("video"), "video", "main")["heads"] == [
+        "Prompt", "Size", "Length", "LoRA", "Seed", "Output"]
+    assert _tab(_first("video"), "video", "sampling")["heads"] == [
+        "Render", "Sampler", "Frames", "Reference"]
+    assert _tab(_first("mesh"), "mesh", "cutting")["heads"] == ["Surface"]
+
+
+def test_coming_back_from_a_tool_view_brings_generate_back():
+    """The bar hides every view whose name the clicked tab does not carry, so a tab wired to
+    nothing leaves a header over an empty page instead of the form the user left."""
+    steps = _run("image", "--view", "upscale,generate")["views"]
+    assert [one["view"]["shown"] for one in steps] == [["view-upscale"], ["view-generate"]]
+    assert [one["view"]["active_tab"] for one in steps] == [["upscale"], ["generate"]]
+    assert steps[-1]["view"]["stage"] and steps[-1]["view"]["run"]
+
+
+def test_the_track_moves_the_setting_it_mirrors():
+    """The form copies every box onto its track. That copy used to run before the drag's own
+    handler and put the handle straight back, so the knob could never be moved."""
+    state = _run("image", "--drag", "steps=41")["after_drag"]
+    slide = state["widgets"]["image"]["steps"]
+    assert (slide["value"], slide["handle"]) == ("41", "41"), slide
+    sent = _run("image", "--drag", "steps=41", "--runs", "1")["after_run"]["sent"]
+    assert sent["/jobs/text2image"]["steps"] == 41, sent
+
+
+def test_an_unset_track_says_so_instead_of_claiming_zero():
+    """An empty box asks the model; a handle parked at the end of the track would claim the
+    run had one step."""
+    state = _run("image", "--type", "steps=", "--focus")["after_type"]
+    assert state["widgets"]["image"]["steps"]["inert"] is True
+
+
+def test_a_cell_press_writes_the_setting_the_run_is_asked_for():
+    """The cells are paint over the select that carries the value; a press that only moved
+    pixels would send the format the page appears to have chosen."""
+    state = _run("image", "--tap", "output_format=webp")["after_tap"]
+    cells = state["widgets"]["image"]["format"]
+    assert cells["value"] == "webp", cells
+    assert [one[0] for one in cells["cells"] if one[1]] == ["webp"], cells
+    sent = _run("image", "--tap", "output_format=webp", "--runs", "1")["after_run"]["sent"]
+    assert sent["/jobs/text2image"]["output_format"] == "webp", sent
+
+
+def test_the_bar_draws_glyphs_rather_than_text_characters():
+    """One icon set, in-tree, for every control: a `\u2630` or `\u2193` renders differently in every
+    font and platform, and a button whose glyph the font lacks is an empty box."""
+    icons = _first("image")["icons"]
+    assert [one[1] for one in icons["tabs"]] == [True, True, True], icons["tabs"]
+    assert icons["chip_caret"] and icons["prefs"] and icons["theme"] and icons["sidebar"]
+    assert icons["swap"] >= 1
+    assert all(one[1] for one in icons["tools"]), icons["tools"]
+    assert icons["stray"] == [], icons["stray"]
+
+
+def test_no_heading_is_left_over_nothing():
+    """The shape medium asks for no words, so its Main tab must not open with `Prompt`."""
+    assert "Prompt" not in _tab(_first("mesh"), "mesh", "main")["heads"]
+
+
+def test_the_seed_is_asked_with_the_ask():
+    """Kept in Main on purpose: it is the one number a person copies between runs."""
+    for medium in MEDIUMS:
+        assert "seed" in _tab(_first(medium), medium, "main")["fields"], medium
+
+
 def test_the_parts_most_runs_leave_alone_start_behind_a_bar():
     """A negative prompt and a picture to edit are both optional asks, so the form keeps them
     off it until the bar is opened. A shape has neither to hide."""
@@ -94,7 +167,7 @@ def test_a_closed_bar_says_what_it_hides_and_what_is_behind_it():
     """Nothing the page holds may go unnoticed behind a bar."""
     state = _run("image", "--type", "negative_prompt=cartoon, blurry text")["after_type"]
     assert _tab(state, "image", "main")["fold_words"] == [
-        "Edit a picture", "Add a negative prompt \u00b7 cartoon, blurry text"]
+        "Editing", "Add a negative prompt \u00b7 cartoon, blurry text"]
 
 
 def test_a_folded_answer_is_still_sent():

@@ -379,12 +379,14 @@ $('uinfo_btn').addEventListener('click', () => openInfo('Upscale info', renderUp
 let shownView = 'generate';
 
 function showView(view) {
+  /* A tab that names no view is asked to hide all of them, which reads as a page with no
+     layout at all rather than a bar that did not wire up. */
+  if (!$(`view-${view}`)) return;
   shownView = view;
   document.querySelectorAll('.view')
-    .forEach(v => v.classList.toggle('hidden', v.id !== 'view-' + view));
+    .forEach(v => v.classList.toggle('hidden', v.id !== `view-${view}`));
   document.querySelectorAll('.bar-tabs .tab')
     .forEach(x => x.classList.toggle('active', x.dataset.tab === view));
-  $('generate_tab').classList.toggle('active', view === 'generate');
 }
 
 document.querySelectorAll('.bar-tabs .tab').forEach(t =>
@@ -431,8 +433,18 @@ function initIntents() {
   }
 }
 
+/* A glyph the markup names instead of draws, so index.html never repeats a path: `LUCIDE`
+   is the one place any icon is written. */
+function hydrateIcons() {
+  for (const one of document.querySelectorAll('[data-icon]')) {
+    one.insertAdjacentHTML('afterbegin', icon(one.dataset.icon));
+    one.removeAttribute('data-icon');
+  }
+}
+
 /* --------------------------------------------------------------------------- boot */
 
+hydrateIcons();
 for (const flow of Object.values(FLOWS)) bindFlow(flow.prefix);
 initMenu();
 initIntents();

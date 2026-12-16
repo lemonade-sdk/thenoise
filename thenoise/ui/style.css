@@ -124,6 +124,87 @@ body {
   display: none !important;
 }
 
+/* A track and its number are one control, so they share a baseline; the marks under the
+   track are there to say where the ends are, not to be read. */
+.slide {
+  display: grid;
+  grid-template-columns: 1fr minmax(4.5rem, 6.5rem);
+  gap: .7rem;
+  align-items: center;
+}
+
+.slide-track {
+  position: relative;
+  display: block;
+  padding-bottom: .85rem;
+}
+
+.slide-range {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.slide-marks {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 0;
+  display: flex;
+  justify-content: space-between;
+  color: var(--faint);
+  font-size: .62rem;
+}
+
+.slide-track.inert .slide-range {
+  accent-color: var(--border-strong);
+  opacity: .55;
+}
+
+/* Every option of a short choice is worth a glance, so they share one border. */
+.seg {
+  display: inline-flex;
+  align-self: start;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+.seg-cell {
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: .76rem;
+  padding: .4rem .9rem;
+  cursor: pointer;
+}
+
+.seg-cell + .seg-cell {
+  border-left: 1px solid var(--border);
+}
+
+.seg-cell:hover:not(.on) {
+  color: var(--text);
+}
+
+.seg-cell.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* A group says what the fields under it are deciding; it is not a box, so it carries no
+   border and takes no room beyond the gap the tab already keeps. */
+.group-title {
+  color: var(--faint);
+  font-size: .7rem;
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+
 /* A bar of words, not a boxed button: it belongs to the form, not to the actions. Its word
    starts on the label column, and its own content opens flush with every other field — the
    fold indents nothing, because an indented field reads as belonging to something else. */
@@ -147,8 +228,9 @@ body {
   cursor: pointer;
 }
 
-/* The bar carries the name once the fold is open, so the field does not say it twice. */
-.fold.open .field > .label {
+/* A bar that renames itself carries the field's name once open, so the field does not
+   repeat it. A bar that keeps its word is a heading, not a name. */
+.fold.open.renames .field > .label {
   display: none;
 }
 
@@ -220,6 +302,9 @@ body {
 }
 
 .tab {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
   padding: .95rem .15rem;
   font-weight: 600;
   font-size: .82rem;
@@ -243,8 +328,14 @@ body {
 .menu-btn {
   align-self: center;
   padding: .4rem .55rem;
-  font-size: .95rem;
-  line-height: 1;
+}
+
+/* The tool views keep their own copy of the row over the picture. */
+.dl,
+.info {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
 }
 
 .menu {
@@ -280,8 +371,7 @@ body {
 }
 
 .menu-icon {
-  font-size: .95rem;
-  line-height: 1;
+  display: inline-flex;
 }
 .no-model {
   position: absolute;
@@ -418,13 +508,6 @@ header.bar {
 .pane-tab.active {
   color: var(--accent);
   border-bottom-color: var(--accent);
-}
-
-.tab-note {
-  font-style: normal;
-  font-size: .68rem;
-  color: var(--faint);
-  margin-left: .3rem;
 }
 
 .tab-panel {
@@ -1039,6 +1122,7 @@ body.rgba_out .art img {
 }
 
 .modal-close {
+  display: inline-flex;
   background: none;
   border: none;
   color: var(--dim);
@@ -1539,8 +1623,8 @@ body.rgba_out .art img {
 }
 
 .model-caret {
+  display: inline-flex;
   color: var(--faint);
-  font-size: .68rem;
 }/* -------------------------------------------------------------- the model chooser */.model-box {
   width: min(640px, calc(100vw - 2rem));
 }

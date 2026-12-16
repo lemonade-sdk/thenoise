@@ -5,9 +5,9 @@ const FLOWS = {
                       decoding: 'finishing the image' },
     tabs: [
       { id: 'main', label: 'Main', slots: ['refs'],
-        groups: ['prompt', 'canvas', 'reference', 'output'] },
+        groups: ['prompt', 'canvas', 'lora', 'seed', 'output'] },
       { id: 'sampling', label: 'Sampling',
-        groups: ['sampling', 'reference', 'attention'] },
+        groups: ['render', 'sampler', 'reference'] },
       { id: 'post', label: 'Post-processing', knobs: ['postprocess'] },
     ],
   },
@@ -19,9 +19,9 @@ const FLOWS = {
                       encoding: 'writing the video' },
     tabs: [
       { id: 'main', label: 'Main', slots: ['first', 'last', 'guides'],
-        groups: ['prompt', 'canvas', 'length', 'output'] },
+        groups: ['prompt', 'canvas', 'length', 'lora', 'seed', 'output'] },
       { id: 'sampling', label: 'Sampling',
-        groups: ['sampling', 'reference', 'attention'] },
+        groups: ['render', 'sampler', 'frames', 'reference'] },
     ],
   },
   mesh: {
@@ -30,9 +30,9 @@ const FLOWS = {
                       cutting: 'cutting the surface' },
     tabs: [
       { id: 'main', label: 'Main', slots: ['views'],
-        groups: ['shape', 'prompt', 'output'] },
+        groups: ['prompt', 'shape', 'lora', 'seed', 'output'] },
       { id: 'sampling', label: 'Sampling',
-        groups: ['sampling', 'reference', 'attention'] },
+        groups: ['render', 'sampler'] },
       { id: 'cutting', label: 'Cutting', groups: ['surface'] },
       { id: 'post', label: 'Post-processing', knobs: ['finish'] },
     ],
@@ -119,19 +119,37 @@ function tabStripHtml(flow) {
   return `<div class="pane-tabs" id="${flow.prefix}tabs" role="tablist">
 ${flow.tabs.map((one, i) => `    <button class="pane-tab${i ? '' : ' active'}" role="tab"
       id="${flow.prefix}tab_${one.id}" data-tab="${one.id}"
-      aria-selected="${i ? 'false' : 'true'}">${one.label}<i class="tab-note"
-      id="${flow.prefix}tabnote_${one.id}"></i></button>`
+      aria-selected="${i ? 'false' : 'true'}">${one.label}</button>`
 ).join('\n')}
   </div>`;
+}
+
+/* The tab's headings, in the order its groups are listed. `output` is what the run replies
+   with, which is a decision of its own rather than another knob. */
+const GROUP_TITLES = {
+  prompt: 'Prompt', canvas: 'Size', lora: 'LoRA', seed: 'Seed', output: 'Output',
+  render: 'Render', sampler: 'Sampler', frames: 'Frames', reference: 'Reference',
+  length: 'Length', shape: 'Detail', surface: 'Surface',
+};
+
+function groupHtml(one, body) {
+  const title = GROUP_TITLES[one];
+  if (!title) return body;
+  return `<div class="group">
+  <span class="group-title">${title}</span>
+${pad(body, '  ')}
+</div>`;
 }
 
 function tabPanelHtml(prefix, tab) {
   const names = tabFields(prefix, tab);
   const listed = tab.groups || [];
   const slots = (tab.slots || []).map(one => pad(slotHtml(prefix, one), '  '));
-  const groups = listed.concat([null]).map((one) => pad(fieldsHtml(prefix, names, (name) =>
-    one === null ? !listed.includes(FIELDS[name].group) : FIELDS[name].group === one), '  '))
-    .filter(Boolean);
+  const groups = listed.concat([null]).map((one) => {
+    const body = fieldsHtml(prefix, names, (name) => one === null
+      ? !listed.includes(FIELDS[name].group) : FIELDS[name].group === one);
+    return body && pad(one === null ? body : groupHtml(one, body), '  ');
+  }).filter(Boolean);
   const knobs = (tab.knobs || []).map(one =>
     `  <div class="group" id="${prefix}${one}_controls"></div>`);
   const blocks = slots.concat(groups, knobs);

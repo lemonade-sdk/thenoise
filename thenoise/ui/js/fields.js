@@ -14,12 +14,12 @@ const FIELDS = {
   negative_prompt: {label: 'Negative prompt', group: 'prompt',
                     tab: {mesh: null, default: 'main'}, kind: 'text', cls: 'prompt',
                     fold: 'Add a negative prompt'},
-  lora_specs: {label: 'LoRA', group: 'prompt', tab: {default: 'main'}, kind: 'lora',
+  lora_specs: {label: 'LoRA', group: 'lora', tab: {default: 'main'}, kind: 'lora',
                cls: 'prompt', placeholder: 'type to add one',
                refuse: (value) => loraRefusals(value, loraRoles),
                info: (v) => formatLora(v)},
-  seed: {label: 'Seed', group: 'prompt', tab: {default: 'main'}, kind: 'int', check: COUNT,
-         placeholder: 'random', hint: 'leave empty for random'},
+  seed: {label: 'Seed', group: 'seed', tab: {default: 'main'}, kind: 'int', check: COUNT,
+         placeholder: 'random', hint: 'empty runs a fresh one each time'},
 
   duration: {label: 'Duration', group: 'length', tab: {image: null, mesh: null, default: 'main'},
              kind: 'real', check: ABOVE, step: 0.5, pair: true, note: 'seconds',
@@ -30,7 +30,8 @@ const FIELDS = {
   height: {label: 'Height', group: 'canvas', tab: {mesh: null, default: 'main'}, kind: 'int',
            check: WHOLE},
 
-  output_format: {label: 'Output', group: 'output', tab: {default: 'main'}, kind: 'select',
+  output_format: {label: 'Format', group: 'output', tab: {default: 'main'}, kind: 'select',
+                  seg: true,
                   options: {image: ['png', 'webp', 'avif'], video: ['webm', 'mp4'],
                             mesh: ['glb', 'obj', 'stl']}},
   scale: {label: 'Export scale', group: 'output', tab: {mesh: 'main'}, kind: 'real',
@@ -40,23 +41,21 @@ const FIELDS = {
             check: WHOLE, modelOnly: true, control: 'select',
             menu: [['lean', 0.5], ['standard', 1], ['detailed', 2]]},
 
-  steps: {label: 'Steps', group: 'sampling', tab: {default: 'sampling'}, kind: 'int',
-          check: WHOLE, pair: true},
-  guidance_scale: {label: 'Guidance', group: 'sampling', tab: {default: 'sampling'},
-                   kind: 'real', check: REAL, step: 0.1},
-  sampler: {label: 'Sampler', group: 'sampling', tab: {default: 'sampling'}, kind: 'select',
+  steps: {label: 'Steps', group: 'render', tab: {default: 'sampling'}, kind: 'int',
+          check: WHOLE, slide: 50},
+  guidance_scale: {label: 'Guidance', group: 'render', tab: {default: 'sampling'},
+                   kind: 'real', check: REAL, step: 0.1, slide: 20},
+  sampler: {label: 'Sampler', group: 'sampler', tab: {default: 'sampling'}, kind: 'select',
             pair: true},
-  attention: {label: 'Attention', group: 'attention', tab: {default: 'sampling'},
-              kind: 'select'},
-  flow_shift: {label: 'Flow shift', group: 'sampling', tab: {default: 'sampling'},
+  flow_shift: {label: 'Flow shift', group: 'sampler', tab: {default: 'sampling'},
                kind: 'real', check: ABOVE, step: 'any', resolved: true},
-  sigmas: {label: 'Sigmas', group: 'sampling', tab: {default: 'sampling'}, kind: 'grid',
+  sigmas: {label: 'Sigmas', group: 'sampler', tab: {default: 'sampling'}, kind: 'grid',
            check: GRID, wide: true, hint: 'leave empty for the model ladder',
            rivals: ['flow_shift'], quarrel: 'what ladder to walk', resolved: true},
-  frames: {label: 'Frames', group: 'sampling',
+  frames: {label: 'Frames', group: 'frames',
               tab: {image: null, mesh: null, default: 'sampling'}, kind: 'int',
            check: WHOLE, metaKey: 'frame_count', resolved: true},
-  fps: {label: 'FPS', group: 'sampling',
+  fps: {label: 'FPS', group: 'frames',
               tab: {image: null, mesh: null, default: 'sampling'}, kind: 'int',
         check: WHOLE, resolved: true},
 
@@ -64,7 +63,9 @@ const FIELDS = {
               tab: {mesh: null, default: 'sampling'},
                kind: 'select', pair: true},
   kv_cache: {label: 'KV cache', group: 'reference', tab: {mesh: null, default: 'sampling'},
-              kind: 'tri'},
+              kind: 'tri', seg: true},
+  attention: {label: 'Attention', group: 'reference', tab: {default: 'sampling'},
+              kind: 'select'},
 
   octree_resolution: {label: 'Voxel resolution', group: 'surface', tab: {mesh: 'cutting'},
                       kind: 'int', check: WHOLE, modelOnly: true, control: 'select',
@@ -140,20 +141,49 @@ function inputHtml(prefix, name) {
   const menu = (choices) => `<select${attrs}>
   ${choices.map(([one, shown]) => `<option value="${one}">${shown}</option>`).join('\n  ')}
 </select>`;
-  if (control === 'tri') return menu([['', 'auto'], ['true', 'enabled'], ['false', 'disabled']]);
+  if (control === 'tri') {
+    const choices = [['', 'auto'], ['true', 'on'], ['false', 'off']];
+    return field.seg ? segHtml(attrs, `${id}_label`, choices) : menu(choices);
+  }
   if (control === 'select') {
-    return menu([['', field.blank || 'auto']]
-      .concat((forField(field.options, prefix) || []).map(one => [one, one])));
+    const choices = [['', field.blank || 'auto']]
+      .concat((forField(field.options, prefix) || []).map(one => [one, one]));
+    return field.seg ? segHtml(attrs, `${id}_label`, choices) : menu(choices);
   }
   if (control === 'text') return `<input type="text"${attrs} autocomplete="off">`;
   if (control === 'textarea' || control === 'lora') {
     return `<textarea${attrs}${field.rows ? ` rows="${field.rows}"` : ''}></textarea>`;
   }
   const bound = field.check || {};
-  return `<input type="number"${attrs}`
+  const number = `<input type="number"${field.slide ? ' class="slide-box"' : ''}${attrs}`
     + (bound.min === undefined ? '' : ` min="${bound.min}"`)
     + (bound.max === undefined ? '' : ` max="${bound.max}"`)
     + (field.step === undefined ? '' : ` step="${field.step}"`) + '>';
+  if (!field.slide) return number;
+  /* A drag for the amount most people set by feel. The number keeps the field's id, so
+     everything that reads, fills or refuses a setting still reads one input. */
+  return `<div class="slide">
+  <span class="slide-track">
+    <input type="range" class="slide-range" id="${id}_range" min="0" max="${field.slide}"${
+      field.step === undefined ? '' : ` step="${field.step}"`} value="0"
+      aria-hidden="true" tabindex="-1">
+    <span class="slide-marks"><span>0</span><span>${field.slide}</span></span>
+  </span>
+  ${number}
+</div>`;
+}
+
+/* A choice of two or three has no room to be a menu you open in order to compare it. The
+   select stays the setting of record and the cells only ever write to it, so collecting,
+   filling and refusing a value never learns that this one has buttons. */
+function segHtml(attrs, labelled, choices) {
+  return `<span class="seg" role="radiogroup" aria-labelledby="${labelled}">
+  <select${attrs} class="hidden" tabindex="-1" aria-hidden="true">
+    ${choices.map(([one, shown]) => `<option value="${one}">${shown}</option>`).join('\n    ')}
+  </select>
+  ${choices.map(([one, shown]) => `<button class="seg-cell ctrl" type="button" role="radio"
+    tabindex="-1" aria-checked="false" data-value="${one}">${shown}</button>`).join('\n  ')}
+</span>`;
 }
 
 /* ---------- behind a bar ----------
@@ -164,7 +194,10 @@ const FOLDS = {};
 
 function foldHtml(id, words, body) {
   FOLDS[id] = words;
-  return `<div class="fold" id="${id}_fold">
+  /* A bar that renames itself on opening takes the field's label over; one that keeps its
+     word is a heading, and the field underneath still says what it wants. */
+  const renames = words.open && words.open !== words.closed;
+  return `<div class="fold${renames ? ' renames' : ''}" id="${id}_fold">
   <button class="fold-bar" id="${id}_fold_bar" aria-expanded="false"
     aria-controls="${id}_fold_body"><span id="${id}_fold_word">${words.closed}</span>
     <span class="fold-used" id="${id}_fold_used"></span>${icon('plus')}</button>
@@ -181,7 +214,7 @@ function setFold(id, open) {
   $(`${id}_fold_body`).classList.toggle('hidden', !open);
   $(`${id}_fold_bar`).setAttribute('aria-expanded', String(open));
   $(`${id}_fold`).classList.toggle('open', open);
-  $(`${id}_fold_word`).textContent = open ? FOLDS[id].open : FOLDS[id].closed;
+  $(`${id}_fold_word`).textContent = (open && FOLDS[id].open) || FOLDS[id].closed;
   foldNote(id);
 }
 
@@ -199,7 +232,7 @@ function fieldHtml(prefix, name) {
   const id = prefix + name;
   const note = forField(field.note, prefix);
   const box = `<div class="field${field.kind === 'lora' ? ' lora-field' : ''}" id="${id}_field">
-  <label class="label" for="${id}">${field.label}${
+  <label class="label" id="${id}_label" for="${id}">${field.label}${
     note ? ` <span class="hint">${note}</span>` : ''}</label>
   ${inputHtml(prefix, name)}${field.kind === 'lora'
     ? `\n  <div class="lora-roles" id="${prefix}lora_roles"></div>
@@ -255,7 +288,7 @@ function swapHtml(prefix, first, second) {
   <div class="field swap-field">
     <span class="label" aria-hidden="true">&nbsp;</span>
     <button class="swap ctrl" id="${prefix}swap" title="Swap width and height"
-      aria-label="Swap width and height">&#8646;</button>
+      aria-label="Swap width and height">${icon('arrow-left-right')}</button>
   </div>
   ${pad(fieldHtml(prefix, second), '  ')}
   ${pad(calcHtml(prefix, first, second), '  ')}
@@ -279,7 +312,7 @@ function fieldsHtml(prefix, names, belongs) {
       i += 1;
       continue;
     }
-    if (field.wide || FULL_WIDTH.includes(controlOf(field)) || !field.pair) {
+    if (field.wide || field.slide || FULL_WIDTH.includes(controlOf(field)) || !field.pair) {
       flush();
       blocks.push(fieldHtml(prefix, members[i]));
       continue;
@@ -473,9 +506,17 @@ function eachField(name, fn) {
 
 function refreshForm() {
   for (const id of Object.keys(FOLDS)) foldNote(id);
+  for (const box of document.querySelectorAll('.slide-box')) syncSlide(box);
+  syncSegs();
   for (const prefix of Object.keys(PANES)) {
     for (const pair of document.querySelectorAll(`[data-pane="${prefix}"] .row`)) {
       tuck(pair, !shown(pair));
+    }
+    /* A heading over nothing is a promise the tab cannot keep, so the group goes with the
+       fields the loaded model would not ask for. */
+    for (const head of document.querySelectorAll(
+        `[data-pane="${prefix}"] .group:has(> .group-title)`)) {
+      tuck(head, !shown(head));
     }
     refreshTabs(prefix);   /* panel visibility belongs to the strip */
   }
@@ -513,4 +554,82 @@ function fillPixelUpscaler(el, meta) {
   if (pixel) el.value = pixel.name;
 }
 
-document.addEventListener('input', refreshForm);
+/* ------------------------------------------------------------------ the two mirrors
+   A slide's track and a segment's cells copy from the input that holds the setting, never
+   the other way round, so there is still one value to collect and one to refuse. */
+
+function bindSliders() {
+  document.addEventListener('input', (e) => {
+    const hit = e.target;
+    if (!hit.classList) return;
+    if (!hit.classList.contains('slide-range')) {
+      if (hit.classList.contains('slide-box')) syncSlide(hit);
+      return;
+    }
+    const box = $(hit.id.slice(0, -'_range'.length));
+    if (box && box.value !== hit.value) {
+      box.value = hit.value;
+      /* The event a typed digit fires, so the size readouts and the refusal notice cannot
+         tell a dragged knob from a written one. */
+      box.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+  });
+  document.addEventListener('click', (e) => {
+    const cell = e.target.closest?.('.seg-cell');
+    if (cell) pickSeg(cell);
+  });
+  document.addEventListener('keydown', (e) => {
+    const cell = e.target.closest?.('.seg-cell');
+    if (!cell || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    const cells = [...cell.parentElement.querySelectorAll('.seg-cell')];
+    const next = cells[(cells.indexOf(cell) + (e.key === 'ArrowRight' ? 1 : cells.length - 1))
+      % cells.length];
+    e.preventDefault();
+    next.focus();
+    pickSeg(next);
+  });
+}
+
+/* An empty box asks the model, so the track has nothing to sit on and says so; a number
+   typed past the end of the track widens the track rather than being argued with. */
+function syncSlide(box) {
+  const track = $(`${box.id}_range`);
+  if (!track) return;
+  const value = Number(box.value);
+  const asked = box.value !== '' && Number.isFinite(value);
+  track.parentElement.classList.toggle('inert', !asked);
+  if (!asked) return;
+  if (value > Number(track.max)) track.max = String(value);
+  track.value = String(value);
+}
+
+function pickSeg(cell) {
+  const box = cell.parentElement.querySelector('select');
+  if (!box || box.disabled) return;
+  if (box.value !== cell.dataset.value) {
+    box.value = cell.dataset.value;
+    box.dispatchEvent(new Event('change', {bubbles: true}));
+  }
+  syncSegs();
+}
+
+function syncSegs() {
+  for (const seg of document.querySelectorAll('.seg')) {
+    const box = seg.querySelector('select');
+    for (const cell of seg.querySelectorAll('.seg-cell')) {
+      const on = cell.dataset.value === box.value;
+      cell.classList.toggle('on', on);
+      cell.setAttribute('aria-checked', String(on));
+      cell.tabIndex = on ? 0 : -1;
+      cell.disabled = box.disabled;
+    }
+  }
+}
+
+/* The track is skipped here on purpose: the form copies every box onto its track, and a
+   drag that had not yet reached the box would be undone by that copy before its own handler
+   ran. The event the handler raises on the box refreshes the form a moment later. */
+document.addEventListener('input', (e) => {
+  if (!e.target.classList || !e.target.classList.contains('slide-range')) refreshForm();
+});
+bindSliders();

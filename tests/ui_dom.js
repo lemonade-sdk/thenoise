@@ -16,53 +16,15 @@ const RUNS = args.includes('--runs') ? Number(args[args.indexOf('--runs') + 1])
    that order can be reproduced at all: `--script run,run,pick,run`. */
 const SCRIPT = args.includes('--script') ? args[args.indexOf('--script') + 1].split(',') : null;
 const TYPE = args.includes('--type') ? args[args.indexOf('--type') + 1] : null;
+/* `--drag steps=27` moves a track; `--tap output_format=webp` presses a segment cell. Both
+   are followed by the usual `--runs`/`--script`, so the request shows whether the widget
+   wrote the setting or only moved its own pixels. */
+const DRAG = args.includes('--drag') ? args[args.indexOf('--drag') + 1] : null;
+const TAP = args.includes('--tap') ? args[args.indexOf('--tap') + 1] : null;
+/* Steps through the top bar: `--view upscale,generate` leaves for a tool and comes back. */
+const VIEW = args.includes('--view') ? args[args.indexOf('--view') + 1].split(',') : null;
 
-/* One answer per medium, with the capabilities that make its options appear. */
-const HEALTH = {
-  image: {model_state: 'loaded', engine: 'an-image-engine', medium: 'image',
-          recipe: 'builtin.image', pixel_channels: 3, models: [{name: 'image-a'}],
-          samplers: ['euler', 'dpmpp_2m'], defaults: {steps: 28, width: 1024, height: 1024},
-          capabilities: {image: {i2i: true}, kv_cache: true,
-                         ref_methods: ['index', 'index_timestep_zero'],
-                         attention_methods: ['auto', 'full', 'optimized']}},
-  video: {model_state: 'loaded', engine: 'a-video-engine', medium: 'video',
-          recipe: 'builtin.video', pixel_channels: 3, models: [{name: 'video-a'}],
-          samplers: ['euler'],
-          defaults: {steps: 50, width: 1280, height: 720, fps: 24, frames: 81, duration: 3.375},
-          capabilities: {video: {i2v: true, flf2v: false, ref2v: true}, kv_cache: true,
-                         ref_methods: ['index', 'index_timestep_zero'],
-                         attention_methods: ['auto', 'full', 'optimized']}},
-  other: {model_state: 'loaded', engine: 'another-image-engine', medium: 'image',
-          recipe: 'builtin.image-other', pixel_channels: 3, models: [{name: 'image-b'}],
-          samplers: ['euler'], defaults: {steps: 40},
-          capabilities: {image: {}, attention_methods: ['auto']}},
-  mesh: {model_state: 'loaded', engine: 'a-shape-engine', medium: 'mesh',
-         recipe: 'builtin.mesh', pixel_channels: 3, models: [{name: 'mesh-a'}],
-         defaults: {steps: 30, seed: 42},
-         capabilities: {mesh: {i2d: true, mv2d: 1},
-                        mesh_fields: {latents: {default: 4096, min: 256, max: 16384},
-                                      octree_resolution: {default: 256, min: 64, max: 1024},
-                                      bounds: {default: 1.0}, mc_level: {default: 0.5},
-                                      smooth: {default: 1}}}},
-};
-
-const ROUTES = {
-  '/lora': {loras: ['style', 'pose', '80s_fantasy_v11_wan_low_100'],
-            roles: MEDIUM === 'video' ? ['dit', 'dit_low'] : ['dit']},
-  '/upscalers': {upscalers: ['RealESRGAN'], scales: {RealESRGAN: 4}},
-  '/postprocess': {options: [
-    {name: 'saturation', label: 'Saturation', type: 'number', min: 0, max: 2, step: 0.05,
-     default: 1},
-    {name: 'enhance', label: 'Enhance', type: 'boolean', default: false}]},
-  '/models': {models: [
-    {name: 'image-a', full_name: 'builtin.image-a', medium: 'image', downloaded: true,
-     loaded: true, components: {main: {present: true}}, defaults: {steps: 28}},
-    {name: 'video-a', full_name: 'builtin.video-a', medium: 'video', downloaded: true,
-     loaded: false, components: {main: {present: true}}, defaults: {steps: 50}},
-    {name: 'mesh-a', full_name: 'builtin.mesh-a', medium: 'mesh', downloaded: true,
-     loaded: false, components: {main: {present: true}}, defaults: {}}]},
-  '/controlmaps': {controlmaps: {}, defaults: {}, detectors: {}, options: {}, missing: []},
-};
+const {HEALTH, ROUTES, job} = require('./ui_stub')(MEDIUM);
 
 const raw = fs.readFileSync(path.join(UI, 'index.html'), 'utf8');
 const scripts = [...raw.matchAll(/<script src="static\/js\/([^"]+)"><\/script>/g)]
@@ -92,11 +54,7 @@ window.fetch = (url, init) => {
   if (init && init.body && /^\/jobs/.test(where)) {
     try { sent[where] = JSON.parse(init.body); } catch (e) { sent[where] = String(init.body); }
   }
-  if (where === '/jobs/job-1') {
-    return reply({status: 'completed', model: 'image-a',
-                  resolved: {steps: 28, seed: 7412, width: 1024, height: 1024,
-                             sampler: 'euler', guidance_scale: 4, output_format: 'png'}});
-  }
+  if (where === '/jobs/job-1') return reply(job);
   if (where === '/jobs/job-1/content') return reply(null);
   if (/^\/jobs(\/.*)?$/.test(where) && !where.endsWith('/cancel')) {
     jobMade = true;
@@ -213,6 +171,8 @@ function tabsOf(label) {
       active: !!button && button.classList.contains('active'),
       aria_selected: button ? button.getAttribute('aria-selected') : null,
       panel: shown(panel),
+      heads: panel ? [...panel.querySelectorAll(':scope > .group > .group-title')]
+        .map(one => one.textContent.trim()) : [],
       fields: boxes.filter(asked).map(nameOf).filter(Boolean),
       folded: boxes.filter((box) => asked(box) && behindFold(box)).map(nameOf).filter(Boolean),
       fold_words: boxes.filter(behindFold).map((box) => {
@@ -271,6 +231,56 @@ function state() {
         .filter(el => !el.classList.contains('hidden') && !el.disabled)
         .map(el => el.id.slice(prefix.length))];
     })),
+    /* A control drawn with a text character instead of the icon set reads as a different
+       app, and a button that lost its glyph is an empty box the user cannot name. */
+    /* A slider or a row of cells that never writes the input underneath it looks right and
+       sends nothing: the box carrying the field's id is the one that must move. */
+    widgets: Object.fromEntries(Object.keys(window.FLOWS).map((one) => {
+      const prefix = window.FLOWS[one].prefix;
+      const slide = (name) => {
+        const box = $(prefix + name);
+        const track = box ? $(`${prefix}${name}_range`) : null;
+        return box ? {value: box.value, handle: track ? track.value : null,
+                      max: track ? track.max : null,
+                      inert: track ? track.parentElement.classList.contains('inert') : null}
+          : null;
+      };
+      const seg = (name) => {
+        const box = $(prefix + name);
+        if (!box || !box.parentElement.classList.contains('seg')) return null;
+        return {value: box.value, cells: [...box.parentElement.querySelectorAll('.seg-cell')]
+          .map(cell => [cell.dataset.value, cell.classList.contains('on'),
+                        cell.getAttribute('aria-checked'), cell.tabIndex])};
+      };
+      return [one, {steps: slide('steps'), guidance: slide('guidance_scale'),
+                    format: seg('output_format'), kv: seg('kv_cache')}];
+    })),
+    /* Only one view may be on screen, and coming back to it must bring its own parts back:
+       a bar that names no view hides all of them and the page reads as unstyled. */
+    view: {
+      shown: [...doc.querySelectorAll('.view')]
+        .filter(one => !one.classList.contains('hidden')).map(one => one.id),
+      active_tab: [...doc.querySelectorAll('.bar-tabs .tab')]
+        .filter(one => one.classList.contains('active')).map(one => one.dataset.tab),
+      run: shown($(window.FLOWS[MEDIUM].prefix + 'run')),
+      stage: shown($(window.FLOWS[MEDIUM].prefix + 'stage')),
+    },
+    icons: {
+      tabs: [...doc.querySelectorAll('.bar-tabs .tab')]
+        .map(one => [one.textContent.trim(), !!one.querySelector('svg')]),
+      chip_caret: !!doc.querySelector('.model-caret svg'),
+      prefs: !!doc.querySelector('#menu_btn svg'),
+      theme: !!doc.querySelector('#theme_icon svg'),
+      sidebar: !!doc.querySelector('#sidebar_icon svg'),
+      swap: [...doc.querySelectorAll('[id$=swap] svg')].length,
+      tools: ['udownload', 'uinfo_btn', 'cm_download', 'cm_info_btn']
+        .map((id) => [id, !!doc.getElementById(id).querySelector('svg')]),
+      weight: doc.querySelector('.ic') ? doc.querySelector('.ic').getAttribute('stroke-width')
+        : null,
+      stray: [...doc.querySelectorAll('button, .model-caret, .menu-icon')]
+        .filter((one) => /[\u2190-\u2BFF\u2600-\u27BF]/.test(one.textContent))
+        .map((one) => one.id || one.className),
+    },
     start_shown: shown($('start')),
     start_cards: [...doc.querySelectorAll('#start .start-card')].map((one) => one.textContent.trim()),
     tabs: Object.fromEntries(Object.keys(window.FLOWS).map((one) => [one, tabsOf(one)])),
@@ -319,6 +329,37 @@ function state() {
     box.dispatchEvent(new window.Event('change', {bubbles: true}));
     await wait(40);
     report_after_type = state();
+  }
+  if (DRAG) {
+    const [what, to] = DRAG.split('=');
+    const track = $(`${window.FLOWS[MEDIUM].prefix}${what}_range`);
+    track.value = to;
+    track.dispatchEvent(new window.Event('input', {bubbles: true}));
+    await wait(40);
+    report.dragged = [what, to];
+    report.after_drag = state();
+  }
+  if (TAP) {
+    const [what, to] = TAP.split('=');
+    const box = $(window.FLOWS[MEDIUM].prefix + what);
+    const cell = box.parentElement.querySelector(`.seg-cell[data-value="${to}"]`);
+    if (!cell) throw new Error(`${what} offers no choice ${to}`);
+    cell.click();
+    await wait(40);
+    report.tapped = [what, to];
+    report.after_tap = state();
+  }
+  if (VIEW) {
+    const views = [];
+    for (const one of VIEW) {
+      const btn = doc.querySelector(`.bar-tabs [data-tab="${one}"]`)
+        || doc.getElementById(`${one}_tab`);
+      if (!btn) throw new Error(`the bar has no ${one} tab to click`);
+      btn.click();
+      await wait(60);
+      views.push({tab: one, ...state()});
+    }
+    report.views = views;
   }
   if (SCRIPT) {
     listening = true;
