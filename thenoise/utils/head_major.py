@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import torch
 
+from .device import compile_supported
+
 try:  # Triton ships with the CUDA and ROCm torch builds; anything else takes torch's copy.
     import triton
     import triton.language as tl
@@ -62,7 +64,8 @@ def _walks_source(t: torch.Tensor) -> bool:
     if triton is None:
         return False
     # A tensor torch already calls contiguous (one token, one head) is handed back as it is.
-    return (t.is_cuda and t.dim() == 4 and t.numel() > 0 and not t.is_contiguous()
+    return (t.is_cuda and compile_supported(t.device)
+            and t.dim() == 4 and t.numel() > 0 and not t.is_contiguous()
             and t.stride(-1) == 1 and t.stride(1) < t.stride(2)
             and not (t.requires_grad and torch.is_grad_enabled()))
 

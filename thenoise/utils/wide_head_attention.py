@@ -10,6 +10,8 @@ from typing import Union
 
 import torch
 
+from .device import compile_supported
+
 try:  # Triton ships with the CUDA and ROCm torch builds; anything else keeps SDPA.
     import triton
     import triton.language as tl
@@ -91,7 +93,7 @@ if triton is not None:
 
 def wide_head_attention_for(device: Union[str, torch.device]) -> bool:
     """Whether the device supports the ROCm Triton path."""
-    if triton is None or torch.version.hip is None:
+    if triton is None or torch.version.hip is None or not compile_supported(device):
         return False
     if not isinstance(device, torch.device):
         device = torch.device(device)

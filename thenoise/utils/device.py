@@ -1,6 +1,7 @@
 """Device helpers that are agnostic to the active backend (CUDA/ROCm, XPU, MPS)."""
 from typing import Optional, Union
 import gc
+import os
 import torch
 
 def clean_memory_on_device(device: Optional[Union[str, torch.device]]):
@@ -100,7 +101,18 @@ def int_mm_supported(device: torch.device) -> bool:
     return not (cap is not None and cap < INT_MM_MIN_CAPABILITY)
 
 
+def _compilation_requested() -> bool:
+    return os.environ.get("TORCHDYNAMO_DISABLE", "") != "1"
+
+#: Read at import, so no compiled region ever looks the variable up: the launcher settles
+#: it before the process starts, and a lookup under a trace becomes a guard on it.
+_compilation = _compilation_requested()
+
+
 def compile_supported(device: Union[str, torch.device]) -> bool:
-    """False when ``device`` is an NVIDIA GPU too old for Triton."""
+    """False when compilation wa switched off, or when ``device`` is an NVIDIA
+    GPU too old for Triton. Covers Triton kernels too."""
+    if not _compilation:
+        return False
     cap = nvidia_capability(device)
     return not (cap is not None and cap < COMPILE_MIN_CAPABILITY)

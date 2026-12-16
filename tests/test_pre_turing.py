@@ -7,6 +7,8 @@ import torch.nn.functional as F
 
 from thenoise.utils import attention, device
 
+pytestmark = pytest.mark.usefixtures("compilation_on")
+
 
 @pytest.mark.parametrize("where, hip", [("cpu", None), ("mps", None), ("cuda:0", "6.4")])
 def test_non_nvidia_never_queries_cuda(monkeypatch, where, hip):

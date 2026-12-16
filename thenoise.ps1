@@ -336,6 +336,31 @@ function Get-GfxArch {
   return $hit.Gfx
 }
 
+function Test-MsvcToolchain {
+  try {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path $vswhere)) { return $false }
+    $vswhereArgs = @("-latest", "-products", "*",
+                     "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                     "-property", "installationPath")
+    $vs = & $vswhere @vswhereArgs | Select-Object -First 1
+    if (-not $vs) { return $false }
+    $msvc = Get-ChildItem (Join-Path $vs "VC\Tools\MSVC") -Directory -ErrorAction SilentlyContinue |
+      Where-Object { Test-Path (Join-Path $_.FullName "include\vcruntime.h") }
+    if (-not $msvc) { return $false }
+    $roots = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots" -ErrorAction SilentlyContinue
+    if (-not $roots.KitsRoot10) { return $false }
+    foreach ($dir in @("Include", "Lib")) {
+      $ucrt = Get-ChildItem (Join-Path $roots.KitsRoot10 $dir) -Directory -ErrorAction SilentlyContinue |
+        Where-Object { Test-Path (Join-Path $_.FullName "ucrt\x64") }
+      if (-not $ucrt) { return $false }
+    }
+    return $true
+  } catch {
+    return $false
+  }
+}
+
 # ---- 1. Check that uv is available ----------------------------------------
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
   Write-Host @"
@@ -430,6 +455,18 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $env:TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL = "1"
 $env:MIOPEN_FIND_MODE = "FAST"
 $env:TRITON_DEFAULT_FP_FUSION = "1"
+# Compilation is on unless TORCHDYNAMO_DISABLE is already set - any value you
+# set yourself, including '0', is left alone. Only '1' disables, in torch too.
+if (-not $env:TORCHDYNAMO_DISABLE) {
+  if (-not (Test-MsvcToolchain)) {
+    $env:TORCHDYNAMO_DISABLE = "1"
+    Write-Host "No MSVC C++ toolchain: not compiling (slower generations)." -ForegroundColor Yellow
+    Write-Host "Install the 'Desktop development with C++' workload of Visual Studio"
+    Write-Host "Build Tools 2022 - <https://visualstudio.microsoft.com/visual-cpp-build-tools/> - or:"
+    Write-Host '  winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"'
+    Write-Host "Then re-run: the first generation compiles and every one after is fast."
+  }
+}
 
 # ---- 6. Launch the project, forwarding all arguments ----------------------
 

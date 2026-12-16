@@ -26,9 +26,8 @@ first image; Krea 2 (~29 GB) is the quality pick.
 Download the **portable** release asset for your GPU from the
 [releases page](https://github.com/lemonade-sdk/thenoise/releases). Each bundle
 is a self-contained directory with a standalone CPython, the ROCm build of
-PyTorch, all dependencies, TheNoise itself, and a bundled `clang`. On Linux that
-is everything `torch.compile` needs; Windows has one exception, noted under
-[Generate your first image](#3-generate-your-first-image).
+PyTorch, all dependencies, TheNoise itself, and everything `torch.compile` needs
+to build its kernels.
 
 ```bash
 # single archive
@@ -183,7 +182,7 @@ editing-capable models. Upscale and Control Maps need no diffusion model.
 |---|---|
 | `torch.compile` warnings on first run | Normal. They only happen while the DiT is being compiled. |
 | First generation takes minutes | Normal — see [first-run note](#3-generate-your-first-image). Subsequent runs are fast. |
-| Windows runs slower than Linux | Expected by default: the bundle runs eagerly. See the Windows note in [Generate your first image](#3-generate-your-first-image). |
+| `No MSVC C++ toolchain: not compiling` at startup | Only a source install (`thenoise.ps1`) can say this: its Triton needs Microsoft C++ headers, which the bundle carries prebuilt. Install the **Desktop development with C++** workload of Visual Studio Build Tools 2022: `winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` |
 | `error while loading shared libraries` | Don't run the system Python against the bundle; always use `./bin/thenoise` (or `./bin/python3`). |
 | `libatomic.so.1: cannot open shared object file` at startup | Missing `libatomic` runtime library (seen on Fedora 44): install it with your package manager, e.g. `sudo dnf install libatomic`. Details in [#29](https://github.com/lemonade-sdk/thenoise/issues/29). |
 | NVIDIA GPU older than Turing (below sm_75) gives black or noisy images | Use a PyTorch build that still ships kernels for the card. TheNoise then uses an INT8 matmul and attention dtype the card supports, and runs eager on cards too old for Triton. |

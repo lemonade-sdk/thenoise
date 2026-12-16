@@ -16,6 +16,7 @@ from typing import Optional
 import torch
 
 from thenoise.store.recipes import without_prefix
+from thenoise.utils import device as device_mod
 from thenoise.utils.attention import ATTENTION_METHODS
 
 # Every tensor in the suite is toy-sized, and the intra-op thread pool spends more in
@@ -27,7 +28,7 @@ torch.set_num_threads(1)
 # Tests exercise model math, not Inductor. The variable is read where ``torch.compile``
 # is applied, so it makes the decorator a no-op; ``torch._dynamo.config.disable`` leaves
 # the wrapper on, and a ``fullgraph`` block that traced nothing raises rather than
-# running eager. Set here rather than inherited, before thenoise is imported.
+# running eager. Set here rather than inherited.
 os.environ["TORCHDYNAMO_DISABLE"] = "1"
 
 import pytest  # noqa: E402
@@ -1441,6 +1442,17 @@ def flux2_vae():
 # For a test that asks a real card, not the figures ``stub_room`` supplies: a CPU-only
 # torch raises here.
 cuda_only = pytest.mark.skipif(not torch.cuda.is_available(), reason="a CUDA device")
+
+
+@pytest.fixture
+def compilation_on(monkeypatch):
+    """Pin the switch ``device.compile_supported`` reads.
+
+    ``TORCHDYNAMO_DISABLE`` is read once, at import, and the assignment above happens
+    after thenoise is already imported, so what a module saw depends on the ambient
+    environment. Tests of a device's compile support, or of a Triton kernel, say so.
+    """
+    monkeypatch.setattr(device_mod, "_compilation", True)
 
 
 def stub_room(monkeypatch, free, *, total=None, reserved: int = 0, live: int = 0) -> None:

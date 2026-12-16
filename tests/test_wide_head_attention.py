@@ -12,12 +12,23 @@ import torch.nn.functional as F
 
 from conftest import cuda_only
 from thenoise.utils import attention as attn
+from thenoise.utils import device as device_mod
 from thenoise.utils import wide_head_attention as wide
 from thenoise.utils.attention import AttentionParams, attention
 
+pytestmark = pytest.mark.usefixtures("compilation_on")
+
 
 def _served_here() -> bool:
-    return torch.cuda.is_available() and wide.wide_head_attention_for(torch.device("cuda:0"))
+    """The device question alone, with the switch open: ``kernel_only`` guards tests of the
+    kernel, whatever the ambient ``TORCHDYNAMO_DISABLE`` says."""
+    if not torch.cuda.is_available():
+        return False
+    saved, device_mod._compilation = device_mod._compilation, True
+    try:
+        return wide.wide_head_attention_for(torch.device("cuda:0"))
+    finally:
+        device_mod._compilation = saved
 
 
 kernel_only = pytest.mark.skipif(not _served_here(), reason="no device the kernel serves")
@@ -64,6 +75,15 @@ def test_gradients_keep_the_differentiable_path(monkeypatch):
 def test_non_rocm_device_is_refused(monkeypatch):
     monkeypatch.setattr(wide, "_served", {})
     monkeypatch.setattr(torch.version, "hip", None)
+    assert wide.wide_head_attention_for(torch.device("cuda:0")) is False
+
+
+def test_a_machine_that_cannot_compile_refuses_it_too(monkeypatch):
+    """``TORCHDYNAMO_DISABLE`` is the launcher's word for "nothing here builds kernels"."""
+    monkeypatch.setattr(torch.version, "hip", "7.0")
+    monkeypatch.setitem(wide._served, 0, True)
+    assert wide.wide_head_attention_for(torch.device("cuda:0")) is True
+    monkeypatch.setattr(device_mod, "_compilation", False)
     assert wide.wide_head_attention_for(torch.device("cuda:0")) is False
 
 

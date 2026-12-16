@@ -12,8 +12,12 @@ import pytest
 import torch
 
 from conftest import cuda_only
+from thenoise.utils import device as device_mod
+from thenoise.utils import head_major as hm
 from thenoise.utils.attention import l_major, uniform_layout
 from thenoise.utils.head_major import head_major
+
+pytestmark = pytest.mark.usefixtures("compilation_on")
 
 
 def _split(tokens: torch.Tensor, heads: int) -> torch.Tensor:
@@ -77,3 +81,15 @@ def test_attention_operands_arrive_head_major_and_unchanged():
     v = _split(x, 4)
     _, _, out = uniform_layout(v.contiguous(), v.contiguous(), v)
     assert l_major(out) and torch.equal(out, v.contiguous())
+
+
+@cuda_only
+def test_a_machine_that_cannot_compile_takes_torchs_copy(monkeypatch):
+    """``TORCHDYNAMO_DISABLE`` is the launcher's word for "nothing here builds kernels"."""
+    def launched(*args, **kwargs):
+        raise AssertionError("the kernel launched where nothing can build it")
+
+    monkeypatch.setattr(device_mod, "_compilation", False)
+    monkeypatch.setattr(hm, "_head_major_kernel", launched)
+    view = _split(torch.randn(1, 37, 4 * 16, device="cuda"), 4)
+    assert torch.equal(head_major(view), view.contiguous())

@@ -39,6 +39,27 @@ def calls(monkeypatch):
     return recorded
 
 
+def test_the_compilation_switch_is_read_as_torch_reads_it(monkeypatch):
+    """Only the literal ``"1"`` turns compilation off: a launcher setting ``0`` asks for it.
+
+    The switch is read at import, so this tests the read rather than the cached value.
+    """
+    for value, expected in [(None, True), ("", True), ("0", True), ("false", True),
+                            ("1", False)]:
+        if value is None:
+            monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+        else:
+            monkeypatch.setenv("TORCHDYNAMO_DISABLE", value)
+        assert device_mod._compilation_requested() is expected
+
+
+def test_the_switch_closes_the_door_whatever_the_device(monkeypatch):
+    monkeypatch.setattr(device_mod, "_compilation", True)
+    assert device_mod.compile_supported(torch.device("cpu")) is True
+    monkeypatch.setattr(device_mod, "_compilation", False)
+    assert device_mod.compile_supported(torch.device("cpu")) is False
+
+
 @pytest.mark.parametrize(
     "device,expected",
     [
