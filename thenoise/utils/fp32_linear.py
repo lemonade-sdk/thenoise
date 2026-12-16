@@ -19,6 +19,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .lora import Factors, LoraMode
+
 
 class Fp32Linear(nn.Linear):
     """Linear that runs its GEMM in FP32 no matter what the surrounding model runs in.
@@ -52,6 +54,15 @@ class Fp32Linear(nn.Linear):
                 x.float(), self.weight.float(), None if self.bias is None else self.bias.float()
             )
         return out if self.out_dtype is None else out.to(self.out_dtype)
+
+    def apply_lora(self, factors: Factors) -> LoraMode:
+        """Take a LoRA or dense addend by adding it straight onto the FP32 island.
+
+        There is nothing to requantize and no reason to defer: these weights run at
+        full precision, so the bake is exact and free at every step.
+        """
+        factors.patch(self)
+        return LoraMode.BAKED_PATCH
 
 
 __all__ = ["Fp32Linear"]

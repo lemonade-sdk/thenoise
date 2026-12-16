@@ -17,6 +17,7 @@ from thenoise.errors import ModelReloadNeeded
 from thenoise.models.flux_klein import FluxKleinModel
 from thenoise.utils.lora import (
     AdapterSum,
+    Dense,
     Kron,
     LoraMode,
     LowRank,
@@ -30,6 +31,8 @@ from thenoise.utils.lora import (
     undo_lora_on_model,
 )
 from thenoise.utils.lora_names import GATE_UP, QKV, Alias, Name, lora_names, stacked
+from thenoise.utils.fp32_linear import Fp32Linear
+from thenoise.utils.rms_norm import RMSNorm
 
 #: MOSS-Image's single-letter parts, whose fused name ends in a part name.
 QKV_LETTERS = stacked("qkv", ("q", "k", "v"))
@@ -1061,3 +1064,98 @@ def test_a_module_carrying_a_lora_and_a_lokr_applies_the_lora_once(caplog):
     expected = _delta(lora["proj.lora_down.weight"], lora["proj.lora_up.weight"], 1.0 / 2)
     assert torch.allclose(model.proj.weight, original + expected)
     assert "two formats" in caplog.text
+
+
+# ----------------------------------------------------------- dense addends
+
+
+class _Islands(nn.Module):
+    """A trunk's FP32 islands: a projection, a head with a bias, and a norm."""
+
+    def __init__(self):
+        super().__init__()
+        self.projection = Fp32Linear(4, 6, bias=True)
+        self.head = Fp32Linear(6, 8, bias=True)
+        self.norm = RMSNorm(6)
+
+
+def _diffs():
+    torch.manual_seed(3)
+    return {
+        "projection.diff": torch.randn(6, 4),
+        "head.diff": torch.randn(8, 6),
+        "head.diff_b": torch.randn(8),
+        "norm.diff": torch.randn(6),
+    }
+
+
+def test_diff_and_diff_b_parse_as_one_addend():
+    w, b = torch.randn(6, 4), torch.randn(6)
+    adapters, rest = _parse({"head.diff": w, "head.diff_b": b})
+    assert not rest
+    (dense,) = adapters["head"]
+    assert isinstance(dense, Dense)
+    assert dense.weight is w and dense.bias is b
+
+
+def test_a_bias_addend_alone_is_still_an_addend():
+    b = torch.randn(8)
+    adapters, rest = _parse({"head.diff_b": b})
+    assert not rest
+    (dense,) = adapters["head"]
+    assert dense.weight is None and dense.bias is b
+
+
+def test_addends_apply_across_the_islands_and_undo():
+    model = _Islands()
+    original = {n: p.detach().clone() for n, p in model.named_parameters()}
+    sd = _diffs()
+
+    result = apply_lora_to_model(model, [sd])
+
+    assert all(u.mode is LoraMode.BAKED_PATCH for u in result.values())
+    assert torch.equal(model.projection.weight,
+                       original["projection.weight"] + sd["projection.diff"])
+    assert torch.equal(model.head.weight,
+                       original["head.weight"] + sd["head.diff"])
+    assert torch.equal(model.head.bias, original["head.bias"] + sd["head.diff_b"])
+    assert torch.equal(model.norm.weight, original["norm.weight"] + sd["norm.diff"])
+
+    undo_lora_on_model(model, result)
+    for name, param in model.named_parameters():
+        assert torch.allclose(param, original[name], atol=1e-6)
+
+
+def test_a_pair_and_an_addend_compose_on_one_layer():
+    """One adapter file carries both forms on one target; neither read is dropped."""
+    down, up = torch.ones(2, 6), torch.full((8, 2), 2.0)
+    dense = torch.randn(8, 6)
+    adapters, rest = _parse({"head.lora_A.weight": down, "head.lora_B.weight": up,
+                             "head.diff": dense})
+    assert not rest
+    assert [type(a).__name__ for a in adapters["head"]] == ["LowRank", "Dense"]
+
+
+def test_strength_scales_the_factor_pair_and_leaves_the_addend_alone():
+    model = _Islands()
+    original = model.head.weight.detach().clone()
+    down, up = torch.ones(2, 6), torch.full((8, 2), 2.0)
+    dense = torch.randn(8, 6)
+    sd = {"head.lora_A.weight": down, "head.lora_B.weight": up, "head.diff": dense}
+
+    apply_lora_to_model(model, [sd], [0.5])
+
+    assert torch.allclose(model.head.weight, original + 0.5 * (up @ down) + dense)
+
+
+def test_a_quantized_layer_refuses_a_dense_addend():
+    model = _TinyNet()
+    with pytest.raises(ValueError, match="dense"):
+        apply_lora_to_model(model, [{"proj.diff": torch.randn(6, 4)}])
+
+
+def test_a_norm_refuses_a_factor_pair():
+    model = _Islands()
+    with pytest.raises(ValueError, match="dense"):
+        apply_lora_to_model(model, [{"norm.lora_A.weight": torch.ones(2, 6),
+                                      "norm.lora_B.weight": torch.ones(6, 2)}])
