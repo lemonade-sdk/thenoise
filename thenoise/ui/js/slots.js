@@ -28,8 +28,12 @@ function slotFiles(prefix, id) {
   return (SLOTS[key] = SLOTS[key] || []);
 }
 
+/* A slot *holds* what was dropped. It is filled only while its switch is on as well: off says
+   this run is not an edit, and the files wait in queue for the mind to change. A slot with no
+   switch is always in play. */
 function slotFilled(prefix, id) {
-  return slotFiles(prefix, id).length > 0;
+  return slotFiles(prefix, id).length > 0
+    && (!MEDIA[id].fold || !folded(`${prefix}${id}`));
 }
 
 function slotCeiling(prefix, id) {
@@ -40,14 +44,20 @@ function slotCeiling(prefix, id) {
 
 function slotHtml(prefix, id) {
   const slot = MEDIA[id];
-  const box = `<div class="field" id="${slotId(prefix, id, 'field')}">
+  /* A folded slot is already named by its bar, so it says it once: the dropzone borrows the
+     bar's words instead of carrying a label of its own. */
+  const named = slot.fold ? '' : `
   <label class="label" for="${slotId(prefix, id, 'input')}">${slot.label}${
-    slot.note ? ` <span class="hint">${slot.note}</span>` : ''}</label>
+    slot.note ? ` <span class="hint">${slot.note}</span>` : ''}</label>`;
+  const box = `<div class="field" id="${slotId(prefix, id, 'field')}">${named}
   <div class="dropzone" id="${slotId(prefix, id, 'drop')}"${
     slot.fold ? ` aria-labelledby="${prefix}${id}_fold_word"` : ''}>
     <input type="file" id="${slotId(prefix, id, 'input')}" accept="${slot.accept}"
-      ${slot.many ? 'multiple' : ''} hidden>
-    <div class="dz-hint" id="${slotId(prefix, id, 'hint')}">drop it here, click to browse</div>
+      ${slot.many ? 'multiple' : ''} hidden${
+      slot.fold ? ` aria-labelledby="${prefix}${id}_fold_word"` : ''}>
+    ${icon('image')}
+    <div class="dz-hint" id="${slotId(prefix, id, 'hint')}">drop image(s),
+      <span class="kbd">click to browse</span></div>
     <div class="dz-name" id="${slotId(prefix, id, 'name')}" style="display:none"></div>
   </div>
   <div class="ref-thumbs" id="${slotId(prefix, id, 'thumbs')}"></div>
@@ -55,7 +65,7 @@ function slotHtml(prefix, id) {
   /* The bar names what the block is for and never changes its mind, so the dropzone keeps
      its own words for what to put in it. */
   return slot.fold
-    ? foldHtml(`${prefix}${id}`, {closed: slot.fold, used: () => heldWords(prefix, id)}, box)
+    ? foldHtml(`${prefix}${id}`, {closed: slot.fold, used: () => heldWords(prefix, id)}, box, true)
     : box;
 }
 
@@ -146,8 +156,8 @@ async function slotAdopt(prefix, id, files) {
 function slotBody(prefix, flow) {
   const body = {};
   for (const id of flow.slots) {
+    if (!slotFilled(prefix, id)) continue;
     const files = slotFiles(prefix, id);
-    if (!files.length) continue;
     const field = MEDIA[id].field;
     body[field] = files.length === 1 ? files[0].b64 : files.map(one => one.b64);
   }
@@ -158,7 +168,7 @@ function slotNames(prefix, flow) {
   const named = {};
   for (const id of flow.slots) {
     const files = slotFiles(prefix, id);
-    if (files.length) named[MEDIA[id].field] = files.map(one => one.name);
+    if (slotFilled(prefix, id)) named[MEDIA[id].field] = files.map(one => one.name);
   }
   return named;
 }
@@ -173,7 +183,7 @@ function showSlot(prefix, id, shown, cap = {}) {
   Object.assign(slotCap(prefix, id), cap);
   $(slotId(prefix, id, 'input')).multiple = !!MEDIA[id].many && cap.many !== false;
   if (!shown) slotClear(prefix, id);
-  slotWords(prefix, id, shown && slotFiles(prefix, id).length > 0);
+  slotWords(prefix, id, shown && slotFilled(prefix, id));
 }
 
 /* The flow's own answer to a slot changing: what it was showing is no longer what is asked. */
@@ -196,6 +206,14 @@ function initSlots(prefix, flow) {
   for (const id of flow.slots) {
     bindDropzone(slotId(prefix, id, 'drop'), slotId(prefix, id, 'input'),
                  files => addSlotFiles(prefix, id, files));
+    /* The switch decides what the run is, so moving it says so twice: the button's word, and
+       the flow, whose panels were drawn for what the slot held a moment ago. */
+    if (MEDIA[id].fold && FOLDS[`${prefix}${id}`]) {
+      FOLDS[`${prefix}${id}`].changed = () => {
+        slotWords(prefix, id, slotFilled(prefix, id));
+        slotChanged(prefix);
+      };
+    }
     renderSlot(prefix, id);
   }
 }

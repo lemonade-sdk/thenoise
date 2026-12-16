@@ -106,6 +106,80 @@ async function showArtifact(prefix, blob, meta) {
   setStageActions($(prefix + 'download'), $(prefix + 'info'), true);
 }
 
+function showRefine(prefix, open) {
+  const box = $(prefix + 'refine');
+  const shown = open === undefined ? box.classList.contains('hidden') : open;
+  box.classList.toggle('hidden', !shown);
+  $(prefix + 'upscale').setAttribute('aria-expanded', String(shown));
+  /* Poured on the way in: the card is rebuilt whenever the flows are, and a pool fetched once
+     at boot would leave a card with no nets to choose from. */
+  if (shown) {
+    fillNets($(prefix + 'pixel_upscaler'), upscalerPool);
+    sayRefineSize(prefix);
+  }
+}
+
+function fillNets(box, names) {
+  const chosen = box.value;
+  box.innerHTML = `<option value="">server default</option>`
+    + names.map(one => `<option value="${one.replace(/\.safetensors$/, '')}">${one}</option>`)
+      .join('');
+  if (names.some(one => one.replace(/\.safetensors$/, '') === chosen)) box.value = chosen;
+}
+
+/* The net's own scale is what a refine of a latent gets — a job carries no factor of its own, so
+   the card states the size rather than offering a knob the wire has not. Left to the server to
+   choose, the scale is not known here, and a number this page made up would be read as an answer. */
+function sayRefineSize(prefix) {
+  const net = $(prefix + 'pixel_upscaler');
+  const media = $(prefix + 'media');
+  const scale = upscalerScales[net.value];
+  $(prefix + 'refine_res').textContent = scale && media.naturalWidth
+    ? `${media.naturalWidth} × ${media.naturalHeight} → `
+      + `${Math.round(media.naturalWidth * scale)} × ${Math.round(media.naturalHeight * scale)}`
+    : '';
+  $(prefix + 'refine_pool').classList.toggle('hidden', net.options.length > 1);
+}
+
+function refineBody(prefix) {
+  /* The picture you are looking at, as the form now holds it: picking an older result puts its
+     own settings in the form, so the cleaning is asked of that one and not of whatever ran
+     last. A seed left to chance would answer a different picture every press, so the seed that
+     made this result stands in when the form does not carry one. */
+  const body = runOf(prefix).body(prefix);
+  /* The cleaning belongs to the latent that made *this* picture, so its seed rides along even if
+     the form has gone back to chance — otherwise every press answers someone else's image. */
+  const made = (stageOf(prefix).meta || {}).seed;
+  if (made !== undefined && made !== null) body.seed = made;
+  body.upscale = true;
+  for (const [part, key] of [['refine_steps', 'refine_steps'],
+                             ['refine_denoise', 'refine_denoise'],
+                             ['pixel_upscaler', 'pixel_upscaler']]) {
+    const asked = $(prefix + part).value;
+    if (asked !== '') body[key] = key === 'pixel_upscaler' ? asked : Number(asked);
+  }
+  return body;
+}
+
+/* The Upscale button over the picture: the same settings, plus the cleaning, on the route the
+   form answers to — refining an edit is still an edit. */
+function startRefine(prefix) {
+  const body = refineBody(prefix);
+  showRefine(prefix, false);
+  runQueuedJob({
+    job: stageOf(prefix).job,
+    submit: runOf(prefix).submit(prefix, body),
+    body,
+    btn: $(prefix + 'refine_run'),
+    cancelBtn: $(prefix + 'cancel'),
+    timerEl: prefix + 'timer',
+    timerTextEl: prefix + 'timer_text',
+    progress: progressOf(prefix),
+    onArtifact: async (blob, status) =>
+      showArtifact(prefix, blob, await runOf(prefix).meta(prefix, blob, status, body)),
+  });
+}
+
 function bindFlow(prefix) {
   const flow = flowOfPrefix(prefix);
   const st = stageOf(prefix);
@@ -124,29 +198,29 @@ function bindFlow(prefix) {
     },
   });
   $(prefix + 'run').addEventListener('click', () => startRun(prefix));
+  if (hasStageAction(prefix, 'upscale')) {
+    $(prefix + 'upscale').addEventListener('click', () => showRefine(prefix));
+    $(prefix + 'pixel_upscaler').addEventListener('change', () => sayRefineSize(prefix));
+    $(prefix + 'refine_hide').addEventListener('click', () => showRefine(prefix, false));
+    $(prefix + 'refine_run').addEventListener('click', () => startRefine(prefix));
+  }
   $(prefix + 'cancel').addEventListener('click', () => cancelJob(st.job, $(prefix + 'cancel')));
   $(prefix + 'download').addEventListener('click', () =>
     download(st.url, runOf(prefix).name(prefix, st.meta)));
   $(prefix + 'info').addEventListener('click', () =>
     openInfo(runOf(prefix).title, () => runOf(prefix).info(prefix, st.meta)));
-  onSlotChange(prefix, () => resetResult(prefix));
-  for (const one of ['width', 'height'].filter((name) => PANES[prefix].includes(name))) {
-    $(prefix + one).addEventListener('input', () => updateFinalRes(prefix));
+  /* Only where the flow offers the action: a shape is turned, not zoomed, so `mesh_full` was
+     never drawn and there is nothing to bind. */
+  if (hasStageAction(prefix, 'full')) {
+    $(prefix + 'full').addEventListener('click', () => showActualSize(st.url));
   }
+  onSlotChange(prefix, () => resetResult(prefix));
 }
 
 function resetResult(prefix) {
   stageOf(prefix).meta = null;
   setStageActions($(prefix + 'download'), $(prefix + 'info'), false);
   runOf(prefix).hide(prefix);
-}
-
-function updateFinalRes(prefix) {
-  if (!PANES[prefix].includes('width')) return;
-  const out = $(prefix + 'final_res');
-  const w = parseInt($(prefix + 'width').value, 10);
-  const h = parseInt($(prefix + 'height').value, 10);
-  out.textContent = w && h ? ` ${w} \u00d7 ${h} px` : '';
 }
 
 /* ------------------------------------------------------------------ the image flow */
@@ -164,7 +238,7 @@ function applySettings(prefix, meta) {
   for (const set of flowOfPrefix(prefix).knobs) {
     restoreKnobs(set, prefix, meta[set] || meta);
   }
-  updateFinalRes(prefix);
+  showSize(prefix);
 }
 
 /* --------------------------------------------------------- what the loaded model says */
@@ -234,6 +308,7 @@ async function applyModelState() {
   const mesh = caps.mesh || null;
   document.body.classList.toggle('rgba_out', (modelHealth?.pixel_channels || 3) > 3);
   $('start').classList.toggle('hidden', hasModel);
+  markRailSoon();
   showFlow(hasModel ? (video ? 'video' : mesh ? 'mesh' : 'image') : 'image');
 
   showSlot('', 'refs', models === null || !!caps.image?.i2i);
@@ -275,12 +350,13 @@ async function applyModelState() {
   fillModelMenus((caps.attention_methods || []).filter((m) => m !== 'auto'), 'attention');
   applyRecipeDefaults();
   refreshForm();
-  for (const flow of Object.values(FLOWS)) updateFinalRes(flow.prefix);
+  for (const flow of Object.values(FLOWS)) showSize(flow.prefix);
 }
 
 /* --------------------------------------------------------------------- the Upscale view */
 
 let upscalerScales = {};
+let upscalerPool = [];
 let uInputB64 = null;
 let uInputDims = null;
 let uOutUrl = null;
@@ -290,8 +366,12 @@ async function loadUpscalers() {
   const data = await fetchJSON('/upscalers');
   const names = data ? (data.upscalers || []).sort() : [];
   upscalerScales = (data && data.scales) || {};
+  upscalerPool = names;
   if (data) paintFill('upscalers', data);
   fillSelect($('upscaler_model'), names);
+  /* A generation names the net without its extension, and an empty choice leaves the server to
+     pick — the card does not choose a net the person did not. */
+  for (const box of document.querySelectorAll('[id$=pixel_upscaler]')) fillNets(box, names);
   applyUpscalerDefaults();
   $('no_upscaler').classList.toggle('hidden', names.length > 0);
 }
@@ -383,6 +463,7 @@ function showView(view) {
      layout at all rather than a bar that did not wire up. */
   if (!$(`view-${view}`)) return;
   shownView = view;
+  markRailSoon();
   document.querySelectorAll('.view')
     .forEach(v => v.classList.toggle('hidden', v.id !== `view-${view}`));
   document.querySelectorAll('.bar-tabs .tab')
@@ -417,7 +498,9 @@ const START_CARDS = [
 ];
 
 function initIntents() {
-  $('start').innerHTML = `<div class="start-ask">What do you want to make?</div>
+  $('start').innerHTML = `<img class="start-logo" src="static/logo-small.png"
+    alt="TheNoise" title="TheNoise">
+    <div class="start-ask">What do you want to make?</div>
     <div class="start-cards">${START_CARDS.map((one) => `<button class="start-card ctrl"${
       one.intent ? ` data-intent="${one.intent}"` : ` data-view="${one.view}"`} ${
       one.title ? `title="${one.title}"` : ''}>

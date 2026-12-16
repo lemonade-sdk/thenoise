@@ -35,6 +35,13 @@ const SCENES = {
     if (!input) throw new Error('no dropzone to fill');
     await input.uploadFile(path.join(OUT, 'subject.png'));
   },
+  /* The Upscale panel over a finished picture: it belongs to the result it acts on. */
+  refine: async (page, P) => {
+    await page.click(`#${P}run`);
+    await page.waitForFunction((id) => !document.getElementById(id).disabled,
+      {timeout: 8000}, `${P}download`);
+    await page.click(`#${P}upscale`);
+  },
   /* A job in flight: the bar, the stage's own placeholder, the cancel control. */
   running: async (page, P) => {
     await page.click(`#${P}run`);
@@ -42,6 +49,8 @@ const SCENES = {
       const bar = document.getElementById(id);
       return bar && !bar.classList.contains('hidden');
     }, {timeout: 8000}, `${P}progress`);
+    /* One more poll, so the line is caught saying a pace rather than the fact of queueing. */
+    await new Promise((done) => setTimeout(done, 700));
   },
   /* The result: the picture, the actions over it, the filmstrip beside it. */
   result: async (page, P) => {
@@ -57,6 +66,26 @@ const SCENES = {
   upscale: async (page) => { await page.click('[data-tab="upscale"]'); },
   maps: async (page) => { await page.click('[data-tab="controlmap"]'); },
   /* The preference menu, since half its contents are toggles. */
+  /* A swap in flight: the zone that says which weights are being read, and the way out. */
+  swapping: async (page) => {
+    await page.click('#model_chip');
+    await page.waitForFunction(() => document.querySelectorAll('#model_list .model-row').length > 1,
+      {timeout: 8000});
+    await page.click('#model_list .model-row:not(.resident)');
+    await page.waitForFunction(() => {
+      const swap = document.getElementById('model_swap');
+      return swap && !swap.classList.contains('hidden')
+        && document.getElementById('model_progress_label').textContent.length > 0;
+    }, {timeout: 12000});
+  },
+  /* The chooser: what is resident, and the list to load instead. */
+  models: async (page) => {
+    await page.click('#model_chip');
+    await page.waitForFunction(() => {
+      const rows = document.querySelectorAll('#model_list .model-row');
+      return rows.length > 1;
+    }, {timeout: 8000});
+  },
   prefs: async (page) => { await page.click('#menu_btn'); },
   /* The other theme, because a colour pass is only half a pass. */
   light: async (page) => {
@@ -83,13 +112,16 @@ const MIME = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript'
 
 const MEDIUMS = ['image', 'video', 'mesh'];
 
+/* The rails hold more than a mockup's height shows, so the scenes that are about the form
+   are caught taller rather than scrolling a page and hoping the joints land. */
+const TALL = ['idle', 'editing', 'sampling', 'post', 'cutting', 'full', 'prefs'];
+
 const json = (body) => ({contentType: 'application/json', body: JSON.stringify(body)});
 
-async function boot(browser, medium, narrow) {
+async function boot(browser, medium, tall) {
   const {HEALTH, ROUTES, job} = stub(medium);
   const page = await browser.newPage();
-  await page.setViewport({width: narrow ? 760 : WIDTH, height: narrow ? 940 : HEIGHT,
-                          deviceScaleFactor: 2});
+  await page.setViewport({width: WIDTH, height: tall ? 1040 : HEIGHT, deviceScaleFactor: 2});
   const noise = [];
   page.on('pageerror', (one) => noise.push(`pageerror: ${one.message}`));
   page.on('console', (one) => {
@@ -98,6 +130,7 @@ async function boot(browser, medium, narrow) {
   page.on('requestfailed', (one) => noise.push(`failed: ${one.url()}`));
 
   let polls = 0;
+let swapPolls = 0;
   await page.setRequestInterception(true);
   page.on('request', (request) => {
     const where = new URL(request.url()).pathname;
@@ -119,11 +152,26 @@ async function boot(browser, medium, narrow) {
       /* A job asked while the screen is being caught is still running for its first answers,
          so the progress line has something to draw. */
       polls += 1;
-      if (polls <= 2) {
+      if (polls <= 4) {
         return request.respond(json({id: 'job-1', status: 'running', model: 'image-a',
           progress: {stage: 'sampling', step: polls * 9, of: 28}, resolved: {}}));
       }
       return request.respond(json(job));
+    }
+    /* A model swap, so the chooser's own progress zone has a screen: the weights stage reports
+       no count, exactly as the server's does. */
+    if (where === '/models/load' || where === '/models/unload') {
+      return request.respond(json({id: 'swap-1'}));
+    }
+    if (where === '/jobs/swap-1') {
+      swapPolls += 1;
+      const settled = swapPolls > 3;
+      return request.respond(json({
+        id: 'swap-1', kind: 'model', model: 'image-b',
+        status: settled ? 'completed' : 'running',
+        progress: settled ? {stage: 'completed'} : {stage: 'loading', step: 0, of: 0},
+        resolved: {action: 'load', name: 'user.image-b'},
+      }));
     }
     if (where.startsWith('/jobs')) return request.respond(json({id: 'job-1'}));
     if (ROUTES[where]) return request.respond(json(ROUTES[where]));
@@ -151,7 +199,7 @@ async function boot(browser, medium, narrow) {
   const written = [];
   const noise = [];
   for (const name of scenes) {
-    const page = await boot(browser, medium, name === 'narrow');
+    const page = await boot(browser, medium, TALL.includes(name));
     try {
       await SCENES[name](page, medium === 'image' ? '' : `${medium}_`);
       await new Promise((done) => setTimeout(done, 350));

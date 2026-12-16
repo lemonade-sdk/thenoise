@@ -5,7 +5,7 @@ const FLOWS = {
                       decoding: 'finishing the image' },
     tabs: [
       { id: 'main', label: 'Main', slots: ['refs'],
-        groups: ['prompt', 'canvas', 'lora', 'seed', 'output'] },
+        groups: ['lora', 'prompt', 'canvas', 'output'] },
       { id: 'sampling', label: 'Sampling',
         groups: ['render', 'sampler', 'reference'] },
       { id: 'post', label: 'Post-processing', knobs: ['postprocess'] },
@@ -19,7 +19,7 @@ const FLOWS = {
                       encoding: 'writing the video' },
     tabs: [
       { id: 'main', label: 'Main', slots: ['first', 'last', 'guides'],
-        groups: ['prompt', 'canvas', 'length', 'lora', 'seed', 'output'] },
+        groups: ['lora', 'prompt', 'canvas', 'length', 'output'] },
       { id: 'sampling', label: 'Sampling',
         groups: ['render', 'sampler', 'frames', 'reference'] },
     ],
@@ -30,7 +30,7 @@ const FLOWS = {
                       cutting: 'cutting the surface' },
     tabs: [
       { id: 'main', label: 'Main', slots: ['views'],
-        groups: ['prompt', 'shape', 'lora', 'seed', 'output'] },
+        groups: ['lora', 'prompt', 'shape', 'output'] },
       { id: 'sampling', label: 'Sampling',
         groups: ['render', 'sampler'] },
       { id: 'cutting', label: 'Cutting', groups: ['surface'] },
@@ -72,19 +72,63 @@ const STAGE_ASK = {
   mesh: 'Drop an image and press Generate shape',
 };
 
+/* What the finished picture offers. A shape is looked at by turning, not by zooming to 1:1,
+   so only the flat media ask for their real size. */
 const STAGE_ACTIONS = {
-  image: [['info', 'Settings'], ['upscale', 'Upscale', 'hide'], ['download', 'Download', 'word']],
-  video: [['info', 'Settings'], ['upscale', 'Upscale', 'hide'], ['download', 'Download', 'word']],
+  image: [['info', 'Settings'], ['full', 'Full screen'], ['upscale', 'Upscale', 'hide'],
+          ['download', 'Download', 'word']],
+  /* No full screen for a clip: the viewer is an <img>, and a shape is turned rather than
+   zoomed, so the action belongs to the picture flow alone. */
+  video: [['info', 'Settings'], ['upscale', 'Upscale', 'hide'],
+          ['download', 'Download', 'word']],
   mesh: [['wire', 'Wireframe', 'word'], ['info', 'Settings'],
          ['download', 'Download', 'word']],
 };
 
+function hasStageAction(prefix, action) {
+  return STAGE_ACTIONS[mediumOf(prefix)].some(([id]) => id === action);
+}
+
 function actionHtml(prefix, [id, title, word]) {
   return `<button class="ctrl stage-action${word ? ' wide' : ''}${
     id === 'download' ? ' dl' : ''}${word === 'hide' ? ' hidden' : ''}"
-    id="${prefix}${id}" disabled title="${title}" aria-label="${title}">${
-    icon(id === 'upscale' ? 'image-up' : id === 'wire' ? 'shapes' : id)}${
+    id="${prefix}${id}"${word === 'hide' ? ' data-wait="result"' : ''} disabled
+    title="${title}" aria-label="${title}">${
+    icon(id === 'upscale' ? 'image-up' : id === 'wire' ? 'shapes'
+      : id === 'full' ? 'maximize' : id)}${
     word ? title : ''}</button>`;
+}
+
+/* Refining the picture that is on the stage is the same job with the cleaning asked for, so
+   the panel adds to the body that produced the result rather than inventing a second kind of
+   run. Empty knobs are left out: null is the model's own answer, and the server says so. */
+function refineHtml(p) {
+  return `<div class="refine hidden" id="${p}refine" role="group" aria-label="Upscale this result">
+    <div class="refine-head">
+      <span class="label">Upscale this picture</span>
+      <button class="refine-close ctrl" id="${p}refine_hide" type="button" data-icon="x"
+        title="Close" aria-label="Close"></button>
+    </div>
+    <div class="field">
+      <label class="label" for="${p}pixel_upscaler">Upscaler model</label>
+      <select id="${p}pixel_upscaler"></select>
+      <div class="final-res" id="${p}refine_res"></div>
+    </div>
+    <div class="refine-pair">
+      <div class="field">
+        <label class="label" for="${p}refine_steps">Refine steps</label>
+        <input type="number" id="${p}refine_steps" min="0" max="20" step="1" placeholder="own">
+      </div>
+      <div class="field">
+        <label class="label" for="${p}refine_denoise">Refine denoise</label>
+        <input type="number" id="${p}refine_denoise" min="0" max="1" step="0.05"
+          placeholder="own">
+      </div>
+    </div>
+    <div class="hint hidden" id="${p}refine_pool">No nets in the upscaler pool — fetch them with
+      <span class="kbd">thenoise models download upscalers</span>.</div>
+    <button class="btn" id="${p}refine_run">Upscale</button>
+  </div>`;
 }
 
 function stageHtml(flow) {
@@ -101,6 +145,7 @@ ${STAGE_ACTIONS[flow.stage].map(one => pad(actionHtml(p, one), '        ')).join
     <div class="filmstrip hidden" id="${p}history" aria-label="This session">
       <div class="filmstrip-items" id="${p}history_items"></div>
     </div>
+${hasStageAction(p, 'upscale') ? pad(refineHtml(p), '    ') : ''}
   </div>
   <div class="job-progress hidden" id="${p}progress">
     <div class="job-line">
@@ -124,31 +169,18 @@ ${flow.tabs.map((one, i) => `    <button class="pane-tab${i ? '' : ' active'}" r
   </div>`;
 }
 
-/* The tab's headings, in the order its groups are listed. `output` is what the run replies
-   with, which is a decision of its own rather than another knob. */
-const GROUP_TITLES = {
-  prompt: 'Prompt', canvas: 'Size', lora: 'LoRA', seed: 'Seed', output: 'Output',
-  render: 'Render', sampler: 'Sampler', frames: 'Frames', reference: 'Reference',
-  length: 'Length', shape: 'Detail', surface: 'Surface',
-};
-
-function groupHtml(one, body) {
-  const title = GROUP_TITLES[one];
-  if (!title) return body;
-  return `<div class="group">
-  <span class="group-title">${title}</span>
-${pad(body, '  ')}
-</div>`;
-}
-
 function tabPanelHtml(prefix, tab) {
   const names = tabFields(prefix, tab);
   const listed = tab.groups || [];
   const slots = (tab.slots || []).map(one => pad(slotHtml(prefix, one), '  '));
   const groups = listed.concat([null]).map((one) => {
-    const body = fieldsHtml(prefix, names, (name) => one === null
-      ? !listed.includes(FIELDS[name].group) : FIELDS[name].group === one);
-    return body && pad(one === null ? body : groupHtml(one, body), '  ');
+    const asked = (name) => one === null ? !listed.includes(FIELDS[name].group)
+                                         : FIELDS[name].group === one;
+    const body = fieldsHtml(prefix, names, asked);
+    if (!body) return null;
+    /* The groups order the tab and are not otherwise seen: a heading over fields that name
+       themselves repeats what was just read, so what a group leaves behind is its fields. */
+    return pad(body, '  ');
   }).filter(Boolean);
   const knobs = (tab.knobs || []).map(one =>
     `  <div class="group" id="${prefix}${one}_controls"></div>`);
@@ -184,7 +216,13 @@ function tabFields(prefix, tab) {
 function mountFlows() {
   $('flows').innerHTML = Object.values(FLOWS).map(flowHtml).join('\n');
   for (const id of Object.keys(FOLDS)) {
-    $(`${id}_fold_bar`).addEventListener('click', () => setFold(id, folded(id)));
+    if (FOLDS[id].sw) {
+      /* The label carries the click to the control, so the control is the only thing to ask. */
+      $(`${id}_fold_on`).addEventListener('change',
+        () => setFold(id, $(`${id}_fold_on`).checked));
+    } else {
+      $(`${id}_fold_bar`).addEventListener('click', () => setFold(id, folded(id)));
+    }
   }
   for (const flow of Object.values(FLOWS)) {
     const p = flow.prefix;
@@ -225,6 +263,7 @@ let shownFlow = 'image';
 
 function showFlow(medium) {
   shownFlow = medium;
+  markRailSoon();
   for (const one of Object.values(FLOWS)) {
     $('flow-' + one.medium).classList.toggle('hidden', one.medium !== medium);
   }

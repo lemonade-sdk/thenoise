@@ -1,36 +1,124 @@
+/* Manrope for the interface, JetBrains Mono for anything read as a number — the pairing the
+   mockups were reviewed at. Both are SIL OFL; the subsets cover Latin and general
+   punctuation, and the licence has to travel with them (fonts/README.md). */
+@font-face {
+  font-family: Manrope;
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(fonts/manrope-400.woff2) format("woff2");
+}
+
+@font-face {
+  font-family: Manrope;
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(fonts/manrope-500.woff2) format("woff2");
+}
+
+@font-face {
+  font-family: Manrope;
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(fonts/manrope-600.woff2) format("woff2");
+}
+
+@font-face {
+  font-family: Manrope;
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(fonts/manrope-700.woff2) format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(fonts/jetbrains-mono-400.woff2) format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(fonts/jetbrains-mono-500.woff2) format("woff2");
+}
+
+
+/* Two faces are used here: Manrope for the words and JetBrains Mono for the digits, ids and
+   file names. A browser gives a control the platform's own font unless it is told otherwise,
+   which left every button set in a third face the design never chose. */
+button, input, select, textarea {
+  font-family: inherit;
+}
+
 :root {
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --rail: 490px;
+  --bar-h: 46px;
+  /* The dock is the app's own column: mark, model, tasks, preferences. Nothing else lives
+   there, so it stays this wide at every window size. */
+  --dock: 68px;
   --bg: #0b0e14;
   --panel: #12161f;
   --panel-2: #161b26;
   --input: #1a1f2a;
   --border: #262c3a;
+  --border-strong: #3a4152;
+  --border-strong: #3a3d42;
   --border-soft: #1e2430;
   --text: #e2e6ee;
   --dim: #8b93a5;
   --faint: #565e6f;
   --accent: #e3b341;
   --accent-soft: rgba(227, 179, 65, .14);
+  /* A control's corner: fields, their drop siblings and anything that reads as a box to fill. */
+  --r-field: 12px;
+  --field-h: 44px;
   --ok: #4ec9b0;
   --err: #f07178;
   --accent-hover: #d19c2a;
-  --btn-text: #fff;
+  --btn-text: #ffffff;
   --action-bg: rgba(11, 14, 20, .82);
   --overlay-bg: rgba(11, 14, 20, .55);
   --backdrop-bg: rgba(11, 14, 20, .6);
   --spinner-track: rgba(255, 255, 255, .15);
   --checker-bg: #0f131b;
   --viewer-bg: #090c12;
+  /* A popup is the darkest surface on the page in either theme, with light ink on it: it has to
+   read as floating above the form rather than as another panel of it. */
+  --tip-bg: #12161f;
+  --tip-text: #e2e6ee;
+  /* The dock is chrome rather than a page: the darkest surface in either theme, with its own
+   ink so the tasks stay readable on it. */
+  /* Three columns, three tones: the canvas darkest so the picture is the brightest thing on
+   the page, the rail lifted above it, the dock between the two as chrome. */
+  --dock-bg: #090c12;
+  --dock-text: #e2e6ee;
+  --dock-dim: #8b93a5;
+  --rail-bg: #12161f;
   --modal-shadow: 0 16px 48px rgba(0, 0, 0, .5);
   --lora-shadow: 0 6px 24px rgba(0, 0, 0, .45);
 }
 
 body.light {
   color-scheme: light;
+  /* Calm paper rather than bright white: the page sits just off the screen's own light and the
+   panel lifts out of it, so a long session does not shine at the eyes. */
+  /* Calm paper rather than bright white, cooled a little so it agrees with the dark theme's
+   grey-blue: the page sits just off the screen's own light and the panel lifts out of it. */
   --bg: #f5f6f8;
   --panel: #ffffff;
   --panel-2: #eef1f5;
   --input: #f4f6f9;
   --border: #d5dae3;
+  --border-strong: #bcc4d1;
+  --border-strong: #b8bdc7;
   --border-soft: #e6e9ef;
   --text: #1b1f27;
   --dim: #5a6474;
@@ -46,6 +134,14 @@ body.light {
   --spinner-track: rgba(0, 0, 0, .14);
   --checker-bg: #ffffff;
   --viewer-bg: #dfe4ec;
+  --tip-bg: #12161f;
+  --tip-text: #e6eaf2;
+  /* The dock takes the theme, so the chrome is not a dark slab on a light page; it stays a
+   step behind the rail, and the popup keeps its dark ink in either theme. */
+  --dock-bg: #eef1f5;
+  --dock-text: #1b1f27;
+  --dock-dim: #5a6474;
+  --rail-bg: #ffffff;
   --modal-shadow: 0 16px 48px rgba(0, 0, 0, .18);
   --lora-shadow: 0 6px 24px rgba(0, 0, 0, .12);
 }
@@ -63,7 +159,7 @@ html, body {
 }
 
 body {
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: Manrope, sans-serif;
   background: var(--bg);
   color: var(--text);
   color-scheme: dark;
@@ -113,11 +209,9 @@ body {
 }
 
 .label {
-  font-size: .78rem;
+  font-size: .82rem;
   color: var(--dim);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: .05em;
+  font-weight: 500;
 }
 
 .hidden {
@@ -131,6 +225,12 @@ body {
   grid-template-columns: 1fr minmax(4.5rem, 6.5rem);
   gap: .7rem;
   align-items: center;
+}
+
+/* Digits sit in the middle of the box, so a value gaining a digit does not slide the ones
+   already there about. */
+.slide input[type=number] {
+  text-align: center;
 }
 
 .slide-track {
@@ -147,62 +247,86 @@ body {
 
 .slide-marks {
   position: absolute;
-  left: 1px;
-  right: 1px;
+  left: 2px;
+  right: 2px;
   bottom: 0;
   display: flex;
   justify-content: space-between;
   color: var(--faint);
-  font-size: .62rem;
+  font-family: var(--mono);
+  font-size: .65rem;
 }
 
-.slide-track.inert .slide-range {
-  accent-color: var(--border-strong);
-  opacity: .55;
+.slide-marks span {
+  position: relative;
+  padding-top: .55rem;
 }
 
-/* Every option of a short choice is worth a glance, so they share one border. */
-.seg {
-  display: inline-flex;
-  align-self: start;
-  border: 1px solid var(--border-strong);
+.slide-marks span::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 4px;
+  background: var(--border-strong);
+}
+
+.slide-marks span:first-child::before {
+  left: 0;
+}
+
+.slide-marks span:last-child::before {
+  right: 0;
+}
+
+/* Nothing asked of the model is a knob at zero: the track says it is undecided. */
+.slide-track.inert input[type=range] {
+  opacity: .5;
+}
+
+/* A choice fills the column it is in: cells sized to their own text leave a ragged hole at
+   the right of the rail, and every width the eye skips is a width it re-reads. */
+/* One bar, drawn once and used twice: the cells that answer a setting's menu, and the chips
+   in the size popup, which write into the two boxes rather than into a setting. */
+.seg,
+.res-chips {
+  display: flex;
+  width: 100%;
+  gap: 3px;
+  padding: 2px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+}
+
+.seg-cell,
+.res-chip {
+  flex: 1;
+  min-height: 28px;
+  border: 1px solid transparent;
   border-radius: 9px;
-  overflow: hidden;
-}
-
-.seg-cell {
-  border: none;
-  border-radius: 0;
   background: none;
-  color: var(--dim);
+  color: var(--faint);
   font: inherit;
-  font-size: .76rem;
-  padding: .4rem .9rem;
+  font-size: .78rem;
+  font-weight: 500;
   cursor: pointer;
+  transition: background .12s, color .12s;
 }
 
-.seg-cell + .seg-cell {
-  border-left: 1px solid var(--border);
-}
-
-.seg-cell:hover:not(.on) {
+.seg-cell:hover:not(.on),
+.res-chip:hover:not(.on) {
   color: var(--text);
 }
 
-.seg-cell.on {
+.seg-cell.on,
+.res-chip.on {
+  /* The mockup's bar marks its choice in greys; chosen is chosen in accent everywhere
+     else, so the cell follows the chips and the tabs rather than the drawing. */
   background: var(--accent-soft);
+  border-color: var(--accent);
   color: var(--accent);
   font-weight: 600;
-}
-
-/* A group says what the fields under it are deciding; it is not a box, so it carries no
-   border and takes no room beyond the gap the tab already keeps. */
-.group-title {
-  color: var(--faint);
-  font-size: .7rem;
-  font-weight: 600;
-  letter-spacing: .07em;
-  text-transform: uppercase;
 }
 
 /* A bar of words, not a boxed button: it belongs to the form, not to the actions. Its word
@@ -214,33 +338,49 @@ body {
   gap: .6rem;
 }
 
+/* The fold that opens an edit is the biggest decision on the tab — it is what makes an edit
+   rather than a generation — so it is set like a field label, not like a link. */
 .fold-bar {
   display: flex;
   align-items: center;
-  gap: .45rem;
+  gap: .5rem;
   background: none;
   border: 0;
   padding: 0;
-  color: var(--dim);
+  color: var(--faint);
   font: inherit;
-  font-size: .85rem;
+  font-size: .95rem;
+  font-weight: 700;
   text-align: left;
   cursor: pointer;
 }
 
+/* The bar is the affordance, so it is accent like everything else that can be acted on;
+   what it reports about itself stays quiet and only brightens under the pointer. */
+.fold-word,
+.fold-bar .ic {
+  color: var(--accent);
+}
+
 /* A bar that renames itself carries the field's name once open, so the field does not
    repeat it. A bar that keeps its word is a heading, not a name. */
+/* The row is the decision on the tab, so the word is set like a label and the switch keeps the
+   right edge, where every other boolean in the app puts it. */
+.switch-bar {
+  min-height: 1.9rem;
+}
+
 .fold.open.renames .field > .label {
   display: none;
 }
 
 .fold-bar:hover {
-  color: var(--text);
+  color: var(--dim);
 }
 
 .fold-bar .ic {
-  width: .85rem;
-  height: .85rem;
+  width: 1rem;
+  height: 1rem;
   transition: transform .15s ease;
 }
 
@@ -250,7 +390,6 @@ body {
 
 .fold-used {
   min-width: 0;
-  color: var(--faint);
   font-size: .78rem;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -264,10 +403,10 @@ body {
 }
 
 .ctrl {
-  background: var(--input);
+  background: var(--panel-2);
   color: var(--dim);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 12px;
   cursor: pointer;
 }
 
@@ -276,43 +415,85 @@ body {
   border-color: var(--faint);
 }
 
+/* The rail runs the height of the window and holds only what is being decided; the bar --
+   the mark and the tasks -- hangs over the stage instead, since those choose which job the
+   stage is showing rather than what to put into it. It is fixed at the rail's edge so the
+   divider below it is one unbroken line. */
 .bar {
-  flex: none;
-  display: flex;
-  align-items: stretch;
-  gap: 1.2rem;
+  position: fixed;
+  top: 0;
+  left: calc(var(--dock) + var(--rail));
+  right: 0;
+  z-index: 20;
+  height: var(--bar-h);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .6rem;
   padding: 0 1.4rem;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
+}
+
+/* Nothing behind it and no rule under it: the tasks sit on the page, and the chosen one is
+   marked by a wash of accent rather than by an edge, which is what the rest of the app uses
+   for a choice. */
+.bar-left {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.bar-right {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .8rem;
 }
 
 .bar-tabs {
   display: flex;
-  align-items: stretch;
-  gap: 1.4rem;
+  align-items: center;
+  gap: .2rem;
 }
 
+/* The short mark, centred and deliberately the biggest thing in the strip: the tasks come
+   first in reading order because they are what you reach for, but the mark is the identity of
+   the page and is not meant to shrink beside them. */
+/* The middle column is whatever the tasks and the controls leave, and the mark is centred in
+   it: centred on the space that is actually there, so it cannot reach over the model selector
+   the way a mark pinned to the strip's centre did. */
 .logo {
   height: 2.5rem;
-  width: auto;
-  align-self: center;
-  padding-right: .6rem;
+  max-width: 100%;
+  object-fit: contain;
   user-select: none;
   display: block;
 }
 
+/* The page that asks what to make is the one that introduces the app, so the mark is largest
+   there — the rail behind it is covered by this screen anyway. */
+.start-logo {
+  height: 4.75rem;
+  margin-bottom: -.15rem;
+  user-select: none;
+}
+
 .tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: .45rem;
-  padding: .95rem .15rem;
+  gap: .4rem;
+  padding: .5rem .85rem;
   font-weight: 600;
-  font-size: .82rem;
+  font-size: .84rem;
   background: none;
   border: none;
-  border-radius: 0;
-  border-bottom: 2px solid transparent;
-  transition: color .12s, border-bottom-color .12s;
+  border-radius: 10px;
+  color: var(--dim);
+  transition: color .12s, background .12s;
   outline: none;
 }
 
@@ -322,7 +503,7 @@ body {
 
 .tab.active {
   color: var(--accent);
-  border-bottom-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .menu-btn {
@@ -347,8 +528,9 @@ body {
   flex-direction: column;
   gap: .25rem;
   padding: .35rem;
-  background: var(--panel-2);
-  border: 1px solid var(--border);
+  background: var(--tip-bg);
+  border: none;
+  color: var(--tip-text);
   border-radius: 10px;
   box-shadow: var(--modal-shadow);
 }
@@ -371,7 +553,11 @@ body {
 }
 
 .menu-icon {
-  display: inline-flex;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.05rem;
+  height: 1.05rem;
 }
 .no-model {
   position: absolute;
@@ -471,11 +657,7 @@ body {
   border: 1px solid var(--border);
   border-radius: 5px;
   padding: .05rem .4rem;
-  font-family: monospace;
-}
-
-header.bar {
-  position: relative;
+  font-family: var(--mono);
 }
 
 #flows,
@@ -483,22 +665,27 @@ header.bar {
   display: contents;
 }
 
+/* The strip shares the header's height and takes its mark from it: the same accent word over
+   the same underline, so one idea marks what is selected everywhere. The rail stays the
+   panel's colour, which leaves the accent to the thing actually pressed — Generate. */
 .pane-tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 1rem;
+  margin: -1.25rem -1.4rem .2rem;
   border-bottom: 1px solid var(--border);
 }
 
 .pane-tab {
-  padding: .4rem .1rem .5rem;
-  font-size: .78rem;
-  font-weight: 600;
+  position: relative;
+  flex: 1;
+  min-height: var(--bar-h);
+  padding: .5rem .2rem;
+  font-size: .82rem;
+  font-weight: 500;
+  white-space: nowrap;
   background: none;
   border: none;
-  border-radius: 0;
-  border-bottom: 2px solid transparent;
   color: var(--dim);
+  cursor: pointer;
 }
 
 .pane-tab:hover {
@@ -506,8 +693,12 @@ header.bar {
 }
 
 .pane-tab.active {
+  font-weight: 700;
   color: var(--accent);
-  border-bottom-color: var(--accent);
+  background: var(--accent-soft);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: .35rem;
 }
 
 .tab-panel {
@@ -529,14 +720,34 @@ header.bar {
 
 .model-tags {
   display: flex;
-  gap: .35rem;
-  padding: .5rem .9rem 0;
+  gap: .45rem;
+  padding: 0;
 }
 
 .medium-tag {
-  padding: .25rem .6rem;
-  font-size: .72rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .42rem .8rem;
+  font-size: .78rem;
   font-weight: 650;
+  border-radius: 999px;
+  border-color: var(--border-strong);
+}
+
+.medium-icon {
+  display: grid;
+  place-items: center;
+}
+
+.medium-icon svg {
+  width: .95rem;
+  height: .95rem;
+}
+
+.medium-count {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
 }
 
 .medium-tag.on {
@@ -549,10 +760,96 @@ header.bar {
   padding-inline: .8rem;
 }
 
+.dock {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 40;
+  width: var(--dock);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .3rem;
+  padding: .8rem .5rem .6rem;
+  background: var(--dock-bg);
+  border-right: 1px solid var(--border);
+  color: var(--dock-text);
+}
+
+.dock .logo {
+  height: 3rem;
+  align-self: center;
+  margin: 0 0 .35rem;
+}
+
+/* Tasks stacked, a glyph above a small word: recognition without the width a row of words
+   costs, which is what had put them over the stage. The group sits in the middle of the dock,
+   between the mark and the preferences, because it is what the dock is for. */
+.dock .bar-tabs {
+  flex-direction: column;
+  align-items: stretch;
+  gap: .7rem;
+  margin: auto 0;
+  width: 100%;
+}
+
+.dock .tab {
+  flex-direction: column;
+  gap: .28rem;
+  padding: .55rem .1rem .45rem;
+  font-size: .62rem;
+  line-height: 1.15;
+  text-align: center;
+  border-radius: 12px;
+}
+
+.dock .tab {
+  color: var(--dock-dim);
+}
+
+.dock .tab:hover {
+  color: var(--dock-text);
+}
+
+.dock .tab .ic {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.dock-foot {
+  position: relative;
+  margin-top: auto;
+}
+
+.dock .menu {
+  top: auto;
+  bottom: 0;
+  left: calc(100% + .45rem);
+  right: auto;
+  z-index: 41;
+}
+
+/* Everything but the dock starts after it. */
 .views {
   flex: 1;
   min-height: 0;
+  margin-left: var(--dock);
   display: flex;
+}
+
+/* With the rail moved to the right, the caption runs from the dock to the rail's inner edge. */
+body.sidebar-right .main {
+  order: 1;
+}
+
+body.sidebar-right .sidebar {
+  order: 2;
+  border-right: none;
+  border-left: 1px solid var(--border);
+}
+
+body.sidebar-right .bar {
+  left: var(--dock);
+  right: var(--rail);
 }
 
 .view, .main {
@@ -570,14 +867,14 @@ header.bar {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 2rem 2rem 1.5rem;
+  padding: calc(1.4rem + var(--bar-h)) 2rem 1.5rem;
   gap: 1rem;
 }
 
 .sidebar {
-  width: 440px;
-  min-width: 440px;
-  background: var(--panel);
+  width: var(--rail);
+  min-width: var(--rail);
+  background: var(--rail-bg);
   border-right: 1px solid var(--border);
   padding: 1.25rem 1.4rem;
   overflow-y: auto;
@@ -586,13 +883,10 @@ header.bar {
   gap: 1.1rem;
 }
 
-body.sidebar-right .main {
-  order: 1;
-}
-body.sidebar-right .sidebar {
-  order: 2;
-  border-right: none;
-  border-left: 1px solid var(--border);
+/* The caption starts at the dock when there is no rail to hang it from — the page before a
+   model is loaded, and the tool view that says its job is unavailable. */
+body.no-rail .bar {
+  left: var(--dock);
 }
 
 .sidebar h1 {
@@ -618,8 +912,14 @@ body.sidebar-right .sidebar {
 }.row {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: .7rem;
-  padding: .7rem 0;
+  gap: .6rem;
+}
+
+/* A placeholder is the field's name here, not a suggestion, so it keeps the label's ink
+   rather than the washed-out grey a browser picks, which reads as a field not to be used. */
+.sidebar ::placeholder {
+  color: var(--dim);
+  opacity: 1;
 }
 
 .hint {
@@ -646,19 +946,54 @@ button.hint {
   margin: .15rem 0;
 }
 
-.sidebar input, .sidebar textarea, .sidebar select {
-  background: var(--input);
+.sidebar input:not([type=range]):not([type=checkbox]),
+.sidebar textarea,
+.sidebar select,
+.refine input:not([type=range]),
+.refine select {
+  /* surface2 on the rail's surface, so a field is one step up rather than a hole cut in
+     the panel. */
+  min-height: var(--field-h);
+  background: var(--panel-2);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: .55rem .65rem;
+  border-radius: var(--r-field);
+  padding: .55rem .85rem;
+  font-family: inherit;
   font-size: .875rem;
   transition: border-color .12s, box-shadow .12s;
   width: 100%;
 }
 
-.sidebar input:focus, .sidebar textarea:focus, .sidebar select:focus {
+/* Digits are read, not read past: the mono keeps a column of them aligned. */
+.sidebar input[type=number] {
+  font-family: var(--mono);
+  font-weight: 500;
+}
+
+/* The border carries focus on its own; a ring around a field that already has a border is
+   a second box to draw attention and to line up. */
+.sidebar input:not([type=range]):not([type=checkbox]):focus,
+.sidebar textarea:focus,
+.sidebar select:focus {
   outline: none;
+  border-color: var(--border-strong);
+}
+
+/* A menu you cannot see through is not a menu: the arrow is drawn at the icons' weight,
+   in the icons' colour, and the native one is put away. */
+.sidebar select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2.4rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b93a5' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right .8rem center;
+  background-size: 16px 16px;
+}
+
+body.light .sidebar select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235a6474' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 .sidebar select:disabled {
@@ -685,30 +1020,46 @@ button.hint {
   min-height: 70px;
 }
 
+.range {
+  display: flex;
+  flex-direction: column;
+  gap: .4rem;
+}
+
+/* The number the slider answers with rides the label's right edge in a chip, so it stays
+   readable while the thumb is being dragged rather than hiding underneath it. */
 .range-head {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: baseline;
+  gap: .6rem;
 }
 
-.range-head .val {
-  font-size: .75rem;
-  color: var(--accent);
+.val {
+  font-size: .76rem;
   font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: .14rem .55rem;
 }
 
-.final-res {
-  font-size: .75rem;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-  align-self: flex-end;
+/* The two tool views end in their one action, pinned to the foot of the rail as the mockups draw
+   it: the fields above scroll, the ask does not wander. */
+.view .sidebar > .btn {
+  margin-top: auto;
+  width: 100%;
 }
 
+/* `--fill` is the value as a percentage, written by paintRanges(): the filled part of the
+   track is what a drag has already said, and no browser draws it for a styled range. */
 input[type=range] {
+  --fill: 0%;
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 15px;
+  height: 20px;
   background: transparent;
   border: none;
   padding: 0;
@@ -719,68 +1070,114 @@ input[type=range] {
 input[type=range]::-webkit-slider-runnable-track {
   -webkit-appearance: none;
   appearance: none;
-  height: 5px;
-  border-radius: 4px;
-  background: var(--input);
-  border: none;
-  margin-top: 5px;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--input) var(--fill));
+  margin-top: 7px;
 }
 
 input[type=range]::-moz-range-track {
-  height: 5px;
-  border-radius: 4px;
-  background: var(--input);
-  border: none;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--input) var(--fill));
 }
 
+/* The handle is a dot ringed in the rail's colour, so it reads as lifted off the track
+   rather than punched through it. */
 input[type=range]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 15px;
-  height: 15px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: var(--accent);
   border: none;
+  margin-top: -3px;
+  box-shadow: 0 0 0 3px var(--panel);
+  transition: box-shadow .12s;
 }
 
 input[type=range]::-moz-range-thumb {
-  width: 15px;
-  height: 15px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: var(--accent);
   border: none;
+  box-shadow: 0 0 0 3px var(--panel);
 }
 
-input[type=range]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  margin-top: -5px;
+input[type=range]:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 5px var(--panel), 0 0 0 6px var(--border-strong);
 }
 
+/* A decision with two states is a switch, wordd on the left and the state on the right edge
+   of the column, as the mockup draws it — a tick box in the middle of a row says nothing
+   about which of the two it is currently in. */
 .check {
   display: flex;
   align-items: center;
   gap: .55rem;
+  width: 100%;
   font-size: .85rem;
   cursor: pointer;
   user-select: none;
-  padding-bottom: .5em;
 }
 
-.check input {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--accent);
+.check input,
+.switch-bar input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  margin-left: auto;
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background: var(--input);
+  border: 1px solid var(--border-strong);
   cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+
+.check input::after,
+.switch-bar input::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--faint);
+  transition: transform .12s, background .12s;
+}
+
+.check input:checked,
+.switch-bar input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.check input:checked::after,
+.switch-bar input:checked::after {
+  background: var(--btn-text);
+  transform: translateX(18px);
+}
+
+.final-res {
+  font-size: .75rem;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  align-self: flex-end;
 }
 
 .btn {
   background: var(--accent);
   color: var(--btn-text);
   border: none;
-  border-radius: 8px;
-  padding: .7rem 1rem;
-  font-size: .92rem;
+  border-radius: 14px;
+  padding: .85rem 1rem;
+  font-size: .94rem;
   font-weight: 600;
   cursor: pointer;
   transition: background .12s, transform .04s;
@@ -851,11 +1248,17 @@ body.rgba_out .art img {
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
 
-.art .placeholder {
+.placeholder {
   color: var(--faint);
   font-size: .95rem;
   text-align: center;
   line-height: 1.6;
+}
+
+/* A stage's own placeholder is a flex item in a stretched box, so it needs the margin to be
+   in the middle of the stage rather than at its top. */
+.stage > .placeholder {
+  margin: auto;
 }
 
 .art .stage-file {
@@ -867,7 +1270,7 @@ body.rgba_out .art img {
 }
 
 .art .stage-file .stage-file-name {
-  font-family: monospace;
+  font-family: var(--mono);
   color: var(--text);
 }
 
@@ -905,12 +1308,12 @@ body.rgba_out .art img {
   outline-offset: -2px;
 }
 
-.art .actions .ctrl[aria-pressed="true"] {
+.stage .actions .ctrl[aria-pressed="true"] {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.art .actions {
+.stage .actions {
   position: absolute;
   top: 10px;
   right: 10px;
@@ -923,12 +1326,12 @@ body.rgba_out .art img {
 }
 
 /* Out of the way while there is nothing to act on, and never hover-only once there is. */
-.art .actions:has(.ctrl:not(:disabled)) {
+.stage .actions:has(.ctrl:not(:disabled)) {
   visibility: visible;
   opacity: 1;
 }
 
-.art .actions .ctrl {
+.stage .actions .ctrl {
   background: var(--action-bg);
   color: var(--text);
   padding: .45rem .7rem;
@@ -939,16 +1342,16 @@ body.rgba_out .art img {
   transition: border-color .12s;
 }
 
-.art .actions .ctrl:hover:not(:disabled) {
+.stage .actions .ctrl:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.art .actions .ctrl:disabled {
+.stage .actions .ctrl:disabled {
   display: none;
 }
 
-.art .actions .info {
+.stage .actions .info {
   padding: .45rem .55rem;
   font-size: .85rem;
   line-height: 1;
@@ -987,29 +1390,56 @@ body.rgba_out .art img {
   gap: .35rem;
 }
 
+/* The line is read over the picture it belongs to, so it sits centred above the bar; Cancel
+   keeps the right edge and must not pull the sentence off centre to do it. */
 .job-line {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: .6rem;
 }
 
 .job-progress-label {
-  flex: 1;
+  grid-column: 2;
+  text-align: center;
   font-size: .78rem;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   letter-spacing: .02em;
 }
 
-/* Cancel exists only while something is running, so it never holds a half-used row open. */
+/* Cancel exists only while something is running, so it never holds a half-used row open. It
+   sits in a line of text rather than over a picture, so it takes the app's secondary button
+   shape rather than the stage's pill, whose centring left the word adrift beside its glyph. */
 .job-progress .cancel {
+  grid-column: 3;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  padding: .3rem .65rem;
   font-size: .75rem;
-  gap: .3rem;
+  background: var(--panel-2);
+  color: var(--dim);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.job-progress .cancel svg {
+  width: .85rem;
+  height: .85rem;
+}
+
+.job-progress .cancel:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border-strong);
 }
 
 .job-progress .cancel:disabled {
   display: none;
 }
+
 
 .job-track {
   height: 4px;
@@ -1077,6 +1507,43 @@ body.rgba_out .art img {
   50% {
     opacity: 1;
   }
+}
+
+/* The picture across the whole screen: the largest view there is, with the screen as its
+   bound — nothing to scroll and nothing hanging off an edge. */
+.fullbox {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  overflow: hidden;
+  /* The strip above the picture is the bar's own height, so the close control sits on the
+     line the rest of the page keeps its chrome on. */
+  padding: var(--bar-h) 2.5rem;
+  background: var(--backdrop-bg);
+  backdrop-filter: blur(2px);
+}
+
+.fullbox img {
+  display: block;
+  margin: auto;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.fullbox-close {
+  position: fixed;
+  top: .9rem;
+  right: .9rem;
+  z-index: 41;
+  width: 2.4rem;
+  height: 2.4rem;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: var(--action-bg);
+  color: var(--text);
 }
 
 .modal {
@@ -1163,6 +1630,68 @@ body.rgba_out .art img {
 
 .info-grid dd.none {
   color: var(--faint);
+}
+
+/* The panel that upscales what is on the stage sits on the stage itself: it acts on that
+   picture, and it stays out of the action row so arming the actions cannot arm it too. */
+.refine {
+  position: absolute;
+  left: 50%;
+  bottom: 3.2rem;
+  transform: translateX(-50%);
+  z-index: 6;
+  width: min(22rem, calc(100% - 3rem));
+  display: flex;
+  flex-direction: column;
+  gap: .8rem;
+  padding: .9rem 1rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--modal-shadow);
+}
+
+.refine-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+}
+
+.refine-close {
+  display: grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+}
+
+.refine-close svg {
+  width: .95rem;
+  height: .95rem;
+}
+
+.refine-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .7rem;
+}
+
+/* A button that pairs with a gold one must not be gold as well: .btn wins over a bare .ctrl. */
+.btn.ctrl {
+  background: var(--panel-2);
+  color: var(--dim);
+}
+
+.btn.ctrl:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.refine-buttons {
+  display: flex;
+  gap: .5rem;
+  margin-top: .5rem;
 }
 
 .filmstrip {
@@ -1272,36 +1801,18 @@ body.rgba_out .art img {
   gap: .35rem;
 }
 
-.res-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .35rem;
-}
-
-.res-chip {
-  flex: 1 0 auto;
-  min-width: 42px;
-  padding: .3rem 0;
-  font-family: inherit;
-  font-size: .75rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.res-chip.on {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
 .res-out {
   font-size: .75rem;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
 
+/* A control between two fields has no label above it, so it takes the fields' height and rides
+   their bottom edge — otherwise it floats at the top of the row, off the boxes it belongs to. */
 .swap {
-  width: 34px;
-  height: 34px;
+  align-self: flex-end;
+  width: 2.2rem;
+  height: var(--field-h);
   flex: none;
   padding: 0;
   font-size: 1.05rem;
@@ -1316,12 +1827,6 @@ body.rgba_out .art img {
 
 .lora-field {
   position: relative;
-}
-
-.lora-roles {
-  font-size: .68rem;
-  color: var(--faint);
-  margin-top: .3rem;
 }
 
 .lora-ac {
@@ -1362,14 +1867,14 @@ body.rgba_out .art img {
 
 .dropzone {
   border: 1.5px dashed var(--border);
-  border-radius: 10px;
-  padding: .9rem;
+  border-radius: var(--r-field);
+  padding: .5rem .8rem;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: .5rem;
-  min-height: 150px;
+  gap: .2rem;
+  min-height: 62px;
   cursor: pointer;
   position: relative;
   transition: border-color .12s, background .12s;
@@ -1380,9 +1885,20 @@ body.rgba_out .art img {
   background: var(--accent-soft);
 }
 
+.dropzone .ic {
+  width: 1.15rem;
+  height: 1.15rem;
+  color: var(--faint);
+}
+
+.dropzone:hover .ic,
+.dropzone.over .ic {
+  color: var(--accent);
+}
+
 .dropzone .dz-hint {
   color: var(--faint);
-  font-size: .82rem;
+  font-size: .78rem;
   text-align: center;
 }
 
@@ -1392,7 +1908,7 @@ body.rgba_out .art img {
 
 .dz-name {
   color: var(--dim);
-  font-size: .85rem;
+  font-size: .78rem;
   text-align: center;
   word-break: break-all;
 }
@@ -1457,15 +1973,27 @@ body.rgba_out .art img {
   position: relative;
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
+/* A map or an input picture is rarely the shape of this box, and a stage that crops one
+   hides half of what was asked about: the preview is fitted to the box, while the download
+   still carries the real pixels. */
+.stage .single img, .stage .result img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  display: block;
+}
+
 @media (max-width: 960px) {
-  .sidebar {
-    width: 360px;
-    min-width: 360px;
+  :root {
+    --rail: 360px;
   }
 }
 
@@ -1483,11 +2011,6 @@ body.rgba_out .art img {
     gap: .5rem 1rem;
     padding: 0 1rem;
     flex-wrap: wrap;
-  }
-  .logo {
-    height: 2rem;
-    width: auto;
-    padding: .45rem 0 .15rem;
   }
   .tab {
     padding: .85rem .1rem;
@@ -1625,7 +2148,13 @@ body.rgba_out .art img {
 .model-caret {
   display: inline-flex;
   color: var(--faint);
-}/* -------------------------------------------------------------- the model chooser */.model-box {
+}
+
+/* -------------------------------------------------------------- the model chooser */
+.model-box {
+  display: flex;
+  flex-direction: column;
+  gap: .9rem;
   width: min(640px, calc(100vw - 2rem));
 }
 
@@ -1634,6 +2163,8 @@ body.rgba_out .art img {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  padding-bottom: .9rem;
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .model-resident-main {
@@ -1655,22 +2186,69 @@ body.rgba_out .art img {
 .model-resident-actions {
   display: flex;
   flex: none;
-  gap: .4rem;
+  gap: .5rem;
 }
 
-.model-actions {
+/* A glyph needs a tile to sit on, or it reads as a smudge beside the name: the square is the
+   thing that says "press me", and the stronger edge keeps it visible on either surface. */
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  padding: 0;
+  background: var(--input);
+  color: var(--dim);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-field);
+  cursor: pointer;
+  transition: color .12s, border-color .12s;
+}
+
+.icon-btn svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.icon-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--faint);
+}
+
+.icon-btn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+/* The swap block holds the bar, the clock and the way out, and appears only while a swap runs:
+   idle, the panel was offering a gold Cancel over nothing at all. */
+.model-swap {
   display: flex;
-  align-items: center;
-  gap: .7rem;
-  margin-top: .7rem;
-  min-height: 1.4em;
+  flex-direction: column;
+  gap: .55rem;
+  padding: .7rem .8rem;
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: var(--r-field);
 }
 
+.model-swap .timer {
+  grid-column: 1;
+  justify-self: start;
+  margin: 0;
+}
+
+/* Fetching a pool is an aside about what the server holds, not a field of the request: boxed so
+   it reads as one thought instead of a button, a bar and a note that came apart. */
 .pool-fill {
   display: flex;
   flex-direction: column;
-  gap: .3rem;
+  gap: .45rem;
   margin-top: .45rem;
+  padding: .65rem .7rem;
+  background: var(--input);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-field);
 }
 
 .pool-fill .btn {
@@ -1686,16 +2264,33 @@ body.rgba_out .art img {
 }
 
 .model-search {
-  margin-top: .7rem;
+  position: relative;
+}
+
+.search-icon {
+  position: absolute;
+  left: .7rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+  pointer-events: none;
+}
+
+.search-icon svg {
+  width: .95rem;
+  height: .95rem;
 }
 
 .model-search input {
   width: 100%;
+  height: var(--field-h);
   background: var(--input);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: .5rem .65rem;
+  border-radius: var(--r-field);
+  padding: .5rem .65rem .5rem 2.15rem;
   font-size: .82rem;
 }
 
@@ -1707,7 +2302,7 @@ body.rgba_out .art img {
 .model-list {
   display: flex;
   flex-direction: column;
-  gap: .2rem;
+  gap: .4rem;
   max-height: 46vh;
   overflow-y: auto;
 }
@@ -1720,18 +2315,20 @@ body.rgba_out .art img {
   text-align: left;
   background: none;
   border: 1px solid transparent;
-  border-radius: 8px;
-  padding: .5rem .6rem;
+  border-radius: var(--r-field);
+  padding: .7rem .8rem;
   cursor: pointer;
 }
 
 .model-row:hover:not(:disabled) {
-  background: var(--panel);
-  border-color: var(--border);
+  background: var(--input);
+  border-color: var(--border-strong);
 }
 
+/* The resident one is the answer to "what is running now", so it is filled rather than ringed —
+   a border among a dozen borders did not read. */
 .model-row.resident {
-  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .model-row-main {
@@ -1754,9 +2351,8 @@ body.rgba_out .art img {
 .model-row-side {
   display: flex;
   flex: none;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: .1rem;
+  align-items: center;
+  gap: .7rem;
 }
 
 .model-row-size {
@@ -1766,16 +2362,42 @@ body.rgba_out .art img {
 }
 
 .model-row-state {
-  font-size: .72rem;
+  font-size: .66rem;
+  letter-spacing: .05em;
+  text-transform: uppercase;
   color: var(--dim);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: .18rem .5rem;
+  white-space: nowrap;
 }
 
 .model-row-state.complete {
   color: var(--ok);
 }
 
+/* The verb of the row, so a list of names does not have to be discovered as a list of buttons. */
+.model-row-go {
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+}
+
+.model-row-go svg {
+  width: .9rem;
+  height: .9rem;
+}
+
+.model-row:hover:not(:disabled) .model-row-go {
+  color: var(--accent);
+}
+
+.model-row.resident .model-row-state {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .model-note {
-  margin-top: .9rem;
   font-size: .74rem;
   color: var(--faint);
 }

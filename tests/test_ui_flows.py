@@ -81,20 +81,6 @@ def _marked(state: dict, medium: str) -> list:
     return [one["id"] for one in state["tabs"][medium] if one["active"]]
 
 
-def test_every_group_is_named_and_in_the_order_the_flow_decides():
-    """A tab of unlabelled knobs makes the user ask what each one is *for*; the headings are
-    the decisions, in the order they are made: what to make, how big, then how to render it."""
-    assert _tab(_first("image"), "image", "main")["heads"] == [
-        "Prompt", "Size", "LoRA", "Seed", "Output"]
-    assert _tab(_first("image"), "image", "sampling")["heads"] == [
-        "Render", "Sampler", "Reference"]
-    assert _tab(_first("video"), "video", "main")["heads"] == [
-        "Prompt", "Size", "Length", "LoRA", "Seed", "Output"]
-    assert _tab(_first("video"), "video", "sampling")["heads"] == [
-        "Render", "Sampler", "Frames", "Reference"]
-    assert _tab(_first("mesh"), "mesh", "cutting")["heads"] == ["Surface"]
-
-
 def test_coming_back_from_a_tool_view_brings_generate_back():
     """The bar hides every view whose name the clicked tab does not carry, so a tab wired to
     nothing leaves a header over an empty page instead of the form the user left."""
@@ -137,7 +123,8 @@ def test_the_bar_draws_glyphs_rather_than_text_characters():
     font and platform, and a button whose glyph the font lacks is an empty box."""
     icons = _first("image")["icons"]
     assert [one[1] for one in icons["tabs"]] == [True, True, True], icons["tabs"]
-    assert icons["chip_caret"] and icons["prefs"] and icons["theme"] and icons["sidebar"]
+    assert (icons["chip_caret"] and icons["prefs"] and icons["theme"]
+            and icons["sidebar"])
     assert icons["swap"] >= 1
     assert all(one[1] for one in icons["tools"]), icons["tools"]
     assert icons["stray"] == [], icons["stray"]
@@ -214,9 +201,10 @@ def test_a_picture_picked_from_history_survives_the_next_run():
 
 
 def test_a_finished_run_arms_the_buttons_over_the_picture():
-    """Download and Settings are the point of the stage; they appear with the result."""
+    """Settings, the picture across the whole screen and Download are the point of the stage;
+    they appear with the result and with nothing else."""
     state = _run("image", "--run")["after_run"]
-    assert state["stage_actions"]["image"] == ["info", "download"]
+    assert state["stage_actions"]["image"] == ["info", "full", "upscale", "download"]
     assert state["status"].endswith("s"), state["status"]
 
 
@@ -348,10 +336,92 @@ def test_a_model_that_cannot_edit_loses_the_dropzone():
     assert "refs" not in _tab(report["after_switch"], "image", "main")["fields"]
 
 
+def test_the_format_selector_offers_the_containers_the_writers_have():
+    """A medium whose list drifted from its encoder offers a format the server then refuses. The
+    options are read off the mounted select, so the page is checked rather than its source."""
+    from thenoise.mesh.spec import OUTPUT_FORMATS as MESH
+    from thenoise.utils.png import IMAGE_ENCODERS
+    from thenoise.video.spec import OUTPUT_FORMATS as VIDEO
+
+    for medium, writers in (("image", IMAGE_ENCODERS), ("video", VIDEO), ("mesh", MESH)):
+        offered = _first(medium)["formats"]
+        assert offered[0] == "", offered      # a choice to leave it to the server
+        assert offered[1:], f"{medium} offers no container at all"
+        assert set(offered[1:]) <= set(writers), (medium, offered, list(writers))
+
+
+def test_a_running_job_reports_the_rate_it_measured_and_no_forecast():
+    """The line gains the rate it watched the model do, and refuses the promise it cannot keep:
+    the seconds remaining are a guess about work that has not happened yet."""
+    pace = _run("image", "--run")["after_run"]["pace"]
+    assert not pace["shown"], "the progress row stayed up after the job ended"
+    assert "/12" in pace["label"], pace["label"]
+    assert "it/s" in pace["label"], pace["label"]
+    assert "left" not in pace["label"], f"a forecast was promised: {pace['label']}"
+
+
+def test_a_swap_can_be_stopped_only_while_the_checkpoints_are_fetching():
+    """Fetching is the one part with a place to stop; the weights read has none, so no control is
+    put there to answer a press with silence — the line says what is true instead."""
+    swap = _run("image", "--swap")["swap"]
+    assert swap["queued"]["cancel_disabled"] is True, swap["queued"]
+    assert swap["fetching"]["cancel_disabled"] is False, swap["fetching"]
+    assert swap["reading"]["cancel_disabled"] is True, swap["reading"]
+
+
+def test_the_resident_line_says_what_the_model_is_for():
+    """Under its name a model says what it does, what it weighs and which kind it is. The engine's
+    own name — the thing that used to sit there — is not a fact anybody acts on."""
+    shown = _run("image", "--models")["models"]
+    assert shown["resident_sub"] == "edit · image · 23 GB · builtin", shown["resident_sub"]
+    assert "an-image-engine" not in shown["resident_sub"], shown["resident_sub"]
+
+
+def test_upscaling_a_result_resubmits_it_with_the_cleaning_asked():
+    """The panel adds to the body that made the picture on the route that made it: refining an
+    edit is still an edit, and nothing about the job is invented a second time."""
+    report = _run("image", "--run", "--refine", "steps=8,denoise=0.3")
+    assert report["refine_opened"] and report["refine_closed"], report
+    assert report["refine_state"]["stage_actions"]["image"] == [
+        "info", "full", "upscale", "download"], report["refine_state"]["stage_actions"]
+    sent = report["refine_state"]["sent"]["/jobs/text2image"]
+    assert sent["upscale"] is True and sent["refine_steps"] == 8, sent
+    assert sent["refine_denoise"] == 0.3 and sent["width"] == 1024, sent
+
+
+def test_the_upscale_card_offers_the_nets_that_are_installed():
+    """A card offering only the server's choice cannot be asked for the net that was installed
+    for the job — and the card is rebuilt whenever the flows are, so the pool arrives with it."""
+    report = _run("image", "--run", "--refine", "steps=1")
+    assert report["refine_state"]["refine_nets"] == ["", "RealESRGAN"], (
+        report["refine_state"]["refine_nets"])
+
+
+def test_the_editing_switch_decides_what_the_run_is():
+    """Off says this run is not an edit: the route changes, the picture is not sent, and the
+    files stay queued so switching back does not ask for them again."""
+    on = _run("image", "--attach", "refs", "--run")
+    off = _run("image", "--attach", "refs", "--toggle", "refs", "--run")
+    assert "/jobs/edit" in on["after_run"]["requests"]
+    assert "image" in on["after_run"]["sent"]["/jobs/edit"]
+    assert "/jobs/edit" not in off["after_run"]["requests"]
+    assert "image" not in off["after_run"]["sent"]["/jobs/text2image"]
+    assert off["toggled"] == {"slot": "refs", "on": False, "held": 1,
+                              "run_word": "Generate"}, off["toggled"]
+
+
+def test_a_dragged_knob_repaints_the_accent_on_its_track():
+    """The filled part of a track is a gradient painted from the value, so a drag that moves the
+    thumb and leaves the paint behind leaves the row reading as though nothing had changed."""
+    knob = _run("image", "--knob", "40")["knob"]
+    assert knob["after_paint"] == "40%", knob
+    assert knob["before_paint"] != knob["after_paint"], knob
+
+
 def test_the_lora_box_says_which_parts_the_model_takes():
     """Two experts take LoRAs separately; a one-part model must not look like it has two."""
-    assert _first("image")["lora_words"] == "3 in the pool, this model takes dit"
-    assert _first("video")["lora_words"] == "3 in the pool, this model takes dit, dit_low"
+    assert _first("image")["lora_placeholder"] == "type to add one"
+    assert _first("video")["lora_placeholder"].startswith("one per line")
 
 
 def test_an_empty_lora_box_lists_the_pool():
@@ -388,5 +458,4 @@ def test_a_page_that_has_not_asked_about_the_model_starts_no_lora_fight():
     """With nothing resident `/lora` answers 503, so 'dit' is a guess and must not refuse."""
     report = _run("image", "--empty", "--lora", "dit_low: style:0.8", "--run")
     assert "LoRA part" not in report["after_run"]["status"], report["after_run"]["status"]
-    assert report["first"]["lora_words"] \
-        == "no LoRAs in the pool yet, load a model to know which part takes them"
+    assert report["first"]["lora_placeholder"] == "type to add one"

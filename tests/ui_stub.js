@@ -41,7 +41,8 @@ const ROUTES = {
     {name: 'enhance', label: 'Enhance', type: 'boolean', default: false}]},
   '/models': {models: [
     {name: 'image-a', full_name: 'builtin.image-a', medium: 'image', downloaded: true,
-     loaded: true, components: {main: {present: true}}, defaults: {steps: 28}},
+     loaded: true, size_gb: 23, labels: ['edit'], components: {main: {present: true}},
+     defaults: {steps: 28}},
     {name: 'video-a', full_name: 'builtin.video-a', medium: 'video', downloaded: true,
      loaded: false, components: {main: {present: true}}, defaults: {steps: 50}},
     {name: 'mesh-a', full_name: 'builtin.mesh-a', medium: 'mesh', downloaded: true,

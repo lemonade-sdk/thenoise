@@ -14,25 +14,27 @@ const FIELDS = {
   negative_prompt: {label: 'Negative prompt', group: 'prompt',
                     tab: {mesh: null, default: 'main'}, kind: 'text', cls: 'prompt',
                     fold: 'Add a negative prompt'},
+  /* A seed belongs with the words it replays, not with the size of the picture: the pair is
+     what makes a run repeatable. */
+  seed: {label: 'Seed', group: 'prompt', tab: {default: 'main'}, kind: 'int', check: COUNT,
+         placeholder: 'random', hint: 'empty runs a fresh one each time'},
   lora_specs: {label: 'LoRA', group: 'lora', tab: {default: 'main'}, kind: 'lora',
                cls: 'prompt', placeholder: 'type to add one',
                refuse: (value) => loraRefusals(value, loraRoles),
                info: (v) => formatLora(v)},
-  seed: {label: 'Seed', group: 'seed', tab: {default: 'main'}, kind: 'int', check: COUNT,
-         placeholder: 'random', hint: 'empty runs a fresh one each time'},
 
   duration: {label: 'Duration', group: 'length', tab: {image: null, mesh: null, default: 'main'},
-             kind: 'real', check: ABOVE, step: 0.5, pair: true, note: 'seconds',
+             kind: 'real', check: ABOVE, step: 0.5, note: 'seconds',
              info: (v) => Number(v).toFixed(2) + ' s'},
 
   width: {label: 'Width', group: 'canvas', tab: {mesh: null, default: 'main'}, kind: 'int',
-          check: WHOLE, swap: true, readout: 'final_res'},
+          check: WHOLE, swap: true},
   height: {label: 'Height', group: 'canvas', tab: {mesh: null, default: 'main'}, kind: 'int',
            check: WHOLE},
 
   output_format: {label: 'Format', group: 'output', tab: {default: 'main'}, kind: 'select',
                   seg: true,
-                  options: {image: ['png', 'webp', 'avif'], video: ['webm', 'mp4'],
+                  options: {image: ['png', 'webp', 'avif'], video: ['webm', 'mp4', 'mkv'],
                             mesh: ['glb', 'obj', 'stl']}},
   scale: {label: 'Export scale', group: 'output', tab: {mesh: 'main'}, kind: 'real',
           step: 0.1, placeholder: '1'},
@@ -42,11 +44,10 @@ const FIELDS = {
             menu: [['lean', 0.5], ['standard', 1], ['detailed', 2]]},
 
   steps: {label: 'Steps', group: 'render', tab: {default: 'sampling'}, kind: 'int',
-          check: WHOLE, slide: 50},
+          check: WHOLE, slide: {max: 50}},
   guidance_scale: {label: 'Guidance', group: 'render', tab: {default: 'sampling'},
-                   kind: 'real', check: REAL, step: 0.1, slide: 20},
-  sampler: {label: 'Sampler', group: 'sampler', tab: {default: 'sampling'}, kind: 'select',
-            pair: true},
+                   kind: 'real', check: REAL, step: 0.1, slide: {max: 20}},
+  sampler: {label: 'Sampler', group: 'sampler', tab: {default: 'sampling'}, kind: 'select'},
   flow_shift: {label: 'Flow shift', group: 'sampler', tab: {default: 'sampling'},
                kind: 'real', check: ABOVE, step: 'any', resolved: true},
   sigmas: {label: 'Sigmas', group: 'sampler', tab: {default: 'sampling'}, kind: 'grid',
@@ -61,7 +62,7 @@ const FIELDS = {
 
   ref_method: {label: 'Reference method', group: 'reference',
               tab: {mesh: null, default: 'sampling'},
-               kind: 'select', pair: true},
+               kind: 'select'},
   kv_cache: {label: 'KV cache', group: 'reference', tab: {mesh: null, default: 'sampling'},
               kind: 'tri', seg: true},
   attention: {label: 'Attention', group: 'reference', tab: {default: 'sampling'},
@@ -69,7 +70,6 @@ const FIELDS = {
 
   octree_resolution: {label: 'Voxel resolution', group: 'surface', tab: {mesh: 'cutting'},
                       kind: 'int', check: WHOLE, modelOnly: true, control: 'select',
-                      pair: true,
                       menu: [['draft', 0.25], ['coarse', 0.5], ['standard', 1],
                              ['ultra', 2]]},
   bounds: {label: 'Bounding volume', group: 'surface', tab: {mesh: 'cutting'}, kind: 'real',
@@ -94,6 +94,15 @@ const FIELDS = {
 const CONTROL = {text: 'textarea', int: 'number', real: 'number', grid: 'text',
                  select: 'select', tri: 'tri', lora: 'lora'};
 const FULL_WIDTH = ['textarea', 'tri', 'lora'];
+
+/* A control that is half a decision — a name, a number, a menu — so two of them make a row.
+   Sliders, tracks of cells, a swap pair and anything folded want the column to themselves. */
+const HALF = ['text', 'number', 'select'];
+
+function halfWidth(field) {
+  return HALF.includes(controlOf(field)) && !field.slide && !field.seg && !field.swap
+    && !field.fold && !field.wide;
+}
 
 const RECORD_LABELS = {mode: 'Mode', frame_count: 'Frames', references: 'References',
                        picture: 'Reference image'};
@@ -161,16 +170,29 @@ function inputHtml(prefix, name) {
     + (field.step === undefined ? '' : ` step="${field.step}"`) + '>';
   if (!field.slide) return number;
   /* A drag for the amount most people set by feel. The number keeps the field's id, so
-     everything that reads, fills or refuses a setting still reads one input. */
+     everything that reads, fills or refuses a setting still reads one input. The declared
+     ends are only what the track shows before a model answers; `syncSlide` replaces them
+     with the range the loaded model publishes. */
+  const ends = slideEdges(name);
   return `<div class="slide">
   <span class="slide-track">
-    <input type="range" class="slide-range" id="${id}_range" min="0" max="${field.slide}"${
-      field.step === undefined ? '' : ` step="${field.step}"`} value="0"
-      aria-hidden="true" tabindex="-1">
-    <span class="slide-marks"><span>0</span><span>${field.slide}</span></span>
+    <input type="range" class="slide-range" id="${id}_range" data-field="${name}"
+      min="${ends.min}" max="${ends.max}"${ends.step === undefined ? '' : ` step="${ends.step}"`}
+      value="${ends.min}" aria-hidden="true" tabindex="-1">
+    <span class="slide-marks"><span>${ends.min}</span><span>${ends.max}</span></span>
   </span>
   ${number}
 </div>`;
+}
+
+/* What the track spans: the loaded model's accepted range where it publishes one, the
+   declaration's ends where it does not. */
+function slideEdges(name) {
+  const field = FIELDS[name];
+  const served = MODEL_EDGES[name] || {};
+  const shown = (value) => (value === undefined ? '' : String(value));
+  return {min: served.min ?? field.slide.min ?? 0, max: served.max ?? field.slide.max,
+          step: served.step ?? field.step};
 }
 
 /* A choice of two or three has no room to be a menu you open in order to compare it. The
@@ -192,15 +214,22 @@ function segHtml(attrs, labelled, choices) {
    asked and still sent; the bar hides room, not intent. */
 const FOLDS = {};
 
-function foldHtml(id, words, body) {
-  FOLDS[id] = words;
+function foldHtml(id, words, body, asSwitch) {
+  FOLDS[id] = Object.assign({sw: !!asSwitch}, words);
   /* A bar that renames itself on opening takes the field's label over; one that keeps its
      word is a heading, and the field underneath still says what it wants. */
   const renames = words.open && words.open !== words.closed;
-  return `<div class="fold${renames ? ' renames' : ''}" id="${id}_fold">
-  <button class="fold-bar" id="${id}_fold_bar" aria-expanded="false"
-    aria-controls="${id}_fold_body"><span id="${id}_fold_word">${words.closed}</span>
-    <span class="fold-used" id="${id}_fold_used"></span>${icon('plus')}</button>
+  const named = `<span class="fold-word" id="${id}_fold_word">${words.closed}</span>
+    <span class="fold-used" id="${id}_fold_used"></span>`;
+  /* A switch, not a bar, where the choice is a state the run depends on rather than a section
+     to browse: the word says what it is and the control says whether it is on. */
+  const bar = asSwitch
+    ? `  <label class="fold-bar switch-bar" id="${id}_fold_bar">${named}
+    <input type="checkbox" id="${id}_fold_on"></label>`
+    : `  <button class="fold-bar" id="${id}_fold_bar" aria-expanded="false"
+    aria-controls="${id}_fold_body">${named}${icon('plus')}</button>`;
+  return `<div class="fold${asSwitch ? ' switched' : renames ? ' renames' : ''}" id="${id}_fold">
+${bar}
   <div class="fold-body hidden" id="${id}_fold_body">
 ${pad(body, '  ')}
   </div>
@@ -212,10 +241,14 @@ const folded = (id) => !$(`${id}_fold_body`) || $(`${id}_fold_body`).classList.c
 function setFold(id, open) {
   if (!FOLDS[id]) return;
   $(`${id}_fold_body`).classList.toggle('hidden', !open);
-  $(`${id}_fold_bar`).setAttribute('aria-expanded', String(open));
   $(`${id}_fold`).classList.toggle('open', open);
+  /* A switch says its state on the control itself, which is also what the assistive tech reads;
+     only a bar has to say it as an expansion. */
+  if (FOLDS[id].sw) $(`${id}_fold_on`).checked = open;
+  else $(`${id}_fold_bar`).setAttribute('aria-expanded', String(open));
   $(`${id}_fold_word`).textContent = (open && FOLDS[id].open) || FOLDS[id].closed;
   foldNote(id);
+  if (FOLDS[id].changed) FOLDS[id].changed();
 }
 
 const openFold = (id) => { if (folded(id)) setFold(id, true); };
@@ -235,8 +268,7 @@ function fieldHtml(prefix, name) {
   <label class="label" id="${id}_label" for="${id}">${field.label}${
     note ? ` <span class="hint">${note}</span>` : ''}</label>
   ${inputHtml(prefix, name)}${field.kind === 'lora'
-    ? `\n  <div class="lora-roles" id="${prefix}lora_roles"></div>
-  <div class="lora-ac" id="${prefix}lora_ac"></div>` : ''}
+    ? `\n  <div class="lora-ac" id="${prefix}lora_ac"></div>` : ''}
 </div>`;
   return field.fold
     ? foldHtml(id, {closed: field.fold, open: field.label,
@@ -259,8 +291,9 @@ const SIZES = {
           stops: [240, 360, 480, 720, 768, 1080, 1440]},
 };
 
+/* The size chips are the bar of cells the Format field uses; only what they set differs. */
 const chip = (attribute, label) =>
-  `      <button class="res-chip ctrl" ${attribute}>${label}</button>`;
+  `      <button class="res-chip" ${attribute}>${label}</button>`;
 
 function calcHtml(prefix, first, second) {
   const sizes = forMedium(SIZES, mediumOf(prefix));
@@ -312,7 +345,7 @@ function fieldsHtml(prefix, names, belongs) {
       i += 1;
       continue;
     }
-    if (field.wide || field.slide || FULL_WIDTH.includes(controlOf(field)) || !field.pair) {
+    if (!halfWidth(field)) {
       flush();
       blocks.push(fieldHtml(prefix, members[i]));
       continue;
@@ -321,12 +354,6 @@ function fieldsHtml(prefix, names, belongs) {
     if (pair.length === 2) flush();
   }
   flush();
-  const readout = members.map(name => FIELDS[name].readout).find(one => one);
-  if (readout) {
-    blocks.push(`<div class="range">
-  <span class="final-res" id="${prefix}${readout}"></span>
-</div>`);
-  }
   return blocks.join('\n');
 }
 
@@ -382,6 +409,7 @@ function declareModelField(prefix, name, served) {
     if (!served || served[key] === undefined) input.removeAttribute(key);
     else input[key] = served[key];
   }
+  if (field.slide) syncSlide(input);
 }
 
 function fillMenu(input, field, served, chosen = input.value) {
@@ -507,16 +535,11 @@ function eachField(name, fn) {
 function refreshForm() {
   for (const id of Object.keys(FOLDS)) foldNote(id);
   for (const box of document.querySelectorAll('.slide-box')) syncSlide(box);
+  paintRanges();
   syncSegs();
   for (const prefix of Object.keys(PANES)) {
     for (const pair of document.querySelectorAll(`[data-pane="${prefix}"] .row`)) {
       tuck(pair, !shown(pair));
-    }
-    /* A heading over nothing is a promise the tab cannot keep, so the group goes with the
-       fields the loaded model would not ask for. */
-    for (const head of document.querySelectorAll(
-        `[data-pane="${prefix}"] .group:has(> .group-title)`)) {
-      tuck(head, !shown(head));
     }
     refreshTabs(prefix);   /* panel visibility belongs to the strip */
   }
@@ -590,17 +613,39 @@ function bindSliders() {
   });
 }
 
-/* An empty box asks the model, so the track has nothing to sit on and says so; a number
-   typed past the end of the track widens the track rather than being argued with. */
+/* The track is redrawn from the model's accepted range on every refresh, marks included.
+   A number outside it parks the handle at the nearest end and stays in the box, which is
+   where the run is refused for it. */
 function syncSlide(box) {
   const track = $(`${box.id}_range`);
   if (!track) return;
+  const ends = slideEdges(track.dataset.field);
+  if (Number(track.min) !== Number(ends.min)) track.min = ends.min;
+  if (Number(track.max) !== Number(ends.max)) track.max = ends.max;
+  const marks = track.parentElement.querySelector('.slide-marks');
+  if (marks) {
+    const words = [String(ends.min), String(ends.max)];
+    if (marks.firstElementChild.textContent !== words[0]) marks.firstElementChild.textContent = words[0];
+    if (marks.lastElementChild.textContent !== words[1]) marks.lastElementChild.textContent = words[1];
+  }
   const value = Number(box.value);
   const asked = box.value !== '' && Number.isFinite(value);
   track.parentElement.classList.toggle('inert', !asked);
-  if (!asked) return;
-  if (value > Number(track.max)) track.max = String(value);
-  track.value = String(value);
+  if (asked) track.value = String(value);
+}
+
+/* The filled part of a track is a gradient in CSS, so the value has to be handed over as a
+   percentage. Every range gets painted, including the ones outside the rails. */
+function paintRange(track) {
+  const min = Number(track.min || 0);
+  const max = Number(track.max || 100);
+  const part = max > min ? (Number(track.value) - min) / (max - min) : 0;
+  track.style.setProperty('--fill',
+    `${Math.round(Math.min(1, Math.max(0, part)) * 100)}%`);
+}
+
+function paintRanges() {
+  for (const track of document.querySelectorAll('input[type=range]')) paintRange(track);
 }
 
 function pickSeg(cell) {

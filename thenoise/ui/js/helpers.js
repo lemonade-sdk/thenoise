@@ -59,6 +59,39 @@ initToggle({
   apply: applySidebar, next: v => v === 'right' ? 'left' : 'right',
 });
 
+/* The caption hangs at the rail's edge, so it starts at the dock when the view in front has no
+   rail to hang from — which is the page before a model is loaded. */
+function markRail() {
+  const view = document.querySelector('.view:not(.hidden)');
+  /* Nothing to hang the bar off: no rail in front, or an overlay that lies across the rail —
+     the page that asks what to make, and the tool view that says its job is unavailable. */
+  const asking = view && (view.querySelector('.start:not(.hidden)')
+    || view.querySelector('.no-model:not(.hidden)'));
+  const rails = view ? Array.from(view.querySelectorAll('.sidebar')) : [];
+  const inFront = rails.some(one => one.offsetParent !== null);
+  document.body.classList.toggle('no-rail', !!asking || !inFront);
+}
+
+/* The edge is re-marked whenever the page changes what is in front — a model loading, a
+   medium being switched, a tool opening — because a fixed bar cannot see that from its own
+   place in the markup, and a mark left over from boot puts the bar over the wrong column. */
+/* Asked for directly as well as observed: the class must not be left over from a layout that
+   has just changed, because that puts the bar over the rail it is supposed to stop at. */
+function markRailSoon() {
+  requestAnimationFrame(markRail);
+}
+
+let railPending = 0;
+new MutationObserver(() => {
+  if (railPending) return;
+  railPending = requestAnimationFrame(() => {
+    railPending = 0;
+    markRail();
+  });
+}).observe(document.querySelector('.views'),
+  {subtree: true, attributes: true, attributeFilter: ['class']});
+markRail();
+
 const knobSets = {};
 
 function registerKnobs(name, url) {
@@ -74,33 +107,34 @@ function hintSpan(text) {
 function checkControl(prefix, option) {
   const label = document.createElement('label');
   label.className = 'check';
+  const name = document.createElement('span');
+  name.textContent = option.label;
   const input = document.createElement('input');
   input.type = 'checkbox';
   input.id = prefix + option.name;
   input.checked = option.default === true;
-  label.append(input, document.createTextNode(' ' + option.label));
-  if (option.hint) label.append(hintSpan(option.hint));
+  label.append(name, input);
+  if (option.hint) label.insertBefore(hintSpan(option.hint), input);
   return label;
 }
 
+/* A track and a number are one control, as they are for Steps and Guidance: the track is for
+   choosing, the box is for typing the value already in mind. The box holds the value as the
+   model takes it while the track holds it scaled to whole steps, so the two are kept in step
+   by hand — and only the track's value is ever sent. */
 function rangeControl(prefix, option) {
   const id = prefix + option.name;
   const box = document.createElement('div');
   box.className = 'range';
 
-  const head = document.createElement('div');
-  head.className = 'range-head';
   const label = document.createElement('label');
   label.className = 'label';
   label.htmlFor = id;
   label.textContent = option.label;
-  const val = document.createElement('span');
-  val.className = 'val';
-  val.id = id + '_val';
-  head.append(label, val);
 
   const input = document.createElement('input');
   input.type = 'range';
+  input.className = 'slide-range';
   input.id = id;
   const bounds = ['min', 'max'].map(key => option['ui_' + key] ?? option[key]);
   const step = option.ui_step ?? option.step;
@@ -119,9 +153,44 @@ function rangeControl(prefix, option) {
     input.step = 1;
     input.value = Math.round(option.default * unit);
   }
-  input.addEventListener('input', () => showRangeValue(prefix, option.name));
+  const track = document.createElement('span');
+  track.className = 'slide-track';
+  const marks = document.createElement('span');
+  marks.className = 'slide-marks';
+  for (const end of [input.min, input.max]) {
+    const one = document.createElement('span');
+    one.textContent = (Number(end) / knobUnit(input).unit)
+      .toFixed(knobUnit(input).decimals);
+    marks.append(one);
+  }
+  track.append(input, marks);
 
-  box.append(head, input);
+  const val = document.createElement('input');
+  val.type = 'number';
+  /* Not `.slide-box`: that class is the pairing between a field's number and the track that
+     mirrors it, and this pair keeps its own step scale. */
+  val.id = id + '_val';
+  val.step = 'any';
+  val.setAttribute('aria-label', option.label);
+  val.value = knobValue(input).toFixed(knobUnit(input).decimals);
+
+  /* The accent on the track is a gradient painted from the value, so a drag has to hand the
+     value over as well as move its own thumb. */
+  input.addEventListener('input', () => {
+    showRangeValue(prefix, option.name);
+    paintRange(input);
+  });
+  val.addEventListener('input', () => {
+    const typed = Number(val.value);
+    if (!Number.isFinite(typed)) return;
+    input.value = String(Math.round(typed * knobUnit(input).unit));
+    paintRanges();
+  });
+
+  const row = document.createElement('div');
+  row.className = 'slide';
+  row.append(track, val);
+  box.append(label, row);
   return box;
 }
 
@@ -152,7 +221,7 @@ function knobValue(input) {
 function showRangeValue(prefix, name) {
   const input = $(prefix + name);
   const val = $(prefix + name + '_val');
-  if (val && input) val.textContent = knobValue(input).toFixed(knobUnit(input).decimals);
+  if (val && input) val.value = knobValue(input).toFixed(knobUnit(input).decimals);
 }
 
 function collectKnobs(name, prefix) {
@@ -206,19 +275,14 @@ async function loadLoras() {
   loraRoles = data ? (data.roles || []) : [];
 }
 
-/* What the pool holds and which parts the loaded model takes — said where they can be read
-   rather than found out from a refused run. A swap says them again. */
-function applyLoraWords() {
-  const parts = loraRoles.length ? `this model takes ${loraRoles.join(', ')}`
-    : 'load a model to know which part takes them';
-  const words = loras.length ? `${loras.length} in the pool, ${parts}`
-    : `no LoRAs in the pool yet, ${parts}`;
+/* A model of several experts takes LoRAs per part, and the box says so by asking for the part
+   in its own shape; a one-part model asks for a name and nothing more. A readout under the box
+   said the same in a smaller face, so the box carries it alone. A model change says it again. */
+function applyLoraPlaceholder() {
   for (const prefix of Object.keys(PANES)) {
     const box = $(prefix + 'lora_specs');
     if (box) box.placeholder = loraRoles.length > 1 ? LORA_PLACEHOLDER
       : FIELDS.lora_specs.placeholder;
-    const readout = $(prefix + 'lora_roles');
-    if (readout) readout.textContent = words;
   }
 }
 
@@ -228,7 +292,7 @@ function initLora(prefix) {
   const specs = () => $(prefix + 'lora_specs');
   const ac = () => $(prefix + 'lora_ac');
 
-  lorasLoaded.then(applyLoraWords);
+  lorasLoaded.then(applyLoraPlaceholder);
 
   const pool = (token) => (token ? loras.filter(n => n.toLowerCase().includes(token.toLowerCase()))
                                  : loras);
@@ -486,10 +550,43 @@ function download(url, filename) {
   a.remove();
 }
 
+/* The buttons over a stage belong to the result, so they all go dead together: a view that
+   adds an action of its own does not have to say so as well. */
 function setStageActions(dlBtn, infoBtn, enabled) {
-  dlBtn.disabled = !enabled;
-  infoBtn.disabled = !enabled;
+  const group = dlBtn.closest('.actions');
+  for (const one of (group ? group.querySelectorAll('button') : [dlBtn, infoBtn])) {
+    one.disabled = !enabled;
+    /* An action that waits for a result is put away until there is one — every button in the
+       row appears together, so a view adding an action does not have to say so as well. */
+    if (one.dataset.wait === 'result') one.classList.toggle('hidden', !enabled);
+  }
 }
+
+/* A result is often larger than the stage it arrived in, and the only honest way to read it
+   is at the size it was made: the picture opens over everything, one image pixel to one
+   screen pixel, and the window scrolls when the picture outgrows it. */
+function showActualSize(url) {
+  const box = $('fullbox');
+  if (!box || !url) return;
+  $('fullbox_img').src = url;
+  box.classList.remove('hidden');
+  $('fullbox_close').focus();
+}
+
+function hideActualSize() {
+  const box = $('fullbox');
+  if (!box || box.classList.contains('hidden')) return;
+  box.classList.add('hidden');
+  $('fullbox_img').removeAttribute('src');
+}
+
+$('fullbox_close').addEventListener('click', hideActualSize);
+$('fullbox').addEventListener('click', (e) => {
+  if (e.target === $('fullbox')) hideActualSize();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') hideActualSize();
+});
 
 function showResult(imgId, placeholderId, url) {
   $(imgId).src = url;
@@ -710,8 +807,10 @@ async function pollJob(id, onProgress) {
     }
     if (status === null) throw new Error('the server no longer knows this job');
     misses = 0;
-    onProgress(status.progress || {});
     if (status.status !== 'queued' && status.status !== 'running') return status;
+    /* The answer that ends a job carries no progress of its own, so it must not be drawn: a
+       line that had just said its pace would read "waiting" for the moment before the result. */
+    onProgress(status.progress || {});
   }
 }
 
@@ -722,16 +821,39 @@ function setProgress(els, p) {
   const bar = $(els.bar);
   if (p.of > 0) {
     const [step, of] = els.fmt ? [els.fmt(p.step), els.fmt(p.of)] : [p.step, p.of];
-    $(els.label).textContent = `${stage} ${step}/${of}`;
+    $(els.label).textContent = `${stage} ${step}/${of}${pace(els, p.step)}${tail(els)}`;
     bar.classList.remove('indeterminate');
     bar.style.width = (100 * p.step / p.of).toFixed(1) + '%';
   } else {
-    $(els.label).textContent = stage;
+    $(els.label).textContent = stage + tail(els);
     bar.classList.add('indeterminate');
   }
 }
 
+/* Some rows can name what they are on about; the model swap says which weights it is reading. */
+function tail(els) {
+  return typeof els.suffix === 'function' ? els.suffix() : '';
+}
+
+/* The rate is measured here rather than asked for, and only over what has been watched: from
+   the first step this page saw to this one. Counting the seconds since the job was accepted
+   would blame the queue, the text encoder and the weights moving in for the model's own pace.
+   Nothing forecasts the seconds remaining — the steps left are not known to cost what the ones
+   behind them did, and a line that guessed would be read as a promise. */
+function pace(els, step) {
+  const now = Date.now();
+  if (!els.watched) {
+    if (step > 0) els.watched = {step, now};
+    return '';
+  }
+  const seconds = (now - els.watched.now) / 1000;
+  const done = step - els.watched.step;
+  if (done <= 0 || seconds <= 0) return '';
+  return ` · ${(done / seconds).toFixed(1)} it/s`;
+}
+
 function clearProgress(els) {
+  delete els.watched;
   $(els.root).classList.add('hidden');
   $(els.bar).classList.remove('indeterminate');
   $(els.bar).style.width = '0';
@@ -854,9 +976,19 @@ function pixelsFor(ratio, stop, kind) {
   return { w: onGrid(tall * ratio), h: tall };
 }
 
+/* The chips and the readout follow the two boxes however they moved — a typed digit, a chip,
+   a model's defaults, a finished run's settings put back — so a row hands its repaint out
+   under the flow's prefix. */
+const SIZE_SHOWN = {};
+
+function showSize(prefix) {
+  if (SIZE_SHOWN[prefix]) SIZE_SHOWN[prefix]();
+}
+
 function initResCalc(row) {
   const calc = row.querySelector('.res-calc');
   const [wide, tall] = calc.dataset.sizes.split(',').map(one => $(one));
+  SIZE_SHOWN[wide.id.slice(0, -'width'.length)] = sync;
   const kind = calc.dataset.kind;
   const readout = calc.querySelector('.res-out');
   const chips = Array.from(calc.querySelectorAll('.res-chip'));
@@ -877,8 +1009,11 @@ function initResCalc(row) {
 
   function show() {
     const pair = currentPair();
-    readout.textContent = `${pair.w} × ${pair.h} · `
-      + (pair.w * pair.h / MEGAPIXEL).toFixed(2) + ' MP';
+    /* The two boxes above already say the pixels, so this says only what they add up to —
+       the number the marked chip was picked by. */
+    readout.textContent = kind === 'side'
+      ? `${Math.min(pair.w, pair.h)}p`
+      : `${(pair.w * pair.h / MEGAPIXEL).toFixed(2)} MP`;
     for (const one of chips) one.classList.toggle('on', near(one));
   }
 
@@ -890,7 +1025,9 @@ function initResCalc(row) {
     show();
   }
 
-  function open() {
+  /* Boxes that disagree with a preset are still a size: the pair re-marks the chips to what
+     they hold rather than keeping the mark of the chip they were filled from. */
+  function sync() {
     const w = parseInt(wide.value, 10);
     const h = parseInt(tall.value, 10);
     if (w > 0 && h > 0) {
@@ -898,6 +1035,10 @@ function initResCalc(row) {
                 stop: kind === 'side' ? Math.min(w, h) : w * h / MEGAPIXEL };
     }
     show();
+  }
+
+  function open() {
+    sync();
     calc.classList.add('open');
   }
 
@@ -907,7 +1048,10 @@ function initResCalc(row) {
   row.addEventListener('keydown', e => {
     if (e.key === 'Escape') e.target.blur();
   });
-  for (const one of [wide, tall]) one.addEventListener('focusin', open);
+  for (const one of [wide, tall]) {
+    one.addEventListener('focusin', open);
+    one.addEventListener('input', sync);
+  }
   for (const one of chips) {
     one.addEventListener('mousedown', e => e.preventDefault());
     one.addEventListener('click', () => {

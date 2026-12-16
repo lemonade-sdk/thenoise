@@ -10,20 +10,15 @@
 </head>
 <body>
 
-<header class="bar">
-  <img class="logo" src="static/logo.png" alt="TheNoise" title="TheNoise">
+<nav class="dock" aria-label="thenoise">
+  <img class="logo" src="static/logo-small.png" alt="TheNoise" title="TheNoise">
   <nav class="bar-tabs">
     <button class="tab ctrl active" id="generate_tab" data-tab="generate"
       data-icon="wand-sparkles">Generate</button>
-    <button class="tab ctrl" data-tab="upscale" data-icon="image-up">Upscale</button>
     <button class="tab ctrl" data-tab="controlmap" data-icon="layers">Control Maps</button>
+    <button class="tab ctrl" data-tab="upscale" data-icon="image-up">Upscale</button>
   </nav>
-  <button class="model-chip" id="model_chip" title="Which model is loaded, and the one to load instead">
-    <span class="model-dot" aria-hidden="true"></span>
-    <span id="model_chip_name">no model</span>
-    <span class="model-chip-state" id="model_chip_state"></span>
-    <span class="model-caret" aria-hidden="true" data-icon="chevron-down"></span>
-  </button>
+  <div class="dock-foot">
   <button class="menu-btn ctrl" id="menu_btn" aria-label="Preferences"
     aria-expanded="false" title="Preferences" data-icon="settings-2"></button>
   <div class="menu hidden" id="menu_pop">
@@ -33,6 +28,18 @@
     <button class="menu-item ctrl" id="sidebar_toggle">
       <span class="menu-icon" id="sidebar_icon"></span><span id="sidebar_label">Left</span>
     </button>
+  </div>
+  </div>
+</nav>
+
+<header class="bar">
+  <div class="bar-right">
+  <button class="model-chip ctrl" id="model_chip" title="Which model is loaded, and the one to load instead">
+    <span class="model-dot" aria-hidden="true"></span>
+    <span id="model_chip_name">no model</span>
+    <span class="model-chip-state" id="model_chip_state"></span>
+    <span class="model-caret" aria-hidden="true" data-icon="chevron-down"></span>
+  </button>
   </div>
 </header>
 
@@ -55,8 +62,9 @@
   <div class="field">
     <label class="label" for="file">Input image</label>
     <div class="dropzone" id="dropzone">
+    <span data-icon="image" aria-hidden="true"></span>
       <input type="file" id="file" accept="image/*" hidden>
-      <div class="dz-hint" id="dz_hint">Drag &amp; drop an image here or <span class="kbd">click to browse</span>
+      <div class="dz-hint" id="dz_hint">drop image, <span class="kbd">click to browse</span>
       </div>
       <div class="dz-name" id="dz_name" style="display:none"></div>
     </div>
@@ -112,8 +120,9 @@
   <div class="field">
     <label class="label" for="cm_file">Input image</label>
     <div class="dropzone" id="cm_dropzone">
+    <span data-icon="image" aria-hidden="true"></span>
       <input type="file" id="cm_file" accept="image/*" hidden>
-      <div class="dz-hint" id="cm_dz_hint">Drag &amp; drop an image here or <span class="kbd">click to browse</span></div>
+      <div class="dz-hint" id="cm_dz_hint">drop image, <span class="kbd">click to browse</span></div>
       <div class="dz-name" id="cm_dz_name" style="display:none"></div>
     </div>
   </div>
@@ -165,6 +174,14 @@
 </div>
 </div>
 
+<!-- The result at the size it was made, over everything, scrolling when it is larger than
+     the window. -->
+<div class="fullbox hidden" id="fullbox">
+  <button class="fullbox-close ctrl" id="fullbox_close" aria-label="Close"
+    title="Close" data-icon="x"></button>
+  <img id="fullbox_img" alt="result at actual size">
+</div>
+
 <div class="modal hidden" id="model_modal">
   <div class="backdrop" id="model_backdrop"></div>
   <div class="modal-box model-box">
@@ -179,27 +196,40 @@
         <span class="model-resident-sub" id="model_resident_sub"></span>
       </div>
       <div class="model-resident-actions">
-        <button class="btn small" id="model_reload">Reload</button>
-        <button class="btn small" id="model_unload">Unload</button>
+        <button class="icon-btn" id="model_reload" data-icon="refresh-cw"
+          aria-label="Reload this model" title="Reload"></button>
+        <button class="icon-btn" id="model_unload" data-icon="square"
+          aria-label="Stop: put the model down" title="Stop — put the model down"></button>
       </div>
     </div>
 
-    <div class="job-progress hidden" id="model_progress">
-      <span class="job-progress-label" id="model_progress_label"></span>
+    <div class="model-swap job-progress hidden" id="model_swap">
+      <div class="job-line">
+        <span class="timer" id="model_timer"><span class="dot"></span></span>
+        <span class="job-progress-label" id="model_progress_label"></span>
+        <button class="btn small cancel" id="model_cancel" disabled>Cancel</button>
+      </div>
       <div class="job-track"><div class="job-bar" id="model_bar"></div></div>
-    </div>
-    <div class="model-actions">
-      <button class="btn small" id="model_cancel" disabled>Cancel</button>
-      <span class="timer" id="model_timer"><span class="dot"></span><span id="model_timer_text"></span></span>
+      <span class="hint" id="model_timer_text"></span>
     </div>
 
     <div class="model-tags" id="model_tags">
-      <button class="medium-tag ctrl" data-medium="image">image</button>
-      <button class="medium-tag ctrl" data-medium="video">video</button>
-      <button class="medium-tag ctrl" data-medium="mesh">mesh</button>
+      <button class="medium-tag ctrl" data-medium="image" aria-pressed="true">
+        <span class="medium-icon" data-icon="image" aria-hidden="true"></span>
+        <span>image <span class="medium-count"></span></span>
+      </button>
+      <button class="medium-tag ctrl" data-medium="video" aria-pressed="true">
+        <span class="medium-icon" data-icon="video" aria-hidden="true"></span>
+        <span>video <span class="medium-count"></span></span>
+      </button>
+      <button class="medium-tag ctrl" data-medium="mesh" aria-pressed="true">
+        <span class="medium-icon" data-icon="shapes" aria-hidden="true"></span>
+        <span>mesh <span class="medium-count"></span></span>
+      </button>
     </div>
 
     <div class="model-search">
+      <span class="search-icon" data-icon="search" aria-hidden="true"></span>
       <input type="search" id="model_search" autocomplete="off" spellcheck="false"
              placeholder="name, family or kind" aria-label="Filter the recipes">
     </div>

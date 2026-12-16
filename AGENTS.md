@@ -31,3 +31,9 @@ targets are gfx1150 and gfx1152.
 - Verify changes with the test suite: `.venv/bin/python -m pytest tests/ -q`
   (tests are designed to run without real weights).
 - Do not run heavy/compute-heavy commands.
+
+## Web UI work
+
+Before touching `thenoise/ui/` — and every time your context has been compacted —
+read [docs/ui-decisions.md](docs/ui-decisions.md). It holds the agreed look of the UI and
+the landmines; a rebuilt context that guesses instead re-argues decisions that were made.

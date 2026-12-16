@@ -29,17 +29,6 @@ function optionLabel(name) {
   return name;
 }
 
-function cmCheckbox(option) {
-  const label = document.createElement('label');
-  label.className = 'check';
-  const input = document.createElement('input');
-  input.type = 'checkbox';
-  input.id = 'cm_opt_' + option.name;
-  input.checked = option.default === true;
-  label.append(input, document.createTextNode(' ' + option.label));
-  return label;
-}
-
 function cmField(option) {
   const id = 'cm_opt_' + option.name;
   const field = document.createElement('div');
@@ -75,7 +64,8 @@ function buildCmOptions(kind) {
   for (const option of optionFields(kind)) {
     if (!isNumberField(option)) {
       if (pending) { box.append(pending); pending = null; }
-      box.append(option.type === 'boolean' ? cmCheckbox(option) : cmField(option));
+      box.append(option.type === 'boolean' ? checkControl('cm_opt_', option)
+                                         : cmField(option));
       continue;
     }
     if (!pending) { pending = cmField(option); continue; }

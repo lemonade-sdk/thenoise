@@ -4,7 +4,9 @@ const MODEL_STAGES = {
   completed: 'done', canceled: 'canceled', failed: 'failed',
 };
 
-const UNCANCELLABLE = ['loading', 'unloading'];
+/* Fetching checkpoints is the one part of a swap that can be stopped: the read of the weights
+   has no checkpoint to stop at, so a control offered there would answer a press with silence. */
+const STOPPABLE = ['downloading'];
 
 const BUSY_STATES = ['downloading', 'loading', 'unloading'];
 
@@ -32,8 +34,27 @@ function fmtBytes(n) {
   return `${value >= 10 || step === 0 ? Math.round(value) : value.toFixed(1)} ${units[step]}`;
 }
 
-const MODEL_PROGRESS = { root: 'model_progress', label: 'model_progress_label',
-  bar: 'model_bar', labels: MODEL_STAGES, fmt: fmtBytes };
+const MODEL_PROGRESS = { root: 'model_swap', label: 'model_progress_label',
+  bar: 'model_bar', labels: MODEL_STAGES, fmt: fmtBytes,
+  /* `reading the weights` says a swap is running; which weights is the question asked while
+     watching it. The name the job carries, or — while a model is being put down — the one that
+     is still resident. */
+  suffix: () => {
+    const subject = swappingTo || residentName();
+    return subject ? ` · ${shortRecipe(subject)}` : '';
+  } };
+
+/* A swap that stopped short keeps its block on screen: the reason is the only thing the person
+   needs from it, and the block is where the reason is said. */
+function keepSwapVisible() {
+  $('model_swap').classList.remove('hidden');
+  clearProgress(MODEL_PROGRESS);
+}
+
+function residentName() {
+  const shown = $('model_resident_name').textContent;
+  return shown === 'no model loaded' ? '' : shown;
+}
 
 const shortRecipe = (name) => (name || '').replace(/^(user|builtin|extra)\./, '');
 
@@ -102,7 +123,8 @@ function renderMediumTags(index) {
   for (const btn of document.querySelectorAll('#model_tags .medium-tag')) {
     const medium = btn.dataset.medium;
     btn.classList.toggle('on', modelMediums.has(medium));
-    btn.textContent = `${medium} ${counts[medium] || 0}`;
+    btn.setAttribute('aria-pressed', String(modelMediums.has(medium)));
+    btn.querySelector('.medium-count').textContent = counts[medium] || 0;
   }
 }
 
@@ -131,7 +153,12 @@ function modelRow(entry) {
   const state = presence(entry);
   here.className = 'model-row-state' + (state.complete ? ' complete' : '');
   here.textContent = entry.loaded ? 'resident' : state.word;
-  side.append(size, here);
+  /* The row is the load control, so it says so: play for a model that is not running, the
+     reload glyph for the one that is, since clicking it rebuilds it from its own checkpoints. */
+  const go = document.createElement('span');
+  go.className = 'model-row-go';
+  go.innerHTML = icon(entry.loaded ? 'refresh-cw' : 'play');
+  side.append(size, here, go);
   row.append(main, side);
   row.title = entry.loaded ? 'reload it from its checkpoints'
     : state.complete ? 'make it the resident model'
@@ -146,12 +173,15 @@ function renderPanel() {
   const resident = modelsSeen && (modelsSeen.models.find(one => one.loaded) || null);
   $('model_resident_name').textContent = loaded
     ? (resident ? resident.name : shortRecipe(health.recipe)) : 'no model loaded';
+  /* What it is for, what it weighs, which kind it is. The engine's own name said nothing
+     anybody acts on; the name it answers to is the line above, so it is not said twice. */
   const sub = [];
   if (loaded) {
-    sub.push(health.engine, health.medium);
-    if (health.recipe && (!resident || resident.name !== shortRecipe(health.recipe))) {
-      sub.push(health.recipe);
-    }
+    const does = ((resident || {}).labels || []).filter(one => one !== health.medium);
+    sub.push(does.length ? does.join(' + ') : 'generate', health.medium);
+    if (resident && resident.size_gb) sub.push(`${resident.size_gb} GB`);
+    const kind = (health.recipe || '').split('.')[0];
+    if (kind && kind !== health.recipe) sub.push(kind);
   }
   $('model_resident_sub').textContent = sub.join(' · ');
   $('model_unload').disabled = !loaded || !!swappingJob;
@@ -204,6 +234,7 @@ function chooseModel(medium) {
 
 function setSwapping(on) {
   document.body.classList.toggle('swapping', on);
+  $('model_swap').classList.toggle('hidden', !on);
   for (const id of RUN_BUTTONS) $(id).title = on ? 'a model swap is running' : '';
 }
 
@@ -250,10 +281,9 @@ async function submitSwap(url, body) {
 
 function showSwapProgress(p) {
   setProgress(MODEL_PROGRESS, p);
-  const stoppable = !cancelSent && !UNCANCELLABLE.includes(p.stage);
+  const stoppable = !cancelSent && STOPPABLE.includes(p.stage);
   $('model_cancel').disabled = !swappingJob || !stoppable;
-  $('model_cancel').title = stoppable ? 'stop the swap'
-    : 'the weights are moving; that part runs to its end';
+  $('model_cancel').title = 'stop the swap';
 }
 
 async function watch(id) {
@@ -273,12 +303,17 @@ async function swapSettled(record) {
       record.resolved && record.resolved.action === 'unload'
         ? 'nothing loaded' : STAGE_WORDS.completed);
     await reloadForNewModel();
+    /* The panel was open to choose a model; the choice is made, so it steps aside and gives the
+       screen back. A swap that failed or was stopped leaves it open to try again. */
+    closePanel();
   } else if (record.status === 'canceled') {
     setTimer('model_timer', 'model_timer_text', 'error', STAGE_WORDS.canceled);
+    keepSwapVisible();
     await readHealth();
   } else {
     setTimer('model_timer', 'model_timer_text', 'error',
       'error: ' + (record.error || STAGE_WORDS[record.status] || record.status));
+    keepSwapVisible();
     /* A swap that failed left the resident model where it was: the page has not changed,
        so say nothing and let the panel offer the recipes again. */
     await readHealth();
@@ -288,7 +323,7 @@ async function swapSettled(record) {
 
 async function reloadForNewModel() {
   await loadLoras();
-  applyLoraWords();
+  applyLoraPlaceholder();
 
   for (const [name, set] of Object.entries(knobSets)) {
     if (set.url === '/postprocess') await loadKnobs(name, set.prefixes);
@@ -353,6 +388,7 @@ $('model_reload').addEventListener('click', () => {
 });
 $('model_cancel').addEventListener('click', () => {
   cancelSent = true;
+  $('model_timer_text').textContent = 'stopping';
   cancelJob({ id: swappingJob }, $('model_cancel'));
 });
 document.querySelectorAll('[data-open-models]').forEach(btn =>

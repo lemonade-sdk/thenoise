@@ -21,6 +21,16 @@ const TYPE = args.includes('--type') ? args[args.indexOf('--type') + 1] : null;
    wrote the setting or only moved its own pixels. */
 const DRAG = args.includes('--drag') ? args[args.indexOf('--drag') + 1] : null;
 const TAP = args.includes('--tap') ? args[args.indexOf('--tap') + 1] : null;
+/* `--knob 40` drags the first knob track the loaded medium published to 40% of its rails and
+   reports how the accent was painted: a thumb that moves without the paint is the bug. */
+/* `--toggle refs` moves a slot's switch — off means the run is not an edit — and says what the
+   slot still holds afterwards, which is the promise that makes switching off safe. */
+/* `--refine steps=8,denoise=0.3` presses the Upscale action over a finished picture, fills the
+   panel and runs it: the request that follows must be the picture's own settings plus the
+   cleaning, which is the whole promise of the panel. */
+const REFINE = args.includes('--refine') ? args[args.indexOf('--refine') + 1] : null;
+const TOGGLE = args.includes('--toggle') ? args[args.indexOf('--toggle') + 1] : null;
+const KNOB = args.includes('--knob') ? Number(args[args.indexOf('--knob') + 1]) : null;
 /* Steps through the top bar: `--view upscale,generate` leaves for a tool and comes back. */
 const VIEW = args.includes('--view') ? args[args.indexOf('--view') + 1].split(',') : null;
 
@@ -44,6 +54,8 @@ const sent = {};
    without the submit, the poll and the bytes, the filmstrip and the buttons over the picture
    are never exercised. */
 let jobMade = false;
+let swapFrames = 0;
+let jobFrames = 0;
 const reply = (body) => Promise.resolve({
   ok: true, status: 200, json: async () => body, text: async () => '',
   blob: async () => new window.Blob(['bytes'], {type: 'image/png'}),
@@ -54,8 +66,30 @@ window.fetch = (url, init) => {
   if (init && init.body && /^\/jobs/.test(where)) {
     try { sent[where] = JSON.parse(init.body); } catch (e) { sent[where] = String(init.body); }
   }
-  if (where === '/jobs/job-1') return reply(job);
+  if (where === '/jobs/job-1') {
+    /* A job that reports the steps it has done, so the pace the line works out is worked out
+       from answers a real server would have given. */
+    jobFrames += 1;
+    if (jobFrames <= 2) {
+      return reply({status: 'running', model: 'image-a', resolved: {}, progress: {
+        stage: 'sampling', step: jobFrames * 4, of: 12}});
+    }
+    return reply(job);
+  }
   if (where === '/jobs/job-1/content') return reply(null);
+  /* A model swap: the queue stops if asked, the weights read do not. */
+  if (where === '/models/load' || where === '/models/unload') return reply({id: 'swap-1'});
+  if (where === '/jobs/swap-1') {
+    swapFrames += 1;
+    const stages = ['queued', 'downloading', 'loading'];
+    if (swapFrames > stages.length) {
+      return reply({id: 'swap-1', kind: 'model', status: 'completed',
+        progress: {stage: 'completed'}, resolved: {action: 'load', name: 'user.image-b'}});
+    }
+    return reply({id: 'swap-1', kind: 'model', status: 'running',
+      progress: {stage: stages[swapFrames - 1], step: 0, of: 0},
+      resolved: {action: 'load', name: 'user.image-b'}});
+  }
   if (/^\/jobs(\/.*)?$/.test(where) && !where.endsWith('/cancel')) {
     jobMade = true;
     return reply({id: 'job-1'});
@@ -136,6 +170,15 @@ try {
 }
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+/* A run is over when the page hands the button back, not after a guessed number of
+   milliseconds: a job that reports steps takes more than one poll to answer with a picture.
+   A run that never started — a form the page refused — leaves the button alone, so the
+   answer is immediate. */
+const settleRun = async () => {
+  const btn = $(window.FLOWS[MEDIUM].prefix + 'run');
+  await wait(50);
+  for (let i = 0; i < 60 && btn.disabled; i += 1) await wait(100);
+};
 const $ = (id) => realGet(id);
 const shown = (el) => !!el && !el.className.toString().split(' ').includes('hidden');
 
@@ -198,12 +241,28 @@ function state() {
   return {
     flow_shown: Object.keys(window.FLOWS).filter((one) => shown($('flow-' + one))),
     run_word: $(window.FLOWS[MEDIUM].prefix + 'run').textContent.trim(),
-    lora_words: $(window.FLOWS[MEDIUM].prefix + 'lora_roles').textContent.trim(),
+    lora_placeholder: $(window.FLOWS[MEDIUM].prefix + 'lora_specs').placeholder,
+    /* The containers the mounted selector offers — what the page would send, read off the
+       select rather than off the source that builds it. */
+    formats: [...($(window.FLOWS[MEDIUM].prefix + 'output_format') || {options: []}).options]
+      .map((one) => one.value),
     lora_ac: (() => {
       const box = $(window.FLOWS[MEDIUM].prefix + 'lora_ac');
       return {open: box.classList.contains('open'), items: box.querySelectorAll('.item').length};
     })(),
     status: $(window.FLOWS[MEDIUM].prefix + 'timer_text').textContent.trim(),
+    /* The nets the upscale card offers: an installed pool the card does not show is a card
+       that cannot do the one thing it is for. */
+    refine_nets: [...($(window.FLOWS[MEDIUM].prefix + 'pixel_upscaler') || {options: []})
+      .options].map((one) => one.value),
+    /* What the resident block says about the model underneath its name. */
+    resident_sub: $('model_resident_sub').textContent.trim(),
+    /* The last line the progress row was allowed to say before the job ended. */
+    pace: (() => {
+      const p = window.FLOWS[MEDIUM].prefix;
+      return {shown: !$(p + 'progress').classList.contains('hidden'),
+              label: $(p + 'progress_label').textContent.trim()};
+    })(),
     requests: [...requests],
     /* What the stage is showing, and whether its bytes are still alive: a picture the page
        revoked the handle to is a blank stage and no error anywhere. */
@@ -268,10 +327,10 @@ function state() {
     icons: {
       tabs: [...doc.querySelectorAll('.bar-tabs .tab')]
         .map(one => [one.textContent.trim(), !!one.querySelector('svg')]),
-      chip_caret: !!doc.querySelector('.model-caret svg'),
       prefs: !!doc.querySelector('#menu_btn svg'),
-      theme: !!doc.querySelector('#theme_icon svg'),
+      chip_caret: !!doc.querySelector('.model-caret svg'),
       sidebar: !!doc.querySelector('#sidebar_icon svg'),
+      theme: !!doc.querySelector('#theme_icon svg'),
       swap: [...doc.querySelectorAll('[id$=swap] svg')].length,
       tools: ['udownload', 'uinfo_btn', 'cm_download', 'cm_info_btn']
         .map((id) => [id, !!doc.getElementById(id).querySelector('svg')]),
@@ -321,6 +380,19 @@ function state() {
     report.attached_count = window.slotFiles(window.FLOWS[MEDIUM].prefix, ATTACH).length;
     report_after_attach = state();
   }
+  if (TOGGLE) {
+    const on = $(`${window.FLOWS[MEDIUM].prefix}${TOGGLE}_fold_on`);
+    on.checked = !on.checked;
+    on.dispatchEvent(new window.Event('change', {bubbles: true}));
+    await wait(40);
+    report.toggled = {
+      slot: TOGGLE,
+      on: on.checked,
+      held: window.slotFiles(window.FLOWS[MEDIUM].prefix, TOGGLE).length,
+      run_word: $(window.FLOWS[MEDIUM].prefix + 'run').textContent.trim(),
+    };
+    report_after_attach = state();
+  }
   if (TYPE) {
     const [what, ...rest] = TYPE.split('=');
     const box = $(window.FLOWS[MEDIUM].prefix + what);
@@ -338,6 +410,21 @@ function state() {
     await wait(40);
     report.dragged = [what, to];
     report.after_drag = state();
+  }
+  if (KNOB !== null) {
+    const track = window.document.querySelector(`#flow-${MEDIUM} .range input[type=range]`);
+    const min = Number(track.min);
+    const max = Number(track.max);
+    const before = track.style.getPropertyValue('--fill');
+    track.value = String(min + Math.round((max - min) * KNOB / 100));
+    track.dispatchEvent(new window.Event('input', {bubbles: true}));
+    await wait(40);
+    report.knob = {
+      percent: KNOB,
+      before_paint: before,
+      after_paint: track.style.getPropertyValue('--fill'),
+      readout: $(track.id + '_val').value,
+    };
   }
   if (TAP) {
     const [what, to] = TAP.split('=');
@@ -377,7 +464,7 @@ function state() {
       } else {
         throw new Error(`unknown step ${step}`);
       }
-      await wait(700);
+      await settleRun();
       steps.push({step, ...state()});
     }
     listening = false;
@@ -388,11 +475,57 @@ function state() {
     listening = true;
     for (let i = 0; i < RUNS; i += 1) {
       $(window.FLOWS[MEDIUM].prefix + 'run').click();
-      /* Long enough for the submit, one poll and the result download to land. */
-      await wait(700);
+      await settleRun();
       report_after_run = state();
     }
     listening = false;
+  }
+  if (args.includes('--swap')) {
+    const asked = () => ({
+      label: $('model_progress_label').textContent.trim(),
+      cancel_disabled: $('model_cancel').disabled,
+      cancel_display: window.getComputedStyle($('model_cancel')).display,
+      reason: $('model_timer_text').textContent.trim(),
+    });
+    report.swap = {};
+    $('model_chip').click();
+    await wait(300);
+    [...$('model_list').children].find(one => !one.classList.contains('resident')).click();
+    const line = (word) => `#${'model_progress_label'}`;
+    const seen = async (word) => {
+      for (let i = 0; i < 60; i += 1) {
+        if ($('model_progress_label').textContent.includes(word)) return asked();
+        await wait(100);
+      }
+      throw new Error(`the swap never said ${word}: ${$(line()).textContent}`);
+    };
+    report.swap.queued = asked();
+    report.swap.fetching = await seen('fetching');
+    report.swap.reading = await seen('reading');
+  }
+  if (args.includes('--models')) {
+    /* The chooser reads its list over the wire, so the panel is opened and given the answer. */
+    $('model_chip').click();
+    await wait(400);
+    report.models = state();
+  }
+  if (REFINE) {
+    const p = window.FLOWS[MEDIUM].prefix;
+    const box = $(`${p}refine`);
+    $(`${p}upscale`).click();
+    report.refine_opened = !box.classList.contains('hidden');
+    for (const part of REFINE.split(',')) {
+      const [key, value] = part.split('=');
+      /* `model=` and the two refine knobs belong to the panel; anything else is written to the
+         form the picture is answered from, which is what makes the seed travel with it. */
+      const box = key === 'model' ? $(p + 'pixel_upscaler')
+        : key === 'seed' ? $(p + 'seed') : $(p + `refine_${key}`);
+      box.value = value;
+    }
+    $(`${p}refine_run`).click();
+    await wait(1200);
+    report.refine_closed = box.classList.contains('hidden');
+    report.refine_state = state();
   }
   if (FOCUS) {
     const box = $(window.FLOWS[MEDIUM].prefix + 'lora_specs');
