@@ -250,30 +250,6 @@ function applyLoraPlaceholders() {
 
 const lorasLoaded = loadLoras();
 
-function parseLora(value) {
-  const lines = value.trim() ? value.split('\n').map(l => l.trim()).filter(Boolean) : [];
-  if (!lines.length) return null;
-  if (loraRoles.length <= 1) return lines;
-  const byRole = {};
-  for (const line of lines) {
-    const named = line.match(/^([a-z_]+):\s*(.+)$/);
-    const role = named && loraRoles.includes(named[1]) ? named[1] : null;
-    (byRole[role || 'dit'] = byRole[role || 'dit'] || []).push(role ? named[2] : line);
-  }
-  const roles = Object.keys(byRole);
-  return roles.length === 1 && roles[0] === 'dit' ? byRole.dit : byRole;
-}
-
-function formatLora(specs) {
-  if (Array.isArray(specs)) return specs.join(', ');
-  if (specs && typeof specs === 'object') {
-    return Object.entries(specs)
-      .map(([role, list]) => list.join(', ') + (role === 'dit' ? '' : `  [${role}]`))
-      .join('\n');
-  }
-  return String(specs);
-}
-
 function initLora(prefix) {
   const specs = () => $(prefix + 'lora_specs');
   const ac = () => $(prefix + 'lora_ac');

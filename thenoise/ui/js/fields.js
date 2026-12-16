@@ -344,7 +344,7 @@ function fieldValues(prefix, names) {
       const grid = parseGrid(value);
       if (grid) body[name] = grid;
     } else if (field.kind === 'lora') {
-      const specs = parseLora(value);
+      const specs = parseLora(value, loraRoles);
       if (specs) body[name] = specs;
     }
   }
@@ -531,19 +531,12 @@ function fillFields(prefix, names, meta, from = 'run') {
     else if (field.kind === 'text') el.value = value ?? '';
     else if (value != null) {
       if (field.menu) fillMenu(el, field, MODEL_EDGES[name] || {}, value);
-      el.value = field.kind === 'lora' ? formatLoraInput(value)
+      el.value = field.kind === 'lora' ? formatLoraInput(value, loraRoles)
                : field.kind === 'tri' ? (value ? 'true' : 'false')
                : value;
     }
   }
   refreshForm();
-}
-
-function formatLoraInput(specs) {
-  if (Array.isArray(specs)) return specs.join('\n');
-  /* By-role specs: one per line, each naming its component. */
-  return Object.entries(specs || {}).flatMap(
-    ([role, named]) => named.map(one => role + ': ' + one)).join('\n');
 }
 
 /* The upscale select answers for a pass list: a run that carried a latent pass is `true`.
