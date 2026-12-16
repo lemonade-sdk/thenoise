@@ -160,7 +160,7 @@ function knobNote(name, prefix) {
 function refreshKnobNotes() {
   for (const [name, set] of Object.entries(knobSets)) {
     for (const prefix of set.prefixes) {
-      const note = $(prefix + name + '_note');
+      const note = $(`${prefix}tabnote_${KNOB_TAB[prefix + name]}`);
       if (note) note.textContent = knobNote(name, prefix);
     }
   }
@@ -238,13 +238,19 @@ async function loadLoras() {
   loraRoles = data ? (data.roles || []) : [];
 }
 
-/* Whether a LoRA line may also name the component it belongs to is a fact about the loaded
-   model, so it is said again after a swap. */
-function applyLoraPlaceholders() {
+/* What the pool holds and which parts the loaded model takes — said where they can be read
+   rather than found out from a refused run. A swap says them again. */
+function applyLoraWords() {
+  const parts = loraRoles.length ? `this model takes ${loraRoles.join(', ')}`
+    : 'load a model to know which part takes them';
+  const words = loras.length ? `${loras.length} in the pool, ${parts}`
+    : `no LoRAs in the pool yet, ${parts}`;
   for (const prefix of Object.keys(PANES)) {
-    const el = $(prefix + 'lora_specs');
-    if (el) el.placeholder = loraRoles.length > 1 ? LORA_PLACEHOLDER
+    const box = $(prefix + 'lora_specs');
+    if (box) box.placeholder = loraRoles.length > 1 ? LORA_PLACEHOLDER
       : FIELDS.lora_specs.placeholder;
+    const readout = $(prefix + 'lora_roles');
+    if (readout) readout.textContent = words;
   }
 }
 
@@ -254,8 +260,10 @@ function initLora(prefix) {
   const specs = () => $(prefix + 'lora_specs');
   const ac = () => $(prefix + 'lora_ac');
 
-  lorasLoaded.then(applyLoraPlaceholders);
+  lorasLoaded.then(applyLoraWords);
 
+  const pool = (token) => (token ? loras.filter(n => n.toLowerCase().includes(token.toLowerCase()))
+                                 : loras);
   function openAc() { ac().classList.add('open'); }
   function closeAc() { ac().classList.remove('open'); ac().innerHTML = ''; }
 
@@ -298,11 +306,16 @@ function initLora(prefix) {
     openAc();
   }
 
+  /* An empty box opened on focus shows the whole pool: the list is the answer to "which LoRAs
+     does this model have", and waiting for two letters made it a lookup for names you knew. */
+  specs().addEventListener('focus', () => {
+    const { token, tokenStart } = tokenAtCursor(specs());
+    renderAc(pool(token), tokenStart);
+  });
+  specs().addEventListener('blur', closeAc);
   specs().addEventListener('input', () => {
     const { token, tokenStart } = tokenAtCursor(specs());
-    if (token.length < 2) { closeAc(); return; }
-    const q = token.toLowerCase();
-    renderAc(loras.filter(n => n.toLowerCase().includes(q)), tokenStart);
+    renderAc(pool(token), tokenStart);
   });
 
   ac().addEventListener('mousedown', e => {
@@ -336,32 +349,6 @@ function initLora(prefix) {
     }
   });
 }
-
-function collapsibles(pref) {
-  return Array.from(document.querySelectorAll(`details.collapse[data-pref="${pref}"]`));
-}
-
-function initCollapses() {
-  const prefKeys = new Set(
-    Array.from(document.querySelectorAll('details.collapse[data-pref]'))
-      .map(box => box.dataset.pref)
-  );
-  for (const pref of prefKeys) {
-    const boxes = collapsibles(pref);
-    const open = localStorage.getItem(pref) === '1';
-    for (const box of boxes) {
-      box.open = open;
-      box.addEventListener('toggle', () => {
-        localStorage.setItem(pref, box.open ? '1' : '0');
-        for (const other of collapsibles(pref)) {
-          if (other !== box) other.open = box.open;
-        }
-      });
-    }
-  }
-}
-
-initCollapses();
 
 function bindRange(sliderId, valId, digits = 2) {
   $(sliderId).addEventListener('input', e =>
@@ -473,23 +460,6 @@ function formatUpscale(upscale) {
   const passes = upscale.passes.map(p => `${p.name} ${p.scale}x`).join(', ');
   const [w, h] = upscale.delivered || [];
   return w ? `${passes} -> ${w}x${h}` : passes;
-}
-
-function renderInfo(meta, names) {
-  if (!meta || typeof meta !== 'object') {
-    const grid = $('info_modal_grid');
-    grid.innerHTML = '';
-    const dd = document.createElement('dd');
-    dd.className = 'none';
-    dd.textContent = 'No metadata found in this image.';
-    grid.appendChild(dd);
-    return;
-  }
-  const rows = [];
-  if (meta.model) rows.push(['Model', meta.model, '']);
-  rows.push(...fieldRows(meta, names || PANES['']));
-  rows.push(...knobInfoRows('postprocess', meta));
-  renderInfoRows(rows);
 }
 
 function makeHistory({ containerId, rootId, alt, onSelect, video: isVideo = false }) {
@@ -802,7 +772,7 @@ function clearProgress(els) {
 async function withBusy({ btn, overlay, timerEl, timerTextEl }, work) {
   const set = (state, text) => setTimer(timerEl, timerTextEl, state, text);
   btn.disabled = true;
-  overlay.classList.remove('hidden');
+  if (overlay) overlay.classList.remove('hidden');
   const start = Date.now();
   const elapsed = () => ((Date.now() - start) / 1000).toFixed(1) + 's';
   set('running', '0.0s');
@@ -814,7 +784,7 @@ async function withBusy({ btn, overlay, timerEl, timerTextEl }, work) {
     set('error', 'error: ' + e.message);
   } finally {
     clearInterval(clock);
-    overlay.classList.add('hidden');
+    if (overlay) overlay.classList.add('hidden');
     btn.disabled = false;
   }
 }
@@ -858,12 +828,12 @@ async function runWithBusy({ btn, overlay, timerEl, timerTextEl, request, onSucc
   });
 }
 
-function collectSettings(prefix, extra) {
-  const body = {
-    ...fieldValues(prefix, PANES[prefix]),
-    ...collectKnobs('postprocess', prefix),
-  };
-  Object.assign(body, extra);
+/* What a run sends: its fields, and whatever knobs the loaded medium publishes for it. */
+function collectSettings(prefix) {
+  const body = fieldValues(prefix, PANES[prefix]);
+  for (const set of flowOfPrefix(prefix).knobs) {
+    Object.assign(body, collectKnobs(set, prefix));
+  }
   return body;
 }
 
@@ -980,8 +950,6 @@ function initResCalc(row) {
     });
   }
 }
-
-document.querySelectorAll('.swap-row').forEach(initResCalc);
 
 function bindDropzone(dzId, inputId, onFile) {
   const dz = $(dzId);

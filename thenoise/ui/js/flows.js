@@ -1,0 +1,206 @@
+const FLOWS = {
+  image: {
+    medium: 'image', prefix: '', stage: 'image', run: 'Generate',
+    progressLabels: { conditioning: 'reading the prompt', sampling: 'drawing',
+                      decoding: 'finishing the image' },
+    tabs: [
+      { id: 'main', label: 'Main', slots: ['refs'],
+        groups: ['prompt', 'canvas', 'reference', 'output'] },
+      { id: 'sampling', label: 'Sampling',
+        groups: ['sampling', 'reference', 'attention'] },
+      { id: 'post', label: 'Post-processing', knobs: ['postprocess'] },
+    ],
+  },
+  video: {
+    medium: 'video', prefix: 'video_', stage: 'video', run: 'Generate video',
+    thumbVideo: true,
+    progressLabels: { conditioning: 'reading the prompt', sampling: 'rendering',
+                      upscaling: 'growing the canvas', decoding: 'building the frames',
+                      encoding: 'writing the video' },
+    tabs: [
+      { id: 'main', label: 'Main', slots: ['first', 'last', 'guides'],
+        groups: ['prompt', 'canvas', 'length', 'output'] },
+      { id: 'sampling', label: 'Sampling',
+        groups: ['sampling', 'reference', 'attention'] },
+    ],
+  },
+  mesh: {
+    medium: 'mesh', prefix: 'mesh_', stage: 'mesh', run: 'Generate shape',
+    progressLabels: { conditioning: 'reading the image', sampling: 'shaping',
+                      cutting: 'cutting the surface' },
+    tabs: [
+      { id: 'main', label: 'Main', slots: ['views'],
+        groups: ['shape', 'prompt', 'output'] },
+      { id: 'sampling', label: 'Sampling',
+        groups: ['sampling', 'reference', 'attention'] },
+      { id: 'cutting', label: 'Cutting', groups: ['surface'] },
+      { id: 'post', label: 'Post-processing', knobs: ['finish'] },
+    ],
+  },
+};
+
+const MEDIUM_OF = {};
+const KNOB_TAB = {};
+for (const flow of Object.values(FLOWS)) {
+  MEDIUM_OF[flow.prefix] = flow.medium;
+  flow.slots = flow.tabs.flatMap(one => one.slots || []);
+  flow.knobs = flow.tabs.flatMap(one => one.knobs || []);
+  for (const tab of flow.tabs) {
+    for (const knob of tab.knobs || []) KNOB_TAB[flow.prefix + knob] = tab.id;
+  }
+}
+
+const flowOf = (medium) => FLOWS[medium];
+const flowOfPrefix = (prefix) => FLOWS[MEDIUM_OF[prefix]];
+const mediumOf = (prefix) => MEDIUM_OF[prefix];
+
+/* Only the artwork differs per medium. The mesh viewer binds its canvas by a fixed name. */
+const STAGE_VIEW = {
+  image: (p) => `<img id="${p}media" alt="">`,
+  video: (p) => `<video id="${p}media" controls playsinline></video>`,
+  mesh: (p) => `<div class="stage-file stage-mesh" id="${p}out">
+  <canvas id="mesh_view" class="mesh-view" tabindex="0" aria-label="The shape. Drag or use
+    the arrow keys to turn it, plus and minus to zoom, zero to frame it again."></canvas>
+  <div class="stage-file-name" id="${p}out_name"></div>
+  <div class="stage-file-note" id="${p}out_note"></div>
+</div>`,
+};
+
+const STAGE_ASK = {
+  image: 'Enter a prompt and press Generate',
+  video: 'Enter a prompt and press Generate video',
+  mesh: 'Drop an image and press Generate shape',
+};
+
+const STAGE_ACTIONS = {
+  image: [['download', 'Download', '\u2193', 'wide'], ['upscale', 'Upscale', '', 'hide'],
+          ['cancel', 'Cancel', '\u2715'], ['info', 'Info', '\u24d8']],
+  video: [['download', 'Download', '\u2193', 'wide'], ['upscale', 'Upscale', '', 'hide'],
+          ['cancel', 'Cancel', '\u2715'], ['info', 'Info', '\u24d8']],
+  mesh: [['wire', 'Wireframe', '\u25b3', 'wide'], ['download', 'Download', '\u2193', 'wide'],
+         ['cancel', 'Cancel', '\u2715'], ['info', 'Info', '\u24d8']],
+};
+
+function actionHtml(prefix, [id, title, glyph, wide]) {
+  return `<button class="ctrl stage-action${wide === 'wide' ? ' wide' : ''}${
+    id === 'download' ? ' dl' : ''}${wide === 'hide' ? ' hidden' : ''}"
+    id="${prefix}${id}" disabled title="${title}" aria-label="${title}">${
+    wide === 'wide' ? glyph + ' ' + title : glyph}</button>`;
+}
+
+function stageHtml(flow) {
+  const p = flow.prefix;
+  return `<main class="main">
+  <div class="stage" id="${p}stage">
+    <div class="placeholder" id="${p}placeholder">${STAGE_ASK[flow.stage]}</div>
+    ${STAGE_VIEW[flow.stage](p)}
+    <div class="actions">
+      ${STAGE_ACTIONS[flow.stage].map(one => actionHtml(p, one)).join('\n      ')}
+    </div>
+  </div>
+  <div class="job-progress hidden" id="${p}progress">
+    <span class="job-progress-label" id="${p}progress_label"></span>
+    <div class="job-track"><div class="job-bar" id="${p}progress_bar"></div></div>
+  </div>
+  <div class="timer" id="${p}timer"><span class="dot"></span>
+    <span id="${p}timer_text">idle</span></div>
+  <div class="history hidden" id="${p}history">
+    <div class="history-head label">This session</div>
+    <div class="history-items" id="${p}history_items"></div>
+  </div>
+</main>`;
+}
+
+function tabStripHtml(flow) {
+  return `<div class="pane-tabs" id="${flow.prefix}tabs" role="tablist">
+${flow.tabs.map((one, i) => `    <button class="pane-tab${i ? '' : ' active'}" role="tab"
+      id="${flow.prefix}tab_${one.id}" data-tab="${one.id}"
+      aria-selected="${i ? 'false' : 'true'}">${one.label}<i class="tab-note"
+      id="${flow.prefix}tabnote_${one.id}"></i></button>`
+).join('\n')}
+  </div>`;
+}
+
+function tabPanelHtml(prefix, tab) {
+  const names = tabFields(prefix, tab);
+  const listed = tab.groups || [];
+  const slots = (tab.slots || []).map(one => pad(slotHtml(prefix, one), '  '));
+  const groups = listed.concat([null]).map((one) => pad(fieldsHtml(prefix, names, (name) =>
+    one === null ? !listed.includes(FIELDS[name].group) : FIELDS[name].group === one), '  '))
+    .filter(Boolean);
+  const knobs = (tab.knobs || []).map(one =>
+    `  <div class="group" id="${prefix}${one}_controls"></div>`);
+  const blocks = slots.concat(groups, knobs);
+  return `<div class="tab-panel${tab.id === 'main' ? '' : ' hidden'}"
+  id="${prefix}panel_${tab.id}" role="tabpanel">
+${blocks.join('\n')}
+</div>`;
+}
+
+function flowHtml(flow) {
+  const p = flow.prefix;
+  return `<section class="flow hidden" id="flow-${flow.medium}">
+  <aside class="sidebar" data-pane="${p}">
+${pad(tabStripHtml(flow), '    ')}
+${flow.tabs.map(one => pad(tabPanelHtml(p, one), '    ')).join('\n')}
+    <button class="btn" id="${p}run">${flow.run}</button>
+  </aside>
+${pad(stageHtml(flow), '  ')}
+</section>`;
+}
+
+/* A tab's groups order its fields but do not gate them: a field `PANES` counts and the markup
+   never drew would be looked up, found missing, and taken for a model that does not ask. */
+function tabFields(prefix, tab) {
+  const mine = PANES[prefix].filter((name) => tabOf(name, prefix) === tab.id);
+  const ordered = (tab.groups || [])
+    .flatMap((group) => mine.filter((name) => FIELDS[name].group === group));
+  return [...ordered, ...mine.filter((name) => !ordered.includes(name))];
+}
+
+/* Built at boot, before anything binds to what it makes — the script order in index.html. */
+function mountFlows() {
+  $('flows').innerHTML = Object.values(FLOWS).map(flowHtml).join('\n');
+  for (const flow of Object.values(FLOWS)) {
+    const p = flow.prefix;
+    initSlots(p, flow);
+    initLora(p);
+    if (PANES[p].includes('width')) bindSwap(p + 'swap', p + 'width', p + 'height');
+    document.querySelectorAll(`#flow-${flow.medium} .swap-row`).forEach(initResCalc);
+    for (const tab of flow.tabs) {
+      $(`${p}tab_${tab.id}`).addEventListener('click', () => openTab(p, tab.id));
+    }
+  }
+  initSlotPaste();
+}
+
+/* The only writer of panel visibility, so the strip and the panels cannot disagree. */
+function openTab(prefix, id) {
+  for (const one of flowOfPrefix(prefix).tabs) {
+    const on = one.id === id;
+    const tab = $(`${prefix}tab_${one.id}`);
+    tab.classList.toggle('active', on);
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+    $(`${prefix}panel_${one.id}`).classList.toggle('hidden', !on);
+  }
+}
+
+/* A tab whose every field the model refused leaves the strip, and Main takes its place. */
+function refreshTabs(prefix) {
+  const tabs = flowOfPrefix(prefix).tabs;
+  const usable = (id) => shown($(`${prefix}panel_${id}`));
+  const open = tabs.find((one) => $(`${prefix}tab_${one.id}`).classList.contains('active'));
+  const wanted = open && usable(open.id) ? open.id
+    : (tabs.find((one) => usable(one.id)) || tabs[0]).id;
+  for (const one of tabs) tuck($(`${prefix}tab_${one.id}`), !usable(one.id));
+  openTab(prefix, wanted);
+}
+
+let shownFlow = 'image';
+
+function showFlow(medium) {
+  shownFlow = medium;
+  for (const one of Object.values(FLOWS)) {
+    $('flow-' + one.medium).classList.toggle('hidden', one.medium !== medium);
+  }
+}

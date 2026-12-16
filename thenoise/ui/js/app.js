@@ -1,177 +1,202 @@
+buildPanes();
+mountFlows();
 
-let currentUrl = null;
-let currentMeta = null;
+const STAGES = {};
 
-/* The latent pass /health says the loaded model ships. The preview is the server's own
-   arithmetic on the server's own numbers. */
-let latentPass = null;
-
-/* The latent pass's own gain as a form asks for it: an unset select takes the loaded
-   model's answer, which for a release whose recipe is the pass means that it runs. */
-function latentFactor(prefix) {
-  const asked = parseTriState($(prefix + 'upscale').value);
-  return latentPass && (asked === true || (asked === null && latentPass.default))
-    ? latentPass.scale : 1;
+function stageOf(prefix) {
+  return (STAGES[prefix] = STAGES[prefix] || {job: {id: null}, url: null, meta: null});
 }
 
-function upscaleFactor(prefix) {
-  let factor = latentFactor(prefix);
-  const name = $(prefix + 'pixel_upscaler').value;
-  if (name) factor *= upscalerScales[name] || 1;
-  return factor;
+const MEDIUM_RUN = {};
+
+/* The wire's `mode` names the shape of what arrived, not the thing it is. */
+const MODE_WORDS = {};
+
+let MODEL_CAPS = {};   /* the loaded model's `/health` capabilities */
+
+const runOf = (prefix) => MEDIUM_RUN[mediumOf(prefix)];
+
+
+function infoRows(prefix, meta) {
+  const record = meta || {};
+  const rows = [];
+  if (record.model) rows.push(['Model', record.model, '']);
+  if (record.mode) {
+    const words = MODE_WORDS[mediumOf(prefix)] || {};
+    rows.push([RECORD_LABELS.mode, words[record.mode] || record.mode, '']);
+  }
+  rows.push(...fieldRows(record, PANES[prefix]));
+  if (Array.isArray(record.references) && record.references.length) {
+    rows.push([RECORD_LABELS.references, record.references.join(', '), '']);
+  }
+  if (record.picture) rows.push([RECORD_LABELS.picture, record.picture, '']);
+  for (const set of flowOfPrefix(prefix).knobs) {
+    rows.push(...knobInfoRows(set, record[set] || record));
+  }
+  return rows.length ? rows : null;
+}
+
+function showInfoRows(prefix, meta) {
+  const rows = infoRows(prefix, meta);
+  renderInfoRows(rows || [['', 'No settings came back with this one.', 'none']]);
+}
+
+function registerRun(medium, run) {
+  const prefix = flowOf(medium).prefix;
+  const defaults = {
+    body: () => Object.assign(collectSettings(prefix), slotBody(prefix, flowOf(medium))),
+    keyword: () => 'generation_data',
+    meta: async (_prefix, blob, status) => {
+      const fromFile = await decodeMeta(blob, MEDIUM_RUN[medium].keyword(_prefix));
+      return Object.assign({model: status.model}, fromFile || {},
+        {output_format: (fromFile || {}).output_format || blobExt(blob)});
+    },
+    name: (own, meta) => `thenoise_${medium}_${seedName(meta, 'x')}.${(meta || {}).output_format}`,
+    title: medium[0].toUpperCase() + medium.slice(1) + ' info',
+    info: (own, meta) => showInfoRows(own, meta),
+    show: (own, url) => showResult(own + 'media', own + 'placeholder', url),
+    hide: (own) => hideResult(own + 'media', own + 'placeholder'),
+    select: (own, item) => {
+      showResult(own + 'media', own + 'placeholder', item.url);
+      applySettings(own, item.meta);
+    },
+  };
+  MEDIUM_RUN[medium] = Object.assign(defaults, run);
+}
+
+function progressOf(prefix) {
+  return {root: prefix + 'progress', label: prefix + 'progress_label',
+          bar: prefix + 'progress_bar', labels: flowOfPrefix(prefix).progressLabels};
+}
+
+function startRun(prefix) {
+  const run = runOf(prefix);
+  const fail = paneFail(prefix + 'timer', prefix + 'timer_text');
+  if (!checkPane(prefix, PANES[prefix], fail)) return;
+  if (run.check && !run.check(prefix, fail)) return;
+  const st = stageOf(prefix);
+  const body = run.body(prefix);
+  runQueuedJob({
+    job: st.job,
+    submit: run.submit(prefix, body),
+    body,
+    btn: $(prefix + 'run'),
+    cancelBtn: $(prefix + 'cancel'),
+    timerEl: prefix + 'timer',
+    timerTextEl: prefix + 'timer_text',
+    progress: progressOf(prefix),
+    onArtifact: async (blob, status) =>
+      showArtifact(prefix, blob, await run.meta(prefix, blob, status, body)),
+  });
+}
+
+async function showArtifact(prefix, blob, meta) {
+  const st = stageOf(prefix);
+  if (st.url) URL.revokeObjectURL(st.url);
+  st.url = URL.createObjectURL(blob);
+  st.meta = meta;
+  const thumb = await runOf(prefix).show(prefix, st.url, blob, meta);
+  st.hist.add(st.url, meta, thumb);
+  setStageActions($(prefix + 'download'), $(prefix + 'info'), true);
+}
+
+function bindFlow(prefix) {
+  const flow = flowOfPrefix(prefix);
+  const st = stageOf(prefix);
+  st.hist = makeHistory({
+    containerId: prefix + 'history_items', rootId: prefix + 'history',
+    alt: flow.medium, video: !!flow.thumbVideo,
+    onSelect: (item) => {
+      st.url = item.url;
+      st.meta = item.meta;
+      runOf(prefix).select(prefix, item);
+      setStageActions($(prefix + 'download'), $(prefix + 'info'), true);
+    },
+  });
+  $(prefix + 'run').addEventListener('click', () => startRun(prefix));
+  $(prefix + 'cancel').addEventListener('click', () => cancelJob(st.job, $(prefix + 'cancel')));
+  $(prefix + 'download').addEventListener('click', () =>
+    download(st.url, runOf(prefix).name(prefix, st.meta)));
+  $(prefix + 'info').addEventListener('click', () =>
+    openInfo(runOf(prefix).title, () => runOf(prefix).info(prefix, st.meta)));
+  onSlotChange(prefix, () => resetResult(prefix));
+  for (const one of ['width', 'height'].filter((name) => PANES[prefix].includes(name))) {
+    $(prefix + one).addEventListener('input', () => updateFinalRes(prefix));
+  }
+}
+
+function resetResult(prefix) {
+  stageOf(prefix).meta = null;
+  setStageActions($(prefix + 'download'), $(prefix + 'info'), false);
+  runOf(prefix).hide(prefix);
 }
 
 function updateFinalRes(prefix) {
-  if (prefix === 'edit_') { updateEditFinalRes(); return; }
-  const w = parseInt($('width').value, 10);
-  const h = parseInt($('height').value, 10);
-  renderRes($('final_res'), w, h, upscaleFactor(''));
+  if (!PANES[prefix].includes('width')) return;
+  const out = $(prefix + 'final_res');
+  const w = parseInt($(prefix + 'width').value, 10);
+  const h = parseInt($(prefix + 'height').value, 10);
+  out.textContent = w && h ? ` ${w} \u00d7 ${h} px` : '';
 }
 
-function updateEditFinalRes() {
-  const d = editTargetDims();
-  renderRes($('edit_final_res'), d && d.w, d && d.h, upscaleFactor('edit_'));
-}
+/* ------------------------------------------------------------------ the image flow */
 
-['', 'edit_'].forEach(p => {
-  $(p + 'upscale').addEventListener('change', () => updateFinalRes(p));
-  $(p + 'pixel_upscaler').addEventListener('change', () => updateFinalRes(p));
-});
-
-/* Panes outside app.js register their size preview here: the loaded model's pass is what
-   scales it, and that answer can arrive after the pane first drew. */
-const RES_PREVIEW = [];
-$('width').addEventListener('input', () => updateFinalRes(''));
-$('height').addEventListener('input', () => updateFinalRes(''));
-
-let editRefs = [];
-
-function editTargetDims() {
-  const ew = parseInt($('edit_width').value, 10);
-  const eh = parseInt($('edit_height').value, 10);
-  return ew && eh ? { w: ew, h: eh } : null;
-}
-
-$('edit_width').addEventListener('input', updateEditFinalRes);
-$('edit_height').addEventListener('input', updateEditFinalRes);
-
-const genHist = makeHistory({
-  containerId: 'history_items', rootId: 'history', alt: 'generation',
-  onSelect: (item) => {
-    currentUrl = item.url;
-    currentMeta = item.meta;
-    showResult('image', 'placeholder', item.url);
-    renderInfo(item.meta);
-    applySettings('', item.meta);
-    setStageActions($('download'), $('info_btn'), true);
-  },
+registerRun('image', {
+  /* What arrived decides the route, as it does on the server: a picture makes it an edit. */
+  submit: (prefix) => slotFilled(prefix, 'refs') ? '/jobs/edit' : '/jobs/text2image',
+  keyword: (prefix) => slotFilled(prefix, 'refs') ? 'edit_data' : 'generation_data',
+  title: 'Image info',
 });
 
 function applySettings(prefix, meta) {
   if (!meta) return;
   fillFields(prefix, PANES[prefix], meta);
-  restoreKnobs('postprocess', prefix, meta);
+  for (const set of flowOfPrefix(prefix).knobs) {
+    restoreKnobs(set, prefix, meta[set] || meta);
+  }
   updateFinalRes(prefix);
 }
 
-bindSwap('swap', 'width', 'height');
-bindSwap('edit_swap', 'edit_width', 'edit_height');
+/* --------------------------------------------------------- what the loaded model says */
 
-$('download').addEventListener('click', () =>
-  download(currentUrl, `thenoise_${seedName(currentMeta, 'x')}.${(currentMeta && currentMeta.output_format) || 'png'}`));
+let modelHealth = null;
+let defaultsApplied = null;
+let defaultsWritten = {};
 
-let upscalerScales = {};
-
-async function loadUpscalers() {
-  let names = [];
-  const data = await fetchJSON('/upscalers');
-  if (data) {
-    names = (data.upscalers || []).sort();
-    upscalerScales = data.scales || {};
-    paintFill('upscalers', data);
+/* A recipe's defaults are ours to withdraw: a field the next recipe is silent about goes empty
+   rather than carrying the previous model's number. Anything else was typed, and stays. */
+function applyRecipeDefaults() {
+  const recipe = (modelHealth && modelHealth.recipe) || null;
+  const defaults = (modelHealth || {}).defaults || {};
+  if (recipe !== defaultsApplied) {
+    for (const [prefix, names] of Object.entries(PANES)) {
+      withdrawDefaults(prefix, names);
+      if (recipe) fillFields(prefix, names, defaults, 'recipe');
+    }
   }
-  for (const p of ['', 'edit_']) {
-    fillSelect($(p + 'pixel_upscaler'), names);
-  }
-  fillSelect($('upscaler_model'), names);
-  applyUpscalerDefaults();
-  const noUpscalers = names.length === 0;
-  $('no_upscaler').classList.toggle('hidden', !noUpscalers);
-  for (const p of ['', 'edit_']) {
-    $(p + 'pixel_upscaler_field').classList.toggle('hidden', noUpscalers);
-    updateFinalRes(p);
-  }
-  refreshForm();
+  defaultsApplied = recipe;
+  defaultsWritten = Object.fromEntries(
+    Object.entries(recipe ? defaults : {}).map(([one, value]) => [one, String(value)]));
 }
 
-initLora('');
-initLora('edit_');
-
-document.addEventListener('click', e => {
-  if (!e.target.closest('.lora-field')) {
-    document.querySelectorAll('.lora-ac.open').forEach(a => a.classList.remove('open'));
-  }
-});
-
-loadUpscalers();
-registerKnobs('postprocess', '/postprocess');
-loadKnobs('postprocess', ['', 'edit_']);
-
-const MODEL_VIEWS = ['generate', 'video', 'mesh', 'edit'];
-
-let mediumView = 'generate';
-let shownView = 'generate';
-function showView(view) {
-  shownView = view;
-  document.querySelectorAll('.view')
-    .forEach(v => v.classList.toggle('hidden', v.id !== 'view-' + view));
-  document.querySelectorAll('.tab[data-tab]')
-    .forEach(x => x.classList.toggle('active', x.dataset.tab === view));
-  $('generate_tab').classList.toggle('active', view === mediumView);
-}
-$('generate_tab').addEventListener('click', () => showView(mediumView));
-document.querySelectorAll('.tab[data-tab]').forEach(t =>
-  t.addEventListener('click', () => showView(t.dataset.tab)));
-function fillSamplers(names) {
-  if (!names || !names.length) return;
-  for (const id of ['sampler', 'edit_sampler', 'video_sampler', 'mesh_sampler']) {
-    const sel = $(id);
-    const keep = sel.value;
-    fillSelect(sel, names);
-    sel.value = keep === '' || names.includes(keep) ? keep : '';
+function withdrawDefaults(prefix, names) {
+  for (const name of names) {
+    const written = defaultsWritten[name];
+    const el = $(prefix + name);
+    if (el && written !== undefined && el.value === written) el.value = '';
   }
 }
 
-function fillAttention(methods) {
-  const words = (methods || []).filter((m) => m !== 'auto');
-  const choice = words.length >= 2;
-  for (const id of ['attention', 'edit_attention', 'video_attention', 'mesh_attention']) {
-    const sel = $(id);
+/* A menu the model answers, in every flow that asks it. One option is a fact, not a choice,
+   so the field goes with it. */
+function fillModelMenus(words, name) {
+  for (const flow of Object.values(FLOWS)) {
+    const sel = $(flow.prefix + name);
     if (!sel) continue;
     const keep = sel.value;
     fillSelect(sel, words);
-    sel.value = choice && words.includes(keep) ? keep : '';
-    $(id + '_field').classList.toggle('hidden', !choice);
-  }
-}
-
-let modelHealth = null;   /* the whole answer, for the model chip's own use */
-
-let defaultsApplied = null;   /* the recipe whose option values are in the panes */
-
-/* A recipe's own option values, written over the panes when it is resident: a model whose
-   recipe asks for 2048 should not be handed the 1024 the previous one left in the box. Keyed
-   to the recipe, so a page loading onto a model that is already loaded fills the fields once,
-   while a refresh that changes nothing leaves what was typed alone. `fillFields` knows this
-   source, which is what lets a recipe state a ladder shift a history entry may not echo. */
-function applyRecipeDefaults() {
-  const recipe = (modelHealth && modelHealth.recipe) || null;
-  const was = defaultsApplied;
-  defaultsApplied = recipe;
-  if (!recipe || recipe === was) return;
-  const defaults = modelHealth.defaults || {};
-  for (const [prefix, names] of Object.entries(PANES)) {
-    fillFields(prefix, names, defaults, 'recipe');
+    sel.value = words.includes(keep) || keep === '' ? keep : '';
+    $(flow.prefix + name + '_field').classList.toggle('hidden', words.length < 2);
   }
 }
 
@@ -179,7 +204,6 @@ async function applyModelState() {
   let models = null;
   let caps = {};
   let samplers = null;
-  let rgba = false;
   try {
     const res = await fetchOrGone('/health', undefined, PATIENCE);
     if (res.ok) {
@@ -188,7 +212,6 @@ async function applyModelState() {
       models = data.models || [];
       caps = data.capabilities || {};
       samplers = data.samplers || null;
-      rgba = (data.pixel_channels || 3) > 3;
     } else {
       modelHealth = null;
     }
@@ -196,37 +219,37 @@ async function applyModelState() {
     modelHealth = null;
   }
   const hasModel = models !== null && models.length > 0;
-  const noModel = models !== null && !hasModel;
-  const capable = (name) => models === null || !!caps[name];
+  MODEL_CAPS = caps;
   const video = caps.video || null;
   const mesh = caps.mesh || null;
-  const takesImage = models === null || !!caps.image?.i2i;
-  document.body.classList.toggle('rgba_out', rgba);
-  mediumView = hasModel ? (video ? 'video' : mesh ? 'mesh' : 'generate') : 'generate';
-  if (MODEL_VIEWS.includes(shownView)) showView(mediumView);
-  $('edit_tab').classList.toggle('hidden', mediumView !== 'generate');
-  $('no_model').classList.toggle('hidden', !noModel);
-  $('edit_no_model').classList.toggle('hidden', !noModel);
-  $('edit_no_support').classList.toggle('hidden', !hasModel || takesImage);
-  const kv = $('edit_kv_cache');
-  const hasKvCache = capable('kv_cache');
-  kv.disabled = !hasKvCache;
-  if (!hasKvCache) kv.value = '';
-  kv.title = hasKvCache ? '' : 'the loaded model has no reference-latent KV cache';
-  const method = $('edit_ref_method');
+  document.body.classList.toggle('rgba_out', (modelHealth?.pixel_channels || 3) > 3);
+  $('start').classList.toggle('hidden', hasModel);
+  showFlow(hasModel ? (video ? 'video' : mesh ? 'mesh' : 'image') : 'image');
+
+  showSlot('', 'refs', models === null || !!caps.image?.i2i);
+  eachField('kv_cache', (kv) => {
+    kv.disabled = !caps.kv_cache;
+    if (kv.disabled) kv.value = '';
+    kv.title = kv.disabled ? 'the loaded model has no reference-latent KV cache' : '';
+  });
   const methods = caps.ref_methods || [];
-  const picked = method.value;
-  method.replaceChildren(new Option('auto', ''), ...methods.map((m) => new Option(m, m)));
-  method.value = methods.includes(picked) ? picked : '';
-  method.disabled = methods.length < 2;
-  method.title = method.disabled
-    ? 'the loaded model has only one way with a reference' : '';
-  $('video_i2v_field').classList.toggle('hidden', !video?.i2v);
-  $('video_flf2v_field').classList.toggle('hidden', !video?.flf2v);
-  $('video_ref2v_field').classList.toggle('hidden', !video?.ref2v);
+  eachField('ref_method', (method) => {
+    const picked = method.value;
+    method.replaceChildren(new Option('auto', ''),
+      ...methods.map((m) => new Option(m, m)));
+    method.value = methods.includes(picked) ? picked : '';
+    method.disabled = methods.length < 2;
+    method.title = method.disabled ? 'the loaded model has only one way with a reference' : '';
+  });
+
+  showSlot('video_', 'first', !!video?.i2v);
+  showSlot('video_', 'last', !!video?.flf2v);
+  showSlot('video_', 'guides', !!video?.ref2v);
+
   const views = (mesh && mesh.mv2d) || 1;
-  $('mesh_file').multiple = views > 1;
-  $('mesh_views_hint').classList.toggle('hidden', views < 2);
+  showSlot('mesh_', 'views', models === null || !!mesh?.i2d || views > 1,
+    {many: views > 1});
+
   const shapeFields = caps.mesh_fields || {};
   for (const [prefix, names] of Object.entries(PANES)) {
     for (const name of names) {
@@ -238,74 +261,65 @@ async function applyModelState() {
       }
     }
   }
-  const up = caps.upscale || null;
-  latentPass = up && up.passes && up.passes.length
-    ? { scale: up.passes[0].scale, default: !!up.default } : null;
-  for (const p of ['', 'edit_', 'video_']) {
-    $(p + 'upscale_field').classList.toggle('hidden', !latentPass);
-    /* The refine knobs say what to do with the grown latent; with no latent pass nothing
-       grows. */
-    for (const [name, field] of Object.entries(FIELDS)) {
-      if (field.onlyWith !== 'latent pass' || !$(p + name + '_field')) continue;
-      $(p + name + '_field').classList.toggle('hidden', !latentPass);
-    }
-    if (!latentPass) {
-      // A knob left filled would ask this model for the pass it does not have.
-      $(p + 'upscale').value = '';
-      $(p + 'refine_steps').value = '';
-      $(p + 'refine_denoise').value = '';
-      $(p + 'refine_sigmas').value = '';
-    }
-  }
-  fillSamplers(samplers);
-  fillAttention(caps.attention_methods);
+  if (samplers) fillModelMenus(samplers, 'sampler');
+  fillModelMenus((caps.attention_methods || []).filter((m) => m !== 'auto'), 'attention');
   applyRecipeDefaults();
   refreshForm();
-  updateFinalRes('');
-  updateEditFinalRes();
-  RES_PREVIEW.forEach((refresh) => refresh());
+  for (const flow of Object.values(FLOWS)) updateFinalRes(flow.prefix);
 }
-applyModelState();
-const genJob = { id: null };
-const GEN_PROGRESS = { root: 'genprogress', label: 'genprogress_label', bar: 'genbar',
-  labels: { conditioning: 'reading the prompt', sampling: 'drawing',
-            decoding: 'finishing the image' } };
-$('generate').addEventListener('click', () => {
-  if (!checkPane('', PANES[''], paneFail('timer', 'timer_text'))) return;
-  runQueuedJob({
-    job: genJob,
-    submit: '/jobs/text2image',
-    body: collectSettings(''),
-    btn: $('generate'),
-    cancelBtn: $('gencancel'),
-    overlay: $('overlay'),
-    timerEl: 'timer',
-    timerTextEl: 'timer_text',
-    progress: GEN_PROGRESS,
-    onArtifact: async (blob) => {
-      currentUrl = URL.createObjectURL(blob);
-      setStageActions($('download'), $('info_btn'), true);
-      showResult('image', 'placeholder', currentUrl);
-      const meta = await decodeMeta(blob, 'generation_data');
-      if (meta) meta.output_format = blobExt(blob);
-      currentMeta = meta;
-      renderInfo(meta);
-      genHist.add(currentUrl, meta);
-    },
-  });
-});
-$('gencancel').addEventListener('click', () => cancelJob(genJob, $('gencancel')));
+
+/* --------------------------------------------------------------------- the Upscale view */
+
+let upscalerScales = {};
 let uInputB64 = null;
 let uInputDims = null;
 let uOutUrl = null;
 let uOutMeta = null;
+
+async function loadUpscalers() {
+  const data = await fetchJSON('/upscalers');
+  const names = data ? (data.upscalers || []).sort() : [];
+  upscalerScales = (data && data.scales) || {};
+  if (data) paintFill('upscalers', data);
+  fillSelect($('upscaler_model'), names);
+  applyUpscalerDefaults();
+  $('no_upscaler').classList.toggle('hidden', names.length > 0);
+}
+
+function updateUpscaleFactor() {
+  $('u_factor_val').textContent = (parseFloat($('u_factor').value) || 1).toFixed(2);
+  renderRes($('u_final_res'), uInputDims && uInputDims.w, uInputDims && uInputDims.h,
+    parseFloat($('u_factor').value) || 1);
+}
+
+function applyUpscalerDefaults() {
+  const scale = upscalerScales[$('upscaler_model').value];
+  if (scale) $('u_factor').value = scale;
+  clampSlider($('u_factor'), ($('upscaler_model').value ? upscalerScales[$('upscaler_model').value] : 0) || 2);
+  updateUpscaleFactor();
+}
+
+function renderUpscaleInfo() {
+  const rows = [['Input resolution',
+    uInputDims ? uInputDims.w + ' × ' + uInputDims.h : '—', '']];
+  const out = $('u_img');
+  if (out.naturalWidth) {
+    rows.push(['Output resolution', out.naturalWidth + ' × ' + out.naturalHeight, '']);
+  }
+  if (uOutMeta) {
+    rows.push(['Upscaler model', uOutMeta.upscaler_model, '']);
+    rows.push(['Upscale factor', uOutMeta.upscale_factor, '']);
+  }
+  renderInfoRows(rows);
+}
+
 async function loadUpscaleFile(file) {
   const image = await readImageFile(file);
   if (!image) return;
   uInputB64 = image.b64;
   uInputDims = image.dims;
-  updateUpscaleTabFactor();
-  if (uOutUrl) { URL.revokeObjectURL(uOutUrl); uOutUrl = null; }
+  if (uOutUrl) URL.revokeObjectURL(uOutUrl);
+  uOutUrl = null;
   uOutMeta = null;
   setStageActions($('udownload'), $('uinfo_btn'), false);
   showInputPreview(image.dataUrl, file, {
@@ -315,37 +329,11 @@ async function loadUpscaleFile(file) {
   $('upscale_run').disabled = false;
   applyUpscalerDefaults();
 }
+
 bindDropzone('dropzone', 'file', files => loadUpscaleFile(files[0]));
-function updateUpscaleTabFactor() {
-  const factor = parseFloat($('u_factor').value) || 1;
-  $('u_factor_val').textContent = factor.toFixed(2);
-  renderRes($('u_final_res'),
-    uInputDims && uInputDims.w, uInputDims && uInputDims.h, factor);
-}
-function updateUpscaleTabMax() {
-  const model = $('upscaler_model').value;
-  const max = model ? (upscalerScales[model] || 2) : 1;
-  clampSlider($('u_factor'), max);
-  updateUpscaleTabFactor();
-}
-function applyUpscalerDefaults() {
-  const model = $('upscaler_model').value;
-  const scale = upscalerScales[model];
-  if (scale) $('u_factor').value = scale;
-  updateUpscaleTabMax();
-}
-$('u_factor').addEventListener('input', updateUpscaleTabFactor);
+$('u_factor').addEventListener('input', updateUpscaleFactor);
 $('upscaler_model').addEventListener('change', applyUpscalerDefaults);
-function renderUpscaleInfo(meta) {
-  const rows = [['Input resolution', uInputDims ? uInputDims.w + ' × ' + uInputDims.h : '—', '']];
-  const up = $('u_img');
-  if (up.naturalWidth) rows.push(['Output resolution', up.naturalWidth + ' × ' + up.naturalHeight, '']);
-  if (meta) {
-    rows.push(['Upscaler model', meta.upscaler_model, '']);
-    rows.push(['Upscale factor', meta.upscale_factor, '']);
-  }
-  renderInfoRows(rows);
-}
+
 $('upscale_run').addEventListener('click', () => {
   const model = $('upscaler_model').value;
   const factor = Math.max(1, parseFloat($('u_factor').value) || 1);
@@ -355,133 +343,94 @@ $('upscale_run').addEventListener('click', () => {
     return;
   }
   runWithBusy({
-    btn: $('upscale'),
+    btn: $('upscale_run'),
     overlay: $('uoverlay'),
     timerEl: 'utimer',
     timerTextEl: 'utimer_text',
-    request: async () => {
-      return await postJSON('/upscale', {
-        image_b64: uInputB64,
-        upscale_factor: factor,
-        pixel_upscaler: model,
-      });
-    },
+    request: () => postJSON('/upscale', {
+      image_b64: uInputB64, upscale_factor: factor, pixel_upscaler: model,
+    }),
     onSuccess: async (blob) => {
       if (uOutUrl) URL.revokeObjectURL(uOutUrl);
       uOutUrl = URL.createObjectURL(blob);
       showOutputPreview('usingle', 'uresult', 'uplaceholder', 'u_img', uOutUrl);
       setStageActions($('udownload'), $('uinfo_btn'), true);
       uOutMeta = await decodeMeta(blob, 'upscale_data');
-      renderUpscaleInfo(uOutMeta);
+      renderUpscaleInfo();
     },
   });
 });
-$('udownload').addEventListener('click', () => {
-  download(uOutUrl, 'upscaled.png');
-});
-let eOutUrl = null;
-let eOutMeta = null;
-function addEditRefs(files) {
-  [...files].forEach(async file => {
-    const image = await readImageFile(file);
-    if (!image) return;
-    editRefs.push({ ...image, name: file.name });
-    renderEditRefs();
-    resetEditResult();
-    updateEditFinalRes();
-  });
+
+$('udownload').addEventListener('click', () => download(uOutUrl, 'upscaled.png'));
+$('uinfo_btn').addEventListener('click', () => openInfo('Upscale info', renderUpscaleInfo));
+
+/* ------------------------------------------------------------------------- the top bar */
+
+let shownView = 'generate';
+
+function showView(view) {
+  shownView = view;
+  document.querySelectorAll('.view')
+    .forEach(v => v.classList.toggle('hidden', v.id !== 'view-' + view));
+  document.querySelectorAll('.bar-tabs .tab')
+    .forEach(x => x.classList.toggle('active', x.dataset.tab === view));
+  $('generate_tab').classList.toggle('active', view === 'generate');
 }
-function renderEditRefs() {
-  const box = $('edit_refs');
-  box.innerHTML = '';
-  editRefs.forEach((r, i) => {
-    const div = addThumb(box, {
-      src: r.dataUrl, alt: 'reference ' + (i + 1), cls: i === 0 ? 'first' : '',
-      title: r.name + (i === 0 ? ' (sets output size)' : ''),
-      onRemove: () => {
-        editRefs.splice(i, 1);
-        renderEditRefs();
-        resetEditResult();
-        updateEditFinalRes();
-      },
-    });
-    if (i === 0) {
-      const badge = document.createElement('span');
-      badge.className = 'first-badge';
-      badge.textContent = '1st';
-      div.appendChild(badge);
-    }
-  });
-}
-function resetEditResult() {
-  eOutUrl = null;
-  eOutMeta = null;
-  setStageActions($('edownload'), $('einfo_btn'), false);
-  hideResult('e_img', 'eplaceholder');
-  $('edit_btn').disabled = editRefs.length === 0;
-}
-bindDropzone('edit_dropzone', 'edit_file', addEditRefs);
-document.addEventListener('paste', e => {
-  if ($('view-edit').classList.contains('hidden')) return;
-  const images = [...(e.clipboardData?.items || [])]
-    .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
-    .map(item => item.getAsFile())
-    .filter(Boolean);
-  if (!images.length) return;
-  e.preventDefault();
-  addEditRefs(images);
-});
-const editHist = makeHistory({
-  containerId: 'ehistory_items', rootId: 'ehistory', alt: 'edit',
-  onSelect: (item) => {
-    eOutUrl = item.url;
-    eOutMeta = item.meta;
-    showResult('e_img', 'eplaceholder', item.url);
-    renderInfo(item.meta, PANES.edit_);
-    applySettings('edit_', item.meta);
-    setStageActions($('edownload'), $('einfo_btn'), true);
-  },
-});
-function editExtras() {
-  return {
-    image: editRefs.length === 1 ? editRefs[0].b64 : editRefs.map(r => r.b64),
+
+document.querySelectorAll('.bar-tabs .tab').forEach(t =>
+  t.addEventListener('click', () => showView(t.dataset.tab)));
+
+function initMenu() {
+  const pop = $('menu_pop');
+  const shown = () => !pop.classList.contains('hidden');
+  const set = (on) => {
+    pop.classList.toggle('hidden', !on);
+    $('menu_btn').setAttribute('aria-expanded', on ? 'true' : 'false');
   };
-}
-const editJob = { id: null };
-const EDIT_PROGRESS = { root: 'editprogress', label: 'editprogress_label', bar: 'editbar',
-  labels: { conditioning: 'reading the image', sampling: 'redrawing',
-            decoding: 'finishing the image' } };
-$('edit_btn').addEventListener('click', () => {
-  if (editRefs.length === 0) return;
-  if (!checkPane('edit_', PANES.edit_, paneFail('etimer', 'etimer_text'))) return;
-  runQueuedJob({
-    job: editJob,
-    submit: '/jobs/edit',
-    body: collectSettings('edit_', editExtras()),
-    btn: $('edit_btn'),
-    cancelBtn: $('editcancel'),
-    overlay: $('eoverlay'),
-    timerEl: 'etimer',
-    timerTextEl: 'etimer_text',
-    progress: EDIT_PROGRESS,
-    onArtifact: async (blob) => {
-      eOutUrl = URL.createObjectURL(blob);
-      showResult('e_img', 'eplaceholder', eOutUrl);
-      setStageActions($('edownload'), $('einfo_btn'), true);
-      eOutMeta = await decodeMeta(blob, 'edit_data');
-      if (eOutMeta) eOutMeta.output_format = blobExt(blob);
-      renderInfo(eOutMeta, PANES.edit_);
-      editHist.add(eOutUrl, eOutMeta);
-    },
+  $('menu_btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    set(!shown());
   });
-});
-$('editcancel').addEventListener('click', () => cancelJob(editJob, $('editcancel')));
-$('edownload').addEventListener('click', () =>
-  download(eOutUrl, `thenoise_edit_${seedName(eOutMeta, 'x')}.${(eOutMeta && eOutMeta.output_format) || 'png'}`));
-$('info_btn').addEventListener('click', () => openInfo('Image info', () => renderInfo(currentMeta)));
-$('uinfo_btn').addEventListener('click', () => openInfo('Upscale info', () => renderUpscaleInfo(uOutMeta)));
-$('einfo_btn').addEventListener('click', () =>
-  openInfo('Edit info', () => renderInfo(eOutMeta, PANES.edit_)));
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#menu_pop')) set(false);
+  });
+}
+
+const START_CARDS = [
+  {intent: 'image', icon: 'image', label: 'Image'},
+  {intent: 'video', icon: 'video', label: 'Video'},
+  {intent: 'mesh', icon: 'shapes', label: 'Shape'},
+  {view: 'upscale', icon: 'image-up', label: 'Upscale', title: 'Make a picture you already have bigger'},
+  {view: 'controlmap', icon: 'layers', label: 'Map', title: 'Edges, depth or pose, out of a picture'},
+];
+
+function initIntents() {
+  $('start').innerHTML = `<div class="start-ask">What do you want to make?</div>
+    <div class="start-cards">${START_CARDS.map((one) => `<button class="start-card ctrl"${
+      one.intent ? ` data-intent="${one.intent}"` : ` data-view="${one.view}"`} ${
+      one.title ? `title="${one.title}"` : ''}>
+      ${icon(one.icon)}<span>${one.label}</span>
+    </button>`).join('')}</div>
+    <div class="start-hint">Nothing is loaded — or start the server with
+      <span class="kbd">--recipe NAME</span></div>`;
+  for (const btn of $('start').querySelectorAll('[data-intent]')) {
+    btn.addEventListener('click', () => chooseModel(btn.dataset.intent));
+  }
+  for (const btn of $('start').querySelectorAll('[data-view]')) {
+    btn.addEventListener('click', () => showView(btn.dataset.view));
+  }
+}
+
+/* --------------------------------------------------------------------------- boot */
+
+for (const flow of Object.values(FLOWS)) bindFlow(flow.prefix);
+initMenu();
+initIntents();
 $('info_modal_close').addEventListener('click', closeInfo);
 $('info_backdrop').addEventListener('click', closeInfo);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeInfo(); });
+
+loadUpscalers();
+registerKnobs('postprocess', '/postprocess');
+loadKnobs('postprocess', ['']);
+applyModelState();

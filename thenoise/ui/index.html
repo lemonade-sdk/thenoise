@@ -10,334 +10,36 @@
 </head>
 <body>
 
-<div class="tabs">
+<header class="bar">
   <img class="logo" src="static/logo.png" alt="TheNoise" title="TheNoise">
-  <button class="tab ctrl active" id="generate_tab">Generate</button>
-  <button class="tab ctrl" id="edit_tab" data-tab="edit">Edit</button>
-  <button class="tab ctrl" data-tab="upscale">Upscale</button>
-  <button class="tab ctrl" data-tab="controlmap">Control Maps</button>
+  <nav class="bar-tabs">
+    <button class="tab ctrl active" id="generate_tab">Generate</button>
+    <button class="tab ctrl" data-tab="upscale">Upscale</button>
+    <button class="tab ctrl" data-tab="controlmap">Control Maps</button>
+  </nav>
   <button class="model-chip" id="model_chip" title="Which model is loaded, and the one to load instead">
     <span class="model-dot" aria-hidden="true"></span>
     <span id="model_chip_name">no model</span>
     <span class="model-chip-state" id="model_chip_state"></span>
     <span class="model-caret" aria-hidden="true">&#9662;</span>
   </button>
-  <div class="tabs-prefs">
-    <button class="pref-btn ctrl" id="sidebar_toggle" title="Move the sidebar to the other side"
-      aria-label="Move the sidebar to the other side">
-      <span class="pref-icon" id="sidebar_icon">&#8680;</span>
-      <span id="sidebar_label">Left</span>
+  <button class="menu-btn ctrl" id="menu_btn" aria-label="Preferences"
+    aria-expanded="false" title="Preferences">&#9776;</button>
+  <div class="menu hidden" id="menu_pop">
+    <button class="menu-item ctrl" id="theme_toggle">
+      <span class="menu-icon" id="theme_icon"></span><span id="theme_label">Dark</span>
     </button>
-    <button class="pref-btn ctrl" id="theme_toggle" title="Toggle light / dark theme"
-      aria-label="Toggle light / dark theme">
-      <span class="pref-icon" id="theme_icon"></span>
-      <span id="theme_label">Dark</span>
+    <button class="menu-item ctrl" id="sidebar_toggle">
+      <span class="menu-icon" id="sidebar_icon">&#8680;</span><span id="sidebar_label">Left</span>
     </button>
   </div>
-</div>
+</header>
 
 <div class="views">
 <div class="view" id="view-generate">
-<div class="no-model hidden" id="no_model">
-  <div class="no-model-title">Image generation is not available</div>
-  <div class="no-model-sub">No model loaded. Pick one with the model chooser above, or
-    start the server with <span class="kbd">--recipe NAME</span> — or
-    <span class="kbd">--dit</span>, <span class="kbd">--vae</span> and
-    <span class="kbd">--text-encoder</span>.</div>
-  <button class="btn small" data-open-models>Choose a model</button>
-</div>
-<aside class="sidebar" data-pane="">
-  <div class="group" data-fields="prompt" data-tail="prompt"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="canvas"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="sampling" data-tail="sampling"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="upscale" data-tail="upscale"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="output"></div>
-
-  <div class="divider"></div>
-
-  <details class="collapse" data-pref="thenoise-postprocess-open">
-    <summary class="label">Post-processing <span class="collapse-note" id="postprocess_note"></span></summary>
-    <div class="group" id="postprocess_controls"></div>
-  </details>
-
-  <button class="btn" id="generate">Generate</button>
-</aside>
-
-<main class="main">
-  <div class="stage" id="stage">
-    <div class="placeholder" id="placeholder">Enter a prompt and click <span class="kbd">Generate</span></div>
-    <img id="image" alt="generated" style="display:none">
-    <div class="actions">
-      <button class="dl ctrl" id="download" disabled title="Download PNG">&#8595; Download</button>
-      <button class="dl ctrl" id="gencancel" disabled title="Cancel the running job">&#10005; Cancel</button>
-      <button class="info ctrl" id="info_btn" disabled title="Image info" aria-label="Image info">&#9432;</button>
-    </div>
-    <div class="overlay hidden" id="overlay">
-      <div class="spinner"></div>
-    </div>
-  </div>
-
-  <div class="job-progress hidden" id="genprogress">
-    <span class="job-progress-label" id="genprogress_label"></span>
-    <div class="job-track"><div class="job-bar" id="genbar"></div></div>
-  </div>
-
-  <div class="timer" id="timer"><span class="dot"></span><span id="timer_text">idle</span></div>
-
-  <div class="history hidden" id="history">
-    <div class="history-head label">History</div>
-    <div class="history-items" id="history_items"></div>
-  </div>
-</main>
-</div>
-
-<div class="view hidden" id="view-edit">
-<div class="no-model hidden" id="edit_no_model">
-  <div class="no-model-title">Edit is not available</div>
-  <div class="no-model-sub">No model loaded. Pick one with the model chooser above, or
-    start the server with <span class="kbd">--recipe NAME</span>.</div>
-  <button class="btn small" data-open-models>Choose a model</button>
-</div>
-<div class="no-model hidden" id="edit_no_support">
-  <div class="no-model-title">Edit is not available</div>
-  <div class="no-model-sub">The loaded model does not support image editing.</div>
-</div>
-<aside class="sidebar" data-pane="edit_">
-  <div class="group">
-    <div class="field">
-      <label class="label" for="edit_file">Reference image(s)</label>
-      <div class="dropzone" id="edit_dropzone">
-        <input type="file" id="edit_file" accept="image/*" multiple hidden>
-        <div class="dz-hint" id="edit_dz_hint">Drag &amp; drop images here, <span class="kbd">click to browse</span>, or paste with <span class="kbd">Ctrl/⌘+V</span></div>
-      </div>
-      <div class="ref-thumbs" id="edit_refs"></div>
-    </div>
-    <div data-tail="reference"></div>
-  </div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="prompt" data-tail="prompt"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="canvas"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="sampling" data-tail="sampling"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="upscale" data-tail="upscale"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="output"></div>
-
-  <div class="divider"></div>
-
-  <details class="collapse" data-pref="thenoise-postprocess-open">
-    <summary class="label">Post-processing <span class="collapse-note" id="edit_postprocess_note"></span></summary>
-    <div class="group" id="edit_postprocess_controls"></div>
-  </details>
-
-  <button class="btn" id="edit_btn" disabled>Edit</button>
-</aside>
-
-<main class="main">
-  <div class="stage" id="estage">
-    <div class="placeholder" id="eplaceholder">Add reference image(s) and a prompt, then click <span class="kbd">Edit</span></div>
-    <img id="e_img" alt="edited" style="display:none">
-    <div class="actions">
-      <button class="dl ctrl" id="edownload" disabled title="Download PNG">&#8595; Download</button>
-      <button class="dl ctrl" id="editcancel" disabled title="Cancel the running job">&#10005; Cancel</button>
-      <button class="info ctrl" id="einfo_btn" disabled title="Edit info" aria-label="Edit info">&#9432;</button>
-    </div>
-    <div class="overlay hidden" id="eoverlay"><div class="spinner"></div></div>
-  </div>
-
-  <div class="job-progress hidden" id="editprogress">
-    <span class="job-progress-label" id="editprogress_label"></span>
-    <div class="job-track"><div class="job-bar" id="editbar"></div></div>
-  </div>
-
-  <div class="timer" id="etimer"><span class="dot"></span><span id="etimer_text">idle</span></div>
-
-  <div class="history hidden" id="ehistory">
-    <div class="history-head label">History</div>
-    <div class="history-items" id="ehistory_items"></div>
-  </div>
-</main>
-</div>
-
-<div class="view hidden" id="view-video">
-<aside class="sidebar" data-pane="video_">
-  <div class="frame-fields">
-    <div class="field" id="video_i2v_field">
-      <label class="label" for="video_file">Initial frame <span class="hint">optional</span></label>
-      <div class="dropzone" id="video_dropzone">
-        <input type="file" id="video_file" accept="image/*" hidden>
-        <div class="dz-hint" id="video_dz_hint">Drag &amp; drop an image here or <span class="kbd">click to browse</span></div>
-        <div class="dz-name" id="video_dz_name" style="display:none"></div>
-      </div>
-      <div class="ref-thumbs" id="video_refs"></div>
-    </div>
-
-    <div class="field hidden" id="video_flf2v_field">
-      <label class="label" for="video_end_file">Last frame <span class="hint">optional</span></label>
-      <div class="dropzone" id="video_end_dropzone">
-        <input type="file" id="video_end_file" accept="image/*" hidden>
-        <div class="dz-hint" id="video_end_dz_hint">Drag &amp; drop an image here or <span class="kbd">click to browse</span></div>
-        <div class="dz-name" id="video_end_dz_name" style="display:none"></div>
-      </div>
-      <div class="ref-thumbs" id="video_end_refs"></div>
-    </div>
-
-    <div class="field hidden" id="video_ref2v_field">
-      <label class="label" for="video_ref_file">References <span class="hint">optional</span></label>
-      <div class="dropzone" id="video_ref_dropzone">
-        <input type="file" id="video_ref_file" accept="image/*,video/*,audio/*" multiple hidden>
-        <div class="dz-hint" id="video_ref_dz_hint">Pictures, clips or sounds the clip should look like, without being frames of it — drag &amp; drop or <span class="kbd">click to browse</span></div>
-      </div>
-      <div class="ref-thumbs" id="video_ref_refs"></div>
-    </div>
-  </div>
-
-  <div class="group" data-fields="prompt" data-tail="prompt"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="canvas"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="length" data-tail="length"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="sampling" data-tail="sampling"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="upscale" data-tail="upscale"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="output"></div>
-
-  <button class="btn" id="video_generate">Generate video</button>
-</aside>
-
-<main class="main">
-  <div class="stage" id="vstage">
-    <div class="placeholder" id="vplaceholder">Enter a prompt and click <span class="kbd">Generate video</span></div>
-    <video id="v_video" controls playsinline style="display:none"></video>
-    <div class="actions">
-      <button class="dl ctrl" id="vdownload" disabled title="Download video">&#8595; Download</button>
-      <button class="dl ctrl" id="vcancel" disabled title="Cancel the running job">&#10005; Cancel</button>
-      <button class="info ctrl" id="vinfo_btn" disabled title="Video info" aria-label="Video info">&#9432;</button>
-    </div>
-    <div class="overlay hidden" id="voverlay"><div class="spinner"></div></div>
-  </div>
-
-  <div class="job-progress hidden" id="v_progress">
-    <span class="job-progress-label" id="v_progress_label"></span>
-    <div class="job-track"><div class="job-bar" id="v_bar"></div></div>
-  </div>
-
-  <div class="timer" id="vtimer"><span class="dot"></span><span id="vtimer_text">idle</span></div>
-
-  <div class="history hidden" id="vhistory">
-    <div class="history-head label">History</div>
-    <div class="history-items" id="vhistory_items"></div>
-  </div>
-</main>
-</div>
-
-<div class="view hidden" id="view-mesh">
-<aside class="sidebar" data-pane="mesh_">
-  <div class="field">
-    <label class="label" for="mesh_file">Reference image</label>
-    <div class="dropzone" id="mesh_dropzone">
-      <input type="file" id="mesh_file" accept="image/*" hidden>
-      <div class="dz-hint" id="mesh_dz_hint">Drag &amp; drop an image here or <span class="kbd">click to browse</span></div>
-      <div class="dz-name" id="mesh_dz_name" style="display:none"></div>
-    </div>
-    <div class="ref-thumbs" id="mesh_refs"></div>
-    <div class="hint hidden" id="mesh_views_hint">Views of one shape: front, left, back, right.</div>
-  </div>
-
-  <div class="group" data-fields="prompt" data-tail="prompt"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="shape"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="sampling" data-tail="sampling"></div>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="surface" data-tail="surface"></div>
-
-  <div class="divider"></div>
-
-  <details class="collapse" data-pref="thenoise-postprocess-open">
-    <summary class="label">Finish <span class="collapse-note" id="mesh_finish_note"></span></summary>
-    <div class="group" id="mesh_finish_controls"></div>
-  </details>
-
-  <div class="divider"></div>
-
-  <div class="group" data-fields="output" data-tail="output"></div>
-
-  <button class="btn" id="mesh_generate">Generate shape</button>
-</aside>
-
-<main class="main">
-  <div class="stage" id="mesh_stage">
-    <div class="placeholder" id="meshplaceholder">Drop an image and click <span class="kbd">Generate shape</span></div>
-    <div class="stage-file stage-mesh" id="mesh_out">
-      <canvas id="mesh_view" class="mesh-view" tabindex="0"
-              aria-label="The shape. Drag or use the arrow keys to turn it, plus and minus to zoom, zero to frame it again."></canvas>
-      <div class="stage-file-name" id="mesh_out_name"></div>
-      <div class="stage-file-note" id="mesh_out_note"></div>
-    </div>
-    <div class="actions">
-      <button class="ctrl" id="mesh_wire" disabled title="Overlay the triangles" aria-pressed="false">&#9651; Wireframe</button>
-      <button class="dl ctrl" id="mesh_download" disabled title="Download the mesh">&#8595; Download</button>
-      <button class="dl ctrl" id="mesh_cancel" disabled title="Cancel the running job">&#10005; Cancel</button>
-      <button class="info ctrl" id="mesh_info_btn" disabled title="Shape info" aria-label="Shape info">&#9432;</button>
-    </div>
-    <div class="overlay hidden" id="mesh_overlay"><div class="spinner"></div></div>
-  </div>
-
-  <div class="job-progress hidden" id="mesh_progress">
-    <span class="job-progress-label" id="mesh_progress_label"></span>
-    <div class="job-track"><div class="job-bar" id="mesh_bar"></div></div>
-  </div>
-
-  <div class="timer" id="mesh_timer"><span class="dot"></span><span id="mesh_timer_text">idle</span></div>
-
-  <div class="history hidden" id="mesh_history">
-    <div class="history-head label">History</div>
-    <div class="history-items" id="mesh_history_items"></div>
-  </div>
-</main>
+  <!-- A medium here chooses which models the chooser lists. -->
+  <div class="start hidden" id="start"></div>
+  <div id="flows"></div>
 </div>
 
 <div class="view hidden" id="view-upscale">
@@ -371,7 +73,6 @@
     </div>
     <div class="hint" id="upscaler_fill_note"></div>
   </div>
-
 
   <div class="range">
     <div class="range-head">
@@ -429,7 +130,6 @@
     </div>
     <div class="hint" id="cm_fill_note"></div>
   </div>
-
 
   <div class="field" id="cm_model_field">
     <label class="label" for="cm_model">Method</label>
@@ -492,6 +192,12 @@
       <span class="timer" id="model_timer"><span class="dot"></span><span id="model_timer_text"></span></span>
     </div>
 
+    <div class="model-tags" id="model_tags">
+      <button class="medium-tag ctrl" data-medium="image">image</button>
+      <button class="medium-tag ctrl" data-medium="video">video</button>
+      <button class="medium-tag ctrl" data-medium="mesh">mesh</button>
+    </div>
+
     <div class="model-search">
       <input type="search" id="model_search" autocomplete="off" spellcheck="false"
              placeholder="name, family or kind" aria-label="Filter the recipes">
@@ -513,8 +219,11 @@
   </div>
 </div>
 
+<script src="static/js/icons.js"></script>
 <script src="static/js/lora.js"></script>
 <script src="static/js/fields.js"></script>
+<script src="static/js/slots.js"></script>
+<script src="static/js/flows.js"></script>
 <script src="static/js/helpers.js"></script>
 <script src="static/js/app.js"></script>
 <script src="static/js/model.js"></script>

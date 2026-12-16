@@ -17,6 +17,20 @@ function splitLoraLine(line, roles) {
   return loraRoleNames(roles).includes(role) ? [role, spec] : [null, line];
 }
 
+function loraRefusals(value, roles) {
+  if (!roles || !roles.length) return [];
+  const missing = [];
+  for (const line of value.split('\n')) {
+    const named = line.trim().match(LORA_LINE);
+    if (!named) continue;
+    const spec = named[2].trim();
+    if (!spec || JUST_A_NUMBER.test(spec) || roles.includes(named[1])) continue;
+    if (!missing.includes(named[1])) missing.push(named[1]);
+  }
+  return missing.map((one) => `LoRA part '${one}' is not in this model, which takes ${
+    roles.join(', ')}`);
+}
+
 function parseLora(value, roles) {
   const lines = value.trim() ? value.split('\n').map(one => one.trim()).filter(Boolean) : [];
   if (!lines.length) return null;

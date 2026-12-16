@@ -1,0 +1,250 @@
+"""What the Generate page shows per medium, in a real DOM.
+
+Temporary scaffolding for the UI restructure (one flow whose settings are tabs, dropzones in
+Main, the start screen). It boots the shipped scripts in jsdom against stand-in routes, so it
+catches what is invisible until a browser is open: an exception in the boot path, a field a
+flow counts but never renders, a tab that opens on another tab's settings, a medium whose
+options survive a model switch. Once the flows are hand-verified on a real model these go away.
+
+Needs node and jsdom outside the repository:
+    npm install --prefix /tmp/domtest jsdom
+Point JSDOM_PATH somewhere else to override.
+"""
+import json
+import os
+import shutil
+import subprocess
+from functools import lru_cache
+from pathlib import Path
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parent.parent
+_HARNESS = _ROOT / "tests" / "ui_dom.js"
+JSDOM = os.environ.get("JSDOM_PATH", "/tmp/domtest/node_modules/jsdom")
+MEDIUMS = ("image", "video", "mesh")
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("node") is None or not Path(JSDOM).exists(),
+    reason="needs node and jsdom (npm install --prefix /tmp/domtest jsdom)",
+)
+
+
+@lru_cache(maxsize=None)
+def _run(*flags: str) -> dict:
+    out = subprocess.run(["node", str(_HARNESS), *flags], capture_output=True, text=True,
+                         cwd=_ROOT, timeout=120)
+    assert out.returncode == 0, f"the harness exited {out.returncode}\n{out.stderr[-3000:]}"
+    try:
+        report = json.loads(out.stdout)
+    except json.JSONDecodeError:
+        raise AssertionError(f"the harness said nothing useful:\n{out.stdout[-3000:]}") from None
+    if "fatal" in report:
+        raise AssertionError(report["fatal"])
+    for name, state in _states(report):
+        _clean(name, state)
+    return report
+
+
+def _states(report: dict) -> list:
+    return [(name, report[name]) for name in ("first", "after_switch", "after_click")
+            if name in report]
+
+
+def _clean(where: str, state: dict) -> None:
+    """The page ran without a sound of its own, and asked for nothing it had not drawn."""
+    assert state["problems"] == [], f"{where}: the page errored or complained: {state['problems']}"
+    counted = {p: names for p, names in state["panes_without_input"].items() if names}
+    assert counted == {}, f"{where}: fields a pane counts but never draws: {counted}"
+    assert state["looked_but_absent"] == [], f"{where}: inputs looked for and not drawn: {state}"
+
+
+def _first(*flags: str) -> dict:
+    return _run(*flags)["first"]
+
+
+def _tab(state: dict, medium: str, tab_id: str) -> dict:
+    tabs = state["tabs"][medium]
+    found = [one for one in tabs if one["id"] == tab_id]
+    assert found, f"the {medium} flow has no {tab_id} tab, only {[o['id'] for o in tabs]}"
+    return found[0]
+
+
+def _open(state: dict, medium: str) -> list:
+    return [one["id"] for one in state["tabs"][medium] if one["panel"]]
+
+
+def _marked(state: dict, medium: str) -> list:
+    return [one["id"] for one in state["tabs"][medium] if one["active"]]
+
+
+def test_only_the_loaded_mediums_flow_is_offered():
+    for medium in MEDIUMS:
+        assert _first(medium)["flow_shown"] == [medium]
+
+
+def test_one_tab_is_open_and_only_its_panel_is_drawn():
+    """The bug: every panel left visible, so Main showed the whole flow at once."""
+    for medium in MEDIUMS:
+        state = _first(medium)
+        assert _marked(state, medium) == ["main"], f"{medium}: several tabs look chosen"
+        assert [one["id"] for one in state["tabs"][medium]
+                if one["aria_selected"] == "true"] == ["main"]
+        assert _open(state, medium) == ["main"], f"{medium}: several panels are drawn"
+
+
+def test_opening_a_tab_moves_the_panel_and_the_underline_together():
+    report = _run("image", "--click", "sampling")
+    before, after = report["first"], report["after_click"]
+    assert _marked(before, "image") == _open(before, "image") == ["main"]
+    assert _marked(after, "image") == _open(after, "image") == ["sampling"]
+
+
+def test_the_pictures_to_work_from_sit_with_the_words():
+    """A dropzone is an option of the same request, not a mode of its own."""
+    assert "refs" in _tab(_first("image"), "image", "main")["fields"]
+    video = _tab(_first("video"), "video", "main")["fields"]
+    assert {"first", "guides", "duration"} <= set(video), video
+    assert "views" in _tab(_first("mesh"), "mesh", "main")["fields"]
+    for medium in MEDIUMS:
+        ids = [one["id"] for one in _first(medium)["tabs"][medium]]
+        assert not {"editing", "refs"} & set(ids), f"{medium} still keeps its pictures apart"
+
+
+def test_a_clip_is_measured_in_the_main_options():
+    """Duration is how the user thinks about a clip; frames and fps are how the model does."""
+    state = _first("video")
+    assert "duration" in _tab(state, "video", "main")["fields"]
+    assert {"frames", "fps"} <= set(_tab(state, "video", "sampling")["fields"])
+
+
+def test_a_frame_the_model_cannot_take_is_not_offered():
+    """The stand-in video model has no first-and-last, so its last frame stays away."""
+    main = _tab(_first("video"), "video", "main")
+    assert "first" in main["fields"] and "last" not in main["fields"]
+
+
+def test_the_reference_knobs_sit_with_the_other_knobs():
+    """How references are conditioned is a sampling decision, not part of the ask."""
+    for medium in ("image", "video"):
+        state = _first(medium)
+        main = _tab(state, medium, "main")["fields"]
+        sampling = _tab(state, medium, "sampling")["fields"]
+        assert not {"ref_method", "kv_cache"} & set(main), f"{medium}: still in Main: {main}"
+        assert {"ref_method", "kv_cache", "attention"} <= set(sampling), f"{medium}: {sampling}"
+    assert _tab(_first("image"), "image", "sampling")["fields"][-1] == "attention"
+
+
+def test_a_choice_with_one_answer_is_a_fact_not_a_field():
+    """The second stand-in image model computes attention one way only, so the menu is not
+    asked; the same rule is why a model with a single reference method shows no choice."""
+    report = _run("image", "--switch", "other")
+    assert "attention" in _tab(report["first"], "image", "sampling")["fields"]
+    assert "attention" not in _tab(report["after_switch"], "image", "sampling")["fields"]
+
+
+def test_a_shown_tab_never_opens_on_nothing():
+    for medium in MEDIUMS:
+        for tab in _first(medium)["tabs"][medium]:
+            if tab["tab"]:
+                assert tab["fields"] or tab["knobs"], f"{medium}/{tab['id']} is empty"
+
+
+def test_the_shape_keeps_its_own_questions_apart():
+    state = _first("mesh")
+    assert "views" in _tab(state, "mesh", "main")["fields"]
+    assert {"steps", "sigmas"} <= set(_tab(state, "mesh", "sampling")["fields"])
+    assert _tab(state, "mesh", "post")["knobs"] > 0
+
+
+def test_with_no_model_the_page_asks_what_to_make():
+    state = _first("image", "--empty")
+    assert state["start_shown"]
+    assert state["start_cards"] == ["Image", "Video", "Shape", "Upscale", "Map"]
+
+
+def test_the_first_model_ends_the_question_and_opens_one_tab():
+    report = _run("image", "--empty", "--switch", "image")
+    assert report["first"]["start_shown"]
+    assert not report["after_switch"]["start_shown"]
+    assert _marked(report["after_switch"], "image") == _open(report["after_switch"], "image") \
+        == ["main"]
+
+
+def test_switching_models_leaves_the_other_mediums_options_behind():
+    report = _run("image", "--switch", "video")
+    before, after = report["first"], report["after_switch"]
+    assert after["flow_shown"] == ["video"]
+    assert "refs" in _tab(before, "image", "main")["fields"]
+    assert "duration" in _tab(after, "video", "main")["fields"]
+    assert _marked(after, "video") == _open(after, "video") == ["main"]
+
+
+def test_switching_to_a_shape_replaces_the_clip_options():
+    report = _run("video", "--switch", "mesh")
+    after = report["after_switch"]
+    assert after["flow_shown"] == ["mesh"]
+    assert "views" in _tab(after, "mesh", "main")["fields"]
+    assert "duration" not in _tab(after, "mesh", "main")["fields"]
+
+
+def test_a_new_recipe_withdraws_what_it_wrote_and_keeps_what_was_typed():
+    """The second stand-in image model gives no size and a different step count."""
+    report = _run("image", "--switch", "other")
+    before = _tab(report["first"], "image", "main")["values"]
+    after = _tab(report["after_switch"], "image", "main")["values"]
+    assert before["width"] == "1024"
+    assert after["width"] == "", "the previous model's size rode along"
+    assert after["prompt"] == "a lighthouse at dusk"
+    steps = _tab(report["after_switch"], "image", "sampling")["values"]["steps"]
+    assert steps == "40", steps
+
+
+def test_a_model_that_cannot_edit_loses_the_dropzone():
+    report = _run("image", "--switch", "other")
+    assert "refs" in _tab(report["first"], "image", "main")["fields"]
+    assert "refs" not in _tab(report["after_switch"], "image", "main")["fields"]
+
+
+def test_the_lora_box_says_which_parts_the_model_takes():
+    """Two experts take LoRAs separately; a one-part model must not look like it has two."""
+    assert _first("image")["lora_words"] == "3 in the pool, this model takes dit"
+    assert _first("video")["lora_words"] == "3 in the pool, this model takes dit, dit_low"
+
+
+def test_an_empty_lora_box_lists_the_pool():
+    report = _run("image", "--focus")
+    assert report["first"]["lora_ac"] == {"open": False, "items": 0}
+    assert report["after_focus"]["lora_ac"]["open"] is True
+    assert report["after_focus"]["lora_ac"]["items"] == 3
+
+
+def test_a_lora_for_a_part_this_model_lacks_stops_the_run():
+    report = _run("image", "--lora", "dit_low: style:0.8", "--run")
+    after = report["after_run"]
+    assert "dit_low" in after["status"] and "takes dit" in after["status"], after["status"]
+    sent = [one for one in after["requests"] if one.startswith("/jobs/")]
+    assert sent == [], f"the refused line went out anyway: {sent}"
+
+
+def test_a_lora_the_model_can_take_is_sent():
+    report = _run("image", "--lora", "style:0.8", "--run")
+    assert "/jobs/text2image" in report["after_run"]["requests"]
+
+
+def test_the_low_expert_is_a_target_only_where_there_is_one():
+    """The same line is legitimate for Wan 2.2's two experts and a mistake for a one-part
+    model, and only the server knows which is loaded."""
+    line = "dit_low: 80s_fantasy_v11_wan_low_100:0.8"
+    two = _run("video", "--lora", line, "--run")
+    assert "LoRA part" not in two["after_run"]["status"], two["after_run"]["status"]
+    one = _run("image", "--lora", line, "--run")
+    assert "takes dit" in one["after_run"]["status"], one["after_run"]["status"]
+
+
+def test_a_page_that_has_not_asked_about_the_model_starts_no_lora_fight():
+    """With nothing resident `/lora` answers 503, so 'dit' is a guess and must not refuse."""
+    report = _run("image", "--empty", "--lora", "dit_low: style:0.8", "--run")
+    assert "LoRA part" not in report["after_run"]["status"], report["after_run"]["status"]
+    assert report["first"]["lora_words"] \
+        == "no LoRAs in the pool yet, load a model to know which part takes them"

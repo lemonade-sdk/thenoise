@@ -1,40 +1,28 @@
-/* The model chip: which model is resident, and the swap that changes it.
-
- A swap is a job and not a request — a load that has to fetch runs for minutes, and it waits
- for whatever the server is doing — so this pane follows a job rather than a response, and it
- adopts a swap it did not start: another tab, a curl, or one already running when the page
- loaded. `GET /jobs` is what makes that possible, which is why nothing is added to `/health`.
-*/
-
 const MODEL_STAGES = {
   queued: 'in line', downloading: 'fetching the checkpoints',
   loading: 'reading the weights', unloading: 'putting the model down',
   completed: 'done', canceled: 'canceled', failed: 'failed',
 };
 
-/* Weights already moving have no half-state to leave, so a cancel here would be a lie: the
-   button says so instead of dimming without a reason. */
 const UNCANCELLABLE = ['loading', 'unloading'];
 
-/* The three ways the server can be on its way somewhere else. */
 const BUSY_STATES = ['downloading', 'loading', 'unloading'];
 
-/* The run buttons a swap refuses. The pixel upscaler and the control maps are server
-   configuration, not the resident model, and stay clickable. */
-const RUN_BUTTONS = ['generate', 'edit_btn', 'video_generate', 'mesh_generate'];
+const RUN_BUTTONS = Object.values(FLOWS).map(one => one.prefix + 'run');
 
 const MODEL_CHIP_WORDS = { downloading: 'fetching', loading: 'loading',
   unloading: 'unloading' };
 
 const SWAP_POLL_MS = 3000;   /* how long a swap started elsewhere takes to show up */
 
-let modelsSeen = null;    /* the last GET /models */
-let swappingJob = null;   /* the swap this page believes it is watching */
-let watchedJob = null;    /* …and the one a poller is actually following */
-let swappingTo = null;    /* the recipe a swap is heading for, for the chip to say so */
-let cancelSent = false;   /* one ask per swap; the stage does not change the moment it lands */
+let modelsSeen = null;    
+let swappingJob = null;   
+let watchedJob = null;    
+let swappingTo = null;    
+let cancelSent = false;  
 let lastState = null;
-let modelQuery = '';   /* what the panel's filter box holds, in words */
+let modelQuery = '';
+const modelMediums = new Set();
 
 function fmtBytes(n) {
   if (!(n > 0)) return '0 B';
@@ -99,14 +87,23 @@ function modelWords(entry) {
 }
 
 function modelRows(index) {
-  /* Every recipe the server can load that the filter leaves, the ones it already holds
-     first: a click that starts a 40 GB fetch should be the deliberate one, not the first
-     row in the list. Every word counts, so "video turbo" narrows rather than widens. */
   const words = modelQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const here = index.models.filter(one => !words.length
-    || words.every(word => modelWords(one).includes(word)));
+  const here = index.models.filter(one => (!modelMediums.size || modelMediums.has(one.medium))
+    && (!words.length || words.every(word => modelWords(one).includes(word))));
   return here.sort((a, b) => Number(b.downloaded) - Number(a.downloaded)
     || a.name.localeCompare(b.name));
+}
+
+function renderMediumTags(index) {
+  const counts = {};
+  for (const one of (index ? index.models : [])) {
+    counts[one.medium] = (counts[one.medium] || 0) + 1;
+  }
+  for (const btn of document.querySelectorAll('#model_tags .medium-tag')) {
+    const medium = btn.dataset.medium;
+    btn.classList.toggle('on', modelMediums.has(medium));
+    btn.textContent = `${medium} ${counts[medium] || 0}`;
+  }
 }
 
 function modelRow(entry) {
@@ -170,6 +167,7 @@ function renderPanel() {
   }
   const rows = modelRows(modelsSeen);
   for (const entry of rows) list.appendChild(modelRow(entry));
+  renderMediumTags(modelsSeen);
   $('model_note').textContent = recipeCount(modelsSeen.models.length, rows.length);
 }
 
@@ -194,6 +192,12 @@ function openPanel() {
 
 function closePanel() {
   $('model_modal').classList.add('hidden');
+}
+
+function chooseModel(medium) {
+  modelMediums.clear();
+  if (medium) modelMediums.add(medium);
+  openPanel();
 }
 
 /* ---------------------------------------------------------------------- swaps */
@@ -284,7 +288,7 @@ async function swapSettled(record) {
 
 async function reloadForNewModel() {
   await loadLoras();
-  applyLoraPlaceholders();
+  applyLoraWords();
 
   for (const [name, set] of Object.entries(knobSets)) {
     if (set.url === '/postprocess') await loadKnobs(name, set.prefixes);
@@ -352,7 +356,15 @@ $('model_cancel').addEventListener('click', () => {
   cancelJob({ id: swappingJob }, $('model_cancel'));
 });
 document.querySelectorAll('[data-open-models]').forEach(btn =>
-  btn.addEventListener('click', openPanel));
+  btn.addEventListener('click', () => chooseModel('')));
+for (const btn of document.querySelectorAll('#model_tags .medium-tag')) {
+  btn.addEventListener('click', () => {
+    const medium = btn.dataset.medium;
+    if (modelMediums.has(medium)) modelMediums.delete(medium);
+    else modelMediums.add(medium);
+    renderPanel();
+  });
+}
 $('model_search').addEventListener('input', e => {
   modelQuery = e.target.value;
   renderPanel();

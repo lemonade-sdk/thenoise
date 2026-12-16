@@ -35,10 +35,17 @@ class LoRASupport:
 
     # --------------------------------------------------------------- LoRA
     def _parse_lora_spec(self, spec: str) -> Tuple[str, float]:
-        """Parse a 'filename:weight' spec into (filename, weight), appending .safetensors."""
+        """Parse a 'filename:weight' spec into (filename, weight), appending .safetensors.
+        """
         if ":" in spec:
             filename, weight_str = spec.rsplit(":", 1)
-            weight = float(weight_str)
+            try:
+                weight = float(weight_str)
+            except ValueError:
+                raise ValueError(
+                    f"LoRA spec {spec!r} must be 'file' or 'file:weight';"
+                    f" {weight_str!r} is not a weight"
+                ) from None
         else:
             filename = spec
             weight = 1.0
