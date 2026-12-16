@@ -4,7 +4,10 @@ mountFlows();
 const STAGES = {};
 
 function stageOf(prefix) {
-  return (STAGES[prefix] = STAGES[prefix] || {job: {id: null}, url: null, meta: null});
+  /* `owned` says whether the url in hand is one this stage made: the filmstrip hands out its
+     own, and releasing someone else's blanks their picture. */
+  return (STAGES[prefix] = STAGES[prefix]
+    || {job: {id: null}, url: null, owned: false, meta: null});
 }
 
 const MEDIUM_RUN = {};
@@ -92,8 +95,9 @@ function startRun(prefix) {
 
 async function showArtifact(prefix, blob, meta) {
   const st = stageOf(prefix);
-  if (st.url) URL.revokeObjectURL(st.url);
+  if (st.owned && st.url) URL.revokeObjectURL(st.url);
   st.url = URL.createObjectURL(blob);
+  st.owned = true;
   st.meta = meta;
   const thumb = await runOf(prefix).show(prefix, st.url, blob, meta);
   /* The strip's own handle on the bytes: this stage url is revoked the moment the next answer
@@ -109,7 +113,11 @@ function bindFlow(prefix) {
     containerId: prefix + 'history_items', rootId: prefix + 'history',
     alt: flow.medium, video: !!flow.thumbVideo,
     onSelect: (item) => {
+      /* Borrowed, so never revoked here: the strip keeps this handle and releases it when it
+         evicts. The stage's own is the one to let go, since nothing shows it any more. */
+      if (st.owned && st.url) URL.revokeObjectURL(st.url);
       st.url = item.url;
+      st.owned = false;
       st.meta = item.meta;
       runOf(prefix).select(prefix, item);
       setStageActions($(prefix + 'download'), $(prefix + 'info'), true);

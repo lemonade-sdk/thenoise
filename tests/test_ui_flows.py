@@ -47,9 +47,11 @@ def _run(*flags: str) -> dict:
 
 
 def _states(report: dict) -> list:
-    return [(name, report[name]) for name in ("first", "after_switch", "after_click",
-                                              "after_attach", "after_type", "after_run")
-            if name in report]
+    named = [(name, report[name]) for name in ("first", "after_switch", "after_click",
+                                               "after_attach", "after_type", "after_run")
+             if name in report]
+    walked = [(f"step {one['step']}", one) for one in report.get("steps", [])]
+    return named + walked
 
 
 def _clean(where: str, state: dict) -> None:
@@ -125,6 +127,17 @@ def test_the_filmstrip_keeps_its_earlier_pictures():
     assert len(holds) == 2, holds
     assert [one["gone"] for one in holds] == [False, False], holds
     assert len({one["src"] for one in holds}) == 2, holds
+
+
+def test_a_picture_picked_from_history_survives_the_next_run():
+    """Picking hands the stage a handle the strip owns. Revoking it on the next answer blanked
+    the picture in view and the thumbnail it came from."""
+    steps = _run("image", "--script", "run,run,pick,run")["steps"]
+    picked, after = steps[2], steps[3]
+    assert picked["stage"]["image"]["src"] in [one["src"] for one in picked["strip_holds"]["image"]]
+    assert [one["gone"] for one in after["strip_holds"]["image"]] == [False] * 3, after["strip_holds"]
+    assert after["stage"]["image"]["gone"] is False
+    assert after["stage"]["image"]["src"] not in [one["src"] for one in after["strip_holds"]["image"]]
 
 
 def test_a_finished_run_arms_the_buttons_over_the_picture():

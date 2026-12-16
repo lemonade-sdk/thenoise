@@ -12,6 +12,9 @@ const ATTACH = args.includes('--attach') ? args[args.indexOf('--attach') + 1] : 
 const LORA = args.includes('--lora') ? args[args.indexOf('--lora') + 1] : null;
 const RUNS = args.includes('--runs') ? Number(args[args.indexOf('--runs') + 1])
            : args.includes('--run') ? 1 : 0;
+/* A story the page is walked through, so a bug that needs a run, a pick and another run in
+   that order can be reproduced at all: `--script run,run,pick,run`. */
+const SCRIPT = args.includes('--script') ? args[args.indexOf('--script') + 1].split(',') : null;
 const TYPE = args.includes('--type') ? args[args.indexOf('--type') + 1] : null;
 
 /* One answer per medium, with the capabilities that make its options appear. */
@@ -242,6 +245,13 @@ function state() {
     })(),
     status: $(window.FLOWS[MEDIUM].prefix + 'timer_text').textContent.trim(),
     requests: [...requests],
+    /* What the stage is showing, and whether its bytes are still alive: a picture the page
+       revoked the handle to is a blank stage and no error anywhere. */
+    stage: Object.fromEntries(Object.keys(window.FLOWS).map((one) => {
+      const media = $(window.FLOWS[one].prefix + 'media');
+      const src = media ? media.getAttribute('src') : null;
+      return [one, {src, gone: !src || src === '' ? null : revoked.includes(src)}];
+    })),
     /* Every thumbnail the strip draws must still hold its bytes; a revoked one is a grey box
        to the user and no error anywhere. */
     strip_holds: Object.fromEntries(Object.keys(window.FLOWS).map((one) => [one,
@@ -309,6 +319,29 @@ function state() {
     box.dispatchEvent(new window.Event('change', {bubbles: true}));
     await wait(40);
     report_after_type = state();
+  }
+  if (SCRIPT) {
+    listening = true;
+    const steps = [];
+    for (const step of SCRIPT) {
+      if (step === 'run') {
+        $(window.FLOWS[MEDIUM].prefix + 'run').click();
+      } else if (step === 'pick') {
+        const items = doc.querySelectorAll(`#${window.FLOWS[MEDIUM].prefix}history_items .hist-item`
+          + `,.${window.FLOWS[MEDIUM].prefix}hist-item`);
+        const at = args.indexOf('--index');
+        const wanted = at >= 0 ? Number(args[at + 1]) : 0;
+        if (!items.length) throw new Error(`nothing in the filmstrip to pick at step ${step}`);
+        items[Math.max(0, Math.min(items.length - 1, wanted))].click();
+      } else {
+        throw new Error(`unknown step ${step}`);
+      }
+      await wait(700);
+      steps.push({step, ...state()});
+    }
+    listening = false;
+    report.steps = steps;
+    report_after_run = steps[steps.length - 1];
   }
   if (RUNS) {
     listening = true;

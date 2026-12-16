@@ -135,7 +135,8 @@ function inputHtml(prefix, name) {
   const control = controlOf(field);
   const asked = forField(field.placeholder, prefix)
     ?? (control === 'select' || control === 'tri' ? null : 'auto');
-  const attrs = ` id="${id}"` + (asked ? ` placeholder="${asked}"` : '');
+  const attrs = ` id="${id}"` + (asked ? ` placeholder="${asked}"` : '')
+    + (field.fold ? ` aria-labelledby="${id}_fold_word"` : '');
   const menu = (choices) => `<select${attrs}>
   ${choices.map(([one, shown]) => `<option value="${one}">${shown}</option>`).join('\n  ')}
 </select>`;
@@ -165,9 +166,8 @@ function foldHtml(id, words, body) {
   FOLDS[id] = words;
   return `<div class="fold" id="${id}_fold">
   <button class="fold-bar" id="${id}_fold_bar" aria-expanded="false"
-    aria-controls="${id}_fold_body">${icon('plus')}
-    <span id="${id}_fold_word">${words.closed}</span>
-    <span class="fold-used" id="${id}_fold_used"></span></button>
+    aria-controls="${id}_fold_body"><span id="${id}_fold_word">${words.closed}</span>
+    <span class="fold-used" id="${id}_fold_used"></span>${icon('plus')}</button>
   <div class="fold-body hidden" id="${id}_fold_body">
 ${pad(body, '  ')}
   </div>

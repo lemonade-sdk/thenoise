@@ -43,7 +43,8 @@ function slotHtml(prefix, id) {
   const box = `<div class="field" id="${slotId(prefix, id, 'field')}">
   <label class="label" for="${slotId(prefix, id, 'input')}">${slot.label}${
     slot.note ? ` <span class="hint">${slot.note}</span>` : ''}</label>
-  <div class="dropzone" id="${slotId(prefix, id, 'drop')}">
+  <div class="dropzone" id="${slotId(prefix, id, 'drop')}"${
+    slot.fold ? ` aria-labelledby="${prefix}${id}_fold_word"` : ''}>
     <input type="file" id="${slotId(prefix, id, 'input')}" accept="${slot.accept}"
       ${slot.many ? 'multiple' : ''} hidden>
     <div class="dz-hint" id="${slotId(prefix, id, 'hint')}">drop it here, click to browse</div>

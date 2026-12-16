@@ -124,7 +124,9 @@ body {
   display: none !important;
 }
 
-/* A bar of words, not a boxed button: it belongs to the form, not to the actions. */
+/* A bar of words, not a boxed button: it belongs to the form, not to the actions. Its word
+   starts on the label column, and its own content opens flush with every other field — the
+   fold indents nothing, because an indented field reads as belonging to something else. */
 .fold {
   display: flex;
   flex-direction: column;
@@ -143,6 +145,11 @@ body {
   font-size: .85rem;
   text-align: left;
   cursor: pointer;
+}
+
+/* The bar carries the name once the fold is open, so the field does not say it twice. */
+.fold.open .field > .label {
+  display: none;
 }
 
 .fold-bar:hover {
@@ -171,9 +178,7 @@ body {
 .fold-body {
   display: flex;
   flex-direction: column;
-  gap: 1.1rem;
-  padding-left: 1.2rem;
-  border-left: 1px solid var(--border);
+  gap: .6rem;
 }
 
 .ctrl {
