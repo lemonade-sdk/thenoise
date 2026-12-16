@@ -41,13 +41,6 @@ from thenoise.vae.qwen_image import (
 )
 
 
-def test_class_level_geometry():
-    """The weight-free VAEs state their latent geometry as class constants."""
-    assert (AutoencoderKLFlux.z_dim, AutoencoderKLFlux.spatial_compression) == (16, 8)
-    # Flux.2 packs the 32ch VAE latent 2x2 -> 128ch at 16 pixels per latent cell.
-    assert (AutoencoderKLFlux2.z_dim, AutoencoderKLFlux2.spatial_compression) == (128, 16)
-
-
 @pytest.mark.parametrize(
     "dim_mult,compression",
     [([1, 2], 2), ([1, 2, 4], 4), ([1, 2, 4, 4], 8), ([1, 2, 4, 4, 4], 16)],

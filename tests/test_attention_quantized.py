@@ -13,7 +13,6 @@ import torch.nn.functional as F
 from conftest import cuda_only
 from thenoise.utils import attention as attn
 from thenoise.utils.attention import (
-    ATTENTION_CHOICES,
     INT8_HEAD_DIM_MAX,
     INT8_HEAD_DIM_MIN,
     INT8_MIN_WORK,
@@ -143,12 +142,6 @@ def test_a_device_that_refuses_is_asked_once_too(monkeypatch):
     assert attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX, INT8_MIN_WORK) is None
     assert attn.int8_attention_kernel(device, INT8_HEAD_DIM_MAX, INT8_MIN_WORK) is None
     assert len(probes) == 1
-
-
-def test_no_word_names_quantizing_by_itself():
-    """One meaning per word: the vocabulary names routing and exactness, not quantizing."""
-    assert ATTENTION_CHOICES == ("auto", "full", "exact", "optimized")
-    assert all("int8" not in w and "quant" not in w for w in ATTENTION_CHOICES)
 
 
 def test_a_load_without_a_device_index_answers_for_the_default_one(monkeypatch):

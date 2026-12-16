@@ -52,12 +52,6 @@ def tiny_vae():
 # --- the frame plan ----------------------------------------------------------
 
 
-def test_released_clip_geometry():
-    assert AutoencoderKLH3Video.z_dim == 24
-    assert AutoencoderKLH3Video.spatial_compression == 16
-    assert (CLIP_LENGTH, TOKEN_DROP, TIME_RATIO) == (17, 3, 4)
-
-
 @pytest.mark.parametrize(("latent_t", "frames"), [
     (1, 1), (2, 5), (3, 9), (5, 17), (7, 22), (8, 26), (10, 34),
     (37, 124), (38, 128), (40, 136),
@@ -541,12 +535,15 @@ def test_the_loader_folds_the_convs_into_their_layers(tmp_path, tiny_vae):
 def test_a_folded_codec_answers_the_one_the_file_describes(tmp_path, tiny_vae, monkeypatch):
     """Both ends of the latent, with the convs the file carries put back by hand.
 
-    The two paths differ by the order of two fp16 sums through the folded matrix; a conv
+    The two paths differ by the order of two sums through the folded matrix; a conv
     dropped, or joined on the wrong channel axis, is O(1) here.
     """
     state = h3_bracketed(tiny_vae)
+    # fp32 rather than the codec's compute dtype: the fold is algebra, and CPU fp16
+    # conv3d is a slow fallback path that costs the test 30x its work.
     loaded = load_h3_video_vae(
-        write_safetensors(tmp_path / "bracketed.safetensors", state), device="cpu")
+        write_safetensors(tmp_path / "bracketed.safetensors", state), device="cpu",
+        dtype=torch.float32)
     pixels = torch.randn(1, 3, 1 + CLIP_LENGTH, 32, 48)
     latent = torch.randn(1, 24, 2, 2, 3)
 

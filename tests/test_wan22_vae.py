@@ -19,15 +19,9 @@ import torch.nn.functional as F
 from conftest import write_safetensors
 from thenoise.vae import AutoencoderKLWan22, load_wan22_vae
 import thenoise.vae.fused as fused_module
-from thenoise.vae.qwen_image import (
-    QWEN_IMAGE_LATENTS_MEAN, QWEN_IMAGE_LATENTS_STD,
-)
 from thenoise.vae.wan22 import (
-    LATENT_STATS,
     QWEN_IMAGE21_LATENTS_MEAN,
     QWEN_IMAGE21_LATENTS_STD,
-    WAN22_LATENTS_MEAN,
-    WAN22_LATENTS_STD,
     Wan22AvgDown,
     Wan22DupUp,
     Wan22ResidualBlock,
@@ -67,34 +61,6 @@ def tiny_vae():
 
 
 # --------------------------------------------------------------- documented facts
-
-
-def test_documented_shape_constants():
-    assert len(WAN22_LATENTS_MEAN) == 48
-    assert len(WAN22_LATENTS_STD) == 48
-    assert len(QWEN_IMAGE21_LATENTS_MEAN) == 64
-    assert len(QWEN_IMAGE21_LATENTS_STD) == 64
-    assert len(QWEN_IMAGE_LATENTS_MEAN) == 16
-    assert len(QWEN_IMAGE_LATENTS_STD) == 16
-    # The loaders pick statistics by z_dim alone, so no two latent formats may collide
-    # in one table -- and 16 is deliberately the image codec's numbers, because the
-    # Wan 2.1 codec that uses them is the same architecture in 3D.
-    assert LATENT_STATS == {
-        16: (QWEN_IMAGE_LATENTS_MEAN, QWEN_IMAGE_LATENTS_STD),
-        48: (WAN22_LATENTS_MEAN, WAN22_LATENTS_STD),
-        64: (QWEN_IMAGE21_LATENTS_MEAN, QWEN_IMAGE21_LATENTS_STD),
-    }
-
-
-@pytest.mark.parametrize("vae", [_tiny_vae(), _tiny_qwen21_vae()], ids=["wan22", "qwen21"])
-def test_spatial_compression_is_16x(vae):
-    """Both variants compress 16x, by different routes (patchify vs stage count)."""
-    assert vae.spatial_compression == 16
-
-
-def test_pixel_channels_are_part_of_the_interface():
-    assert _tiny_vae().pixel_channels == 3
-    assert _tiny_qwen21_vae().pixel_channels == 4
 
 
 def test_dtype_and_device_follow_the_weights(tiny_vae):

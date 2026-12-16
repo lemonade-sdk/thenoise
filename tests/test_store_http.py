@@ -242,16 +242,27 @@ def test_a_download_reports_bytes_as_the_job_runs(world, monkeypatch):
         "one clock, and it does not run backwards"
 
 
-def test_health_says_what_a_swap_is_doing(world):
+def test_health_says_what_a_swap_is_doing(world, monkeypatch):
+    """``phase`` wins over ``ready``: a caller watching a swap sees the download.
+
+    The fetch is held open rather than raced: sampling ``/health`` while the worker is
+    parked in it is a deterministic read of the phase, where a loop racing a stub
+    download finishes on whatever the scheduler gave up first.
+    """
+    hold, go = threading.Event(), threading.Event()
+    real = hub_fetch
+
+    def gated(components, root, **kwargs):
+        hold.set()
+        assert go.wait(10), "the swap was never let go"
+        return real(components, root, **kwargs)
+
+    monkeypatch.setattr(manager_module, "fetch", gated)
     job = world.client.post("/models/load", json={"name": "Two"}).json()["id"]
-    seen = set()
-    while True:
-        record = world.queue.status(job)
-        seen.add(health(world)["model_state"])
-        if record["status"] in ("completed", "failed", "canceled"):
-            break
-        time.sleep(0.002)
-    assert "downloading" in seen or "loading" in seen, seen
+    assert hold.wait(10), "the swap never reached its download"
+    assert health(world)["model_state"] == "downloading"
+    go.set()
+    assert settled(world.queue, job)["status"] == "completed"
     assert health(world)["model_state"] == "ready"
 
 

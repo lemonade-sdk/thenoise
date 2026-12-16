@@ -82,9 +82,15 @@ def test_a_machine_that_cannot_compile_refuses_it_too(monkeypatch):
     """``TORCHDYNAMO_DISABLE`` is the launcher's word for "nothing here builds kernels"."""
     monkeypatch.setattr(torch.version, "hip", "7.0")
     monkeypatch.setitem(wide._served, 0, True)
-    assert wide.wide_head_attention_for(torch.device("cuda:0")) is True
     monkeypatch.setattr(device_mod, "_compilation", False)
     assert wide.wide_head_attention_for(torch.device("cuda:0")) is False
+
+
+@pytest.mark.skipif(wide.triton is None, reason="a torch build without Triton keeps SDPA")
+def test_opening_the_switch_hands_the_served_device(monkeypatch):
+    monkeypatch.setattr(torch.version, "hip", "7.0")
+    monkeypatch.setitem(wide._served, 0, True)
+    assert wide.wide_head_attention_for(torch.device("cuda:0")) is True
 
 
 def test_a_mask_or_dropout_never_reaches_the_kernel(monkeypatch):

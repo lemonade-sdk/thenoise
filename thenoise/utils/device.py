@@ -110,7 +110,7 @@ _compilation = _compilation_requested()
 
 
 def compile_supported(device: Union[str, torch.device]) -> bool:
-    """False when compilation wa switched off, or when ``device`` is an NVIDIA
+    """False when compilation was switched off, or when ``device`` is an NVIDIA
     GPU too old for Triton. Covers Triton kernels too."""
     if not _compilation:
         return False

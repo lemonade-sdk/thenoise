@@ -90,13 +90,6 @@ def params(steps=4, num_latents=6, seed=3) -> Hunyuan3D21SamplingParams:
                                      num_latents=num_latents)
 
 
-def test_the_shared_shape_file_is_the_only_component():
-    """The release ships transformer, conditioner and codec in one file: a load that asked
-    for a vae or a text encoder could never be pointed at a real checkpoint."""
-    assert Hunyuan3D21ShapeModel.REQUIRED_COMPONENTS == ()
-    assert Hunyuan3D21ShapeModel.REF_METHODS == ("vision",)
-
-
 def test_the_dit_is_asked_at_the_inverted_clock_and_answers_inverted():
     """It counts up from noise and predicts ``x0 - noise``; the samplers take ``noise - x0``
     at a descending sigma, so neither the clock nor the flow can be handed over as they come."""

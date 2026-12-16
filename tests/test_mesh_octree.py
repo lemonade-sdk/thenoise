@@ -113,11 +113,13 @@ def test_a_band_chases_the_level_and_not_zero():
         return torch.tanh(2.0 * (points.norm(dim=-1) - 0.4))
 
     def taken(level):
-        return sample_sdf(soft, 192, device="cpu", bounds=1.01, level=level, band=0.95)
+        return sample_sdf(soft, 96, device="cpu", bounds=1.01, level=level, band=0.95,
+                          start=24)
 
     unreachable = taken(3.0)
     assert not unreachable.cells.any()
-    assert unreachable.queries == 97 ** 3, "the ladder refined past the level it cannot meet"
+    coarsest = octree_levels(96, 24)[0]
+    assert unreachable.queries == (coarsest + 1) ** 3, "the ladder refined past the level it cannot meet"
     assert taken(0.0).queries > unreachable.queries, "the band never chased the surface"
 
 

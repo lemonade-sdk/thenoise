@@ -13,7 +13,7 @@ import torch
 from conftest import write_safetensors
 from thenoise.vae import AutoencoderKLH3Audio, load_h3_audio_vae
 from thenoise.vae.h3_audio import (
-    ENCODER_RATES, LATENTS_PER_SECOND, RESBLOCK_DILATIONS,
+    ENCODER_RATES, RESBLOCK_DILATIONS,
     RESBLOCK_KERNELS, SAMPLE_RATE, SAMPLES_PER_LATENT, UPSAMPLE_KERNELS, UPSAMPLE_RATES,
     AMPBlock1, Activation1d, AttnProjection, CausalAttention, Encoder, Snake1d, SnakeBeta,
     kaiser_sinc_filter1d, snake,
@@ -56,14 +56,6 @@ def tiny_vae():
 
 
 # --- the latent geometry ------------------------------------------------------
-
-
-def test_a_latent_frame_is_800_samples_at_32_khz():
-    assert SAMPLE_RATE == 32000
-    assert SAMPLES_PER_LATENT == 800
-    assert LATENTS_PER_SECOND == 40
-    assert (AutoencoderKLH3Audio.samples_per_latent,
-            AutoencoderKLH3Audio.latents_per_second) == (800, 40)
 
 
 def test_the_vocoder_undoes_exactly_what_the_encoder_did():

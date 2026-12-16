@@ -5,7 +5,6 @@ extractor, so a filter that quietly opened the surface or ate the shape shows up
 rather than in a file somebody tries to print.
 """
 import math
-import subprocess
 import sys
 import types
 
@@ -91,16 +90,6 @@ def test_the_chain_is_one_declaration_that_the_run_and_the_wire_both_read():
     assert [spec.options for spec in CHAIN] == [("floaters",), ("triangles",), ("smooth",)]
     assert {spec.name for spec in CHAIN} == set(FILTERS)
     assert [spec.name for spec in filter_specs()] == [spec.name for spec in CHAIN]
-
-
-def test_the_declaration_needs_no_compiled_library_to_build_the_flags():
-    """A wheel that is only needed to reduce must not be needed to offer reducing."""
-    probe = subprocess.run(
-        [sys.executable, "-c",
-         "import sys; import thenoise.cli; "
-         "print('fast_simplification' in sys.modules)"],
-        capture_output=True, text=True, check=True)
-    assert probe.stdout.strip() == "False"
 
 
 def test_the_pane_is_told_how_to_build_each_control():

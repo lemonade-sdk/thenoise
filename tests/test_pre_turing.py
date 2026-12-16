@@ -38,10 +38,22 @@ def test_int_mm_and_compile_support(monkeypatch):
     assert device.nvidia_capability("cuda") == (8, 9)
 
 
-def _long_bf16(seed=0):
+def _long_bf16(seed=0, tokens=4096):
     g = torch.Generator().manual_seed(seed)
-    shape = (1, 2, 4096, 64)          # 4096 x 4096 = 2^24: the long path
+    shape = (1, 2, tokens, 64)
     return [torch.randn(shape, generator=g).to(torch.bfloat16) for _ in range(3)]
+
+
+@pytest.mark.parametrize("keys,enters", [(4096, True), (4095, False)])
+def test_the_fallback_crosses_at_two_to_the_twenty_four(pre_ampere, keys, enters):
+    """The bound is a ``queries x keys`` product, and the released one is exactly 2**24.
+
+    Dispatch alone, at a head width nothing else reads: the numerics at the crossing
+    length are what the full-size tests below run.
+    """
+    q = torch.zeros(1, 2, 4096, 16, dtype=torch.bfloat16)
+    kv = torch.zeros(1, 2, keys, 16, dtype=torch.bfloat16)
+    assert (attention._memory_efficient_dtype(q, kv, kv)[3] is not None) is enters
 
 
 @pytest.fixture
@@ -70,9 +82,13 @@ def test_bf16_attention_fallback_short_sequences_untouched(pre_ampere):
 
 @pytest.mark.parametrize("fallback", [True, False], ids=["fallback", "current_hardware_graph_unchanged"])
 def test_attention_compiles_fullgraph(monkeypatch, fallback):
+    """Both branches trace whole. Length is not the subject -- the crossing of the
+    bound is pinned at its real value by ``test_the_fallback_crosses...``, and the
+    graph does not read the token count -- so this compiles a short call."""
     monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
     monkeypatch.setattr(attention, "_bf16_needs_fp16", lambda q: fallback)
-    q, k, v = _long_bf16(1)
+    monkeypatch.setattr(attention, "_LONG", 1)
+    q, k, v = _long_bf16(1, tokens=1024)
     params = attention.AttentionParams()
     torch._dynamo.reset()
     try:
@@ -81,7 +97,7 @@ def test_attention_compiles_fullgraph(monkeypatch, fallback):
         want = attention.attention(q, k, v, attn_params=params)
         torch.testing.assert_close(got, want, atol=2e-2, rtol=2e-2)
         if not fallback:
-            original = F.scaled_dot_product_attention(q, k, v).transpose(1, 2).reshape(1, 4096, -1)
+            original = F.scaled_dot_product_attention(q, k, v).transpose(1, 2).reshape(1, q.shape[-2], -1)
             torch.testing.assert_close(got, original, atol=2e-2, rtol=2e-2)
     finally:
         torch._dynamo.reset()
@@ -110,14 +126,17 @@ def test_mask_untouched_without_fallback(monkeypatch):
     assert seen["mask"] is mask                      # same object, same dtype and precision
 
 
-def test_fallback_mask_keeps_meaning(pre_ampere):
-    q, k, v = _long_bf16(3)
-    mask = torch.zeros(1, 1, 4096, 4096, dtype=torch.float32)
-    mask[..., 2048:] = float("-inf")
-    mask[..., 1024:2048] = -1e30
+def test_fallback_mask_keeps_meaning(pre_ampere, monkeypatch):
+    # Same reasoning as the compiled pairs above: mask translation is length-free.
+    monkeypatch.setattr(attention, "_LONG", 1)
+    monkeypatch.setattr(attention, "_LONG", 1)
+    q, k, v = _long_bf16(3, tokens=1024)
+    mask = torch.zeros(1, 1, 1024, 1024, dtype=torch.float32)
+    mask[..., 512:] = float("-inf")
+    mask[..., 256:512] = -1e30
     got = attention.attention([q, k, v], attn_params=attention.AttentionParams(attention_mask=mask))
     want = F.scaled_dot_product_attention(q.float(), k.float(), v.float(), attn_mask=mask)
-    want = want.transpose(1, 2).reshape(1, 4096, -1)
+    want = want.transpose(1, 2).reshape(1, 1024, -1)
     assert torch.isfinite(got.float()).all()
     torch.testing.assert_close(got.float(), want, atol=2e-2, rtol=2e-2)
 
