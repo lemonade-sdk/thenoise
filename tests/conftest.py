@@ -98,7 +98,10 @@ def assert_lands_like_our_names(model, to_theirs, aliases, untouched=()):
     from thenoise.utils.lora import apply_lora_to_model
 
     torch.manual_seed(1)
-    layers = [(p, m) for p, m in model.named_modules() if hasattr(m, "apply_lora")]
+    # A factor pair needs a square reading of the layer; a norm takes dense
+    # addends only, so it is not what this helper is comparing.
+    layers = [(p, m) for p, m in model.named_modules()
+              if hasattr(m, "apply_lora") and hasattr(m, "in_features")]
     lora = {}
     for path, layer in layers:
         lora[f"{path}.lora_A.weight"] = torch.randn(2, layer.in_features)

@@ -31,7 +31,8 @@ from comfy_kitchen.tensor import (
 from thenoise.utils.device import int_mm_supported
 from thenoise.utils.layout import LAYOUT_PENALTY
 from thenoise.utils.loader import restore_quantized_layer
-from thenoise.utils.lora import Factors, LoraMode
+from thenoise.utils.lora import Dense, Factors, Kron, LowRank, LoraMode
+from thenoise.utils.safetensors import restore_plain_layer
 
 #: What a quantized GEMM emits, carried across the op boundary as an index because
 #: ``torch.library`` has no schema type for ``torch.dtype``.
@@ -184,6 +185,8 @@ class QuantizedLinear(nn.Module):
     #: Calibrated against real INT8+ConvRot checkpoints.
     LORA_BAKE_MIN_RATIO = 0.1
 
+    lora_kinds = (LowRank, Kron, Dense)
+
     def __init__(self, in_features: int, out_features: int, bias: bool = True) -> None:
         super().__init__()
         self.in_features = in_features
@@ -287,19 +290,39 @@ class QuantizedLinear(nn.Module):
         """Carry a LoRA the best way this layer can, and report which way that was.
 
         Baking is free at every step, so it stays the default; only a delta finer
-        than ``quant_step()`` goes to the runtime branch.
+        than ``quant_step()`` goes to the runtime branch — never a sum carrying a
+        dense addend, which a rank-sized branch cannot express. Bias addends land
+        on the float bias beside the requantized weight and go back by reload.
         """
         self.clear_runtime_lora()  # a leftover branch would stack on top of a bake
-        if not self._quantized:
-            self.weight.data.add_(factors.delta(self.weight.device, self.weight.dtype))
-            return LoraMode.BAKED
-
-        step = self.quant_step()
-        if step is not None and self._bake_ratio(factors, step) < self.LORA_BAKE_MIN_RATIO:
-            self.set_runtime_lora(factors)
-            return LoraMode.RUNTIME
-        self.bake_lora(factors.delta(self.weight.device, self.weight.dtype))
-        return LoraMode.BAKED_QUANTIZED
+        parts = getattr(factors, "adapters", None)
+        if parts is None:  # a single low-rank factor pair: all matrix, nothing stated
+            dense, has_matrix, has_bias = (), True, False
+        else:
+            dense = [a for a in parts if isinstance(a, Dense)]
+            has_matrix = any(not isinstance(a, Dense) or a.weight is not None
+                             for a in parts)
+            has_bias = any(a.bias is not None for a in dense)
+        if self._quantized and not dense:
+            step = self.quant_step()
+            if step is not None and self._bake_ratio(factors, step) < self.LORA_BAKE_MIN_RATIO:
+                self.set_runtime_lora(factors)
+                return LoraMode.RUNTIME
+        if has_matrix:
+            delta = factors.delta(self.weight.device, self.weight.dtype)
+            if not self._quantized:
+                self.weight.data.add_(delta)
+            else:
+                self.bake_lora(delta)
+        if has_bias:
+            if self.bias is None:
+                raise ValueError("a dense bias lands on a layer without one")
+            for a in dense:
+                if a.bias is not None:
+                    self.bias.data.add_(a._scaled(a.bias).to(self.bias))
+        if self._quantized:
+            return LoraMode.RELOADED
+        return LoraMode.BAKED if not dense else LoraMode.RELOADED
 
     def bake_lora(self, delta: torch.Tensor) -> None:
         """Bake a ``[out, in]`` delta into the quantized weight (any layout).
@@ -331,7 +354,10 @@ class QuantizedLinear(nn.Module):
                 "cannot undo a baked quantized LoRA: no checkpoint was recorded behind"
                 " this layer, so it has no originals to reload"
             )
-        restore_quantized_layer(self, checkpoint, raw_key)
+        if self._quantized:
+            restore_quantized_layer(self, checkpoint, raw_key)
+        else:
+            restore_plain_layer(self, checkpoint, raw_key)
 
     def _set_quantized(self, qt: QuantizedTensor) -> None:
         """Overwrite the quantized ``weight`` buffer in place (preserving identity)."""
