@@ -91,6 +91,27 @@ function cmOptionValues(kind) {
   return values;
 }
 
+/* The kinds are a row of choices rather than a list to open: what can be extracted is short, and
+   seeing all of it at once is the point. It is the app's own segmented control, so the select
+   that holds the answer lives inside the row and the row's own handler writes to it — the
+   methods and per-kind options follow exactly as they did from the dropdown. */
+function paintCmKinds() {
+  const kinds = Object.keys(cmAvailable);
+  const box = $('cm_type').parentElement;
+  for (const cell of [...box.querySelectorAll('.seg-cell')]) cell.remove();
+  for (const kind of kinds) {
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.className = 'seg-cell ctrl';
+    cell.setAttribute('role', 'radio');
+    cell.dataset.value = kind;
+    cell.textContent = kindLabel(kind);
+    box.appendChild(cell);
+  }
+  box.classList.toggle('hidden', kinds.length <= 1);
+  syncSegs();
+}
+
 function fillCmModels() {
   fillSelect($('cm_model'), cmAvailable[$('cm_type').value] || []);
 }
@@ -124,6 +145,7 @@ async function loadControlmaps() {
   showCmMissing(data && data.missing);
   paintFill('controlmaps', data || {});
   fillSelect($('cm_type'), Object.keys(cmAvailable), kindLabel);
+  paintCmKinds();
   fillCmModels();
   showCmOptions();
   $('cm_run').disabled = cmInputB64 === null || !Object.keys(cmAvailable).length;

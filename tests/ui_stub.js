@@ -47,7 +47,9 @@ const ROUTES = {
      loaded: false, components: {main: {present: true}}, defaults: {steps: 50}},
     {name: 'mesh-a', full_name: 'builtin.mesh-a', medium: 'mesh', downloaded: true,
      loaded: false, components: {main: {present: true}}, defaults: {}}]},
-  '/controlmaps': {controlmaps: {}, defaults: {}, detectors: {}, options: {}, missing: []},
+  '/controlmaps': {controlmaps: {canny: ['sketchkiste-sdxl-dldweights-canny'],
+    lineart: ['skip-xl-lineart'], depth: ['depth-anything-pro-sdxl']},
+    defaults: {}, detectors: ['canny', 'lineart', 'depth'], options: {}, missing: {}},
 };
 
   const job = {status: 'completed', model: 'image-a',

@@ -255,6 +255,8 @@ function state() {
        that cannot do the one thing it is for. */
     refine_nets: [...($(window.FLOWS[MEDIUM].prefix + 'pixel_upscaler') || {options: []})
       .options].map((one) => one.value),
+    /* The detect row of the control-map rail: every kind the server can extract for. */
+    cm_kinds: [...doc.querySelectorAll('.cm-kinds .seg-cell')].map(one => one.textContent),
     /* What the resident block says about the model underneath its name. */
     resident_sub: $('model_resident_sub').textContent.trim(),
     /* The last line the progress row was allowed to say before the job ended. */
@@ -479,6 +481,21 @@ function state() {
       report_after_run = state();
     }
     listening = false;
+  }
+  if (args.includes('--detect')) {
+    const wanted = args[args.indexOf('--detect') + 1];
+    const row = $('cm_type').parentElement;
+    const cell = [...row.querySelectorAll('.seg-cell')]
+      .find(one => one.textContent.toLowerCase().includes(wanted.toLowerCase()));
+    if (!cell) throw new Error(`nothing in the detect row matches ${wanted}: ${row.textContent}`);
+    cell.click();
+    report.detected = {
+      value: $('cm_type').value,
+      on: [...row.querySelectorAll('.seg-cell')].filter(one => one.classList.contains('on'))
+        .map(one => one.textContent),
+      methods: [...($('cm_model').options || [])].map(one => one.value),
+      method_shown: !$('cm_model_field').classList.contains('hidden'),
+    };
   }
   if (args.includes('--swap')) {
     const asked = () => ({

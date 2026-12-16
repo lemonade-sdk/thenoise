@@ -94,6 +94,7 @@ button, input, select, textarea {
    read as floating above the form rather than as another panel of it. */
   --tip-bg: #12161f;
   --tip-text: #e2e6ee;
+  --tip-border: #262c3a;
   /* The dock is chrome rather than a page: the darkest surface in either theme, with its own
    ink so the tasks stay readable on it. */
   /* Three columns, three tones: the canvas darkest so the picture is the brightest thing on
@@ -134,8 +135,9 @@ body.light {
   --spinner-track: rgba(0, 0, 0, .14);
   --checker-bg: #ffffff;
   --viewer-bg: #dfe4ec;
-  --tip-bg: #12161f;
-  --tip-text: #e6eaf2;
+  --tip-bg: #ffffff;
+  --tip-text: #1b1f27;
+  --tip-border: #d5dae3;
   /* The dock takes the theme, so the chrome is not a dark slab on a light page; it stays a
    step behind the rail, and the popup keeps its dark ink in either theme. */
   --dock-bg: #eef1f5;
@@ -529,10 +531,19 @@ body {
   gap: .25rem;
   padding: .35rem;
   background: var(--tip-bg);
-  border: none;
+  border: 1px solid var(--tip-border);
   color: var(--tip-text);
   border-radius: 10px;
   box-shadow: var(--modal-shadow);
+}
+
+/* The control a row of cells answers to: state the request reads, not a second dropdown. */
+.pick-holder {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .menu-item {

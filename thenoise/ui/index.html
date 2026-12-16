@@ -129,7 +129,9 @@
 
   <div class="field">
     <label class="label" for="cm_type">Detect</label>
-    <select id="cm_type"></select>
+    <div class="seg cm-kinds" role="radiogroup" aria-labelledby="cm_type">
+      <select id="cm_type" class="pick-holder" tabindex="-1" aria-hidden="true"></select>
+    </div>
     <div class="hint hidden" id="cm_missing"></div>
   </div>
   <div class="pool-fill" id="cm_fill_row">

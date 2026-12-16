@@ -360,6 +360,16 @@ def test_a_running_job_reports_the_rate_it_measured_and_no_forecast():
     assert "left" not in pace["label"], f"a forecast was promised: {pace['label']}"
 
 
+def test_the_detect_row_offers_every_kind_the_server_can_extract_for():
+    """The row is the whole choice rather than a list to open, and taking a cell is what puts that
+    kind — with the checkpoints behind it — on the request the extract will carry."""
+    assert _run("image")["first"]["cm_kinds"] == ["Edges", "Line drawing", "Depth"]
+    picked = _run("image", "--detect", "line")["detected"]
+    assert picked["value"] == "lineart", picked
+    assert picked["on"] == ["Line drawing"], picked
+    assert picked["methods"] == ["skip-xl-lineart"], picked
+
+
 def test_a_swap_can_be_stopped_only_while_the_checkpoints_are_fetching():
     """Fetching is the one part with a place to stop; the weights read has none, so no control is
     put there to answer a press with silence — the line says what is true instead."""
