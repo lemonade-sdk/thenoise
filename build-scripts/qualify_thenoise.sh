@@ -91,7 +91,8 @@ echo "=== triton kernels ==="
 # Cold cache and no compiler in the environment: the first launch has to
 # build the HIP glue and the kernels from what the bundle carries alone.
 mkdir -p "$CACHE/kernels-triton"
-if ! env LD_LIBRARY_PATH="$LIBDIRS" -u CC -u CXX \
+if ! env -u CC -u CXX \
+        LD_LIBRARY_PATH="$LIBDIRS" \
         TRITON_CACHE_DIR="$CACHE/kernels-triton" \
         "$PY" "$SCRIPT_DIR/triton_smoke.py" > "$OUT/triton.txt" 2>&1; then
   cat "$OUT/triton.txt"; report "$FAIL" "bundle triton kernels did not run"; exit 1
