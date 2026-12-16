@@ -36,10 +36,10 @@ logger = logging.getLogger(__name__)
 class LoraMode(enum.Enum):
     """How a target took a LoRA, i.e. what undo has to revert for it."""
 
-    BAKED = "baked"                      # added to a float weight
-    BAKED_QUANTIZED = "baked_quantized"  # requantized into a low-bit weight
-    BAKED_PATCH = "baked_patch"          # added to a float module through its patch
-    RUNTIME = "runtime"                  # runtime branch, weight untouched
+    BAKED = "baked"        # added to a float weight: undone by subtracting the delta back out
+    RELOADED = "reloaded"  # requantized into a low-bit weight, or a stated value copied
+                           # in: undone by reloading the layer's original
+    RUNTIME = "runtime"    # runtime branch, weight untouched
 
 
 class LoraFactors(NamedTuple):
@@ -83,11 +83,10 @@ class LoraFactors(NamedTuple):
             self.down.detach().to(device, dtype), self.up.detach().to(device, dtype)
         )
 
-    def patch(self, module: nn.Module, negate: bool = False) -> None:
-        """Add this pair's delta to a layer's weight, or subtract it back out."""
+    def patch(self, module: nn.Module) -> None:
+        """Add this pair's delta to a layer's weight."""
         weight = module.weight
-        weight.data.add_(self.delta(weight.device, weight.dtype),
-                         alpha=-1.0 if negate else 1.0)
+        weight.data.add_(self.delta(weight.device, weight.dtype))
 
 
 class _LowRankBranch(nn.Module):
@@ -271,10 +270,10 @@ class Replacement(NamedTuple):
     """A whole-layer weight, and maybe bias, stated as the module's new absolute value.
 
     Weight-patch formats name a layer and hand what it must be now, not a difference
-    against one base file. Applying computes the diff against the live weight — so a
-    patch cut against one repack survives being loaded over another — and hands that to
-    :class:`Dense`, whose undo then takes it back. Strength scales the low-rank pairs
-    beside it and never this, as with a trained addend.
+    against one base file. Applying copies the stated value in; only reloading the
+    layer's original — which the loader records — takes it back, so a layer carrying
+    one needs that provenance, checked before anything is touched. Strength scales
+    the low-rank pairs beside it and never this, as with a trained addend.
     """
 
     weight: Optional[torch.Tensor] = None
@@ -291,28 +290,6 @@ class Replacement(NamedTuple):
     @property
     def cols(self) -> int:
         return self.weight.size(1) if self.weight is not None and self.weight.dim() == 2 else 0
-
-    def to_addend(self, module: torch.nn.Module) -> Dense:
-        """The difference between what the file states and what the module holds."""
-        weight = bias = None
-        if self.weight is not None:
-            current = module.weight
-            if self.weight.shape != current.shape:
-                raise ValueError(
-                    f"a replacement of a {tuple(current.shape)} layer carries "
-                    f"{tuple(self.weight.shape)}")
-            weight = (self.weight.to(current.device, torch.float32)
-                      - current.detach().to(current.device, torch.float32))
-        if self.bias is not None:
-            if getattr(module, "bias", None) is None:
-                raise ValueError("a replacement carries a bias the module does not have")
-            if self.bias.shape != module.bias.shape:
-                raise ValueError(
-                    f"a replacement of a {tuple(module.bias.shape)} bias carries "
-                    f"{tuple(self.bias.shape)}")
-            bias = (self.bias.to(module.bias.device, torch.float32)
-                    - module.bias.detach().to(module.bias.device, torch.float32))
-        return Dense(weight, bias)
 
 
 #: Any adapter a LoRA file can carry.
@@ -365,40 +342,32 @@ class AdapterSum(NamedTuple):
             row_sq[a.row : a.row + a.rows] += a.row_sq()
         return row_sq
 
-    def patch(self, module: nn.Module, negate: bool = False) -> None:
-        """Add every part of this sum to a layer — weight matrix, vector weight and
-        bias — or subtract it all back out.
+    def patch(self, module: nn.Module) -> None:
+        """Write this sum onto a layer: a stated whole weight is copied in, then the
+        matrix delta and the vector weight and bias of the rest add onto it.
 
-        A Replacement states the layer instead of adding to it: it is copied in, and
-        only reloading the original takes it back — subtraction has no way to a
-        value it never saw.
+        Undo is not here. A sum whose layer carries a stated part goes back by
+        reloading the original (``LoraMode.RELOADED``) — subtraction has no way
+        to a value it never saw.
         """
         stated = [a for a in self.adapters if isinstance(a, Replacement)]
         if stated:
-            if negate:
-                raise RuntimeError(
-                    "a stated weight is undone by reloading the layer,"
-                    " not by subtraction")
             (stated,) = stated
             if stated.weight is not None:
                 module.weight.data.copy_(stated.weight.to(module.weight))
             if stated.bias is not None:
-                if module.bias is None:
-                    raise ValueError(
-                        f"a stated bias lands on a {type(module).__name__}, which has none")
                 module.bias.data.copy_(stated.bias.to(module.bias))
-        sign = -1.0 if negate else 1.0
         weight = module.weight
         if any(a.cols and not isinstance(a, Replacement) for a in self.adapters):
-            weight.data.add_(self.delta(weight.device, weight.dtype), alpha=sign)
+            weight.data.add_(self.delta(weight.device, weight.dtype))
         for a in self.adapters:
             if isinstance(a, Dense):
                 if a.weight is not None and a.weight.dim() == 1:
-                    weight.data.add_(a.weight.to(weight), alpha=sign)
+                    weight.data.add_(a.weight.to(weight))
                 if a.bias is not None:
                     if module.bias is None:
                         raise ValueError("a dense bias lands on a layer without one")
-                    module.bias.data.add_(a.bias.to(module.bias), alpha=sign)
+                    module.bias.data.add_(a.bias.to(module.bias))
 
     def runtime_branch(self, device: torch.device, dtype: torch.dtype) -> nn.Module:
         """The low-rank adapters as one pair and each product as itself, added."""
@@ -789,7 +758,7 @@ def _lora_targets(model: torch.nn.Module):
 
 class _Undo(NamedTuple):
     mode: LoraMode
-    factors: Optional[Factors] = None  # recomputed and subtracted: BAKED, and patches with no file behind them
+    factors: Optional[Factors] = None  # BAKED: the delta is recomputed to undo it
     checkpoint: Optional[str] = None   # reload undo: the file this layer loaded from
     raw_key: Optional[str] = None      # ... and its weight's raw key there
 
@@ -812,8 +781,10 @@ def apply_lora_to_model(
     ``lora_names``: the layer's own path, the name the loader read it under, or one of
     the model's ``aliases``.
 
-    A baked layer reloads its originals from the file the loader recorded for it,
-    not from one the caller names: components share their key names.
+    A layer holding a dense addend or a weight patch is undone by reloading its
+    original from the file the loader recorded for it — components share their key
+    names, so only the load knows what a layer held — and a layer without such a
+    record refuses those adapters rather than tracking an approximation.
     """
     base_model = _unwrap_compiled(model)
     layers = list(_lora_targets(base_model))
@@ -848,28 +819,38 @@ def apply_lora_to_model(
                         f" got a {type(a).__name__}")
         if sum(isinstance(a, Replacement) for a in adapters) > 1:
             raise ValueError(f"{path}: two weight patches state the same layer")
+        if (any(isinstance(a, (Dense, Replacement)) for a in adapters)
+                and path not in restore_map):
+            raise ValueError(
+                f"{path}: a dense addend or weight patch is undone by reloading"
+                " the layer's original, and the loader recorded none for it")
+        for a in adapters:
+            if not isinstance(a, Replacement):
+                continue
+            if a.weight is not None and a.weight.shape != module.weight.shape:
+                raise ValueError(
+                    f"{path}: a replacement of a {tuple(module.weight.shape)} weight"
+                    f" carries {tuple(a.weight.shape)}")
+            if a.bias is not None:
+                if getattr(module, "bias", None) is None:
+                    raise ValueError(
+                        f"{path}: a replacement carries a bias the layer does not have")
+                if a.bias.shape != module.bias.shape:
+                    raise ValueError(
+                        f"{path}: a replacement of a {tuple(module.bias.shape)} bias"
+                        f" carries {tuple(a.bias.shape)}")
 
     with inference():
         stated = []
         for path, module, adapters in matched:
-            source = restore_map.get(path)
             if any(isinstance(a, Replacement) for a in adapters):
                 stated.append(path)
-                if source is None:
-                    # No original to reload: the patch travels as the diff it states,
-                    # and undo subtracts it back out.
-                    adapters = [a.to_addend(module) if isinstance(a, Replacement) else a
-                                for a in adapters]
             factors = _combine(adapters, module.out_features)
             mode = module.apply_lora(factors)
-            reloadable = mode is LoraMode.BAKED_QUANTIZED or (
-                mode is LoraMode.BAKED_PATCH and source is not None)
-            if not reloadable:
-                source = None
+            source = restore_map.get(path) if mode is LoraMode.RELOADED else None
             targets[path] = _Undo(
                 mode,
-                None if source is not None else (
-                    factors if mode in (LoraMode.BAKED, LoraMode.BAKED_PATCH) else None),
+                factors if mode is LoraMode.BAKED else None,
                 source[0] if source else None,
                 source[1] if source else None,
             )
@@ -886,14 +867,11 @@ def apply_lora_to_model(
             )
 
     runtime = [p for p, u in targets.items() if u.mode is LoraMode.RUNTIME]
-    baked = sum(u.mode is LoraMode.BAKED_QUANTIZED for u in targets.values())
-    if baked or runtime:
-        logger.info("Quantized LoRA: %d baked, %d runtime", baked, len(runtime))
-        if runtime:
-            logger.debug(
-                "LoRA finer than the quantization step, applied at runtime: %s",
-                ", ".join(runtime),
-            )
+    if runtime:
+        logger.info(
+            "LoRA finer than the quantization step, applied at runtime: %s",
+            ", ".join(runtime),
+        )
 
     return targets
 
@@ -904,10 +882,9 @@ def undo_lora_on_model(
 ) -> None:
     """Undo a previous ``apply_lora_to_model`` (in-place).
 
-    Baked BF16 weights get their recomputed delta subtracted; baked quantized layers,
-    and patched layers whose loader recorded an original, are reloaded from their own
-    checkpoint; patches with no file behind them are re-patched with the sign flipped;
-    runtime branches are dropped.
+    Baked BF16 weights get their recomputed delta subtracted; layers whose LoRA was
+    baked by requantizing or by a stated value reload their originals from the
+    checkpoint the loader recorded for them; runtime branches are dropped.
     """
     if not targets:
         return
@@ -920,13 +897,8 @@ def undo_lora_on_model(
             module = base_model.get_submodule(path)
             if undo.mode is LoraMode.RUNTIME:
                 module.clear_runtime_lora()
-            elif undo.mode is LoraMode.BAKED_QUANTIZED:
+            elif undo.mode is LoraMode.RELOADED:
                 module.undo_lora(undo.checkpoint, undo.raw_key)
-            elif undo.mode is LoraMode.BAKED_PATCH:
-                if undo.checkpoint:
-                    module.undo_lora(undo.checkpoint, undo.raw_key)
-                else:
-                    undo.factors.patch(module, negate=True)
             elif undo.factors is not None:
                 param = base_model.get_parameter(f"{path}.weight")
                 param.data.sub_(undo.factors.delta(param.device, param.dtype))

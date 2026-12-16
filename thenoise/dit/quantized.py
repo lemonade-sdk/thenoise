@@ -304,7 +304,7 @@ class QuantizedLinear(nn.Module):
             self.set_runtime_lora(factors)
             return LoraMode.RUNTIME
         self.bake_lora(factors.delta(self.weight.device, self.weight.dtype))
-        return LoraMode.BAKED_QUANTIZED
+        return LoraMode.RELOADED
 
     def bake_lora(self, delta: torch.Tensor) -> None:
         """Bake a ``[out, in]`` delta into the quantized weight (any layout).

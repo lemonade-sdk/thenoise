@@ -28,9 +28,12 @@ class RMSNorm(nn.Module):
         return self.dim
 
     def apply_lora(self, factors: AdapterSum) -> LoraMode:
-        """Carry a dense addend or stated weight on the norm's scale."""
+        """Carry a dense addend or stated weight on the norm's scale.
+
+        Both state the scale, so both are copied in and undone by reload.
+        """
         factors.patch(self)
-        return LoraMode.BAKED_PATCH
+        return LoraMode.RELOADED
 
     def undo_lora(self, checkpoint, raw_key) -> None:
         """Undo a baked adapter by reloading this norm's originals from the checkpoint."""

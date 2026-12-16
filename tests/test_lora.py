@@ -1107,14 +1107,27 @@ def test_a_bias_addend_alone_is_still_an_addend():
     assert dense.weight is None and dense.bias is b
 
 
-def test_addends_apply_across_the_islands_and_undo():
+def _islands_with_originals(tmp_path):
+    """An islands model whose loader recorded its originals, as every real load does.
+
+    Dense addends and weight patches are undone only by reloading those originals,
+    so a test of them needs the provenance the production route gives.
+    """
     model = _Islands()
     original = {n: p.detach().clone() for n, p in model.named_parameters()}
+    path = write_safetensors(tmp_path / "islands.safetensors", original)
+    model._lora_restore_map = {
+        name: (path, f"{name}.weight") for name in ("projection", "head", "norm")}
+    return model, original
+
+
+def test_addends_apply_across_the_islands_and_undo(tmp_path):
+    model, original = _islands_with_originals(tmp_path)
     sd = _diffs()
 
     result = apply_lora_to_model(model, [sd])
 
-    assert all(u.mode is LoraMode.BAKED_PATCH for u in result.values())
+    assert all(u.mode is LoraMode.RELOADED for u in result.values())
     assert torch.equal(model.projection.weight,
                        original["projection.weight"] + sd["projection.diff"])
     assert torch.equal(model.head.weight,
@@ -1124,7 +1137,8 @@ def test_addends_apply_across_the_islands_and_undo():
 
     undo_lora_on_model(model, result)
     for name, param in model.named_parameters():
-        assert torch.allclose(param, original[name], atol=1e-6)
+        # Undo reloads the recorded originals: bit-exact, not approximate.
+        assert torch.equal(param, original[name]), name
 
 
 def test_a_pair_and_an_addend_compose_on_one_layer():
@@ -1137,16 +1151,15 @@ def test_a_pair_and_an_addend_compose_on_one_layer():
     assert [type(a).__name__ for a in adapters["head"]] == ["LowRank", "Dense"]
 
 
-def test_strength_scales_the_factor_pair_and_leaves_the_addend_alone():
-    model = _Islands()
-    original = model.head.weight.detach().clone()
+def test_strength_scales_the_factor_pair_and_leaves_the_addend_alone(tmp_path):
+    model, original = _islands_with_originals(tmp_path)
     down, up = torch.ones(2, 6), torch.full((8, 2), 2.0)
     dense = torch.randn(8, 6)
     sd = {"head.lora_A.weight": down, "head.lora_B.weight": up, "head.diff": dense}
 
     apply_lora_to_model(model, [sd], [0.5])
 
-    assert torch.allclose(model.head.weight, original + 0.5 * (up @ down) + dense)
+    assert torch.allclose(model.head.weight, original["head.weight"] + 0.5 * (up @ down) + dense)
 
 
 def test_a_quantized_layer_refuses_a_dense_addend():
@@ -1193,9 +1206,8 @@ def test_a_whole_weight_arrives_under_any_spelling_of_the_layer():
     assert isinstance(adapters["diffusion_model.projection"][0], Replacement)
 
 
-def test_replacements_write_the_layer_and_undo_restores():
-    model = _Islands()
-    original = {n: p.detach().clone() for n, p in model.named_parameters()}
+def test_replacements_write_the_layer_and_undo_restores(tmp_path):
+    model, original = _islands_with_originals(tmp_path)
     sd = {
         "projection.weight": torch.randn(6, 4),
         "projection.bias": torch.randn(6),
@@ -1209,27 +1221,28 @@ def test_replacements_write_the_layer_and_undo_restores():
     for name, value in sd.items():
         module = model.get_submodule(name.rsplit(".", 1)[0])
         live = module.weight if name.endswith(".weight") else module.bias
-        assert torch.allclose(live, value.to(live)), name
+        assert torch.equal(live, value.to(live)), name
 
     undo_lora_on_model(model, result)
     for name, param in model.named_parameters():
-        assert torch.allclose(param, original[name], atol=1e-6), name
+        assert torch.equal(param, original[name]), name
 
 
-def test_a_replacement_is_whole_at_any_strength():
-    model = _Islands()
+def test_a_replacement_is_whole_at_any_strength(tmp_path):
+    model, _ = _islands_with_originals(tmp_path)
     value = torch.randn(6, 4)
 
     apply_lora_to_model(model, [{"projection.weight": value}], [0.5])
 
-    assert torch.allclose(model.projection.weight, value)
+    assert torch.equal(model.projection.weight, value.to(model.projection.weight))
 
 
-def test_a_replacement_shape_must_be_the_layers_exactly():
+def test_a_replacement_shape_must_be_the_layers_exactly(tmp_path):
+    model, _ = _islands_with_originals(tmp_path)
     with pytest.raises(ValueError, match="replacement"):
-        apply_lora_to_model(_Islands(), [{"projection.weight": torch.randn(6, 5)}])
+        apply_lora_to_model(model, [{"projection.weight": torch.randn(6, 5)}])
     with pytest.raises(ValueError, match="replacement"):
-        apply_lora_to_model(_Islands(), [{"projection.bias": torch.randn(6, 1)}])
+        apply_lora_to_model(model, [{"projection.bias": torch.randn(6, 1)}])
 
 
 def test_a_quantized_layer_refuses_a_replacement():
@@ -1238,19 +1251,14 @@ def test_a_quantized_layer_refuses_a_replacement():
         apply_lora_to_model(model, [{"proj.weight": torch.randn(6, 4)}])
 
 
-class _IslandAndQuantized(nn.Module):
-    """The trunk's shape in miniature: islands named before the quantized trunk."""
-
-    def __init__(self):
-        super().__init__()
-        self.projection = Fp32Linear(4, 6, bias=True)
-        self.fc = QuantizedLinear(6, 8, bias=False)
-
-
-def test_a_refusal_changes_no_layer_at_all():
+def test_a_refusal_changes_no_layer_at_all(tmp_path):
     """Kinds are judged before any weight is touched: half a patch is no patch."""
-    model = _IslandAndQuantized()
+    model = _Islands()
+    model.fc = QuantizedLinear(6, 8, bias=False)
     original = {n: p.detach().clone() for n, p in model.named_parameters()}
+    path = write_safetensors(tmp_path / "islands.safetensors", original)
+    model._lora_restore_map = {
+        name: (path, f"{name}.weight") for name in ("projection", "head", "norm")}
 
     with pytest.raises(ValueError, match="carries"):
         apply_lora_to_model(model, [{"projection.weight": torch.randn(6, 4),
@@ -1264,6 +1272,19 @@ def test_two_weight_patches_may_not_state_one_layer():
     with pytest.raises(ValueError, match="two weight patches"):
         apply_lora_to_model(_Islands(), [{"projection.weight": torch.randn(6, 4)},
                                           {"projection.weight": torch.randn(6, 4)}])
+
+
+def test_a_part_that_states_needs_a_recorded_original():
+    """No provenance, no patch: addends and replacements refuse before any weight
+    is touched, instead of tracking an approximation of what to undo."""
+    model = _Islands()
+    original = {n: p.detach().clone() for n, p in model.named_parameters()}
+    with pytest.raises(ValueError, match="reloading"):
+        apply_lora_to_model(model, [{"projection.diff": torch.randn(6, 4)}])
+    with pytest.raises(ValueError, match="reloading"):
+        apply_lora_to_model(model, [{"head.weight": torch.randn(8, 6)}])
+    for name, param in model.named_parameters():
+        assert torch.equal(param, original[name]), name
 
 
 def test_a_stated_weight_is_restored_from_its_own_file(tmp_path):

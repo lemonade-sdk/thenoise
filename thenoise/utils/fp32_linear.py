@@ -63,10 +63,15 @@ class Fp32Linear(nn.Linear):
         """Take a LoRA or dense adapter by writing it onto the FP32 island.
 
         There is nothing to requantize and no reason to defer: these weights run at
-        full precision, so the bake is exact and free at every step.
+        full precision, so the bake is exact and free at every step. A sum with
+        stated parts is ``RELOADED`` — copy semantics, undone by reload; a plain
+        factor sum is ``BAKED``, undone by subtracting its delta back out.
         """
         factors.patch(self)
-        return LoraMode.BAKED_PATCH
+        parts = getattr(factors, "adapters", ())
+        if any(isinstance(a, (Dense, Replacement)) for a in parts):
+            return LoraMode.RELOADED
+        return LoraMode.BAKED
 
     def undo_lora(self, checkpoint: Optional[str], raw_key: Optional[str]) -> None:
         """Undo a baked adapter by reloading this layer's originals from the checkpoint."""

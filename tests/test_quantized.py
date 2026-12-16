@@ -196,7 +196,7 @@ def test_apply_lora_bakes_quantized_and_undo_reloads_from_disk(kwargs, tmp_path)
     assert torch.equal(orig_scale, tensors[f"{prefix}q.weight_scale"])
 
     result = apply_lora_to_model(model, [int8_lora_state_dict()])
-    assert _modes(result) == {"q": LoraMode.BAKED_QUANTIZED}
+    assert _modes(result) == {"q": LoraMode.RELOADED}
     assert result["q"].raw_key == f"{prefix}q.weight"
     assert result["q"].checkpoint == path
     assert not torch.equal(model.q.weight._qdata, orig_q)
@@ -315,7 +315,7 @@ def test_a_component_cut_out_of_a_multi_component_file_undoes_from_that_file(tmp
     original = model.q.weight._qdata.clone()
 
     result = apply_lora_to_model(model, [int8_lora_state_dict()])
-    assert _modes(result) == {"q": LoraMode.BAKED_QUANTIZED}
+    assert _modes(result) == {"q": LoraMode.RELOADED}
     assert not torch.equal(model.q.weight._qdata, original)
 
     undo_lora_on_model(model, result)
@@ -354,7 +354,7 @@ def test_a_whole_file_load_keeps_the_undo_keys_of_what_it_read(tmp_path):
 
     original = model.q.weight._qdata.clone()
     result = apply_lora_to_model(model, [int8_lora_state_dict()])
-    assert _modes(result) == {"q": LoraMode.BAKED_QUANTIZED}
+    assert _modes(result) == {"q": LoraMode.RELOADED}
     undo_lora_on_model(model, result)
     assert torch.equal(model.q.weight._qdata, original)
 
@@ -365,7 +365,7 @@ def test_undoing_a_bake_of_a_layer_with_no_checkpoint_raises():
 
     model = TinyDiT(quantized=True)
     result = apply_lora_to_model(model, [int8_lora_state_dict()])
-    assert _modes(result) == {"q": LoraMode.BAKED_QUANTIZED}
+    assert _modes(result) == {"q": LoraMode.RELOADED}
     assert result["q"].checkpoint is None
     with pytest.raises(RuntimeError, match="no originals to reload"):
         undo_lora_on_model(model, result)
@@ -384,7 +384,7 @@ def test_apply_lora_mixed_quantized_and_bf16_layers():
     assert not torch.equal(model.q.weight._qdata, orig_q)  # int8 layer baked
     assert not torch.equal(model.plain.weight, orig_plain)  # bf16 layer mutated
     assert _modes(result) == {
-        "q": LoraMode.BAKED_QUANTIZED,
+        "q": LoraMode.RELOADED,
         "plain": LoraMode.BAKED,
     }
 
@@ -496,7 +496,7 @@ def test_apply_lora_bakes_a_wide_delta():
     model = TinyDiT(quantized=True)
     stored = model.q.weight._qdata.clone()
     result = apply_lora_to_model(model, [int8_lora_state_dict("q")])
-    assert _modes(result) == {"q": LoraMode.BAKED_QUANTIZED}
+    assert _modes(result) == {"q": LoraMode.RELOADED}
     assert not torch.equal(model.q.weight._qdata, stored)
 
 
@@ -606,7 +606,7 @@ def test_baking_after_a_runtime_branch_clears_it():
     assert model.q._lora_branch is not None
 
     result = apply_lora_to_model(model, [int8_lora_state_dict("q")])
-    assert _modes(result) == {"q": LoraMode.BAKED_QUANTIZED}
+    assert _modes(result) == {"q": LoraMode.RELOADED}
     assert model.q._lora_branch is None
 
 
@@ -628,7 +628,7 @@ def test_a_delta_the_four_bit_grid_would_erase_stays_at_runtime():
     packed.load_quantized(w4a8_qt())
     assert float(int8_layer.quant_step().mean()) < float(packed.quant_step().mean()) / 4
 
-    assert int8_layer.apply_lora(factors) is LoraMode.BAKED_QUANTIZED
+    assert int8_layer.apply_lora(factors) is LoraMode.RELOADED
     assert packed.apply_lora(factors) is LoraMode.RUNTIME
     assert packed._lora_branch is not None
 
@@ -647,7 +647,7 @@ def test_a_wide_delta_still_bakes_into_a_packed_layer_and_undo_reloads_every_sca
     assert len(originals) == 4  # codes, group scales, row scales, codebook
 
     result = apply_lora_to_model(model, [int8_lora_state_dict("q")])
-    assert _modes(result) == {"q": LoraMode.BAKED_QUANTIZED}
+    assert _modes(result) == {"q": LoraMode.RELOADED}
     assert not torch.equal(model.q.weight._qdata, originals["weight"])
 
     undo_lora_on_model(model, result)
@@ -685,7 +685,7 @@ def test_a_lora_the_layer_cannot_measure_bakes():
     layer = QuantizedLinear(IN_F, OUT_F, bias=False)
     layer.load_quantized(wrapped_fp8_tensor())
     assert layer.apply_lora(_tiny_lora_factors(gain=1e-6)) is (
-        LoraMode.BAKED_QUANTIZED
+        LoraMode.RELOADED
     )
 
     ratio = QuantizedLinear(4, 4)._bake_ratio(
