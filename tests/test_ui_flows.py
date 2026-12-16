@@ -47,7 +47,8 @@ def _run(*flags: str) -> dict:
 
 
 def _states(report: dict) -> list:
-    return [(name, report[name]) for name in ("first", "after_switch", "after_click")
+    return [(name, report[name]) for name in ("first", "after_switch", "after_click",
+                                              "after_attach", "after_type", "after_run")
             if name in report]
 
 
@@ -76,6 +77,61 @@ def _open(state: dict, medium: str) -> list:
 
 def _marked(state: dict, medium: str) -> list:
     return [one["id"] for one in state["tabs"][medium] if one["active"]]
+
+
+def test_the_parts_most_runs_leave_alone_start_behind_a_bar():
+    """A negative prompt and a picture to edit are both optional asks, so the form keeps them
+    off it until the bar is opened. A shape has neither to hide."""
+    main = _tab(_first("image"), "image", "main")
+    assert main["folded"] == ["refs", "negative_prompt"], main["folded"]
+    assert "prompt" in main["fields"] and "prompt" not in main["folded"]
+    assert _tab(_first("mesh"), "mesh", "main")["folded"] == []
+
+
+def test_a_closed_bar_says_what_it_hides_and_what_is_behind_it():
+    """Nothing the page holds may go unnoticed behind a bar."""
+    state = _run("image", "--type", "negative_prompt=cartoon, blurry text")["after_type"]
+    assert _tab(state, "image", "main")["fold_words"] == [
+        "Edit a picture", "Add a negative prompt \u00b7 cartoon, blurry text"]
+
+
+def test_a_folded_answer_is_still_sent():
+    """The bar hides room, not intent: a value behind a closed fold still reaches the wire."""
+    report = _run("image", "--type", "negative_prompt=no text in the sky", "--run")
+    body = report["after_run"]["sent"]["/jobs/text2image"]
+    assert body["negative_prompt"] == "no text in the sky", body
+
+
+def test_the_box_a_picture_lands_in_opens():
+    """Once the picture is in, the run is about it: the box shows and the button says Edit."""
+    report = _run("image", "--attach", "refs", "--run")
+    assert report["attached_count"] == 1
+    assert "refs" not in _tab(report["after_attach"], "image", "main")["folded"]
+    assert report["after_attach"]["run_word"] == "Edit"
+    assert "/jobs/edit" in report["after_run"]["sent"], report["after_run"]["sent"]
+
+
+def test_a_finished_run_lands_in_the_filmstrip():
+    """The strip is the stage\'s own column: a result that cannot be reached back is lost."""
+    state = _run("image", "--run")["after_run"]
+    assert state["strip"]["image"] == {"shown": True, "items": 1}
+    assert state["strip"]["video"]["items"] == 0
+
+
+def test_the_filmstrip_keeps_its_earlier_pictures():
+    """Two runs in a row: the stage revokes the handle it made for the first answer, and the
+    strip used to be handed that same one — which blanked every older entry."""
+    holds = _run("image", "--runs", "2")["after_run"]["strip_holds"]["image"]
+    assert len(holds) == 2, holds
+    assert [one["gone"] for one in holds] == [False, False], holds
+    assert len({one["src"] for one in holds}) == 2, holds
+
+
+def test_a_finished_run_arms_the_buttons_over_the_picture():
+    """Download and Settings are the point of the stage; they appear with the result."""
+    state = _run("image", "--run")["after_run"]
+    assert state["stage_actions"]["image"] == ["info", "download"]
+    assert state["status"].endswith("s"), state["status"]
 
 
 def test_only_the_loaded_mediums_flow_is_offered():

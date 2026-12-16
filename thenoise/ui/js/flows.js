@@ -73,41 +73,45 @@ const STAGE_ASK = {
 };
 
 const STAGE_ACTIONS = {
-  image: [['download', 'Download', '\u2193', 'wide'], ['upscale', 'Upscale', '', 'hide'],
-          ['cancel', 'Cancel', '\u2715'], ['info', 'Info', '\u24d8']],
-  video: [['download', 'Download', '\u2193', 'wide'], ['upscale', 'Upscale', '', 'hide'],
-          ['cancel', 'Cancel', '\u2715'], ['info', 'Info', '\u24d8']],
-  mesh: [['wire', 'Wireframe', '\u25b3', 'wide'], ['download', 'Download', '\u2193', 'wide'],
-         ['cancel', 'Cancel', '\u2715'], ['info', 'Info', '\u24d8']],
+  image: [['info', 'Settings'], ['upscale', 'Upscale', 'hide'], ['download', 'Download', 'word']],
+  video: [['info', 'Settings'], ['upscale', 'Upscale', 'hide'], ['download', 'Download', 'word']],
+  mesh: [['wire', 'Wireframe', 'word'], ['info', 'Settings'],
+         ['download', 'Download', 'word']],
 };
 
-function actionHtml(prefix, [id, title, glyph, wide]) {
-  return `<button class="ctrl stage-action${wide === 'wide' ? ' wide' : ''}${
-    id === 'download' ? ' dl' : ''}${wide === 'hide' ? ' hidden' : ''}"
+function actionHtml(prefix, [id, title, word]) {
+  return `<button class="ctrl stage-action${word ? ' wide' : ''}${
+    id === 'download' ? ' dl' : ''}${word === 'hide' ? ' hidden' : ''}"
     id="${prefix}${id}" disabled title="${title}" aria-label="${title}">${
-    wide === 'wide' ? glyph + ' ' + title : glyph}</button>`;
+    icon(id === 'upscale' ? 'image-up' : id === 'wire' ? 'shapes' : id)}${
+    word ? title : ''}</button>`;
 }
 
 function stageHtml(flow) {
   const p = flow.prefix;
   return `<main class="main">
   <div class="stage" id="${p}stage">
-    <div class="placeholder" id="${p}placeholder">${STAGE_ASK[flow.stage]}</div>
-    ${STAGE_VIEW[flow.stage](p)}
-    <div class="actions">
-      ${STAGE_ACTIONS[flow.stage].map(one => actionHtml(p, one)).join('\n      ')}
+    <div class="art">
+      <div class="placeholder" id="${p}placeholder">${STAGE_ASK[flow.stage]}</div>
+      ${pad(STAGE_VIEW[flow.stage](p), '      ')}
+      <div class="actions">
+${STAGE_ACTIONS[flow.stage].map(one => pad(actionHtml(p, one), '        ')).join('\n')}
+      </div>
+    </div>
+    <div class="filmstrip hidden" id="${p}history" aria-label="This session">
+      <div class="filmstrip-items" id="${p}history_items"></div>
     </div>
   </div>
   <div class="job-progress hidden" id="${p}progress">
-    <span class="job-progress-label" id="${p}progress_label"></span>
+    <div class="job-line">
+      <span class="job-progress-label" id="${p}progress_label"></span>
+      <button class="ctrl stage-action cancel" id="${p}cancel" disabled
+        title="Stop this job" aria-label="Stop this job">${icon('x')}Cancel</button>
+    </div>
     <div class="job-track"><div class="job-bar" id="${p}progress_bar"></div></div>
   </div>
   <div class="timer" id="${p}timer"><span class="dot"></span>
     <span id="${p}timer_text">idle</span></div>
-  <div class="history hidden" id="${p}history">
-    <div class="history-head label">This session</div>
-    <div class="history-items" id="${p}history_items"></div>
-  </div>
 </main>`;
 }
 
@@ -161,6 +165,9 @@ function tabFields(prefix, tab) {
 /* Built at boot, before anything binds to what it makes — the script order in index.html. */
 function mountFlows() {
   $('flows').innerHTML = Object.values(FLOWS).map(flowHtml).join('\n');
+  for (const id of Object.keys(FOLDS)) {
+    $(`${id}_fold_bar`).addEventListener('click', () => setFold(id, folded(id)));
+  }
   for (const flow of Object.values(FLOWS)) {
     const p = flow.prefix;
     initSlots(p, flow);

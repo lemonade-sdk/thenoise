@@ -10,7 +10,9 @@ const SWITCH = args.includes('--switch') ? args[args.indexOf('--switch') + 1] : 
 const CLICK = args.includes('--click') ? args[args.indexOf('--click') + 1] : null;
 const ATTACH = args.includes('--attach') ? args[args.indexOf('--attach') + 1] : null;
 const LORA = args.includes('--lora') ? args[args.indexOf('--lora') + 1] : null;
-const RUN = args.includes('--run');
+const RUNS = args.includes('--runs') ? Number(args[args.indexOf('--runs') + 1])
+           : args.includes('--run') ? 1 : 0;
+const TYPE = args.includes('--type') ? args[args.indexOf('--type') + 1] : null;
 
 /* One answer per medium, with the capabilities that make its options appear. */
 const HEALTH = {
@@ -70,24 +72,58 @@ const doc = window.document;
 let health = EMPTY ? Object.assign({}, HEALTH[MEDIUM], {model_state: 'empty', models: []})
                    : HEALTH[MEDIUM];
 const requests = [];
-window.fetch = (url) => {
-  requests.push(String(url));
+/* The bodies behind the job submits: a setting that never reaches the wire is a setting the
+   page only pretends to have. */
+const sent = {};
+/* One stub for every route the page asks. A job that finishes matters as much as the forms:
+   without the submit, the poll and the bytes, the filmstrip and the buttons over the picture
+   are never exercised. */
+let jobMade = false;
+const reply = (body) => Promise.resolve({
+  ok: true, status: 200, json: async () => body, text: async () => '',
+  blob: async () => new window.Blob(['bytes'], {type: 'image/png'}),
+});
+window.fetch = (url, init) => {
+  const where = String(url);
+  requests.push(where);
+  if (init && init.body && /^\/jobs/.test(where)) {
+    try { sent[where] = JSON.parse(init.body); } catch (e) { sent[where] = String(init.body); }
+  }
+  if (where === '/jobs/job-1') {
+    return reply({status: 'completed', model: 'image-a',
+                  resolved: {steps: 28, seed: 7412, width: 1024, height: 1024,
+                             sampler: 'euler', guidance_scale: 4, output_format: 'png'}});
+  }
+  if (where === '/jobs/job-1/content') return reply(null);
+  if (/^\/jobs(\/.*)?$/.test(where) && !where.endsWith('/cancel')) {
+    jobMade = true;
+    return reply({id: 'job-1'});
+  }
   /* With nothing resident, /lora has no roles to answer with — the server's 503. */
-  if (EMPTY && String(url) === '/lora') {
+  if (EMPTY && where === '/lora') {
     return Promise.resolve({
       ok: false, status: 503, json: async () => ({}), text: async () => 'no model is loaded',
       blob: async () => new window.Blob(['']),
     });
   }
-  return Promise.resolve({
-  ok: true, status: 200,
-  json: async () => (String(url) === '/health' ? health : ROUTES[String(url)] || {}),
-  text: async () => '',
-    blob: async () => new window.Blob(['bytes'], {type: 'image/png'}),
-  });
+  return reply(where === '/health' ? health : ROUTES[where] || {});
 };
-window.URL.createObjectURL = () => 'blob:stub';
-window.URL.revokeObjectURL = () => {};
+let objectUrls = 0;
+const revoked = [];
+window.URL.createObjectURL = () => `blob:stub-${++objectUrls}`;
+window.URL.revokeObjectURL = (url) => { revoked.push(url); };
+/* jsdom ships no image decoder, so a picture never finishes loading and every dropzone stays
+   empty. A fake that reports a size stands in for the decoder; what the page then holds, names
+   and sends is still its own code. */
+window.Image = class {
+  set src(value) {
+    this._src = value;
+    this.naturalWidth = 1024;
+    this.naturalHeight = 1024;
+    if (this.onload) this.onload();
+  }
+  get src() { return this._src; }
+};
 window.ResizeObserver = class { observe() {} };
 window.HTMLCanvasElement.prototype.getContext = () => null;
 window.HTMLElement.prototype.play = () => Promise.resolve();
@@ -142,19 +178,31 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const $ = (id) => realGet(id);
 const shown = (el) => !!el && !el.className.toString().split(' ').includes('hidden');
 
+/* A field is *refused* when the loaded model or the flow took it away; a closed fold only
+   hides it from the eye, so it stays asked, stays sent, and stays in the list below. The tab
+   it sits on may itself be shut, which is not a refusal — hence the walk stopping there. */
+const refused = (box, panel) => {
+  if (box.classList.contains('hidden')) return true;
+  for (let one = box.parentElement; one && one !== panel; one = one.parentElement) {
+    if (one.classList.contains('hidden') && !one.classList.contains('fold-body')) return true;
+  }
+  return false;
+};
+const behindFold = (box) => {
+  const body = box.closest('.fold-body');
+  return !!body && body.classList.contains('hidden');
+};
+
 function tabsOf(label) {
   const prefix = window.FLOWS[label].prefix;
   return window.FLOWS[label].tabs.map((tab) => {
     const panel = $(`${prefix}panel_${tab.id}`);
-    const fields = panel ? [...panel.querySelectorAll('.field')].filter((box) => {
-      const control = box.matches('input, select, textarea') ? box
-        : box.querySelector('input, select, textarea');
-      return shown(box) && !(control && control.disabled);
-    }).map((box) => {
-      const named = box.querySelector('[id]');
-      return (box.id || (named ? named.id : '')).replace(/_field$/, '')
-        .replace(new RegExp('^' + prefix), '');
-    }).filter((name) => name) : [];
+    const boxes = panel ? [...panel.querySelectorAll('.field')] : [];
+    const asked = (box) => !refused(box, panel)
+      && !(box.querySelector('input, select, textarea') || {}).disabled;
+    const nameOf = (box) => (box.id
+      || (box.querySelector('[id]') || {id: ''}).id)
+      .replace(/_field$/, '').replace(new RegExp('^' + prefix), '');
     const button = $(`${prefix}tab_${tab.id}`);
     return {
       id: tab.id,
@@ -162,14 +210,18 @@ function tabsOf(label) {
       active: !!button && button.classList.contains('active'),
       aria_selected: button ? button.getAttribute('aria-selected') : null,
       panel: shown(panel),
-      fields,
+      fields: boxes.filter(asked).map(nameOf).filter(Boolean),
+      folded: boxes.filter((box) => asked(box) && behindFold(box)).map(nameOf).filter(Boolean),
+      fold_words: boxes.filter(behindFold).map((box) => {
+        const id = nameOf(box);
+        const used = $(`${id}_fold_used`).textContent;
+        return $(`${id}_fold_word`).textContent.trim() + (used ? ` \u00b7 ${used}` : '');
+      }),
       label: (panel ? panel.querySelector('.field .label') : null)?.textContent.trim() || '',
-      values: panel ? Object.fromEntries([...panel.querySelectorAll('.field')]
-        .filter((box) => shown(box) && box.id)
-        .map((box) => [box.id.replace(/_field$/, '').replace(new RegExp('^' + prefix), ''),
-                       (box.querySelector('input, select, textarea') || {value: ''}).value])) : {},
-      knobs: panel ? panel.querySelectorAll('input, select').length - panel
-        .querySelectorAll('.field input, .field select').length : 0,
+      values: Object.fromEntries(boxes.filter(asked).map((box) => [nameOf(box),
+        (box.querySelector('input, select, textarea') || {value: ''}).value])),
+      knobs: panel ? panel.querySelectorAll('input, select').length
+        - panel.querySelectorAll('.field input, .field select').length : 0,
     };
   });
 }
@@ -190,6 +242,25 @@ function state() {
     })(),
     status: $(window.FLOWS[MEDIUM].prefix + 'timer_text').textContent.trim(),
     requests: [...requests],
+    /* Every thumbnail the strip draws must still hold its bytes; a revoked one is a grey box
+       to the user and no error anywhere. */
+    strip_holds: Object.fromEntries(Object.keys(window.FLOWS).map((one) => [one,
+      [...doc.querySelectorAll(`#${window.FLOWS[one].prefix}history_items .hist-item img`)]
+        .map(img => ({src: img.getAttribute('src'), gone: revoked.includes(img.getAttribute('src'))}))])),
+    revoked: [...revoked],
+    sent: JSON.parse(JSON.stringify(sent)),
+    /* A finished run must land in the stage's own filmstrip, or the result is unreachable. */
+    strip: Object.fromEntries(Object.keys(window.FLOWS).map((one) => {
+      const box = $(window.FLOWS[one].prefix + 'history');
+      return [one, {shown: box ? !box.classList.contains('hidden') : null,
+                    items: box ? box.querySelectorAll('.hist-item').length : 0}];
+    })),
+    stage_actions: Object.fromEntries(Object.keys(window.FLOWS).map((one) => {
+      const prefix = window.FLOWS[one].prefix;
+      return [one, [...doc.querySelectorAll(`#${prefix}stage .actions .ctrl`)]
+        .filter(el => !el.classList.contains('hidden') && !el.disabled)
+        .map(el => el.id.slice(prefix.length))];
+    })),
     start_shown: shown($('start')),
     start_cards: [...doc.querySelectorAll('#start .start-card')].map((one) => one.textContent.trim()),
     tabs: Object.fromEntries(Object.keys(window.FLOWS).map((one) => [one, tabsOf(one)])),
@@ -209,6 +280,7 @@ function state() {
   let report_after_attach = null;
   let report_after_run = null;
   let report_after_focus = null;
+  let report_after_type = null;
   const FOCUS = args.includes('--focus');
   if (CLICK) {
     listening = true;
@@ -229,11 +301,23 @@ function state() {
     report.attached_count = window.slotFiles(window.FLOWS[MEDIUM].prefix, ATTACH).length;
     report_after_attach = state();
   }
-  if (RUN) {
+  if (TYPE) {
+    const [what, ...rest] = TYPE.split('=');
+    const box = $(window.FLOWS[MEDIUM].prefix + what);
+    box.value = rest.join('=');
+    box.dispatchEvent(new window.Event('input', {bubbles: true}));
+    box.dispatchEvent(new window.Event('change', {bubbles: true}));
+    await wait(40);
+    report_after_type = state();
+  }
+  if (RUNS) {
     listening = true;
-    $(window.FLOWS[MEDIUM].prefix + 'run').click();
-    await wait(80);
-    report_after_run = state();
+    for (let i = 0; i < RUNS; i += 1) {
+      $(window.FLOWS[MEDIUM].prefix + 'run').click();
+      /* Long enough for the submit, one poll and the result download to land. */
+      await wait(700);
+      report_after_run = state();
+    }
     listening = false;
   }
   if (FOCUS) {
@@ -258,6 +342,7 @@ function state() {
   if (report_after_attach) report.after_attach = report_after_attach;
   if (report_after_run) report.after_run = report_after_run;
   if (report_after_focus) report.after_focus = report_after_focus;
+  if (report_after_type) report.after_type = report_after_type;
   if (jsdomNoise.length) report.jsdom_noise = jsdomNoise;
   console.log(JSON.stringify(report, null, 1));
   window.close();

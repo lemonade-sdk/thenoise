@@ -12,7 +12,8 @@ const FIELDS = {
            kind: 'text', cls: 'prompt',
            placeholder: {image: 'Describe the image…', video: 'Describe the video…'}},
   negative_prompt: {label: 'Negative prompt', group: 'prompt',
-                    tab: {mesh: null, default: 'main'}, kind: 'text', cls: 'prompt'},
+                    tab: {mesh: null, default: 'main'}, kind: 'text', cls: 'prompt',
+                    fold: 'Add a negative prompt'},
   lora_specs: {label: 'LoRA', group: 'prompt', tab: {default: 'main'}, kind: 'lora',
                cls: 'prompt', placeholder: 'type to add one',
                refuse: (value) => loraRefusals(value, loraRoles),
@@ -154,17 +155,60 @@ function inputHtml(prefix, name) {
     + (field.step === undefined ? '' : ` step="${field.step}"`) + '>';
 }
 
+/* ---------- behind a bar ----------
+   A fold keeps the part of a request most runs leave alone off the form. Closed, its bar
+   prints what is inside, so nothing the page holds goes unnoticed. A folded field is still
+   asked and still sent; the bar hides room, not intent. */
+const FOLDS = {};
+
+function foldHtml(id, words, body) {
+  FOLDS[id] = words;
+  return `<div class="fold" id="${id}_fold">
+  <button class="fold-bar" id="${id}_fold_bar" aria-expanded="false"
+    aria-controls="${id}_fold_body">${icon('plus')}
+    <span id="${id}_fold_word">${words.closed}</span>
+    <span class="fold-used" id="${id}_fold_used"></span></button>
+  <div class="fold-body hidden" id="${id}_fold_body">
+${pad(body, '  ')}
+  </div>
+</div>`;
+}
+
+const folded = (id) => !$(`${id}_fold_body`) || $(`${id}_fold_body`).classList.contains('hidden');
+
+function setFold(id, open) {
+  if (!FOLDS[id]) return;
+  $(`${id}_fold_body`).classList.toggle('hidden', !open);
+  $(`${id}_fold_bar`).setAttribute('aria-expanded', String(open));
+  $(`${id}_fold`).classList.toggle('open', open);
+  $(`${id}_fold_word`).textContent = open ? FOLDS[id].open : FOLDS[id].closed;
+  foldNote(id);
+}
+
+const openFold = (id) => { if (folded(id)) setFold(id, true); };
+
+function foldNote(id) {
+  const note = $(`${id}_fold_used`);
+  if (note) note.textContent = folded(id) && FOLDS[id].used ? FOLDS[id].used() : '';
+}
+
+const ellipsis = (words) => (words.length > 28 ? `${words.slice(0, 28).trimEnd()}\u2026` : words);
+
 function fieldHtml(prefix, name) {
   const field = FIELDS[name];
   const id = prefix + name;
   const note = forField(field.note, prefix);
-  return `<div class="field${field.kind === 'lora' ? ' lora-field' : ''}" id="${id}_field">
+  const box = `<div class="field${field.kind === 'lora' ? ' lora-field' : ''}" id="${id}_field">
   <label class="label" for="${id}">${field.label}${
     note ? ` <span class="hint">${note}</span>` : ''}</label>
   ${inputHtml(prefix, name)}${field.kind === 'lora'
     ? `\n  <div class="lora-roles" id="${prefix}lora_roles"></div>
   <div class="lora-ac" id="${prefix}lora_ac"></div>` : ''}
 </div>`;
+  return field.fold
+    ? foldHtml(id, {closed: field.fold, open: field.label,
+                    used: () => ellipsis(($(id) ? $(id).value : '').trim())}, box)
+    : box;
 }
 
 function rowHtml(blocks) {
@@ -428,6 +472,7 @@ function eachField(name, fn) {
 }
 
 function refreshForm() {
+  for (const id of Object.keys(FOLDS)) foldNote(id);
   for (const prefix of Object.keys(PANES)) {
     for (const pair of document.querySelectorAll(`[data-pane="${prefix}"] .row`)) {
       tuck(pair, !shown(pair));

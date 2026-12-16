@@ -96,7 +96,9 @@ async function showArtifact(prefix, blob, meta) {
   st.url = URL.createObjectURL(blob);
   st.meta = meta;
   const thumb = await runOf(prefix).show(prefix, st.url, blob, meta);
-  st.hist.add(st.url, meta, thumb);
+  /* The strip's own handle on the bytes: this stage url is revoked the moment the next answer
+     lands, and handing the same one to the filmstrip blanks every older entry. */
+  st.hist.add(URL.createObjectURL(blob), meta, thumb);
   setStageActions($(prefix + 'download'), $(prefix + 'info'), true);
 }
 

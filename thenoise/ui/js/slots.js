@@ -3,7 +3,7 @@
 
 const MEDIA = {
   refs: {field: 'image', many: true, accept: 'image/*', label: 'Edit a picture',
-         note: 'then say what to change; the first sets the size', upTo: 4,
+         note: 'the first sets the size', upTo: 4, fold: 'Edit a picture',
          word: 'Edit', wordless: 'Generate'},
   first: {field: 'image', accept: 'image/*', label: 'Initial frame'},
   last: {field: 'end_image', accept: 'image/*', label: 'Last frame'},
@@ -40,7 +40,7 @@ function slotCeiling(prefix, id) {
 
 function slotHtml(prefix, id) {
   const slot = MEDIA[id];
-  return `<div class="field" id="${slotId(prefix, id, 'field')}">
+  const box = `<div class="field" id="${slotId(prefix, id, 'field')}">
   <label class="label" for="${slotId(prefix, id, 'input')}">${slot.label}${
     slot.note ? ` <span class="hint">${slot.note}</span>` : ''}</label>
   <div class="dropzone" id="${slotId(prefix, id, 'drop')}">
@@ -51,7 +51,23 @@ function slotHtml(prefix, id) {
   </div>
   <div class="ref-thumbs" id="${slotId(prefix, id, 'thumbs')}"></div>
 </div>`;
+  return slot.fold
+    ? foldHtml(`${prefix}${id}`, {closed: slot.fold, open: slot.label,
+                                  used: () => heldWords(prefix, id)}, box)
+    : box;
 }
+
+function heldWords(prefix, id) {
+  const held = slotFiles(prefix, id).length;
+  if (!held) return '';
+  if (held === 1) return slotFiles(prefix, id)[0].name;
+  return `${held} pictures`;
+}
+
+/* The box that stands or falls with the slot: its fold when it has one. Asked by name only
+   when declared, so a page does not go looking for folds that were never drawn. */
+const slotBox = (prefix, id) => (MEDIA[id].fold ? $(`${prefix}${id}_fold`) : null)
+  || $(slotId(prefix, id, 'field'));
 
 function renderSlot(prefix, id) {
   const files = slotFiles(prefix, id);
@@ -104,6 +120,8 @@ async function addSlotFiles(prefix, id, files) {
   }
   $(slotId(prefix, id, 'input')).value = '';
   renderSlot(prefix, id);
+  /* Whatever arrived is now what the run is about, so the box it came into opens. */
+  if (slot.fold && held.length) openFold(`${prefix}${id}`);
   if (refused) slotFail(prefix, `${slot.label.toLowerCase()} takes ${
     slotCeiling(prefix, id)} at most`);
   if (held.length) slotChanged(prefix);
@@ -144,12 +162,12 @@ function slotNames(prefix, flow) {
 }
 
 function slotShown(prefix, id) {
-  return !$(slotId(prefix, id, 'field')).classList.contains('hidden');
+  return !slotBox(prefix, id).classList.contains('hidden');
 }
 
 /* What the model can serve: a slot the loaded model has no use for is taken away. */
 function showSlot(prefix, id, shown, cap = {}) {
-  $(slotId(prefix, id, 'field')).classList.toggle('hidden', !shown);
+  slotBox(prefix, id).classList.toggle('hidden', !shown);
   Object.assign(slotCap(prefix, id), cap);
   $(slotId(prefix, id, 'input')).multiple = !!MEDIA[id].many && cap.many !== false;
   if (!shown) slotClear(prefix, id);
