@@ -31,7 +31,7 @@ from comfy_kitchen.tensor import (
 from thenoise.utils.device import int_mm_supported
 from thenoise.utils.layout import LAYOUT_PENALTY
 from thenoise.utils.loader import restore_quantized_layer
-from thenoise.utils.lora import Dense, Factors, LoraMode
+from thenoise.utils.lora import Factors, Kron, LowRank, LoraMode
 
 #: What a quantized GEMM emits, carried across the op boundary as an index because
 #: ``torch.library`` has no schema type for ``torch.dtype``.
@@ -184,6 +184,11 @@ class QuantizedLinear(nn.Module):
     #: Calibrated against real INT8+ConvRot checkpoints.
     LORA_BAKE_MIN_RATIO = 0.1
 
+    #: Whole weights and dense addends are refused, quantized or not: writing one
+    #: means requantizing — a pipeline with no defined inverse — and the refusal is
+    #: the policy, judged before any layer is touched. Low-rank pairs bake fine.
+    lora_kinds = (LowRank, Kron)
+
     def __init__(self, in_features: int, out_features: int, bias: bool = True) -> None:
         super().__init__()
         self.in_features = in_features
@@ -290,10 +295,6 @@ class QuantizedLinear(nn.Module):
         than ``quant_step()`` goes to the runtime branch.
         """
         self.clear_runtime_lora()  # a leftover branch would stack on top of a bake
-        if any(isinstance(a, Dense) for a in getattr(factors, "adapters", ())):
-            raise ValueError(
-                "a dense weight addend is not supported on a quantized layer"
-            )
         if not self._quantized:
             self.weight.data.add_(factors.delta(self.weight.device, self.weight.dtype))
             return LoraMode.BAKED

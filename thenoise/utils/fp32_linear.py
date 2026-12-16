@@ -19,7 +19,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .lora import Factors, LoraMode
+from .lora import Dense, Factors, Kron, LowRank, LoraMode, Replacement
+from .safetensors import restore_plain_layer
 
 
 class Fp32Linear(nn.Linear):
@@ -40,6 +41,9 @@ class Fp32Linear(nn.Linear):
         super().__init__(in_features, out_features, bias=bias)
         self.out_dtype = out_dtype
 
+    #: Full precision carries every adapter kind there is.
+    lora_kinds = (LowRank, Kron, Dense, Replacement)
+
     def _apply(self, fn, recurse=True):
         def keep_fp32(tensor):
             if not tensor.is_floating_point():
@@ -56,13 +60,21 @@ class Fp32Linear(nn.Linear):
         return out if self.out_dtype is None else out.to(self.out_dtype)
 
     def apply_lora(self, factors: Factors) -> LoraMode:
-        """Take a LoRA or dense addend by adding it straight onto the FP32 island.
+        """Take a LoRA or dense adapter by writing it onto the FP32 island.
 
         There is nothing to requantize and no reason to defer: these weights run at
         full precision, so the bake is exact and free at every step.
         """
         factors.patch(self)
         return LoraMode.BAKED_PATCH
+
+    def undo_lora(self, checkpoint: Optional[str], raw_key: Optional[str]) -> None:
+        """Undo a baked adapter by reloading this layer's originals from the checkpoint."""
+        if not checkpoint or not raw_key:
+            raise RuntimeError(
+                "cannot undo a baked patch: no checkpoint was recorded behind this"
+                " layer, so it has no originals to reload")
+        restore_plain_layer(self, checkpoint, raw_key)
 
 
 __all__ = ["Fp32Linear"]

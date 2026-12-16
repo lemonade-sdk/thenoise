@@ -1,5 +1,6 @@
 import numpy as np
 import torch
+import torch.nn as nn
 import json
 import struct
 from dataclasses import dataclass
@@ -161,6 +162,26 @@ COMFY_QUANT_SUFFIX = ".comfy_quant"
 #: ``QuantizedTensor.state_dict`` names.
 PACKED_GROUPS_SUFFIX = ".weight_s_rel"
 _PACKED_CODE_BITS = (4, 6)
+
+
+def restore_plain_layer(module: nn.Module, path: str, raw_key: str) -> None:
+    """Restore a plain layer's weight, and its bias when the file pairs one, from a
+    checkpoint by raw key.
+
+    Reads straight from disk in the parameter's own dtype, so an FP32 island that
+    loaded from a BF16 file comes back exactly as the load made it — and the reload
+    is the original, not a recomputed approximation of it.
+    """
+    with MemoryEfficientSafeOpen(path) as f:
+        weight = f.get_tensor(raw_key, device=module.weight.device,
+                              dtype=module.weight.dtype)
+        module.weight.data.copy_(weight)
+        bias = getattr(module, "bias", None)
+        if bias is not None:
+            raw = raw_key[: -len(".weight")] + ".bias"
+            if raw not in f.header:
+                raise RuntimeError(f"{raw_key!r} carries no bias to restore")
+            bias.data.copy_(f.get_tensor(raw, device=bias.device, dtype=bias.dtype))
 
 
 def _packed_shapes(f: MemoryEfficientSafeOpen, raw_entries: Dict[str, dict]) -> Dict[str, tuple]:

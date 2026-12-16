@@ -5,12 +5,15 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .lora import AdapterSum, Dense, Factors, LoraMode
+from .lora import AdapterSum, Dense, LoraMode, Replacement
+from .safetensors import restore_plain_layer
 
 
 class RMSNorm(nn.Module):
     """RMS normalization with a learnable scale ``weight``, ones-initialized."""
 
+    #: A norm has no low-rank side: only adapters that state its weight apply.
+    lora_kinds = (Dense, Replacement)
     def __init__(self, dim: int, eps: float = 1e-5) -> None:
         super().__init__()
         self.dim = dim
@@ -24,18 +27,18 @@ class RMSNorm(nn.Module):
     def out_features(self) -> int:
         return self.dim
 
-    def apply_lora(self, factors: Factors) -> LoraMode:
-        """Take a dense addend for the norm's weight, and nothing else.
-
-        A norm has no low-rank side: a factor pair aimed here means the LoRA wanted
-        a different layer.
-        """
-        if not isinstance(factors, AdapterSum) or not factors.adapters or not all(
-            isinstance(a, Dense) and a.weight is not None for a in factors.adapters
-        ):
-            raise ValueError("an RMSNorm takes dense weight addends only")
+    def apply_lora(self, factors: AdapterSum) -> LoraMode:
+        """Carry a dense addend or stated weight on the norm's scale."""
         factors.patch(self)
         return LoraMode.BAKED_PATCH
+
+    def undo_lora(self, checkpoint, raw_key) -> None:
+        """Undo a baked adapter by reloading this norm's originals from the checkpoint."""
+        if not checkpoint or not raw_key:
+            raise RuntimeError(
+                "cannot undo a baked patch: no checkpoint was recorded behind this"
+                " layer, so it has no originals to reload")
+        restore_plain_layer(self, checkpoint, raw_key)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return F.rms_norm(x, (self.dim,), eps=self.eps, weight=self.weight)

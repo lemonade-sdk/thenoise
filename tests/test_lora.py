@@ -21,6 +21,7 @@ from thenoise.utils.lora import (
     Kron,
     LoraMode,
     LowRank,
+    Replacement,
     _combine,
     _normalize_lora_suffix,
     _parse,
@@ -236,7 +237,7 @@ def test_a_layer_keeps_its_own_name_when_another_layer_aliases_it():
     ids=["lora", "lokr"],
 )
 def test_half_a_factor_pair_is_not_a_lora(half):
-    adapters, left = _parse(half)
+    adapters, left = _parse(half, lora_names([_TARGET]))
     assert adapters == {}
     assert left == list(half)
 
@@ -1150,12 +1151,168 @@ def test_strength_scales_the_factor_pair_and_leaves_the_addend_alone():
 
 def test_a_quantized_layer_refuses_a_dense_addend():
     model = _TinyNet()
-    with pytest.raises(ValueError, match="dense"):
+    with pytest.raises(ValueError, match="carries"):
         apply_lora_to_model(model, [{"proj.diff": torch.randn(6, 4)}])
 
 
 def test_a_norm_refuses_a_factor_pair():
     model = _Islands()
-    with pytest.raises(ValueError, match="dense"):
+    with pytest.raises(ValueError, match="carries"):
         apply_lora_to_model(model, [{"norm.lora_A.weight": torch.ones(2, 6),
                                       "norm.lora_B.weight": torch.ones(6, 2)}])
+
+
+# -------------------------------------------------------------- weight patches
+
+
+def test_whole_weights_parse_as_replacements():
+    """A whole weight becomes one once the model says the name is a carrier layer."""
+    w, b = torch.randn(6, 4), torch.randn(6)
+    adapters, rest = _parse({"projection.weight": w, "projection.bias": b},
+                            lora_names(["projection", "head", "norm"]))
+    assert not rest
+    (repl,) = adapters["projection"]
+    assert isinstance(repl, Replacement)
+    assert repl.weight is w and repl.bias is b
+
+
+def test_a_whole_weight_that_names_no_layer_stays_unused():
+    """A checkpoint handed to the loader states no carrier layer, so nothing lands."""
+    key = "vae.decoder.conv.weight"
+    adapters, rest = _parse({key: torch.randn(4, 4)},
+                            lora_names(["projection", "head", "norm"]))
+    assert adapters == {}
+    assert rest == [key]
+
+
+def test_a_whole_weight_arrives_under_any_spelling_of_the_layer():
+    w = torch.randn(6, 4)
+    adapters, rest = _parse({"diffusion_model.projection.weight": w},
+                            lora_names(["projection"]))
+    assert not rest
+    assert isinstance(adapters["diffusion_model.projection"][0], Replacement)
+
+
+def test_replacements_write_the_layer_and_undo_restores():
+    model = _Islands()
+    original = {n: p.detach().clone() for n, p in model.named_parameters()}
+    sd = {
+        "projection.weight": torch.randn(6, 4),
+        "projection.bias": torch.randn(6),
+        "head.weight": torch.randn(8, 6),
+        "head.bias": torch.randn(8),
+        "norm.weight": torch.rand(6) + 0.5,
+    }
+
+    result = apply_lora_to_model(model, [sd])
+
+    for name, value in sd.items():
+        module = model.get_submodule(name.rsplit(".", 1)[0])
+        live = module.weight if name.endswith(".weight") else module.bias
+        assert torch.allclose(live, value.to(live)), name
+
+    undo_lora_on_model(model, result)
+    for name, param in model.named_parameters():
+        assert torch.allclose(param, original[name], atol=1e-6), name
+
+
+def test_a_replacement_is_whole_at_any_strength():
+    model = _Islands()
+    value = torch.randn(6, 4)
+
+    apply_lora_to_model(model, [{"projection.weight": value}], [0.5])
+
+    assert torch.allclose(model.projection.weight, value)
+
+
+def test_a_replacement_shape_must_be_the_layers_exactly():
+    with pytest.raises(ValueError, match="replacement"):
+        apply_lora_to_model(_Islands(), [{"projection.weight": torch.randn(6, 5)}])
+    with pytest.raises(ValueError, match="replacement"):
+        apply_lora_to_model(_Islands(), [{"projection.bias": torch.randn(6, 1)}])
+
+
+def test_a_quantized_layer_refuses_a_replacement():
+    model = _TinyNet()
+    with pytest.raises(ValueError, match="carries"):
+        apply_lora_to_model(model, [{"proj.weight": torch.randn(6, 4)}])
+
+
+class _IslandAndQuantized(nn.Module):
+    """The trunk's shape in miniature: islands named before the quantized trunk."""
+
+    def __init__(self):
+        super().__init__()
+        self.projection = Fp32Linear(4, 6, bias=True)
+        self.fc = QuantizedLinear(6, 8, bias=False)
+
+
+def test_a_refusal_changes_no_layer_at_all():
+    """Kinds are judged before any weight is touched: half a patch is no patch."""
+    model = _IslandAndQuantized()
+    original = {n: p.detach().clone() for n, p in model.named_parameters()}
+
+    with pytest.raises(ValueError, match="carries"):
+        apply_lora_to_model(model, [{"projection.weight": torch.randn(6, 4),
+                                      "fc.weight": torch.randn(8, 6)}])
+
+    for name, param in model.named_parameters():
+        assert torch.equal(param, original[name]), name
+
+
+def test_two_weight_patches_may_not_state_one_layer():
+    with pytest.raises(ValueError, match="two weight patches"):
+        apply_lora_to_model(_Islands(), [{"projection.weight": torch.randn(6, 4)},
+                                          {"projection.weight": torch.randn(6, 4)}])
+
+
+def test_a_stated_weight_is_restored_from_its_own_file(tmp_path):
+    """With a recorded original, apply copies and reload undoes — both bit-exact."""
+    model = _Islands()
+    original = {n: p.detach().clone() for n, p in model.named_parameters()}
+    path = write_safetensors(tmp_path / "base.safetensors", original)
+    model._lora_restore_map = {name: (path, f"{name}.weight")
+                               for name in ("projection", "head", "norm")}
+    value = torch.randn(6, 4)
+
+    result = apply_lora_to_model(model, [{"projection.weight": value}])
+
+    assert result["projection"].checkpoint == path
+    assert result["projection"].factors is None  # the file holds the undo, not the RAM
+    assert torch.equal(model.projection.weight, value)
+
+    undo_lora_on_model(model, result)
+    assert torch.equal(model.projection.weight, original["projection.weight"])
+
+
+def test_a_stated_norm_scale_is_restored_from_its_own_file(tmp_path):
+    model = _Islands()
+    original = model.norm.weight.detach().clone()
+    path = write_safetensors(tmp_path / "base.safetensors",
+                             {n: p.detach().clone() for n, p in model.named_parameters()})
+    model._lora_restore_map = {"norm": (path, "norm.weight")}
+    value = torch.rand(6) + 1.0
+
+    result = apply_lora_to_model(model, [{"norm.weight": value}])
+
+    assert torch.equal(model.norm.weight, value)
+
+    undo_lora_on_model(model, result)
+    assert torch.equal(model.norm.weight, original)
+
+
+def test_a_checkpoint_handed_to_the_lora_loader_replaces_nothing():
+    """A whole checkpoint is all whole weights; none of its names reach a carrier."""
+    model = _Islands()
+    original = {n: p.detach().clone() for n, p in model.named_parameters()}
+
+    result = apply_lora_to_model(
+        model,
+        [{"vae.encoder.0.weight": torch.randn(3, 3),
+          "text_model.embed_tokens.weight": torch.randn(9, 6),
+          "unrelated.head.weight": torch.randn(4, 4)}],
+    )
+
+    assert result == {}
+    for name, param in model.named_parameters():
+        assert torch.equal(param, original[name]), name

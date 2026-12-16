@@ -203,7 +203,7 @@ def test_load_ming_dit_reads_the_int8_convrot_export(tmp_path):
     assert torch.equal(
         dit.cap_embedder[1].weight, sd["cap_embedder.1.weight"].to(torch.bfloat16)
     )
-    restore = dit._quantized_restore_map
+    restore = dit._lora_restore_map
     assert "layers.0.attention.qkv" in restore
     assert not any("comfy_attention" in key for key in restore)
 

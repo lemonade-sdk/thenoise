@@ -309,7 +309,9 @@ def test_a_component_cut_out_of_a_multi_component_file_undoes_from_that_file(tmp
         dtype=torch.bfloat16, device="cpu", what="dit")
 
     assert model.q._quantized
-    assert model._quantized_restore_map == {"q": (path, f"{prefix}q.weight")}
+    # The slice's own layers reload from the packed file; the codecs it dropped do not.
+    assert model._lora_restore_map["q"] == (path, f"{prefix}q.weight")
+    assert "vae.conv" not in model._lora_restore_map
     original = model.q.weight._qdata.clone()
 
     result = apply_lora_to_model(model, [int8_lora_state_dict()])
@@ -346,7 +348,8 @@ def test_a_whole_file_load_keeps_the_undo_keys_of_what_it_read(tmp_path):
     load_dit(model, path, device="cpu", dtype=torch.bfloat16, key_map=key_map,
              drop_keys=(foreign,))
 
-    assert model._quantized_restore_map == {"q": (path, f"{prefix}q.weight")}
+    assert model._lora_restore_map["q"] == (path, f"{prefix}q.weight")
+    assert set(model._lora_restore_map) == {"q", "plain"}
     assert model._checkpoint_names == {"q": "transformer.q", "plain": "transformer.plain"}
 
     original = model.q.weight._qdata.clone()

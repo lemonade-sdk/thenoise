@@ -362,7 +362,7 @@ def load_selected_state(
             native = unwrap_key(raw)
             if target.endswith(".weight") and native.endswith(".weight") and native != target:
                 names[target[: -len(".weight")]] = native[: -len(".weight")]
-            if target.endswith(".weight") and tensor.dtype in _QUANT_DTYPES:
+            if target.endswith(".weight"):
                 origin[target[: -len(".weight")]] = (path, raw)
         # ``weights`` holds them all now, and a relayed store is a copy.
         data.clear()
@@ -386,9 +386,9 @@ def load_selected_state(
     leftover += [key for key, b in model.named_buffers() if b.is_meta]
     if leftover:
         raise RuntimeError(f"{what} left uninitialized: {leftover[:8]}")
-    # A baked quantized LoRA is undone by reloading this component's originals, and only
+    # A baked LoRA is undone by reloading this component's originals, and only
     # this route knows the name each weight arrived under in the file it was sliced from.
-    model._quantized_restore_map = origin
+    model._lora_restore_map = origin
     model._checkpoint_names = names
     model.to(device)
 
@@ -406,7 +406,6 @@ def _load_into(
     drop_prefixes: tuple[str, ...] = (),
     strip_wrappers: bool = False,
     allow_missing: tuple[str, ...] = (),
-    quantized_restore: bool = False,
     relay_stores: bool = False,
 ) -> torch.nn.Module:
     """Read one safetensors file into a module built on meta.
@@ -455,11 +454,6 @@ def _load_into(
 
     if is_quantized_checkpoint(header):
         load_quantized_state_dict(model, sd, dtype=dtype)
-        if quantized_restore:
-            # Raw checkpoint key per quantized layer, and the file to read it back
-            # from: a LoRA undo reads the component's own, since two experts share
-            # every key name.
-            model._quantized_restore_map = build_quantized_restore_map(header, key_map, read)
         logger.info("Loaded quantized %s from %s", what, header.path)
     else:
         if dtype is not None:
@@ -468,6 +462,9 @@ def _load_into(
                           relay_stores=relay_stores)
         logger.info("Loaded %s from %s", what, header.path)
 
+    # Raw checkpoint key per layer, and the file to read it back from: a LoRA undo
+    # reloads a component's own originals, since two components share key names.
+    model._lora_restore_map = build_restore_map(header, key_map, read)
     model._checkpoint_names = checkpoint_names(read, key_map) if key_map is not None else {}
     # Includes buffers (e.g. RoPE) not present in the checkpoint.
     model.to(device)
@@ -500,7 +497,6 @@ def load_dit(
         drop_prefixes=tuple(drop_keys or ()),
         strip_wrappers=True,
         allow_missing=expected_missing,
-        quantized_restore=True,
         relay_stores=relay_stores,
     )
 
@@ -856,34 +852,36 @@ def checkpoint_names(
     return names
 
 
-def build_quantized_restore_map(
+def build_restore_map(
     checkpoint: Union[str, Header],
     key_map: Optional[Callable[[str], str]],
     read: Iterable[str],
 ) -> dict[str, tuple[str, str]]:
-    """Map quantized module paths (post key-map) to the file and raw key behind them.
+    """Map module paths (post key-map) to the file and raw key behind their weight.
 
-    So a later LoRA undo can reload the original quantized weights from disk by raw
-    key: wrapper-prefix stripping and ``key_map`` are already resolved here, but the
-    file is spelled under the raw name, which is why the header's own spelling is kept.
+    So a later LoRA undo can reload a layer's original from disk by raw key: wrapper-
+    prefix stripping and ``key_map`` are already resolved here, but the file is
+    spelled under the raw name, which is why the header's own spelling is kept.
 
     ``read`` is the wrapper-normalized name of every key the load took from this file.
-    A component reads one part of a packed file, and a quantized layer it never built
-    has no original to restore -- going by the file alone would name it by a key this
-    load dropped.
+    A component reads one part of a packed file, and a layer it never built has no
+    original to restore -- going by the file alone would name it by a key this load
+    dropped. A quantized weight is listed only when the file pairs it with a scale,
+    which is what restoring a quantized layer needs.
     """
     header = as_header(checkpoint)
     read = set(read)
     restore: dict[str, tuple[str, str]] = {}
     for raw_key, entry in header.raw_entries.items():
-        if entry["dtype"] not in _QUANT_HEADER_DTYPES or not raw_key.endswith(".weight"):
+        if not raw_key.endswith(".weight"):
+            continue
+        stem = raw_key[: -len(".weight")]
+        if entry["dtype"] in _QUANT_HEADER_DTYPES and not any(
+                stem + suffix in header.raw_entries
+                for suffix, _ in _QUANT_PARAM_FIELDS):
             continue
         name = unwrap_key(raw_key)
         if name not in read:
-            continue
-        stem = raw_key[: -len(".weight")]
-        if not any(stem + suffix in header.raw_entries
-                   for suffix, _ in _QUANT_PARAM_FIELDS):
             continue
         mapped = key_map(name) if key_map is not None else name
         if not mapped.endswith(".weight"):
@@ -936,7 +934,7 @@ __all__ = [
     "load_text_encoder_weights",
     "is_quantized_checkpoint",
     "load_quantized_state_dict",
-    "build_quantized_restore_map",
+    "build_restore_map",
     "restore_quantized_layer",
     "RUNTIME_STATE_SUFFIXES",
     "drop_runtime_state",

@@ -283,7 +283,7 @@ def test_load_reconstructs_the_int8_export(tmp_path):
     assert hasattr(dit.img_in.weight, "dequantize"), "img_in did not land quantized"
     step = float(source["img_in.weight"].abs().max()) / 127
     assert (dit.img_in.weight.dequantize().float() - source["img_in.weight"]).abs().max() <= step * 2
-    assert "img_in" in dit._quantized_restore_map
+    assert "img_in" in dit._lora_restore_map
 
     _store_positions(dit)
     assert torch.isfinite(_forward(dit, torch.randn(1, 12, Z), torch.randn(1, 5, CTX)).float()).all()
