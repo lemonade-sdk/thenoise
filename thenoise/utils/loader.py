@@ -898,7 +898,9 @@ def restore_quantized_layer(
     """Restore a quantized layer's weight from a checkpoint by raw key.
 
     Reads the low-bit ``weight`` and every scale tensor the file pairs with it straight
-    from disk, and rebuilds a ``QuantizedTensor`` in the layer's existing layout profile.
+    from disk, and rebuilds a ``QuantizedTensor`` in the layer's existing layout
+    profile. A float ``bias`` the file pairs with them comes back in the same breath:
+    a dense bias addend is undone by this reload too.
     """
     qt = module.weight
     stem = raw_key[: -len(".weight")]
@@ -912,6 +914,14 @@ def restore_quantized_layer(
             stored = getattr(qt.params, field, None)
             fields[field] = f.get_tensor(
                 raw, device=stored.device if stored is not None else qt.device)
+        bias = None
+        if getattr(module, "bias", None) is not None:
+            bias_key = stem + ".bias"
+            if bias_key not in f.header:
+                raise RuntimeError(
+                    f"{path} has a bias the file cannot restore: {bias_key!r} is absent")
+            bias = f.get_tensor(bias_key, device=module.bias.device,
+                                dtype=module.bias.dtype)
     if "scale" not in fields:
         raise RuntimeError(f"{path} carries no scale for {raw_key!r}, so it cannot be restored")
     qt = qt._copy_with(
@@ -922,6 +932,8 @@ def restore_quantized_layer(
     # The activation scale belongs to the checkpoint's export, not to this layer's
     # history: restoring the weight must not silently drop it.
     module.load_quantized(qt, input_scale=getattr(module, "input_scale", None))
+    if bias is not None:
+        module.bias.data.copy_(bias)
 
 
 

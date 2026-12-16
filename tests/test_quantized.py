@@ -206,6 +206,76 @@ def test_apply_lora_bakes_quantized_and_undo_reloads_from_disk(kwargs, tmp_path)
     assert torch.equal(model.q.weight.params.scale, orig_scale)
 
 
+def test_a_dense_addend_bakes_into_a_quantized_layer_and_undo_reloads(tmp_path):
+    """Addends ride the same single requantizing as pairs, and reload undoes all of it."""
+    from thenoise.utils.lora import apply_lora_to_model, undo_lora_on_model
+
+    path, _ = int8_checkpoint(tmp_path / "dit.safetensors")
+    model = TinyDiT()
+    load_dit(model, path, device="cpu", dtype=torch.bfloat16)
+    q_data = model.q.weight._qdata.clone()
+    plain_w = model.plain.weight.detach().clone()
+    plain_b = model.plain.bias.detach().clone()
+
+    result = apply_lora_to_model(model, [{
+        "q.diff": torch.full(TINY_DIM, 0.25, dtype=torch.bfloat16),
+        "plain.diff": torch.full(TINY_DIM, 0.25, dtype=torch.bfloat16),
+        "plain.diff_b": torch.full((TINY_DIM[0],), 2.0, dtype=torch.bfloat16),
+    }])
+    assert _modes(result) == {"q": LoraMode.RELOADED, "plain": LoraMode.RELOADED}
+    assert not torch.equal(model.q.weight._qdata, q_data)
+    assert torch.equal(model.plain.weight.detach(), plain_w + 0.25)
+    assert torch.equal(model.plain.bias.detach(), plain_b + 2.0)
+
+    undo_lora_on_model(model, result)
+    assert torch.equal(model.q.weight._qdata, q_data)
+    assert torch.equal(model.plain.weight.detach(), plain_w)
+    assert torch.equal(model.plain.bias.detach(), plain_b)
+
+
+def test_a_dense_addend_never_takes_the_runtime_branch(tmp_path):
+    """A rank-sized branch cannot carry an addend: the sum bakes whatever the ratio says."""
+    from thenoise.utils.lora import apply_lora_to_model
+
+    path, _ = int8_checkpoint(tmp_path / "dit.safetensors")
+    model = TinyDiT()
+    load_dit(model, path, device="cpu", dtype=torch.bfloat16)
+    sd = int8_lora_state_dict("q", gain=1e-4)  # alone, this delta runs at runtime
+    sd["q.diff"] = torch.full(TINY_DIM, 1e-5, dtype=torch.bfloat16)
+
+    result = apply_lora_to_model(model, [sd])
+
+    assert _modes(result) == {"q": LoraMode.RELOADED}
+    assert model.q._lora_branch is None
+
+
+class _BiasedQuantized(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        out_f, in_f = TINY_DIM
+        self.q = QuantizedLinear(in_f, out_f, bias=True)
+
+
+def test_a_bias_addend_on_a_quantized_layer_comes_back_from_the_file(tmp_path):
+    """A quantized layer's undo reloads the bias the file pairs with its weight."""
+    from thenoise.utils.lora import apply_lora_to_model, undo_lora_on_model
+
+    bias = torch.randn(TINY_DIM[0], dtype=torch.bfloat16)
+    path, _ = int8_checkpoint(tmp_path / "dit.safetensors",
+                              extra={"q.bias": bias},
+                              drop=("plain.weight", "plain.bias"))
+    model = _BiasedQuantized()
+    load_dit(model, path, device="cpu", dtype=torch.bfloat16)
+    assert torch.equal(model.q.bias.detach(), bias)
+
+    result = apply_lora_to_model(model, [{"q.diff_b": torch.full((TINY_DIM[0],), 4.0)}])
+    assert _modes(result) == {"q": LoraMode.RELOADED}
+    assert torch.equal(model.q.bias.detach(), bias + 4.0)
+
+    undo_lora_on_model(model, result)
+    assert torch.equal(model.q.bias.detach(), bias)
+
+
 def test_a_second_component_is_undone_from_the_file_it_came_from(tmp_path):
     """Undo reloads a layer from the file it was loaded from, not the model's primary
     one. Both experts carry every key name, so the wrong file restores without a sound."""

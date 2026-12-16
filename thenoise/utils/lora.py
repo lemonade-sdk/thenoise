@@ -237,13 +237,15 @@ class Dense(NamedTuple):
     """A whole-layer weight, and maybe bias, addend.
 
     Weight-injection formats name a layer and hand its full addition rather than a
-    product: ``X.diff`` for the weight, ``X.diff_b`` for the bias. The file's strength
-    scales low-rank pairs and never this: the tensor is the value trained for the
-    layer, so scaling it would rescale the layer, not an update to it.
+    product: ``X.diff`` for the weight, ``X.diff_b`` for the bias. The file's
+    strength scales this addend just as it scales low-rank pairs; only a
+    :class:`Replacement`, which states the layer instead of updating it, refuses
+    one.
     """
 
     weight: Optional[torch.Tensor] = None
     bias: Optional[torch.Tensor] = None
+    scale: float = 1.0
 
     @property
     def row(self) -> int:
@@ -258,11 +260,15 @@ class Dense(NamedTuple):
         """0 for a vector weight: it joins no matrix delta, only :meth:`patch`."""
         return self.weight.size(1) if self.weight is not None and self.weight.dim() == 2 else 0
 
+    def _scaled(self, t: torch.Tensor) -> torch.Tensor:
+        return t if self.scale == 1.0 else t * self.scale
+
     def delta(self, device: Optional[torch.device] = None) -> torch.Tensor:
-        return self.weight if device is None else self.weight.to(device)
+        w = self._scaled(self.weight)
+        return w if device is None else w.to(device)
 
     def row_sq(self) -> torch.Tensor:
-        p = self.weight.float()
+        p = self._scaled(self.weight).float()
         return p.pow(2).sum(dim=-1) if p.dim() == 2 else p.pow(2)
 
 
@@ -273,7 +279,7 @@ class Replacement(NamedTuple):
     against one base file. Applying copies the stated value in; only reloading the
     layer's original — which the loader records — takes it back, so a layer carrying
     one needs that provenance, checked before anything is touched. Strength scales
-    the low-rank pairs beside it and never this, as with a trained addend.
+    the low-rank pairs beside it and never this.
     """
 
     weight: Optional[torch.Tensor] = None
@@ -363,11 +369,11 @@ class AdapterSum(NamedTuple):
         for a in self.adapters:
             if isinstance(a, Dense):
                 if a.weight is not None and a.weight.dim() == 1:
-                    weight.data.add_(a.weight.to(weight))
+                    weight.data.add_(a._scaled(a.weight).to(weight))
                 if a.bias is not None:
                     if module.bias is None:
                         raise ValueError("a dense bias lands on a layer without one")
-                    module.bias.data.add_(a.bias.to(module.bias))
+                    module.bias.data.add_(a._scaled(a.bias).to(module.bias))
 
     def runtime_branch(self, device: torch.device, dtype: torch.dtype) -> nn.Module:
         """The low-rank adapters as one pair and each product as itself, added."""
@@ -741,9 +747,9 @@ def _match_adapters(
         height = max(a.row + a.rows for a in group)
         if height != out_features:
             raise ValueError(f"LoRA {name} has {height} rows, {path}.weight has {out_features}")
-        # A dense addend or whole weight is the layer's own value, so the file's
-        # strength scales the low-rank pairs of it and leaves the dense parts alone.
-        found += [a if isinstance(a, (Dense, Replacement))
+        # A replacement states the layer's own value, so a strength cannot touch
+        # it; everything else, dense addends along with the pairs, scales.
+        found += [a if isinstance(a, Replacement)
                   else a._replace(scale=a.scale * multiplier)
                   for a in group]
     return found
@@ -825,6 +831,12 @@ def apply_lora_to_model(
                 f"{path}: a dense addend or weight patch is undone by reloading"
                 " the layer's original, and the loader recorded none for it")
         for a in adapters:
+            if isinstance(a, Dense):
+                if a.weight is not None and a.weight.dim() != module.weight.dim():
+                    raise ValueError(
+                        f"{path}: a dense addend of {tuple(a.weight.shape)} lands on"
+                        f" a {tuple(module.weight.shape)} weight")
+                continue
             if not isinstance(a, Replacement):
                 continue
             if a.weight is not None and a.weight.shape != module.weight.shape:

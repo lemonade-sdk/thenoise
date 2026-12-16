@@ -1151,7 +1151,7 @@ def test_a_pair_and_an_addend_compose_on_one_layer():
     assert [type(a).__name__ for a in adapters["head"]] == ["LowRank", "Dense"]
 
 
-def test_strength_scales_the_factor_pair_and_leaves_the_addend_alone(tmp_path):
+def test_strength_scales_the_addend_alongside_the_factor_pair(tmp_path):
     model, original = _islands_with_originals(tmp_path)
     down, up = torch.ones(2, 6), torch.full((8, 2), 2.0)
     dense = torch.randn(8, 6)
@@ -1159,12 +1159,39 @@ def test_strength_scales_the_factor_pair_and_leaves_the_addend_alone(tmp_path):
 
     apply_lora_to_model(model, [sd], [0.5])
 
-    assert torch.allclose(model.head.weight, original["head.weight"] + 0.5 * (up @ down) + dense)
+    assert torch.allclose(model.head.weight,
+                          original["head.weight"] + 0.5 * ((up @ down) + dense))
 
 
-def test_a_quantized_layer_refuses_a_dense_addend():
+def test_strength_scales_vector_weights_and_biases_too(tmp_path):
+    model, original = _islands_with_originals(tmp_path)
+    norm_diff = torch.full((6,), 1.0)
+    head_bias_diff = torch.full((8,), 2.0)
+
+    apply_lora_to_model(model, [{"norm.diff": norm_diff,
+                                 "head.diff_b": head_bias_diff}], [0.25])
+
+    assert torch.equal(model.norm.weight, original["norm.weight"] + 0.25 * norm_diff)
+    assert torch.equal(model.head.bias, original["head.bias"] + 0.25 * head_bias_diff)
+
+
+def test_a_vector_addend_does_not_land_on_a_matrix_layer(tmp_path):
+    model, _ = _islands_with_originals(tmp_path)
+    # A vector of the wrong height fails the row check every adapter passes.
+    with pytest.raises(ValueError, match="rows"):
+        apply_lora_to_model(model, [{"head.diff": torch.randn(6)}])
+    # One of the matching height would broadcast across every row: the only
+    # guard for that is the dimension check.
+    with pytest.raises(ValueError, match="dense addend"):
+        apply_lora_to_model(model, [{"head.diff": torch.randn(8)}])
+    with pytest.raises(ValueError, match="dense addend"):
+        apply_lora_to_model(model, [{"norm.diff": torch.randn(6, 6)}])
+
+
+def test_a_dense_addend_refuses_only_for_lack_of_an_original():
+    """An addend is a kind any carrier takes; the refusal it can earn is provenance."""
     model = _TinyNet()
-    with pytest.raises(ValueError, match="carries"):
+    with pytest.raises(ValueError, match="reloading"):
         apply_lora_to_model(model, [{"proj.diff": torch.randn(6, 4)}])
 
 
