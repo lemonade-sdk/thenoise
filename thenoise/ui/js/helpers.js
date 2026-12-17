@@ -251,6 +251,22 @@ function restoreKnobs(name, prefix, meta) {
   }
 }
 
+/* Every knob back to its declared default. `restoreKnobs` answers from a run's metadata and
+   goes silent on the knobs that metadata does not name, so a fresh form that asked it for
+   nothing would keep the numbers the last picture was made with — and send them. */
+function resetKnobs(name, prefix) {
+  for (const option of knobSets[name].options) {
+    const input = $(prefix + option.name);
+    if (!input) continue;
+    if (option.type === 'boolean') input.checked = !!option.default;
+    else {
+      input.value = Math.round((option.default ?? 0) * knobUnit(input).unit);
+      showRangeValue(prefix, option.name);
+      paintRange(input);
+    }
+  }
+}
+
 function knobInfoRows(name, meta) {
   const rows = [];
   for (const option of knobSets[name].options) {

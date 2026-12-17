@@ -1,5 +1,5 @@
-/** The answers of a server, in one file, so a rendered screen and an asserted screen are the
-same app. Nothing here runs the engine: it is the JSON the page is told, and one picture. */
+/** The answers of a server, in one file, so every screen a tool draws shows the same
+app. Nothing here runs the engine: it is the JSON the page is told, and one picture. */
 
 module.exports = (MEDIUM) => {
 /* One answer per medium, with the capabilities that make its options appear. */

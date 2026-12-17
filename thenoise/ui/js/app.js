@@ -47,7 +47,12 @@ function showInfoRows(prefix, meta) {
 function registerRun(medium, run) {
   const prefix = flowOf(medium).prefix;
   const defaults = {
-    body: () => Object.assign(collectSettings(prefix), slotBody(prefix, flowOf(medium))),
+    body: () => {
+      /* The ask is what the page holds, and a LoRA name still sitting in the add box is held:
+         it goes through the same door Enter does, so a run never silently drops it. */
+      commitPendingLora(prefix);
+      return Object.assign(collectSettings(prefix), slotBody(prefix, flowOf(medium)));
+    },
     keyword: () => 'generation_data',
     meta: async (_prefix, blob, status) => {
       const fromFile = await decodeMeta(blob, MEDIUM_RUN[medium].keyword(_prefix));
@@ -143,39 +148,34 @@ function fillNets(box, names) {
   box.disabled = !names.length;
 }
 
-/* One button, and what it does is what is ticked. Neither ticked asks nothing, so it cannot be
-   pressed; both ticked is one job whose pass list ends in the net at its native scale, which is why
-   the factor rail goes dead there rather than moving a number no route will read. */
+/* One button, and what it does is what is ticked. The model half is ticked as the card opens —
+   it is the ask this card exists for — and a half that is not ticked keeps its fields out of the
+   way: they answer nothing, and a live box there promises the number inside it will be read. */
 function paintRefineAsk(prefix) {
   $(prefix + 'refine_on').disabled = !latentOffered();
   $(prefix + 'pixel_on').disabled = !pixelOffered(prefix);
   $(prefix + 'refine_run').disabled = !(refineOn(prefix) || pixelWanted(prefix));
-  $(prefix + 'refine_scale_range').disabled = refineOn(prefix) || !pixelWanted(prefix);
-  /* A half that is not ticked keeps its fields out of the way: they answer nothing, and a live box
-     there promises the number inside it will be read. */
   for (const part of ['refine_steps', 'refine_denoise']) {
     $(prefix + part).disabled = !refineOn(prefix);
-    $(prefix + part).title = refineOn(prefix) ? '' : 'tick Refine the picture first';
+    $(prefix + part).title = refineOn(prefix) ? '' : 'tick Upscale & Refine first';
   }
   const net = $(prefix + 'pixel_upscaler');
   net.disabled = !pixelWanted(prefix) || !upscalerPool.length;
-  net.title = pixelWanted(prefix) ? '' : 'tick Upscale the picture first';
+  net.title = pixelWanted(prefix) ? '' : 'tick Pixel Upscaler first';
   sayRefineSize(prefix);
 }
 
+/* The one size the page may predict is the net's own, and only when the pixel half runs alone:
+   the latent pass answers its own scale, and a combined job ends in the net at native scale on
+   top of a picture the page has not seen yet. So no factor is asked for anywhere and no number
+   is claimed where a route would not honour it. */
 function sayRefineSize(prefix) {
   const media = $(prefix + 'media');
-  const range = $(prefix + 'refine_scale_range');
-  const native = upscalerScales[$(prefix + 'pixel_upscaler').value];
-  range.max = native || range.max;
-  if (Number(range.value) > Number(range.max)) range.value = range.max;
-  const factor = refineOn(prefix) ? native : (Number(range.value) || 1);
-  $(prefix + 'refine_scale_min').textContent = range.min;
-  $(prefix + 'refine_scale_max').textContent = range.max;
-  paintRange(range);
-  $(prefix + 'refine_res').textContent = factor && media.naturalWidth
+  const native = !refineOn(prefix) && pixelWanted(prefix)
+    ? upscalerScales[$(prefix + 'pixel_upscaler').value] : null;
+  $(prefix + 'refine_res').textContent = native && media.naturalWidth
     ? `${media.naturalWidth} × ${media.naturalHeight} → `
-      + `${Math.round(media.naturalWidth * factor)} × ${Math.round(media.naturalHeight * factor)}`
+      + `${Math.round(media.naturalWidth * native)} × ${Math.round(media.naturalHeight * native)}`
     : '';
   $(prefix + 'refine_pool').classList.toggle('hidden', upscalerPool.length > 0);
 }
@@ -198,9 +198,9 @@ function refineBody(prefix) {
 }
 
 /* The pixel half alone asks nothing of the loaded model: it takes the bytes being shown, as they
-   are, to the route that only runs a net over them, and that is the one route where a factor
-   between 1 and the net's scale is honoured. Re-encoding them here would make the card answer a
-   slightly different picture from the one on the stage. */
+   are, to the route that only runs a net over them, and that route runs the net at its own scale.
+   Re-encoding them here would make the card answer a slightly different picture from the one on
+   the stage. */
 async function startRefinePixel(prefix) {
   const st = stageOf(prefix);
   const net = $(prefix + 'pixel_upscaler').value;
@@ -214,8 +214,7 @@ async function startRefinePixel(prefix) {
     setTimer(prefix + 'timer', prefix + 'timer_text', 'error', 'error: nothing to upscale');
     return;
   }
-  const body = {image_b64: media.b64, upscale_factor: Number($(prefix + 'refine_scale_range').value),
-                pixel_upscaler: net};
+  const body = {image_b64: media.b64, pixel_upscaler: net};
   showRefine(prefix, false);
   await runWithBusy({
     btn: $(prefix + 'refine_run'),
@@ -281,7 +280,6 @@ function bindFlow(prefix) {
       $(prefix + tick).addEventListener('change', () => paintRefineAsk(prefix));
     }
     $(prefix + 'pixel_upscaler').addEventListener('change', () => sayRefineSize(prefix));
-    $(prefix + 'refine_scale_range').addEventListener('input', () => sayRefineSize(prefix));
     $(prefix + 'refine_run').addEventListener('click', () => startRefine(prefix));
   }
   $(prefix + 'cancel').addEventListener('click', () => cancelJob(st.job, $(prefix + 'cancel')));
@@ -344,11 +342,17 @@ function freshForm(prefix) {
     const field = FIELDS[name];
     if (field.resolved) continue;
     const el = $(prefix + name);
-    if (el) el.value = field.default ?? '';
+    if (!el) continue;
+    /* Back to what the field declares. A choice with no blank answer declares its first
+       option by not offering a blank one — that is what the page opens on, and leaving it
+       empty would open nothing at all. */
+    el.value = field.default !== undefined ? field.default
+      : field.blank === false && el.options && el.options.length
+        ? el.options[0].value : '';
   }
   /* `SLOTS` is what a slot holds, so it is what says which slots this flow has files in. */
   for (const id of Object.keys(SLOTS[prefix] || {})) slotClear(prefix, id);
-  for (const set of flow.knobs) restoreKnobs(set, prefix, {});
+  for (const set of flow.knobs) resetKnobs(set, prefix);
   refreshForm();
   defaultsApplied = null;
   applyRecipeDefaults();

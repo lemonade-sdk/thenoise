@@ -8,8 +8,8 @@ const FLOWS = {
         groups: ['prompt', 'lora', 'canvas', 'output'] },
       { id: 'sampling', label: 'Sampling',
         groups: ['render', 'sampler', 'reference'] },
-      { id: 'post', label: 'Post-processing', knobs: ['postprocess'] },
-      { id: 'optimizations', label: 'Optimizations', groups: ['optimizations'] },
+      { id: 'post', label: 'Finishing', knobs: ['postprocess'] },
+      { id: 'optimizations', label: 'Tuning', groups: ['optimizations'] },
     ],
   },
   video: {
@@ -23,7 +23,7 @@ const FLOWS = {
         groups: ['prompt', 'lora', 'canvas', 'length', 'output'] },
       { id: 'sampling', label: 'Sampling',
         groups: ['render', 'sampler', 'frames', 'reference'] },
-      { id: 'optimizations', label: 'Optimizations', groups: ['optimizations'] },
+      { id: 'optimizations', label: 'Tuning', groups: ['optimizations'] },
     ],
   },
   mesh: {
@@ -36,8 +36,8 @@ const FLOWS = {
       { id: 'sampling', label: 'Sampling',
         groups: ['render', 'sampler'] },
       { id: 'cutting', label: 'Cutting', groups: ['surface'] },
-      { id: 'post', label: 'Post-processing', knobs: ['finish'] },
-      { id: 'optimizations', label: 'Optimizations', groups: ['optimizations'] },
+      { id: 'post', label: 'Finishing', knobs: ['finish'] },
+      { id: 'optimizations', label: 'Tuning', groups: ['optimizations'] },
     ],
   },
 };
@@ -104,18 +104,20 @@ function actionHtml(prefix, [id, title, word]) {
     word ? title : ''}</button>`;
 }
 
-/* One card, one ask, two things that may be done to the picture on the stage. Each half is ticked
-   or left alone, and the single button posts what is ticked:
+/* One card, one ask, two things that may be done to the picture on the stage. The switch carries
+   the name of its half, and the model half is ticked as the card opens:
 
-   - the **model half** re-runs this request with the cleaning asked for. The latent pass belongs
-     to the loaded model and is offered only while `capabilities.upscale` says it can run one now.
-   - the **pixel half** runs a net over the picture being shown. It needs no model, so the picture
-     flow always offers it.
+   - **Upscale & Refine** re-runs this request with the cleaning asked for. The latent pass
+     belongs to the loaded model and is offered only while `capabilities.upscale` says it can
+     run one now; the stylesheet hides the half for a model that cannot.
+   - **Pixel Upscaler** runs a net over the picture being shown. It needs no model, so the
+     picture flow always offers it, and it starts unticked.
 
-   Ticked alone, the pixel half takes the shown bytes to `/upscale`, where a factor between 1 and
-   the net's own scale is honoured. Ticked with the model half, the ask is one job whose pass list
-   ends in the net at its native scale — that route takes no factor, so the rail says so and goes
-   dead. Which half exists follows `pixelOffered`/`latentOffered` in app.js, mirrored in CSS. */
+   Ticked alone, the pixel half takes the shown bytes to `/upscale`, where the net runs at its
+   own scale — the card offers no factor, because the other route reads none and this one is
+   better served by the net's native answer than by a number it would only clamp. Ticked with
+   the model half, the ask is one job whose pass list ends in the net at its native scale. Which
+   half exists follows `pixelOffered`/`latentOffered` in app.js, mirrored in CSS. */
 function refineHtml(p) {
   return `<div class="refine hidden" id="${p}refine" role="group" aria-label="Upscale this result">
     <div class="refine-head">
@@ -123,10 +125,9 @@ function refineHtml(p) {
       <button class="refine-close ctrl" id="${p}refine_hide" type="button" data-icon="x"
         title="Close" aria-label="Close"></button>
     </div>
-    <div class="refine-half" id="${p}refine_latent">
-      <span class="label refine-name">Refiner</span>
-      <label class="check"><span>Refine the picture</span>
-        <input type="checkbox" id="${p}refine_on"></label>
+    <div class="refine-half refine-latent" id="${p}refine_latent">
+      <label class="check"><span>Upscale &amp; Refine</span>
+        <input type="checkbox" id="${p}refine_on" checked></label>
       <div class="refine-pair">
         <div class="field">
           <label class="label" for="${p}refine_steps">Refine steps</label>
@@ -139,24 +140,12 @@ function refineHtml(p) {
         </div>
       </div>
     </div>
-    <div class="refine-half" id="${p}refine_pixel">
-      <span class="label refine-name">Upscaler</span>
-      <label class="check"><span>Upscale the picture</span>
+    <div class="refine-half refine-pixel" id="${p}refine_pixel">
+      <label class="check"><span>Pixel Upscaler</span>
         <input type="checkbox" id="${p}pixel_on"></label>
       <div class="field">
         <label class="label" for="${p}pixel_upscaler">Upscaler model</label>
         <select id="${p}pixel_upscaler"></select>
-      </div>
-      <div class="field" id="${p}refine_scale_field">
-        <label class="label" for="${p}refine_scale_range">Scale</label>
-        <div class="slide">
-          <span class="slide-track">
-            <input type="range" class="slide-range" id="${p}refine_scale_range"
-              min="1" max="4" step="0.25" value="2">
-            <span class="slide-marks"><span id="${p}refine_scale_min">1</span><span
-              id="${p}refine_scale_max">4</span></span>
-          </span>
-        </div>
         <div class="final-res" id="${p}refine_res"></div>
       </div>
     </div>

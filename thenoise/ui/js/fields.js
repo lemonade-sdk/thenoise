@@ -75,7 +75,7 @@ const FIELDS = {
   ref_method: {label: 'Reference method', group: 'reference',
               tab: {mesh: null, default: 'sampling'},
                kind: 'select'},
-  optimizations: {label: 'Optimizations', group: 'optimizations',
+  optimizations: {label: 'Tuning', group: 'optimizations',
                  tab: {default: 'optimizations'}, kind: 'words',
                  hint: 'leave on the model unless you know a name pays here'},
 

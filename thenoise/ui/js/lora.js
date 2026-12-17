@@ -122,6 +122,22 @@ function addLoraLine(prefix, text) {
   writeLoraLines(prefix, lines);
 }
 
+/* A name still sitting in the add box is a name meant: `run.body` puts it through the same
+   door Enter does before anything is collected, because remembering that Enter was needed is
+   easy to miss. It lands as a chip, so what the run carried is still what the page shows. */
+function commitPendingLora(prefix) {
+  const input = $(prefix + 'lora_add');
+  if (!input || !input.value.trim()) return;
+  addLoraLine(prefix, input.value);
+  input.value = '';
+  const list = $(prefix + 'lora_suggest');
+  if (list) {
+    list.classList.remove('open');
+    list.innerHTML = '';
+    input.setAttribute('aria-expanded', 'false');
+  }
+}
+
 function initLoraChips(prefix) {
   const box = $(prefix + 'lora_chips');
   const input = $(prefix + 'lora_add');

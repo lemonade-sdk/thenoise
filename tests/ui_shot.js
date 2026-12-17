@@ -2,8 +2,8 @@
 
    The DOM tests say what the page holds; a screen says what it looks like next to the
    mockups in models/mockup/v4, which no assertion can. Nothing here runs the engine: the
-   answers come from tests/ui_stub.js, the same server the DOM tests are shown, so a screen
-   cannot disagree with a test about what the app was told.
+   answers come from tests/ui_stub.js, a stand-in server, so a screen needs neither a model
+   nor a queue.
 
      node tests/ui_shot.js image idle sampling result      # one medium, chosen scenes
      SHOT_DIR=/tmp/shots node tests/ui_shot.js video all
