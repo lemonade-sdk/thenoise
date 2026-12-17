@@ -262,16 +262,17 @@ def test_the_reference_knobs_sit_with_the_other_knobs():
         main = _tab(state, medium, "main")["fields"]
         sampling = _tab(state, medium, "sampling")["fields"]
         assert not {"ref_method", "kv_cache"} & set(main), f"{medium}: still in Main: {main}"
-        assert {"ref_method", "kv_cache", "attention"} <= set(sampling), f"{medium}: {sampling}"
-    assert _tab(_first("image"), "image", "sampling")["fields"][-1] == "attention"
+        assert {"ref_method", "kv_cache", "optimizations"} <= set(sampling), f"{medium}: {sampling}"
+    assert _tab(_first("image"), "image", "sampling")["fields"][-1] == "optimizations"
 
 
 def test_a_choice_with_one_answer_is_a_fact_not_a_field():
-    """The second stand-in image model computes attention one way only, so the menu is not
-    asked; the same rule is why a model with a single reference method shows no choice."""
+    """The second stand-in image model answers no optimization names, so the box that asks for
+    them is not drawn; the same rule is why a model with a single reference method shows no
+    choice."""
     report = _run("image", "--switch", "other")
-    assert "attention" in _tab(report["first"], "image", "sampling")["fields"]
-    assert "attention" not in _tab(report["after_switch"], "image", "sampling")["fields"]
+    assert "optimizations" in _tab(report["first"], "image", "sampling")["fields"]
+    assert "optimizations" not in _tab(report["after_switch"], "image", "sampling")["fields"]
 
 
 def test_a_shown_tab_never_opens_on_nothing():

@@ -49,6 +49,7 @@ from thenoise.samplers import Step
 from thenoise.upscale import (UPSCALER_ROLE, STRATEGIES, LatentUpscaler, Refine,
                               Strategy, UpscalerSpec)
 from thenoise.upscale.h3_net import load_h3_latent_resizer
+from thenoise.utils.optimizations import INT8_ATTENTION, SPARSE_ATTENTION
 from thenoise.utils.sol_attention import routing_unavailable
 from thenoise.utils.image_tensor import (
     ReferenceSizing, cover_crop, resize_to_short_edge)
@@ -153,6 +154,7 @@ class H3VideoModel(VideoModel):
         "width": 1344, "height": 768, "frames": 124, "fps": 24,
         "steps": 20, "guidance_scale": 1.0, "flow_shift": 12.0,
         "sampler": "euler", "ref_method": "index_timestep_zero",
+        "optimizations": (INT8_ATTENTION, SPARSE_ATTENTION),
     }
 
     CAPABILITIES = {**VideoModel.CAPABILITIES,
@@ -168,10 +170,7 @@ class H3VideoModel(VideoModel):
     REFERENCE_SIZING = ReferenceSizing(
         fit="area", cap=DEFAULT_PREFS["width"] * DEFAULT_PREFS["height"],
         align=CANVAS_MULTIPLE, down_only=True)
-    # Routing is measured good on a clip and bad on a still.
-    ATTENTION_METHODS = (*VideoModel.ATTENTION_METHODS, "optimized")
-
-    def attention_routing_blocked(self):
+    def sparse_routing_blocked(self):
         return routing_unavailable(self.device, self.dtype, self.params.head_dim)
 
     #: A keyframe enters at a fixed timestep and is never denoised, which is what
@@ -555,7 +554,7 @@ class H3VideoModel(VideoModel):
             sigma, 0.0 if refining else h3_sampling.audio_sigma(sigma, shift=self._shift),
             context, layout, self._keyframes, audio_conditions=self._condition_audio,
             tags=tags, seed=self._seed,
-            sample_sigmas=self._sample_sigmas, rope=rope, attention=self._attention,
+            sample_sigmas=self._sample_sigmas, rope=rope,
         )
         if refining:
             return streams.join(video_velocity.float(), torch.zeros_like(carried))

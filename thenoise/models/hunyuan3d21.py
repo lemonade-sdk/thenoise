@@ -64,7 +64,7 @@ class Hunyuan3D21ShapeModel(MeshModel):
         Phase(CONDITION, ("conditioner",), "condition", picture_room,
               reads=("guidance_scale",)),
         Phase(SAMPLING, ("dit",), "solve",
-              reads=("seed", "steps", "sigmas", "flow_shift", "sampler", "attention",
+              reads=("seed", "steps", "sigmas", "flow_shift", "sampler", "optimizations",
                      "lora_specs")),
         Phase(CUT, ("codec",), "cut"),
     )

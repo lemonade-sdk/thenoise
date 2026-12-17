@@ -70,8 +70,8 @@ class ResolvedImage:
     #: The passes between the DiT and the file, and the canvases on each side of them.
     plan: UpscalePlan
     effective_sampler: str
-    #: How attention is computed, as this model and this box answered the request.
-    attention: str
+    #: What this run permits, as the model answered; empty computes everything exactly.
+    optimizations: Tuple[str, ...]
     seed: int
     kv_cache: bool
     #: How a reference reaches the run (``index``, ``index_timestep_zero``, ``vision``),
@@ -104,7 +104,7 @@ class ResolvedImage:
             "steps": self.steps, "sigmas": list(self.sigmas) if self.sigmas else None,
             "flow_shift": self.flow_shift,
             "guidance_scale": self.guidance_scale, "sampler": self.effective_sampler,
-            "attention": self.attention,
+            "optimizations": list(self.optimizations),
             "seed": self.seed, "upscale": self.plan.describe(),
             "kv_cache": self.kv_cache,
             "ref_method": self.ref_method,
@@ -200,7 +200,7 @@ class PipelineController:
         steps: int,
         seed: int,
         sampler: str,
-        attention: str,
+        optimizations: Tuple[str, ...],
         ref_method: Optional[str] = None,
         kv_cache: bool = False,
         sigmas: Optional[Tuple[float, ...]] = None,
@@ -211,10 +211,11 @@ class PipelineController:
         Embeds the prompt key so any prompt/guidance/LoRA change cascades, and the
         custom ``sigmas`` grid so two grids of the same length never share cached
         latents. The KV-cache flag is part of both T2I and edit keys so toggling
-        it cannot reuse an incompatible sampling result -- and so is the attention
-        method, since a routed attention is a different function over the same rows.
+        it cannot reuse an incompatible sampling result -- and so is the run's set of
+        optimizations, since a routed or quantized attention is a different function
+        over the same rows.
         """
-        base = (prompt_key, width, height, steps, seed, sampler, attention, sigmas,
+        base = (prompt_key, width, height, steps, seed, sampler, optimizations, sigmas,
                 flow_shift)
         if ref_method is None:
             return ("sampling",) + base + (kv_cache,)
@@ -344,7 +345,7 @@ class PipelineController:
         )
         sampling_key = self._cache_key_sampling(
             prompt_key, r.width, r.height, r.steps, r.seed, r.effective_sampler,
-            r.attention, ref_method=r.ref_method, kv_cache=r.kv_cache, sigmas=r.sigmas,
+            r.optimizations, ref_method=r.ref_method, kv_cache=r.kv_cache, sigmas=r.sigmas,
             flow_shift=r.flow_shift,
         )
         decode_key = self._cache_key_decode(sampling_key, r.plan)
@@ -378,7 +379,7 @@ class PipelineController:
             params = SamplingParams(
                 height=r.height, width=r.width, steps=r.steps, seed=r.seed,
                 guidance_scale=r.guidance_scale, sampler=r.effective_sampler,
-                attention=r.attention, kv_cache=r.kv_cache,
+                kv_cache=r.kv_cache,
                 flow_shift=r.flow_shift,
             )
             token.check()
@@ -473,7 +474,7 @@ class PipelineController:
         height = model.pref("height", request.height)
         guidance_scale = model.pref("guidance_scale", request.guidance_scale)
         effective_sampler = model.pref("sampler", request.sampler)
-        attention = model.resolve_attention(model.pref("attention", request.attention))
+        optimizations = model.resolve_optimizations(request.optimizations)
         ref_method = (model.pref("ref_method", request.ref_method) if reference
                       else None)
         # A model's ways with a picture are its own, so an unusable one is refused here
@@ -547,7 +548,7 @@ class PipelineController:
             flow_shift=flow_shift,
             guidance_scale=guidance_scale,
             plan=plan,
-            effective_sampler=effective_sampler, attention=attention, seed=seed,
+            effective_sampler=effective_sampler, optimizations=optimizations, seed=seed,
             kv_cache=kv_cache, ref_method=ref_method, mode=mode, lora_specs=loras,
         )
 

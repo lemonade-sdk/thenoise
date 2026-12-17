@@ -15,8 +15,8 @@ from thenoise.vae.wan_video import _comfy_vae_config
 from thenoise.video.controller import VideoPipelineController
 from thenoise.video_cli import one_reference
 from thenoise.jobs import Cancellation
-from thenoise.utils.attention import (ATTENTION_METHODS,
-                                  DEFAULT_ATTENTION)
+from thenoise.utils.optimizations import (DEFAULT_OPTIMIZATIONS, INT8_ATTENTION,
+                                          SPARSE_ATTENTION)
 from thenoise.video.spec import (
     DEFAULT_OUTPUT_FORMAT, Guide, ResolvedVideo, VideoSpec, mode_of)
 
@@ -330,71 +330,73 @@ def test_a_reference_names_its_frame_in_the_argument():
     assert one_reference("shots@night.png") == ("shots@night.png", None)
 
 
-def test_a_box_without_the_kernel_answers_no_lossy_attention(tmp_path):
-    """The words are the architecture's; the offer is the box's, and /health reads this.
-
-    No routing and no quantized kernel, so ``optimized`` and ``exact`` both say nothing.
-    """
+def test_a_box_without_the_kernels_answers_no_optimization(tmp_path):
     class Lossy(StubVideo):
-        ATTENTION_METHODS = (*StubVideo.ATTENTION_METHODS, "optimized")
+        DEFAULT_PREFS = {**StubVideo.DEFAULT_PREFS,
+                         "optimizations": (INT8_ATTENTION, SPARSE_ATTENTION)}
 
-        def attention_routing_blocked(self):
+        def sparse_routing_blocked(self):
             return "no compiled sol_attn kernel for cuda:0"
 
     model = Lossy(config=_stub_config(tmp_path))
-    assert model.ATTENTION_METHODS != model.attention_methods()
-    assert model.attention_methods() == ("auto", "full")
+    assert tuple(model.default_prefs["optimizations"]) != model.optimizations_supported()
+    assert model.optimizations_supported() == ()
 
 
-def test_exact_is_offered_where_something_on_the_box_is_lossy(tmp_path, monkeypatch):
-    """A quantized kernel on the board, or routing the model can run, and /health says so."""
+def test_a_name_is_offered_where_the_box_can_run_it(tmp_path, monkeypatch):
     monkeypatch.setattr("thenoise.models.base.int8_attention_for", lambda device: object())
     model = StubVideo(config=_stub_config(tmp_path))
-    assert model.attention_methods() == ATTENTION_METHODS
+    assert model.optimizations_supported() == (INT8_ATTENTION,)
 
-    class Lossy(StubVideo):
-        ATTENTION_METHODS = (*StubVideo.ATTENTION_METHODS, "optimized")
+    class Routable(StubVideo):
+        DEFAULT_PREFS = {**StubVideo.DEFAULT_PREFS,
+                         "optimizations": (INT8_ATTENTION, SPARSE_ATTENTION)}
+
+        def sparse_routing_blocked(self):
+            return None
 
     monkeypatch.setattr("thenoise.models.base.int8_attention_for", lambda device: None)
-    routing = Lossy(config=_stub_config(tmp_path))
-    assert routing.attention_methods() == (*ATTENTION_METHODS, "optimized")
+    routing = Routable(config=_stub_config(tmp_path))
+    assert routing.optimizations_supported() == (SPARSE_ATTENTION,)
+    monkeypatch.setattr("thenoise.models.base.int8_attention_for", lambda device: object())
+    both = Routable(config=_stub_config(tmp_path))
+    assert both.optimizations_supported() == (INT8_ATTENTION, SPARSE_ATTENTION)
 
 
-def test_resolving_a_word_sets_the_policy_on_quantizing(tmp_path):
-    """``exact`` writes the flag from the resolve gate; a refused word changes nothing."""
-    from thenoise.utils import attention as attn_mod
+def test_resolving_a_list_writes_the_run_policy(tmp_path):
+    from thenoise.utils import optimizations as run
 
     model = StubVideo(config=_stub_config(tmp_path))
-    try:
-        assert model.resolve_attention("exact") == "exact"
-        assert attn_mod._quantized_allowed is False
-        assert model.resolve_attention("auto") == "auto"
-        assert attn_mod._quantized_allowed is True
-        with pytest.raises(ValueError):
-            model.resolve_attention("optimized")
-        assert attn_mod._quantized_allowed is True
-    finally:
-        attn_mod.set_quantized_attention(True)
+    assert model.resolve_optimizations([]) == ()
+    assert run.allowed() == ()
+    assert model.resolve_optimizations(None) == DEFAULT_OPTIMIZATIONS
+    assert run.allowed() == DEFAULT_OPTIMIZATIONS
+    with pytest.raises(ValueError):
+        model.resolve_optimizations([SPARSE_ATTENTION])
+    assert run.allowed() == DEFAULT_OPTIMIZATIONS
 
 
-def test_a_refused_optimized_says_what_the_box_lacks(tmp_path):
-    class Lossy(StubVideo):
-        ATTENTION_METHODS = (*StubVideo.ATTENTION_METHODS, "optimized")
+def test_a_refused_name_says_what_the_box_lacks(tmp_path):
+    class Blocked(StubVideo):
+        DEFAULT_PREFS = {**StubVideo.DEFAULT_PREFS,
+                         "optimizations": (INT8_ATTENTION, SPARSE_ATTENTION)}
 
-        def attention_routing_blocked(self):
+        def sparse_routing_blocked(self):
             return "no compiled sol_attn kernel for cuda:0"
 
     with pytest.raises(ValueError, match="no compiled sol_attn kernel"):
-        Lossy(config=_stub_config(tmp_path)).resolve_video(
-            VideoSpec(prompt="fox", attention="optimized"))
+        Blocked(config=_stub_config(tmp_path)).resolve_video(
+            VideoSpec(prompt="fox", optimizations=[SPARSE_ATTENTION]))
 
 
-def test_attention_a_model_does_not_answer_is_refused_by_name(tmp_path):
+def test_an_optimization_the_model_does_not_ship_is_refused_by_name(tmp_path):
     model = StubVideo(config=_stub_config(tmp_path))
-    assert model.ATTENTION_METHODS == ATTENTION_METHODS
-    with pytest.raises(ValueError, match="does not answer 'optimized' attention"):
-        model.resolve_video(VideoSpec(prompt="fox", attention="optimized"))
-    assert model.resolve_video(VideoSpec(prompt="fox")).attention == DEFAULT_ATTENTION
+    assert tuple(model.default_prefs["optimizations"]) == DEFAULT_OPTIMIZATIONS
+    with pytest.raises(ValueError, match="does not ship 'sparse_attention'"):
+        model.resolve_video(VideoSpec(prompt="fox",
+                                      optimizations=[SPARSE_ATTENTION]))
+    unset = model.resolve_video(VideoSpec(prompt="fox"))
+    assert unset.optimizations == DEFAULT_OPTIMIZATIONS
 
 
 

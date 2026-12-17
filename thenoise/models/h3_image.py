@@ -33,7 +33,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.samplers import Step, sigma_ladder
-from thenoise.utils.attention import DEFAULT_ATTENTION
+from thenoise.utils.optimizations import INT8_ATTENTION, SPARSE_ATTENTION
 from thenoise.utils.sol_attention import routing_unavailable
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing, resize_to_short_edge
@@ -77,14 +77,14 @@ class H3ImageModel(PixelModel):
         "guidance_scale": 1.0,
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
+        "optimizations": (INT8_ATTENTION, SPARSE_ATTENTION),
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": True,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
     KV_CACHED_SLICE = "suffix"
-    ATTENTION_METHODS = (*PixelModel.ATTENTION_METHODS, "optimized")
 
-    def attention_routing_blocked(self):
+    def sparse_routing_blocked(self):
         return routing_unavailable(self.device, self.dtype, self.params.head_dim)
 
     REFERENCE_SIZING = ReferenceSizing(
@@ -98,12 +98,10 @@ class H3ImageModel(PixelModel):
     SIGNATURE = H3_IMAGE_SIGNATURE
 
     #: Run state: the reference rows it steps through, whether its ladder is the bent one,
-    #: how far each step's timestep is moved off the sigma it stands at, and the attention
-    #: word the run asked the trunk to compute with.
+    #: and how far each step's timestep is moved off the sigma it stands at.
     _refs: Sequence = ()
     _shift_ladder = False
     _trunk_offsets: Tuple[float, ...] = ()
-    _attention: str = DEFAULT_ATTENTION
 
     def __init__(self, *, config: ModelConfig):
         super().__init__(config=config)
@@ -194,7 +192,6 @@ class H3ImageModel(PixelModel):
         self._refs = refs
         self._shift_ladder = False
         self._seed = params.seed
-        self._attention = params.attention
         self._layout = Layout.image(cond.cond.shape[1], lat_h, lat_w, shapes)
         self._null_layout = (
             None if cond.null is None
@@ -270,7 +267,6 @@ class H3ImageModel(PixelModel):
             latents, sigma, cond.cond, self._layout, self._refs,
             tags=getattr(cond, "tags", None), seed=self._seed,
             sample_sigmas=self._sample_sigmas, trunk_sigma=trunk,
-            attention=self._attention,
             kv=self.kv_cache("cond"),
         )
         if guidance_scale > 1.0 and cond.null is not None:
@@ -278,7 +274,6 @@ class H3ImageModel(PixelModel):
                 latents, sigma, cond.null, self._null_layout, self._refs,
                 tags=getattr(cond, "null_tags", None), seed=self._seed,
                 sample_sigmas=self._sample_sigmas, trunk_sigma=trunk, rope="uncond",
-                attention=self._attention,
                 kv=self.kv_cache("uncond"),
             )
             return neg + guidance_scale * (v - neg)

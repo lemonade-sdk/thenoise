@@ -69,8 +69,8 @@ const FIELDS = {
                kind: 'select'},
   kv_cache: {label: 'KV cache', group: 'reference', tab: {mesh: null, default: 'sampling'},
               kind: 'tri', seg: true},
-  attention: {label: 'Attention', group: 'reference', tab: {default: 'sampling'},
-              kind: 'select'},
+  optimizations: {label: 'Optimizations', group: 'reference', tab: {default: 'sampling'},
+                 kind: 'words', hint: 'leave empty for the model defaults'},
 
   octree_resolution: {label: 'Voxel resolution', group: 'surface', tab: {mesh: 'cutting'},
                       kind: 'int', check: WHOLE, modelOnly: true, control: 'select',
@@ -95,8 +95,10 @@ const FIELDS = {
   pixel_upscaler: {group: 'upscale', tab: null, kind: 'select', restore: fillPixelUpscaler},
 };
 
+/* What a field of each kind is asked with. A field's `kind` is how its value is read, which
+   is not always the control: a shape's menus hold numbers the loaded model filled. */
 const CONTROL = {text: 'textarea', int: 'number', real: 'number', grid: 'text',
-                 select: 'select', tri: 'tri', lora: 'lora'};
+                 words: 'text', select: 'select', tri: 'tri', lora: 'lora'};
 const FULL_WIDTH = ['textarea', 'tri', 'lora'];
 
 /* A control that is half a decision — a name, a number, a menu — so two of them make a row.
@@ -380,6 +382,9 @@ function fieldValues(prefix, names) {
     } else if (field.kind === 'grid') {
       const grid = parseGrid(value);
       if (grid) body[name] = grid;
+    } else if (field.kind === 'words') {
+      const words = parseWords(value);
+      if (words) body[name] = words;
     } else if (field.kind === 'lora') {
       const specs = parseLora(value, loraRoles);
       if (specs) body[name] = specs;
@@ -391,6 +396,16 @@ function fieldValues(prefix, names) {
 function parseGrid(value) {
   const parts = value.split(',').map(part => part.trim()).filter(part => part !== '');
   return parts.length ? parts.map(Number) : null;
+}
+
+/* Names as text. An empty box asks for nothing, which leaves the model's defaults
+   in charge -- not the same as the lone word `none`, which asks for the empty list,
+   exact-everything. */
+function parseWords(value) {
+  const parts = value.split(',').map(part => part.trim()).filter(part => part !== '');
+  if (!parts.length) return null;
+  if (parts.length === 1 && parts[0] === 'none') return [];
+  return parts;
 }
 
 const MODEL_EDGES = {};
@@ -550,6 +565,10 @@ function fillFields(prefix, names, meta, from = 'run') {
     if (value == null && from === 'recipe') continue;
     if (field.restore) field.restore(el, meta);
     else if (field.kind === 'text') el.value = value ?? '';
+    else if (field.kind === 'words') {
+      el.value = value == null ? ''
+           : Array.isArray(value) ? (value.length ? value.join(', ') : 'none') : value;
+    }
     else if (value != null) {
       if (field.menu) fillMenu(el, field, MODEL_EDGES[name] || {}, value);
       el.value = field.kind === 'lora' ? formatLoraInput(value, loraRoles)

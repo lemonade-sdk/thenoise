@@ -92,7 +92,8 @@ class _ImageBody(BaseModel):
     pixel_upscaler: Optional[str] = None  # name (no .safetensors) in upscaler_dir
     kv_cache: Optional[bool] = None  # T2I opt-in, compatible edits auto; null = auto
     ref_method: Optional[str] = None  # reference conditioning (edit only; null = auto)
-    attention: Optional[str] = None  # auto / full / exact / optimized; null = auto
+    #: Lossy accelerations to permit; null takes the model's defaults, ``[]`` is exact.
+    optimizations: Optional[List[str]] = None
     output_format: Literal["png", "webp", "avif"] = DEFAULT_IMAGE_FORMAT  # container of the bytes; not a generation choice
 
 ImageSpec = create_model("ImageSpec", __base__=_ImageBody,

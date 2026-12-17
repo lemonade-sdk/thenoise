@@ -12,18 +12,18 @@ const HEALTH = {
                             the Upscale card is offered on. */
                          upscale: {name: 'builtin.image-a.refine'},
                          ref_methods: ['index', 'index_timestep_zero'],
-                         attention_methods: ['auto', 'full', 'optimized']}},
+                         optimizations_supported: ['int8_attention', 'sparse_attention']}},
   video: {model_state: 'loaded', engine: 'a-video-engine', medium: 'video',
           recipe: 'builtin.video', pixel_channels: 3, models: [{name: 'video-a'}],
           samplers: ['euler'],
           defaults: {steps: 50, width: 1280, height: 720, fps: 24, frames: 81, duration: 3.375},
           capabilities: {video: {i2v: true, flf2v: false, ref2v: true}, kv_cache: true,
                          ref_methods: ['index', 'index_timestep_zero'],
-                         attention_methods: ['auto', 'full', 'optimized']}},
+                         optimizations_supported: ['int8_attention', 'sparse_attention']}},
   other: {model_state: 'loaded', engine: 'another-image-engine', medium: 'image',
           recipe: 'builtin.image-other', pixel_channels: 3, models: [{name: 'image-b'}],
           samplers: ['euler'], defaults: {steps: 40},
-          capabilities: {image: {}, attention_methods: ['auto']}},
+          capabilities: {image: {}, optimizations_supported: []}},
   /* No `upscale`: this one would have to fetch a pass before running it, so the card's model half
      and the video stage's action are not offered. */
   mesh: {model_state: 'loaded', engine: 'a-shape-engine', medium: 'mesh',

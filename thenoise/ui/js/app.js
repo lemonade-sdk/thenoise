@@ -385,6 +385,22 @@ function fillModelMenus(words, name) {
   }
 }
 
+/* Names the model was built with, offered as text rather than a menu: several can be asked at
+   once, and the empty box is the model's own choice while the word `none` is an explicit list of
+   nothing. What is typed and no longer supported is dropped, since it would be refused. */
+function fillOptimizations(supported) {
+  const offered = supported || [];
+  for (const flow of Object.values(FLOWS)) {
+    const el = $(flow.prefix + 'optimizations');
+    if (!el) continue;
+    el.placeholder = offered.length ? offered.join(', ') + ' \u00b7 none' : 'none';
+    const keep = el.value.trim();
+    if (keep && keep !== 'none'
+        && !keep.split(',').every((one) => offered.includes(one.trim()))) el.value = '';
+    $(flow.prefix + 'optimizations_field').classList.toggle('hidden', offered.length === 0);
+  }
+}
+
 async function applyModelState() {
   let models = null;
   let caps = {};
@@ -451,7 +467,7 @@ async function applyModelState() {
     }
   }
   if (samplers) fillModelMenus(samplers, 'sampler');
-  fillModelMenus((caps.attention_methods || []).filter((m) => m !== 'auto'), 'attention');
+  fillOptimizations(caps.optimizations_supported);
   applyRecipeDefaults();
   refreshForm();
   for (const flow of Object.values(FLOWS)) showSize(flow.prefix);

@@ -17,7 +17,6 @@ from thenoise.mesh.spec import MeshSpec
 from thenoise.models.base import Conditioning
 from thenoise.models.config import SamplingParams
 from thenoise.models.mesh_base import MeshModel, Phase, picture_room
-from thenoise.utils.attention import ATTENTION_METHODS
 
 PNG = io.BytesIO()
 Image.new("RGB", (24, 16), (3, 4, 5)).save(PNG, format="PNG")
@@ -77,7 +76,6 @@ class FakeShapeModel(MeshModel):
     """A shape model with the checkpoints left out: the same contract, nothing loaded."""
 
     name = "fake-shape"
-    ATTENTION_METHODS = ATTENTION_METHODS
     lora_dir = "/loras"
     DEFAULT_PREFS = DEFAULTS
     checkpoint_prefs: dict = {}
@@ -86,8 +84,8 @@ class FakeShapeModel(MeshModel):
         Phase(CONDITION, ("conditioner",), "condition", picture_room,
               reads=("guidance_scale",)),
         Phase(SAMPLING, ("dit",), "solve",
-              reads=("seed", "steps", "sigmas", "flow_shift", "sampler", "attention",
-                     "lora_specs")),
+              reads=("seed", "steps", "sigmas", "flow_shift", "sampler",
+                     "optimizations", "lora_specs")),
         Phase(CUT, ("codec",), "cut"),
     )
     dtype = torch.float32
@@ -401,10 +399,11 @@ def test_the_scale_the_finish_and_the_format_leave_the_cut_alone():
     assert events.count("step") == 1
 
 
-def test_a_request_naming_another_attention_method_inherits_no_latents():
-    """A routed attention is a different function over the same rows, so it is keyed."""
+def test_a_request_permitting_other_optimizations_inherits_no_latents():
+    """A run that permits a different set computes a different function over the same
+    rows, so it is keyed."""
     model = FakeShapeModel()
-    events = renders(model, {}, {"attention": "full"})
+    events = renders(model, {}, {"optimizations": []})
     assert events.count("step") == 2
     assert events.count("decode") == 2
 

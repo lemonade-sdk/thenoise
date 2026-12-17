@@ -174,7 +174,7 @@ defaults when optional fields are omitted.
 | `image` | string | Optional base64-encoded first frame (I2V; omit for T2V) |
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
-| `attention` | string | `auto` (default), `full` or `optimized` — how attention is computed. See [`attention_methods`](#get-health) |
+| `optimizations` | string[] | The lossy accelerations this run permits; the model's defaults when omitted, `[]` for exact-everything. See [`optimizations_supported`](#get-health) |
 | `negative_prompt` | string | Optional negative text prompt |
 | `width`, `height` | integer | Where the DiT samples, as the model rounds it. The echo also gives `delivered_width` / `delivered_height`, which is what the file holds |
 | `frames` | integer | Desired frame count |
@@ -430,7 +430,7 @@ of silence.
                                            "scale": 2,
                                            "refine": {"steps": 1, "denoise": 0.25}}]},
                    "ref_methods": ["index", "index_timestep_zero", "vision"],
-                   "attention_methods": ["auto", "full"]}}
+                   "optimizations_supported": ["int8_attention"]}}
 ```
 
 With a video model:
@@ -440,7 +440,7 @@ With a video model:
   "samplers": ["er_sde", "euler", "unipc"],
   "capabilities": {"image": null, "kv_cache": false, "upscale": false,
                    "video": {"t2v": true, "i2v": true, "flf2v": true, "ref2v": false},
-                   "attention_methods": ["auto", "full", "optimized"]}}
+                   "optimizations_supported": ["int8_attention", "sparse_attention"]}}
 ```
 
 With a mesh model:
@@ -449,14 +449,14 @@ With a mesh model:
 {"status": "ok", "models": ["hunyuan3d21"], "medium": "mesh",
   "samplers": ["er_sde", "euler", "unipc"],
   "capabilities": {"kv_cache": false, "mesh": {"i2d": true, "t2d": false},
-                   "attention_methods": ["auto", "full"]}}
+                   "optimizations_supported": ["int8_attention"]}}
 ```
 
 `models` is empty until a DiT is loaded, `medium` says what the loaded model produces and
 is `null` with nothing loaded (a refusal then blames the image route, so a caller posting
 to `/video` still learns where it landed), and `capabilities` is that
 adapter's own `CAPABILITIES` dict plus the two lists a request chooses from:
-`ref_methods` and `attention_methods` (`{}` with nothing loaded).
+`ref_methods` and `optimizations_supported` (`{}` with nothing loaded).
 
 `engine`, `recipe`, `defaults` and `model_state` say what is resident and what it was
 loaded *as*. `engine` is the adapter — the same word `models` holds — and `null` with
@@ -495,20 +495,16 @@ numbers, and its absence is the refusal — which is every mesh model served tod
 `mesh_fields` is served for a shape model: the fields it varies, each with the label and
 the numbers it accepts.
 
-`attention_methods` lists what the loaded model accepts for `attention` — a field every
-medium's request takes (`/text2image`, `/edit`, `/jobs/video`, `/jobs/mesh`), whether or
-not that trunk has more than one way to compute attention — on the box it is running on,
-which is why the list can come and go with the hardware:
+`optimizations_supported` lists the lossy accelerations the loaded model answers to on
+the box it is running on — a field every medium's request takes (`/text2image`, `/edit`,
+`/jobs/video`, `/jobs/mesh`), which is why the list can come and go with the hardware:
 
-- `auto` — the engine chooses at every step. Block-sparse attention runs on a clip long
-  enough for it to be the faster of the two; exact attention runs otherwise.
-- `full` — exact attention at every step: every token reads every token.
-- `optimized` — block-sparse attention whatever the clip's length, including the short
-  clips where exact attention is normally faster.
+- `int8_attention` — quantized attention kernels.
+- `sparse_attention` — block-sparse routing of self-attention, per the family's own
+  recipe: the engine routes the steps where it pays and leaves the rest dense.
 
-Block-sparse attention reads the key blocks it keeps exactly and approximates the rest, so
-it is faster and can cost detail. Only a model that has it lists `optimized`; sending a
-value the loaded model does not list is a 400.
+Each name is a permission, not a switch: a permitted acceleration is taken where the
+model ships it, this box runs it and the step says it pays.
 
 `i2i` says a model takes a picture with the request, not what it does with one. That is
 `ref_method`: `index` and `index_timestep_zero` encode the picture as a latent the DiT
@@ -516,15 +512,6 @@ can line the result up against, while `vision` hands it to the text encoder's vi
 tower, which steers what gets drawn and leaves nothing of the picture in place. A
 model's `ref_methods` says which of those it offers; naming one it lacks is a 400.
 
-The web UI reads all of this to decide what to show: the Edit tab follows
-`i2i`, the clip form's Reference box follows `video.ref2v`, the Upscale picker and its
-refine knobs follow `upscale` on either medium, and
-`attention_methods` decides whether the Attention picker is there at all — the picker's
-own first option is the empty one, so two further words are needed before it is a choice,
-and a model answering `auto` and `full` only hides the control. `medium` decides what the Generate tab becomes — a clip form for a
-video model, a shape form for a mesh model. A request for something the loaded
-model cannot do is refused with HTTP 400, not quietly downgraded. `i2v` and
-`flf2v` come from the variant you loaded, not from the model name.
 ## `POST /text2image`
 
 An omitted field resolves as **request → checkpoint marker → model default**: 
@@ -548,7 +535,7 @@ may imply a value, and failing that the model's own default applies.
 | `refine_sigmas` | `float[]\|null` | the model's recipe | The cleaning's ladder written out, decreasing to an implied `0.0`: where it starts and how long it runs. Refused beside the two above. Asks for the latent pass |
 | `pixel_upscaler` | `string` | `null` | Pixel upscaler name (no `.safetensors` suffix) from `--upscaler-dir`, run after the decode. Its own scale comes off its file |
 | `sampler` | `string` | model default | Denoising solver — one of `GET /health`'s `samplers` |
-| `attention` | `string` | model default | How attention is computed — one of `GET /health`'s `attention_methods`. Every medium takes it; a model with one way to compute it answers only `auto` and `full` |
+| `optimizations` | `string[]` | model defaults | The lossy accelerations this run permits — names from `GET /health`'s `optimizations_supported`. The list replaces the model's defaults wholesale; `[]` computes everything exactly; omitted takes them. A name permits rather than forces: the engine takes one only where it pays off |
 | `output_format` | `string` | `png` | Container of the answer: `png` (lossless), `webp` or `avif` (lossy). The generation data rides along in all three — tEXt chunks in PNG, an XMP packet in the others |
 | `kv_cache` | `boolean` | auto | Reuse step-invariant K/V across denoising steps. T2I defaults off (opt-in); compatible edits auto-enable based on `ref_method`. Explicit `true` requires model support |
 | `qwen_vae_enhance` | `bool` | `false` | Nyquist notch post-filter (removes 2px grid artifacts) |

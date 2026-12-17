@@ -22,6 +22,7 @@ from thenoise.dit.h3.layout import Layout
 from thenoise.dit.h3.sparse import (ORDER_REFRESH, STILL_ORDER_REFRESH, STILL_WINDOW, TAU,
                                     TOKEN_AUG, TOPK, WINDOW, SolAttention, sol_plan,
                                     sol_sinks, window_sigmas)
+from thenoise.utils.optimizations import SPARSE_ATTENTION, set_run
 from thenoise.utils.sol_attention import (BLOCK, MIN_TOKENS, TOKEN_AUG_MAX,
                                           route, routing_unavailable)
 from conftest import kernels_at
@@ -58,6 +59,12 @@ def _gate_small_enough(monkeypatch):
 def _no_stale_hw_verdict():
     """The hardware verdict is memoized, so a patched kernel must not inherit an answer."""
     routing_unavailable.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _sparse_permitted():
+    """These plans assume a run that permits routing; refusal is a case of its own."""
+    set_run((SPARSE_ATTENTION,))
 
 
 @pytest.fixture
@@ -228,17 +235,17 @@ def test_a_head_width_the_device_has_no_kernel_for_means_dense(monkeypatch):
     assert _plan(head_dim=HEAD_WIDTH * 2) is None
 
 
-def test_a_request_for_full_attention_is_honoured(kernel_present):
+def test_a_run_that_permits_no_routing_stays_dense(kernel_present):
     assert _plan() is not None
-    assert _plan(method="full") is None
+    set_run(())
+    assert _plan() is None
 
 
-def test_a_request_for_optimized_attention_asks_past_the_crossover(kernel_present):
-    """The crossover is an economy, so a request may overrule it -- the gates may not be."""
+def test_the_crossover_holds_whatever_the_permission(kernel_present):
+    """The floors decide for every run that asks: no permission walks past them."""
     tiny = _lay(text_len=1, latent_t=1, latent_h=2, latent_w=2, audio_t=0, keyframes=[])
     assert tiny.seq_len < sol.MIN_TOKENS
     assert _plan(layout=tiny) is None
-    assert _plan(layout=tiny, method="optimized") is not None
 
 
 def test_an_order_and_an_augmentation_are_alternatives(kernel_present):
@@ -247,7 +254,7 @@ def test_an_order_and_an_augmentation_are_alternatives(kernel_present):
     to be made, not a combination that quietly loses one of its halves.
     """
     with pytest.raises(ValueError, match="alternatives"):
-        route(tokens=MIN_TOKENS, sigma=0.5, method="optimized", sinks=(0, 1), device=CUDA,
+        route(tokens=MIN_TOKENS, sigma=0.5, sinks=(0, 1), device=CUDA,
               dtype=torch.bfloat16, head_dim=HEAD_WIDTH, tau=TAU,
               order_refresh=1, key_order_from=BLOCK, token_aug=64)
 
@@ -256,7 +263,7 @@ def test_a_grouping_row_must_be_a_whole_block(kernel_present):
     """Sinks and grouping are counted in blocks, so a row in the middle of one would make both
     sides disagree about where a block starts."""
     with pytest.raises(ValueError, match="multiple of"):
-        route(tokens=MIN_TOKENS, sigma=0.5, method="optimized", sinks=(0, 1), device=CUDA,
+        route(tokens=MIN_TOKENS, sigma=0.5, sinks=(0, 1), device=CUDA,
               dtype=torch.bfloat16, head_dim=HEAD_WIDTH, tau=TAU,
               order_refresh=1, key_order_from=BLOCK + 1)
 

@@ -12,6 +12,7 @@ import torch.nn.functional as F
 
 from conftest import cuda_only
 from thenoise.utils import attention as attn
+from thenoise.utils.optimizations import INT8_ATTENTION, set_run
 from thenoise.utils.attention import (
     INT8_HEAD_DIM_MAX,
     INT8_HEAD_DIM_MIN,
@@ -24,18 +25,16 @@ from thenoise.utils.attention import (
 
 @pytest.fixture(autouse=True)
 def _kernel_cache():
-    """The resolution cache and the exact flag are module state; tests own them.
+    """The resolution cache is module state; tests own it.
 
     Other files' ``attention`` calls warm the cache, and these tests count probes.
     """
     saved = dict(attn._int8_kernels)
-    saved_ok = attn._quantized_allowed
     attn._int8_kernels.clear()
-    attn._quantized_allowed = True
+    set_run((INT8_ATTENTION,))
     yield
     attn._int8_kernels.clear()
     attn._int8_kernels.update(saved)
-    attn._quantized_allowed = saved_ok
 
 
 @pytest.fixture
@@ -85,12 +84,12 @@ def test_a_head_is_quantized_on_the_device_only(resolved, monkeypatch):
     assert resolved(torch.device("meta"), INT8_HEAD_DIM_MAX) is False
 
 
-def test_the_exact_word_leaves_no_kernel_to_take(resolved):
-    """``exact`` refuses before the width rule and the workload are even asked."""
-    attn.set_quantized_attention(False)
+def test_a_run_without_the_permission_leaves_no_kernel_to_take(resolved):
+    """The permission is refused before the width rule and the workload are even asked."""
+    set_run(())
     assert resolved(torch.device("cuda:0"), INT8_HEAD_DIM_MAX, work=0) is False
     assert resolved(torch.device("cuda:0"), SDPA_CLIFF_HEAD_DIM) is False
-    attn.set_quantized_attention(True)
+    set_run((INT8_ATTENTION,))
     assert resolved(torch.device("cuda:0"), INT8_HEAD_DIM_MAX, work=0) is True
 
 

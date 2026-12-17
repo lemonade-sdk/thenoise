@@ -43,7 +43,7 @@ def run_mesh(args) -> None:
             image=[read_media(path, "mesh") for path in args.image],
             steps=args.steps, sigmas=args.sigmas, flow_shift=args.flow_shift,
             guidance_scale=args.guidance_scale, sampler=args.sampler,
-            attention=args.attention, seed=args.seed,
+            optimizations=args.optimizations, seed=args.seed,
             output_format=container_of(args.out, args.output_format, OUTPUT_FORMATS),
             lora_specs=args.lora or None,
             **flat_values(ShapeOptions, args, noun="shape"), **flat_options(args),

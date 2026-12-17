@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Tuple
 
 from pydantic import BaseModel, Field, create_model
 
@@ -29,7 +29,8 @@ class ResolvedMesh:
     flow_shift: float | None
     guidance_scale: float
     sampler: str
-    attention: str
+    #: What this run permits, as the model answered; empty computes everything exactly.
+    optimizations: Tuple[str, ...]
     seed: int
     output_format: str
     fields: dict[str, Any]
@@ -47,7 +48,7 @@ class ResolvedMesh:
             "sigmas": list(self.sigmas) if self.sigmas else None,
             "flow_shift": self.flow_shift,
             "guidance_scale": self.guidance_scale, "sampler": self.sampler,
-            "attention": self.attention,
+            "optimizations": list(self.optimizations),
             "seed": self.seed, "output_format": self.output_format,
             **self.fields,
             "lora_specs": self.lora_specs, "finish": asdict(self.finish),
@@ -63,8 +64,8 @@ class _MeshBody(BaseModel):
     flow_shift: PositiveFinite | None = None
     guidance_scale: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     sampler: Annotated[str, Field(min_length=1)] | None = None
-    #: ``auto``, ``full``, ``exact`` or ``optimized``.
-    attention: str | None = None
+    #: Names to permit; null takes the model's own defaults.
+    optimizations: list[str] | None = None
     seed: Seed = None
     output_format: Literal["glb", "obj", "stl"] | None = None
     lora_specs: LoraSpecs = None

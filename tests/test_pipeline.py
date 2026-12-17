@@ -15,6 +15,7 @@ import torch
 from conftest import StubLatentUpscaler, StubModel, StubNetUpscaler, TrackedModule
 from thenoise.memory import MemoryManager
 from thenoise.models.config import GenerateRequest, SamplingParams
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS
 from thenoise.postprocess import FILTERS, POSTPROCESS_NAMES, PostprocessOptions
 from thenoise.pipeline import PipelineController
 from thenoise.utils.spec import normalize_sigmas
@@ -90,7 +91,7 @@ def test_resolve_falls_back_to_model_defaults():
     assert r.plan.delivered == (r.width, r.height)
 
 
-def test_attention_is_answered_for_a_still_as_for_any_medium():
+def test_optimizations_are_answered_for_a_still_as_for_any_medium():
     """The field is generic even where the trunk has one way with attention."""
     model = StubModel()
     controller = _controller(model)
@@ -99,16 +100,16 @@ def test_attention_is_answered_for_a_still_as_for_any_medium():
         return controller._resolve_pipeline(GenerateRequest(prompt="p", **fields),
                                              is_edit=False)
 
-    assert resolved().attention == model.DEFAULT_PREFS["attention"]
-    assert resolved(attention="full").attention == "full"
-    # What ran is what was answered, so the method belongs in the echo too.
-    assert resolved(attention="full").public()["attention"] == "full"
+    assert resolved().optimizations == DEFAULT_OPTIMIZATIONS
+    assert resolved(optimizations=[]).optimizations == ()
+    assert resolved(optimizations=[]).public()["optimizations"] == []
 
 
-def test_a_still_cannot_ask_for_attention_the_model_does_not_answer():
-    with pytest.raises(ValueError, match="does not answer 'optimized'"):
-        _controller()._resolve_pipeline(GenerateRequest(prompt="p", attention="optimized"),
-                                        is_edit=False)
+def test_a_still_cannot_ask_for_an_optimization_the_model_does_not_ship():
+    with pytest.raises(ValueError, match="does not ship 'sparse_attention'"):
+        _controller()._resolve_pipeline(
+            GenerateRequest(prompt="p", optimizations=["sparse_attention"]),
+            is_edit=False)
 
 
 def test_resolve_explicit_request_wins_over_defaults():
@@ -264,21 +265,22 @@ def test_changing_sampling_params_reuses_prompt_but_resamples(override):
     assert model.calls["denoise_step"] == 2 + override.get("steps", 2)
 
 
-def test_the_sampling_key_sees_the_attention_method():
-    """Attention is a different function over the same rows, so it cannot share latents."""
+def test_the_sampling_key_sees_the_permitted_optimizations():
+    """A routed or quantized attention is a different function over the same rows, so
+    it cannot share latents."""
     controller = _controller()
     model = controller.model
 
-    def key(attention):
+    def key(optimizations):
         return controller._cache_key_sampling(
             ("prompt",), model.DEFAULT_PREFS["width"], model.DEFAULT_PREFS["height"],
-            2, 1, "euler", attention)
+            2, 1, "euler", optimizations)
 
-    assert key("full") != key("optimized")
+    assert key(DEFAULT_OPTIMIZATIONS) != key(())
     # The decode key embeds the sampling one, so it moves with it.
     plain = _plan()
-    assert (controller._cache_key_decode(key("full"), plain)
-            != controller._cache_key_decode(key("optimized"), plain))
+    assert (controller._cache_key_decode(key(DEFAULT_OPTIMIZATIONS), plain)
+            != controller._cache_key_decode(key(()), plain))
 
 
 def test_the_decode_key_carries_the_passes_before_the_decode():
@@ -288,7 +290,7 @@ def test_the_decode_key_carries_the_passes_before_the_decode():
     model = controller.model
     sampling_key = controller._cache_key_sampling(
         ("prompt",), model.DEFAULT_PREFS["width"], model.DEFAULT_PREFS["height"], 2, 1,
-        "euler", model.DEFAULT_PREFS["attention"]
+        "euler", model.DEFAULT_PREFS["optimizations"]
     )
 
     plain = _plan(model)
