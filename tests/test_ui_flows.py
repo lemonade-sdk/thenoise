@@ -267,68 +267,104 @@ def test_a_frame_the_model_cannot_take_is_not_offered():
 
 
 def test_the_reference_knobs_sit_with_the_other_knobs():
-    """How references are conditioned is a sampling decision, not part of the ask."""
+    """How references are conditioned is a sampling decision, not part of the ask — and not
+    an optimization either."""
     for medium in ("image", "video"):
         state = _first(medium)
         main = _tab(state, medium, "main")["fields"]
         sampling = _tab(state, medium, "sampling")["fields"]
-        assert not {"ref_method", "kv_cache"} & set(main), f"{medium}: still in Main: {main}"
-        assert {"ref_method", "optimizations"} <= set(sampling), f"{medium}: {sampling}"
-    assert _tab(_first("image"), "image", "sampling")["fields"][-1] == "optimizations"
+        assert not {"ref_method", "optimizations"} & set(main), f"{medium}: still in Main: {main}"
+        assert "ref_method" in sampling, f"{medium}: {sampling}"
+        assert "optimizations" not in sampling, f"{medium}: {sampling}"
 
 
-def test_a_choice_with_one_answer_is_a_fact_not_a_field():
-    """The second stand-in image model answers no optimization names, so the box that asks for
-    them is not drawn; the same rule is why a model with a single reference method shows no
-    choice."""
-    report = _run("image", "--switch", "other")
-    assert "optimizations" in _tab(report["first"], "image", "sampling")["fields"]
-    assert "optimizations" not in _tab(report["after_switch"], "image", "sampling")["fields"]
+def test_the_optimizations_have_their_own_tab_last():
+    """The switches are the tab's whole content, and the tab closes every other one: the
+    form ends with how fast it may run."""
+    for medium in ("image", "video", "mesh"):
+        ids = [one["id"] for one in _first(medium)["tabs"][medium]]
+        assert ids[-1] == "optimizations", f"{medium}: {ids}"
+    for medium in ("image", "video"):
+        opts = _tab(_first(medium), medium, "optimizations")
+        assert opts["tab"] is True and opts["fields"] == ["optimizations"]
 
 
-def test_the_optimization_cells_offer_what_the_loaded_model_answers():
-    """The bar holds the two standing answers around the names this model was built with, and it
-    opens on `default`: nothing is asked, so the model's own list is what runs."""
+def test_the_optimization_switches_offer_exactly_the_names_the_model_answers():
+    """One switch per published name, drawn as the run would take them: an untouched field
+    is the model's own answer, not an empty list. The quick answers stand above them."""
     box = _first("image")["optimizations"]
     assert box["hidden"] is False
-    assert box["cells"] == [["", True], ["int8_attention", False],
-                            ["sparse_attention", False], ["none", False]], box["cells"]
     assert box["value"] == ""
+    assert box["toggles"] == [["int8_attention", True], ["sparse_attention", False]]
+    assert box["quick"] == ["default", "exact", "fast"]
+
+
+def test_the_recipe_winning_default_travels_on_the_wire():
+    """A recipe's own list is what the switches show and what runs: the engine never reads
+    the recipe, so the field must not collapse back into the empty box."""
+    box = _first("video")["optimizations"]
+    assert box["value"] == "sparse_attention"
+    assert box["toggles"] == [["int8_attention", False], ["sparse_attention", True]]
+    sent = _run("video", "--type", "prompt=a cart crossing snow",
+                "--run")["after_run"]["sent"]["/jobs/video"]
+    assert sent["optimizations"] == ["sparse_attention"]
 
 
 def test_the_optimizations_taken_are_the_ones_the_run_sends():
-    """The cells are a view over the list a run is asked for, on every flow that shows them: two
-    permissions are two names on the wire, and taking both back returns the box to `default`, which
-    sends no key rather than an empty list — the opposite answer."""
-    for medium, route in (("image", "/jobs/text2image"), ("video", "/jobs/video")):
-        asked = _run(medium, "--type", "prompt=a lighthouse at dusk",
-                     "--optimize", "int8_attention,sparse_attention", "--run")
-        assert asked["after_optimize"]["optimizations"]["value"] \
-            == "int8_attention,sparse_attention", medium
-        sent = asked["after_run"]["sent"][route]
-        assert sent["optimizations"] == ["int8_attention", "sparse_attention"], (medium, sent)
-        back = _run(medium, "--type", "prompt=a lighthouse at dusk",
-                    "--optimize", "int8_attention,int8_attention", "--run")
-        assert back["after_optimize"]["optimizations"]["value"] == ""
-        assert "optimizations" not in back["after_run"]["sent"][route], medium
+    """The switches flip against the model's answer: adding a name sends the list with it,
+    and taking the added one back is the default again — no key on the wire."""
+    added = _run("image", "--type", "prompt=a lighthouse at dusk",
+                 "--optimize", "sparse_attention", "--run")
+    asked = added["after_optimize"]["optimizations"]
+    assert asked["value"] == "int8_attention,sparse_attention"
+    assert [one for one, on in asked["toggles"] if on] == ["int8_attention",
+                                                           "sparse_attention"]
+    assert added["after_run"]["sent"]["/jobs/text2image"]["optimizations"] == [
+        "int8_attention", "sparse_attention"]
+    back = _run("image", "--type", "prompt=a lighthouse at dusk",
+                "--optimize", "sparse_attention,sparse_attention", "--run")
+    assert back["after_optimize"]["optimizations"]["value"] == ""
+    assert "optimizations" not in back["after_run"]["sent"]["/jobs/text2image"]
+    # A name taken away from the default is the list without it; the empty list is `none`.
+    fewer = _run("image", "--type", "prompt=a lighthouse at dusk",
+                 "--optimize", "int8_attention", "--run")
+    assert fewer["after_optimize"]["optimizations"]["value"] == "none"
+    assert fewer["after_run"]["sent"]["/jobs/text2image"]["optimizations"] == []
 
 
-def test_none_names_exact_everything_and_stands_alone():
-    """`none` is an answer, not another permission: it clears the names beside it, and taking a
-    name after it takes the `none` back."""
-    exact = _run("image", "--optimize", "int8_attention,none", "--run")
-    assert exact["after_optimize"]["optimizations"]["value"] == "none"
+def test_the_quick_answers_set_the_switches_and_let_go():
+    """Default, Exact and Fast write the field and keep no state of their own: exact is
+    nothing computing loosely, fast every published name, and default the model's answer —
+    which the field then writes as nothing extra."""
+    exact = _run("image", "--type", "prompt=a lighthouse at dusk",
+                 "--quick", "exact", "--run")
+    assert exact["after_quick"]["optimizations"]["value"] == "none"
+    assert all(not on for _, on in exact["after_quick"]["optimizations"]["toggles"])
     assert exact["after_run"]["sent"]["/jobs/text2image"]["optimizations"] == []
-    again = _run("image", "--optimize", "none,int8_attention", "--run")
-    assert again["after_optimize"]["optimizations"]["value"] == "int8_attention"
-    left = _run("image", "--run")
-    assert "optimizations" not in left["after_run"]["sent"]["/jobs/text2image"]
+    fast = _run("image", "--type", "prompt=a lighthouse at dusk",
+                "--quick", "fast", "--run")
+    assert fast["after_quick"]["optimizations"]["value"] == (
+        "int8_attention,sparse_attention")
+    assert all(on for _, on in fast["after_quick"]["optimizations"]["toggles"])
+    assert fast["after_run"]["sent"]["/jobs/text2image"]["optimizations"] == [
+        "int8_attention", "sparse_attention"]
+    back = _run("image", "--type", "prompt=a lighthouse at dusk",
+                "--quick", "exact", "--quick", "default", "--run")
+    assert back["after_quick"]["optimizations"]["value"] == ""
+    assert [one for one, on in back["after_quick"]["optimizations"]["toggles"] if on] == [
+        "int8_attention"]
+    assert "optimizations" not in back["after_run"]["sent"]["/jobs/text2image"]
 
 
-def test_a_model_that_answers_no_names_asks_for_none():
+def test_a_model_that_answers_no_names_loses_the_whole_tab():
+    """No permission, no question: a model answering no names takes the switches, the field
+    and the tab itself away."""
     report = _run("image", "--switch", "other")
     assert report["first"]["optimizations"]["hidden"] is False
-    assert report["after_switch"]["optimizations"]["hidden"] is True
+    gone = report["after_switch"]["optimizations"]
+    assert gone["hidden"] is True and gone["toggles"] == []
+    assert "optimizations" not in [
+        one["id"] for one in report["after_switch"]["tabs"]["image"] if one["tab"]]
 
 
 def test_a_shown_tab_never_opens_on_nothing():

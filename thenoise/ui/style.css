@@ -333,11 +333,6 @@ body {
   transition: background .12s, color .12s;
 }
 
-/* Several names of one setting, so the bar wraps rather than squeezing four words into the rail. */
-.seg-words {
-  flex-wrap: wrap;
-}
-
 .seg-cell:hover:not(.on),
 .res-chip:hover:not(.on) {
   color: var(--text);
@@ -1232,8 +1227,10 @@ input[type=range]:hover::-webkit-slider-thumb {
 
 /* A decision with two states is a switch, wordd on the left and the state on the right edge
    of the column, as the mockup draws it — a tick box in the middle of a row says nothing
-   about which of the two it is currently in. */
-.check {
+   about which of the two it is currently in. The optimization switches are the same object
+   under another name: they must not carry `.check`, which the tab strip counts as a field. */
+.check,
+.opt-row {
   display: flex;
   align-items: center;
   gap: .55rem;
@@ -1244,7 +1241,8 @@ input[type=range]:hover::-webkit-slider-thumb {
 }
 
 .check input,
-.switch-bar input {
+.switch-bar input,
+.opt-row input {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
@@ -1260,7 +1258,8 @@ input[type=range]:hover::-webkit-slider-thumb {
 }
 
 .check input::after,
-.switch-bar input::after {
+.switch-bar input::after,
+.opt-row input::after {
   content: '';
   position: absolute;
   top: 3px;
@@ -1273,15 +1272,36 @@ input[type=range]:hover::-webkit-slider-thumb {
 }
 
 .check input:checked,
-.switch-bar input:checked {
+.switch-bar input:checked,
+.opt-row input:checked {
   background: var(--accent);
   border-color: var(--accent);
 }
 
 .check input:checked::after,
-.switch-bar input:checked::after {
+.switch-bar input:checked::after,
+.opt-row input:checked::after {
   background: var(--btn-text);
   transform: translateX(18px);
+}
+
+/* The Optimizations tab: the three quick answers above one switch per name the model
+   answers. The quick row is momentary by design — a button that stayed marked would claim
+   to be a fourth state the switches already tell between them. */
+.opt-panel {
+  display: grid;
+  gap: .55rem;
+  width: 100%;
+}
+
+.opt-quick {
+  display: flex;
+  gap: .4rem;
+}
+
+.opt-toggles {
+  display: grid;
+  gap: .45rem;
 }
 
 .final-res {

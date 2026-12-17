@@ -363,7 +363,9 @@ class Runtime:
                         "upscale": self._model.upscale_capability(),
                         "ref_methods": list(self._model.REF_METHODS),
                         "optimizations_supported":
-                            list(self._model.optimizations_supported())}
+                            list(self._model.optimizations_supported()),
+                        "optimizations_default":
+                            list(self._model.default_prefs["optimizations"])}
 
         if self._model.MEDIUM == "mesh":
             capabilities["mesh_fields"] = field_schema(self._model.MESH_FIELDS,

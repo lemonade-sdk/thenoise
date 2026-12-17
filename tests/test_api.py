@@ -133,6 +133,7 @@ def test_health_reports_the_loaded_model():
         # this runtime did or did not load.
         "upscale_capability": lambda self: {"default": False, "passes": passes},
         "REF_METHODS": ("index", "index_timestep_zero", "vision"),
+        "default_prefs": {"optimizations": DEFAULT_OPTIMIZATIONS},
         "optimizations_supported": lambda self: DEFAULT_OPTIMIZATIONS,
         "pixel_channels": 4,
     })()
@@ -150,6 +151,8 @@ def test_health_reports_the_loaded_model():
                                    "ref_methods": ["index", "index_timestep_zero",
                                                    "vision"],
                                    "optimizations_supported":
+                                       list(DEFAULT_OPTIMIZATIONS),
+                                   "optimizations_default":
                                        list(DEFAULT_OPTIMIZATIONS)}
     # Every solver this build has, whichever model is loaded.
     assert res["samplers"] == sorted(SAMPLERS)
@@ -165,7 +168,8 @@ def test_health_names_the_shape_fields_the_loaded_model_accepts():
                               "CAPABILITIES": {"mesh": {"i2d": True}},
                               "MESH_FIELDS": accepted_fields,
                               "default_prefs": {"scale": 1.0, "octree_resolution": 384,
-                                                "bounds": 1.01},
+                                                "bounds": 1.01,
+                                                "optimizations": DEFAULT_OPTIMIZATIONS},
                               "upscale_capability": lambda self: False,
                               "REF_METHODS": (),
                               "optimizations_supported": lambda self: DEFAULT_OPTIMIZATIONS})()

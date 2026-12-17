@@ -174,7 +174,7 @@ defaults when optional fields are omitted.
 | `image` | string | Optional base64-encoded first frame (I2V; omit for T2V) |
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
-| `optimizations` | string[] | The lossy accelerations this run permits; the model's defaults when omitted, `[]` for exact-everything. See [`optimizations_supported`](#get-health) |
+| `optimizations` | string[] | The lossy accelerations this run permits; `GET /health`'s `optimizations_default` when omitted, `[]` for exact-everything. See [`optimizations_supported`](#get-health) |
 | `negative_prompt` | string | Optional negative text prompt |
 | `width`, `height` | integer | Where the DiT samples, as the model rounds it. The echo also gives `delivered_width` / `delivered_height`, which is what the file holds |
 | `frames` | integer | Desired frame count |
@@ -430,7 +430,9 @@ of silence.
                                            "scale": 2,
                                            "refine": {"steps": 1, "denoise": 0.25}}]},
                    "ref_methods": ["index", "index_timestep_zero", "vision"],
-                   "optimizations_supported": ["int8_attention", "kv_cache"]}}
+                   "optimizations_supported": ["int8_attention", "sparse_attention",
+                                               "kv_cache"],
+                   "optimizations_default": ["int8_attention", "kv_cache"]}}
 ```
 
 With a video model:
@@ -440,7 +442,8 @@ With a video model:
   "samplers": ["er_sde", "euler", "unipc"],
   "capabilities": {"image": null, "upscale": false,
                    "video": {"t2v": true, "i2v": true, "flf2v": true, "ref2v": false},
-                   "optimizations_supported": ["int8_attention", "sparse_attention"]}}
+                   "optimizations_supported": ["int8_attention", "sparse_attention"],
+                   "optimizations_default": ["int8_attention", "sparse_attention"]}}
 ```
 
 With a mesh model:
@@ -449,17 +452,15 @@ With a mesh model:
 {"status": "ok", "models": ["hunyuan3d21"], "medium": "mesh",
   "samplers": ["er_sde", "euler", "unipc"],
   "capabilities": {"mesh": {"i2d": true, "t2d": false},
-                   "optimizations_supported": ["int8_attention"]}}
+                   "optimizations_supported": ["int8_attention"],
+                   "optimizations_default": ["int8_attention"]}}
 ```
 
 `models` is empty until a DiT is loaded, `medium` says what the loaded model produces and
 is `null` with nothing loaded (a refusal then blames the image route, so a caller posting
 to `/video` still learns where it landed), and `capabilities` is that
-adapter's own `CAPABILITIES` dict plus the two lists a request chooses from:
-`ref_methods` and `optimizations_supported` (`{}` with nothing loaded). The K/V cache has
-no capability of its own: a model that ships one answers `kv_cache` in
-`optimizations_supported` — and a load that spreads its DiT across devices stops
-answering it there.
+adapter's own `CAPABILITIES` dict plus the lists a request chooses between:
+`ref_methods`, `optimizations_supported` and `optimizations_default`.
 
 `engine`, `recipe`, `defaults` and `model_state` say what is resident and what it was
 loaded *as*. `engine` is the adapter — the same word `models` holds — and `null` with
@@ -499,7 +500,9 @@ the numbers it accepts.
 
 `optimizations_supported` lists the lossy accelerations the loaded model answers to on
 the box it is running on — a field every medium's request takes (`/text2image`, `/edit`,
-`/jobs/video`, `/jobs/mesh`), which is why the list can come and go with the hardware:
+`/jobs/video`, `/jobs/mesh`), which is why the list can come and go with the hardware.
+`optimizations_default` names the subset it ships switched on, which is exactly what an
+omitted request takes:
 
 - `int8_attention` — quantized attention kernels.
 - `sparse_attention` — block-sparse routing of self-attention, per the family's own
@@ -537,7 +540,7 @@ may imply a value, and failing that the model's own default applies.
 | `refine_sigmas` | `float[]\|null` | the model's recipe | The cleaning's ladder written out, decreasing to an implied `0.0`: where it starts and how long it runs. Refused beside the two above. Asks for the latent pass |
 | `pixel_upscaler` | `string` | `null` | Pixel upscaler name (no `.safetensors` suffix) from `--upscaler-dir`, run after the decode. Its own scale comes off its file |
 | `sampler` | `string` | model default | Denoising solver — one of `GET /health`'s `samplers` |
-| `optimizations` | `string[]` | model defaults | The lossy accelerations this run permits — names from `GET /health`'s `optimizations_supported`, where a model that freezes step-invariant K/V across steps answers `kv_cache`. The list replaces the model's defaults wholesale; `[]` computes everything exactly; omitted takes them. A name permits rather than forces: the engine takes one only where it pays off, and one the run cannot use (a permitted `kv_cache` on an `index`-method edit, say) simply runs without it — but a name the loaded model does not answer is a **400** |
+| `optimizations` | `string[]` | model defaults | The lossy accelerations this run permits — names from `GET /health`'s `optimizations_supported`, where a model that freezes step-invariant K/V across steps answers `kv_cache`. The list replaces the model's defaults wholesale; `[]` computes everything exactly; omitted takes `optimizations_default`. A name permits rather than forces: the engine takes one only where it pays off, and one the run cannot use (a permitted `kv_cache` on an `index`-method edit, say) simply runs without it — but a name the loaded model does not answer is a **400** |
 | `output_format` | `string` | `png` | Container of the answer: `png` (lossless), `webp` or `avif` (lossy). The generation data rides along in all three — tEXt chunks in PNG, an XMP packet in the others |
 | `qwen_vae_enhance` | `bool` | `false` | Nyquist notch post-filter (removes 2px grid artifacts) |
 | `saturation` | `float` | `0.0` | Colour saturation around neutral `0.0`: -1.0 greyscales, 1.0 doubles |

@@ -75,8 +75,8 @@ const FIELDS = {
   ref_method: {label: 'Reference method', group: 'reference',
               tab: {mesh: null, default: 'sampling'},
                kind: 'select'},
-  optimizations: {label: 'Optimizations', group: 'reference', tab: {default: 'sampling'},
-                 kind: 'words', seg: true,
+  optimizations: {label: 'Optimizations', group: 'optimizations',
+                 tab: {default: 'optimizations'}, kind: 'words',
                  hint: 'leave on the model unless you know a name pays here'},
 
   octree_resolution: {label: 'Voxel resolution', group: 'surface', tab: {mesh: 'cutting'},
@@ -177,13 +177,19 @@ function inputHtml(prefix, name) {
   }
   if (control === 'text') return `<input type="text"${attrs} autocomplete="off">`;
   if (control === 'words') {
-    /* The names arrive with the model, so the frame is drawn empty and `fillOptimizations`
-       fills the middle. The text box is the setting of record and the cells only mirror it, so
-       collecting, filling and refusing this setting follows the same path as every other. */
-    return `<span class="seg seg-words" id="${id}_seg" role="group" aria-labelledby="${id}_label">
+    /* The names arrive with the model, so `fillOptimizations` builds the switches and the
+       quick row above them stands ready. The text box is the setting of record and the
+       switches only mirror and amend it, so collecting, filling and refusing this setting
+       follows the same path as every other. */
+    return `<span class="opt-panel">
   <input type="text"${attrs} class="hidden" tabindex="-1" aria-hidden="true" autocomplete="off">
-  ${wordCell('', 'default')}
-  ${wordCell('none', 'none')}
+  <span class="opt-quick" role="group" aria-label="Quick answers">
+    <button class="btn ctrl" type="button" data-opt="default">Default</button>
+    <button class="btn ctrl" type="button" data-opt="exact">Exact</button>
+    <button class="btn ctrl" type="button" data-opt="fast">Fast</button>
+  </span>
+  <span class="opt-toggles" id="${id}_toggles" role="group" aria-labelledby="${id}_label">
+  </span>
 </span>`;
   }
   if (control === 'textarea' || control === 'lora') {
@@ -219,37 +225,6 @@ function slideEdges(name) {
   const shown = (value) => (value === undefined ? '' : String(value));
   return {min: served.min ?? field.slide.min ?? 0, max: served.max ?? field.slide.max,
           step: served.step ?? field.step};
-}
-
-/* One cell of the multi-choice strip. The value it carries is what the text box holds, and the
-   word shown is that value with its underscores read out — `int8_attention` asks as
-   `int8 attention` but is sent as the engine spells it. */
-function wordCell(value, shown, built) {
-  return `<button${built ? ' data-built' : ''} class="seg-cell ctrl" type="button"
-    role="checkbox" tabindex="-1" aria-checked="false" data-value="${value}">${shown}</button>`;
-}
-
-/* The names this model was built with, between the two standing answers: `default` first and
-   `none` last, wherever the loaded model's list stops. */
-function renderWordCells(id, names) {
-  const seg = $(`${id}_seg`);
-  if (!seg) return;
-  seg.querySelectorAll('[data-built]').forEach(one => one.remove());
-  seg.lastElementChild.insertAdjacentHTML('beforebegin',
-    (names || []).map(one => wordCell(one, one.replace(/_/g, ' '), true)).join('\n  '));
-}
-
-/* What the cells ask for, as the field holds it. `none` names an empty list so it stands alone;
-   a name adds or takes back one permission, taking back `none` with it; nothing left asked is
-   the model's own list again, which is the empty box. */
-function wordsPick(value, chosen) {
-  if (chosen === 'none') return 'none';
-  if (chosen === '') return '';
-  const asked = value === 'none' ? [] : (parseWords(value) || []);
-  const at = asked.indexOf(chosen);
-  if (at < 0) asked.push(chosen);
-  else asked.splice(at, 1);
-  return asked.join(',');
 }
 
 /* A choice of two or three has no room to be a menu you open in order to compare it. The
@@ -618,6 +593,8 @@ function refreshForm() {
   }
   paintRanges();
   syncSegs();
+  /* The optimization switches are a view over their box, redrawn like the LoRA chips are. */
+  if (typeof syncOptimizations === 'function') syncOptimizations();
   for (const prefix of Object.keys(PANES)) {
     for (const pair of document.querySelectorAll(`[data-pane="${prefix}"] .row`)) {
       tuck(pair, !shown(pair));
@@ -694,10 +671,8 @@ function bindSliders() {
       % cells.length];
     e.preventDefault();
     next.focus();
-    /* A radio strip moves by choosing, which is what an arrow means between two answers. The
-       multi strip only moves: entering a cell must not take a permission away. Enter and Space
-       still press the button, as they do on any button. */
-    if (!cell.parentElement.classList.contains('seg-words')) pickSeg(next);
+    /* A radio strip moves by choosing, which is what an arrow means between two answers. */
+    pickSeg(next);
   });
 }
 
@@ -742,8 +717,7 @@ function pickSeg(cell) {
   const seg = cell.parentElement;
   const box = seg.querySelector('select, input');
   if (!box || box.disabled) return;
-  const next = seg.classList.contains('seg-words')
-    ? wordsPick(box.value, cell.dataset.value) : cell.dataset.value;
+  const next = cell.dataset.value;
   if (box.value !== next) {
     box.value = next;
     box.dispatchEvent(new Event('change', {bubbles: true}));
@@ -754,12 +728,8 @@ function pickSeg(cell) {
 function syncSegs() {
   for (const seg of document.querySelectorAll('.seg')) {
     const box = seg.querySelector('select, input');
-    /* The multi strip reads a list out of one box; the radio strip compares against it. */
-    const asked = seg.classList.contains('seg-words')
-      ? box.value.split(',').map(one => one.trim()).filter(one => one !== '') : null;
     for (const cell of seg.querySelectorAll('.seg-cell')) {
-      const on = asked === null ? cell.dataset.value === box.value
-        : cell.dataset.value === '' ? asked.length === 0 : asked.includes(cell.dataset.value);
+      const on = cell.dataset.value === box.value;
       cell.classList.toggle('on', on);
       cell.setAttribute('aria-checked', String(on));
       cell.tabIndex = on ? 0 : -1;

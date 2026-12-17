@@ -149,6 +149,8 @@ def test_model_capabilities_are_reported_verbatim(catalog):
                                             "upscale": False,
                                             "ref_methods": ["index", "vision"],
                                             "optimizations_supported":
+                                                list(DEFAULT_OPTIMIZATIONS),
+                                            "optimizations_default":
                                                 list(DEFAULT_OPTIMIZATIONS)}
     runtime.model_capabilities()["upscale"] = True
     assert runtime.model_capabilities()["upscale"] is False

@@ -9,6 +9,7 @@ const FLOWS = {
       { id: 'sampling', label: 'Sampling',
         groups: ['render', 'sampler', 'reference'] },
       { id: 'post', label: 'Post-processing', knobs: ['postprocess'] },
+      { id: 'optimizations', label: 'Optimizations', groups: ['optimizations'] },
     ],
   },
   video: {
@@ -22,6 +23,7 @@ const FLOWS = {
         groups: ['prompt', 'lora', 'canvas', 'length', 'output'] },
       { id: 'sampling', label: 'Sampling',
         groups: ['render', 'sampler', 'frames', 'reference'] },
+      { id: 'optimizations', label: 'Optimizations', groups: ['optimizations'] },
     ],
   },
   mesh: {
@@ -35,6 +37,7 @@ const FLOWS = {
         groups: ['render', 'sampler'] },
       { id: 'cutting', label: 'Cutting', groups: ['surface'] },
       { id: 'post', label: 'Post-processing', knobs: ['finish'] },
+      { id: 'optimizations', label: 'Optimizations', groups: ['optimizations'] },
     ],
   },
 };

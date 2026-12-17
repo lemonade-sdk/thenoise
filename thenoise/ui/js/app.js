@@ -397,24 +397,118 @@ function fillModelMenus(words, name) {
   }
 }
 
-/* Names the model was built with, offered as text rather than a menu: several can be asked at
-   once, and the empty box is the model's own choice while the word `none` is an explicit list of
-   nothing. What is typed and no longer supported is dropped, since it would be refused. */
-/* What the loaded model was built with, as cells you can take away. A model that answers no names
-   gets no field: there is nothing here to permit. A name typed or remembered that this model does
-   not answer is cleared rather than sent to be refused. */
+/* What the loaded model was built with, as one switch per name. A model that answers no names
+   gets no field — and its tab leaves the strip with it. A name kept or remembered that this
+   model does not answer is cleared rather than sent to be refused. */
 function fillOptimizations(supported) {
   const offered = supported || [];
   for (const flow of Object.values(FLOWS)) {
     const box = $(flow.prefix + 'optimizations');
     if (!box) continue;
-    renderWordCells(flow.prefix + 'optimizations', offered);
+    renderOptimizationToggles(flow.prefix + 'optimizations', offered);
     const keep = box.value.trim();
     if (keep && keep !== 'none'
         && !keep.split(',').every((one) => offered.includes(one.trim()))) box.value = '';
     $(flow.prefix + 'optimizations_field').classList.toggle('hidden', offered.length === 0);
   }
 }
+
+/* ------------------------------------------------------------ the optimization switches
+   The hidden text box stays the setting of record; the switches are a view over it that
+   can also speak. An empty box is not an empty list: it asks the model's own answer, and
+   the switches draw that answer, so an untouched field still says what would run. */
+function renderOptimizationToggles(id, names) {
+  const group = $(`${id}_toggles`);
+  if (!group) return;
+  group.replaceChildren(...(names || []).map((one) => {
+    const row = document.createElement('label');
+    row.className = 'opt-row';
+    const word = document.createElement('span');
+    word.textContent = one.replace(/_/g, ' ');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.dataset.value = one;
+    row.append(word, input);
+    return row;
+  }));
+}
+
+/* What an unset request takes: the recipe's answer where one gives it, the loaded model's
+   defaults otherwise. The engine never reads the recipe, so a recipe default that wins must
+   travel on the wire — which is what `optWrite` below keeps true. */
+function optimizationDefaults() {
+  const asked = ((modelHealth && modelHealth.defaults) || {}).optimizations;
+  return Array.isArray(asked) ? asked : (MODEL_CAPS.optimizations_default || []);
+}
+
+/* What this field asks for right now, permissions taken as well as given: the empty box
+   means the default list, the lone word `none` the empty one. */
+function optimizationAsked(box) {
+  return box.value === '' ? optimizationDefaults().slice() : parseWords(box.value) || [];
+}
+
+const sameNames = (one, many) => one.length === many.length
+  && one.every((name) => many.includes(name));
+
+/* Names as the setting of record. Asking for exactly what an empty box already asks is
+   the empty box again; asking for nothing at all is the word `none`, the run that computes
+   everything exactly. A recipe default differs from the model's, so it stays an explicit
+   list — unwritten, it would silently mean the model's answer instead. */
+function optWrite(box, names) {
+  const asked = [...new Set(names)];
+  box.value = sameNames(asked, MODEL_CAPS.optimizations_default || []) ? ''
+    : asked.length ? asked.join(',') : 'none';
+  box.dispatchEvent(new Event('change', {bubbles: true}));
+}
+
+function optimizationSwitch(box) {
+  return box.closest('.opt-panel').querySelector('input[type=text]');
+}
+
+/* The quick answers set the switches and let go: none of them is a state the field can
+   hold, which is why the switches — not the row — say what a run would take. */
+const OPT_QUICK = {
+  default: (panel) => optWrite(optimizationSwitch(panel), optimizationDefaults()),
+  exact: (panel) => optWrite(optimizationSwitch(panel), []),
+  fast: (panel) => optWrite(optimizationSwitch(panel),
+    [...panel.querySelectorAll('.opt-toggles input')].map((one) => one.dataset.value)),
+};
+
+/* The switches redraw from the box, whoever wrote it: a press, a recipe default, a
+   copied result. `refreshForm` calls this the way it repaints every other view. */
+function syncOptimizations() {
+  for (const flow of Object.values(FLOWS)) {
+    const box = $(flow.prefix + 'optimizations');
+    const group = $(flow.prefix + 'optimizations_toggles');
+    if (!box || !group) continue;
+    const asked = optimizationAsked(box);
+    for (const input of group.querySelectorAll('input')) {
+      input.checked = asked.includes(input.dataset.value);
+      input.disabled = box.disabled;
+    }
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const button = e.target.closest?.('[data-opt]');
+  if (!button) return;
+  const panel = button.closest('.opt-panel');
+  OPT_QUICK[button.dataset.opt]?.(panel);
+  refreshForm();
+});
+
+/* The flip lands on the box first — its value is the truth the switch was drawn from —
+   and the switch is redrawn from it with the rest of the form. */
+document.addEventListener('change', (e) => {
+  const input = e.target.closest?.('.opt-toggles input');
+  if (!input) return;
+  const asked = optimizationAsked(optimizationSwitch(input));
+  const at = asked.indexOf(input.dataset.value);
+  if (at < 0) asked.push(input.dataset.value);
+  else asked.splice(at, 1);
+  optWrite(optimizationSwitch(input), asked);
+  refreshForm();
+});
 
 async function applyModelState() {
   let models = null;

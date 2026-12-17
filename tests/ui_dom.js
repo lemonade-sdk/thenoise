@@ -32,6 +32,9 @@ const TAP = args.includes('--tap') ? args[args.indexOf('--tap') + 1] : null;
 const REFINE = args.includes('--refine') ? args[args.indexOf('--refine') + 1] : null;
 const ASREF = args.includes('--asref');
 const OPTIMIZE = args.includes('--optimize') ? args[args.indexOf('--optimize') + 1] : null;
+/* Quick answers, in the order named: each is a press of a button, so a test may press several. */
+const QUICKS = [];
+args.forEach((one, at) => { if (one === '--quick') QUICKS.push(args[at + 1]); });
 const DETACH = args.includes('--detach') ? args[args.indexOf('--detach') + 1] : null;
 const PIXEL = args.includes('--pixel') ? args[args.indexOf('--pixel') + 1] : null;
 const KNOB = args.includes('--knob') ? Number(args[args.indexOf('--knob') + 1]) : null;
@@ -269,13 +272,16 @@ function state() {
     lora_specs: $(window.FLOWS[MEDIUM].prefix + 'lora_specs').value,
     optimizations: (() => {
       const p = window.FLOWS[MEDIUM].prefix;
-      const seg = $(p + 'optimizations_seg');
       const field = $(p + 'optimizations_field');
+      const box = $(p + 'optimizations');
+      const panel = box ? box.closest('.opt-panel') : null;
       return {
         hidden: !field || field.classList.contains('hidden'),
-        value: $(p + 'optimizations') ? $(p + 'optimizations').value : null,
-        cells: seg ? [...seg.querySelectorAll('.seg-cell')]
-          .map((one) => [one.dataset.value, one.classList.contains('on')]) : [],
+        value: box ? box.value : null,
+        toggles: panel ? [...panel.querySelectorAll('.opt-toggles input')]
+          .map((one) => [one.dataset.value, one.checked]) : [],
+        quick: panel ? [...panel.querySelectorAll('[data-opt]')]
+          .map((one) => one.dataset.opt) : [],
       };
     })(),
     refs_held: doc.querySelectorAll(
@@ -585,15 +591,27 @@ function state() {
     report.steps = steps;
     report_after_run = steps[steps.length - 1];
   }
-  /* The optimization cells, taken in the order named, as a person taps them. */
+  /* The optimization switches, flipped in the order named, as a person taps them: each flip
+     works against whatever the field already asks, which starts at the model's own answer. */
   if (OPTIMIZE !== null) {
     const p = window.FLOWS[MEDIUM].prefix;
     for (const one of OPTIMIZE.split(',')) {
-      const cell = [...doc.querySelectorAll(`#${p}optimizations_seg .seg-cell`)]
+      const flip = [...doc.querySelectorAll(`#${p}optimizations_toggles input`)]
         .find((many) => many.dataset.value === one);
-      if (cell) cell.click();
+      if (!flip) throw new Error(`${one} is not offered`);
+      flip.click();
+      await wait(40);
     }
     report.after_optimize = state();
+  }
+  for (const name of QUICKS) {
+    const p = window.FLOWS[MEDIUM].prefix;
+    const button = $(p + 'optimizations').closest('.opt-panel')
+      .querySelector(`[data-opt="${name}"]`);
+    if (!button) throw new Error(`${name} is not a quick answer`);
+    button.click();
+    await wait(40);
+    report.after_quick = state();
   }
   if (RUNS) {
     listening = true;
