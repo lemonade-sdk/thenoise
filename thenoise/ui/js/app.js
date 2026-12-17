@@ -270,6 +270,8 @@ function bindFlow(prefix) {
       setStageActions($(prefix + 'download'), $(prefix + 'info'), true);
     },
   });
+  initLoraChips(prefix);
+  renderLoraChips(prefix);
   $(prefix + 'run').addEventListener('click', () => startRun(prefix));
   $(prefix + 'history_reset').addEventListener('click', () => freshForm(prefix));
   if (hasStageAction(prefix, 'upscale')) {
@@ -291,6 +293,18 @@ function bindFlow(prefix) {
      never drawn and there is nothing to bind. */
   if (hasStageAction(prefix, 'full')) {
     $(prefix + 'full').addEventListener('click', () => showActualSize(st.url));
+  }
+  if (hasStageAction(prefix, 'ref')) {
+    /* The picture you just made becomes the reference of the next run: the slot holds it, and the
+       slot alone decides that the run is an edit rather than a text2image. The pane opens on the
+       tab that shows the reference, because a filled slot nobody can see is a run the person did
+       not agree to. */
+    $(prefix + 'ref').addEventListener('click', async () => {
+      const blob = await fetch(st.url).then(res => res.ok ? res.blob() : null);
+      if (!blob) return;
+      await slotAdopt(prefix, 'refs', [new File([blob], 'from this run.png',
+        {type: blob.type || 'image/png'})]);
+    });
   }
   onSlotChange(prefix, () => resetResult(prefix));
 }
@@ -388,15 +402,18 @@ function fillModelMenus(words, name) {
 /* Names the model was built with, offered as text rather than a menu: several can be asked at
    once, and the empty box is the model's own choice while the word `none` is an explicit list of
    nothing. What is typed and no longer supported is dropped, since it would be refused. */
+/* What the loaded model was built with, as cells you can take away. A model that answers no names
+   gets no field: there is nothing here to permit. A name typed or remembered that this model does
+   not answer is cleared rather than sent to be refused. */
 function fillOptimizations(supported) {
   const offered = supported || [];
   for (const flow of Object.values(FLOWS)) {
-    const el = $(flow.prefix + 'optimizations');
-    if (!el) continue;
-    el.placeholder = offered.length ? offered.join(', ') + ' \u00b7 none' : 'none';
-    const keep = el.value.trim();
+    const box = $(flow.prefix + 'optimizations');
+    if (!box) continue;
+    renderWordCells(flow.prefix + 'optimizations', offered);
+    const keep = box.value.trim();
     if (keep && keep !== 'none'
-        && !keep.split(',').every((one) => offered.includes(one.trim()))) el.value = '';
+        && !keep.split(',').every((one) => offered.includes(one.trim()))) box.value = '';
     $(flow.prefix + 'optimizations_field').classList.toggle('hidden', offered.length === 0);
   }
 }
@@ -432,6 +449,8 @@ async function applyModelState() {
   showFlow(hasModel ? (video ? 'video' : mesh ? 'mesh' : 'image') : 'image');
 
   showSlot('', 'refs', models === null || !!caps.image?.i2i);
+  /* A model that reads no reference has no use for the stage's copy-as-reference button. */
+  document.body.classList.toggle('takes_refs', models === null || !!caps.image?.i2i);
   eachField('kv_cache', (kv) => {
     kv.disabled = !caps.kv_cache;
     if (kv.disabled) kv.value = '';

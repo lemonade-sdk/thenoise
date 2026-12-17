@@ -202,11 +202,22 @@ def test_a_picture_picked_from_history_survives_the_next_run():
 
 
 def test_a_finished_run_arms_the_buttons_over_the_picture():
-    """Settings, the picture across the whole screen and Download are the point of the stage;
-    they appear with the result and with nothing else."""
+    """Settings, the picture across the whole screen, sending it back as a reference and Download
+    are the point of the stage; they appear with the result and with nothing else."""
     state = _run("image", "--run")["after_run"]
-    assert state["stage_actions"]["image"] == ["info", "full", "upscale", "download"]
+    assert state["stage_actions"]["image"] == [
+        "info", "full", "ref", "upscale", "download"]
     assert state["status"].endswith("s"), state["status"]
+
+
+def test_the_picture_on_the_stage_becomes_the_next_runs_reference():
+    """Copy-as-reference is the whole path, not a thumbnail: the finished picture lands in the
+    reference slot, and a slot holding a picture is what routes the next run — a run with a
+    reference is an edit, decided by the slot and by nothing else."""
+    report = _run("image", "--runs", "2", "--asref")
+    assert report["after_ref"]["refs_held"] == 1, report["after_ref"]["refs_held"]
+    jobs = [one for one in report["after_run"]["requests"] if one.startswith("/jobs/")]
+    assert "/jobs/edit" in jobs, jobs
 
 
 def test_only_the_loaded_mediums_flow_is_offered():
@@ -273,6 +284,44 @@ def test_a_choice_with_one_answer_is_a_fact_not_a_field():
     report = _run("image", "--switch", "other")
     assert "optimizations" in _tab(report["first"], "image", "sampling")["fields"]
     assert "optimizations" not in _tab(report["after_switch"], "image", "sampling")["fields"]
+
+
+def test_the_optimization_cells_offer_what_the_loaded_model_answers():
+    """The bar holds the two standing answers around the names this model was built with, and it
+    opens on `default`: nothing is asked, so the model's own list is what runs."""
+    box = _first("image")["optimizations"]
+    assert box["hidden"] is False
+    assert box["cells"] == [["", True], ["int8_attention", False],
+                            ["sparse_attention", False], ["none", False]], box["cells"]
+    assert box["value"] == ""
+
+
+def test_the_optimizations_taken_are_the_ones_the_run_sends():
+    """The cells are a view over the list a run is asked for: two permissions are two names, and
+    taking both back returns the box to the model instead of sending an empty list."""
+    two = _run("image", "--optimize", "int8_attention,sparse_attention", "--run")
+    assert two["after_optimize"]["optimizations"]["value"] == "int8_attention,sparse_attention"
+    sent = two["after_run"]["sent"]["/jobs/text2image"]
+    assert sent["optimizations"] == ["int8_attention", "sparse_attention"], sent
+    back = _run("image", "--optimize", "int8_attention,int8_attention", "--run")
+    assert back["after_optimize"]["optimizations"]["value"] == ""
+    assert "optimizations" not in back["after_run"]["sent"]["/jobs/text2image"]
+
+
+def test_none_names_exact_everything_and_stands_alone():
+    """`none` is an answer, not another permission: it clears the names beside it, and taking a
+    name after it takes the `none` back."""
+    exact = _run("image", "--optimize", "int8_attention,none", "--run")
+    assert exact["after_optimize"]["optimizations"]["value"] == "none"
+    assert exact["after_run"]["sent"]["/jobs/text2image"]["optimizations"] == []
+    again = _run("image", "--optimize", "none,int8_attention", "--run")
+    assert again["after_optimize"]["optimizations"]["value"] == "int8_attention"
+
+
+def test_a_model_that_answers_no_names_asks_for_none():
+    report = _run("image", "--switch", "other")
+    assert report["first"]["optimizations"]["hidden"] is False
+    assert report["after_switch"]["optimizations"]["hidden"] is True
 
 
 def test_a_shown_tab_never_opens_on_nothing():
@@ -476,7 +525,7 @@ def test_upscaling_a_result_resubmits_it_with_the_cleaning_asked():
     report = _run("image", "--run", "--refine", "steps=8,denoise=0.3")
     assert report["refine_opened"] and report["refine_closed"], report
     assert report["refine_state"]["stage_actions"]["image"] == [
-        "info", "full", "upscale", "download"], report["refine_state"]["stage_actions"]
+        "info", "full", "ref", "upscale", "download"], report["refine_state"]["stage_actions"]
     sent = report["refine_state"]["sent"]["/jobs/text2image"]
     assert sent["upscale"] is True and sent["refine_steps"] == 8, sent
     assert sent["refine_denoise"] == 0.3 and sent["width"] == 1024, sent
@@ -581,17 +630,22 @@ def test_a_dragged_knob_repaints_the_accent_on_its_track():
     assert knob["before_paint"] != knob["after_paint"], knob
 
 
-def test_the_lora_box_says_which_parts_the_model_takes():
-    """Two experts take LoRAs separately; a one-part model must not look like it has two."""
-    assert _first("image")["lora_placeholder"] == "type to add one"
-    assert _first("video")["lora_placeholder"].startswith("one per line")
+def test_the_lora_field_says_how_to_add_one_and_which_parts_the_model_takes():
+    """The hint is on the control a person can see, and it names the key that commits; a model of
+    two experts says so in its own shape instead of pretending to take a bare name."""
+    image = _first("image")["lora_placeholder"]
+    assert "style 0.8" in image and "Enter" in image, image
+    video = _first("video")["lora_placeholder"]
+    assert video.startswith("part: name"), video
 
 
-def test_an_empty_lora_box_lists_the_pool():
-    report = _run("image", "--focus")
-    assert report["first"]["lora_ac"] == {"open": False, "items": 0}
-    assert report["after_focus"]["lora_ac"]["open"] is True
-    assert report["after_focus"]["lora_ac"]["items"] == 3
+def test_a_typed_lora_becomes_a_chip_and_the_wire_value_unchanged():
+    """The chips are a view: what a run sends must be the line format the field always used, so a
+    weight rides on its name's line and the names are separated by newlines, not commas."""
+    report = _run("image", "--chips", "style,eyes 0.8")
+    chips = report["after_chips"]
+    assert chips["lora_chips"] == ["style", "eyes 0.8"], chips["lora_chips"]
+    assert chips["lora_specs"] == "style\neyes 0.8", chips["lora_specs"]
 
 
 def test_a_lora_for_a_part_this_model_lacks_stops_the_run():
@@ -621,4 +675,4 @@ def test_a_page_that_has_not_asked_about_the_model_starts_no_lora_fight():
     """With nothing resident `/lora` answers 503, so 'dit' is a guess and must not refuse."""
     report = _run("image", "--empty", "--lora", "dit_low: style:0.8", "--run")
     assert "LoRA part" not in report["after_run"]["status"], report["after_run"]["status"]
-    assert report["first"]["lora_placeholder"] == "type to add one"
+    assert "Enter" in report["first"]["lora_placeholder"], report["first"]["lora_placeholder"]

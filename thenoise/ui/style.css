@@ -333,6 +333,11 @@ body {
   transition: background .12s, color .12s;
 }
 
+/* Several names of one setting, so the bar wraps rather than squeezing four words into the rail. */
+.seg-words {
+  flex-wrap: wrap;
+}
+
 .seg-cell:hover:not(.on),
 .res-chip:hover:not(.on) {
   color: var(--text);
@@ -644,13 +649,19 @@ body {
    accent is kept for the one cell the page is actually about — a fill is what the run button
    means elsewhere, so spending it on four tiles would leave nothing to spend on the ask. */
 .start-cards {
+  /* One cell size rules the slab, so every tile is a square and Image — two cells wide, two tall,
+     no gaps between them — is a square by the same measure. Rows that sized themselves left the
+     last tile the odd one out. */
+  --start-cell: min(8rem, 21vw);
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
-  grid-template-rows: repeat(2, minmax(6.4rem, 1fr));
+  grid-template-columns: repeat(4, var(--start-cell));
+  grid-template-rows: repeat(2, var(--start-cell));
+  /* Image takes two cells each way, which is what makes it a square beside four squares rather
+     than a tall slab in the first column. */
   grid-template-areas:
-    "image video shape"
-    "image upscale map";
-  width: min(46rem, 100%);
+    "image image video shape"
+    "image image upscale map";
+  width: calc(var(--start-cell) * 4);
 }
 
 
@@ -1150,8 +1161,12 @@ body.light .sidebar select {
 }
 
 .sidebar textarea {
-  resize: vertical;
+  /* The box grows to what is written (`refreshForm` sizes it), so the drag handle is gone and a
+     paragraph is read as one thing. The cap is where it starts scrolling instead. */
+  resize: none;
   min-height: 42px;
+  max-height: 60vh;
+  overflow-y: auto;
   line-height: 1.4;
 }
 
@@ -2097,45 +2112,10 @@ body:not(.refines_latent) #video_upscale {
   border-color: var(--faint);
 }
 
-.lora-field {
-  position: relative;
-}
 
-.lora-ac {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + .3rem);
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  max-height: 180px;
-  overflow-y: auto;
-  z-index: 30;
-  box-shadow: var(--lora-shadow);
-  display: none;
-}
 
-.lora-ac.open {
-  display: block;
-}
 
-.lora-ac .item {
-  padding: .45rem .65rem;
-  cursor: pointer;
-  font-size: .82rem;
-}
 
-.lora-ac .item:hover, .lora-ac .item.sel {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.lora-ac .empty {
-  padding: .5rem .65rem;
-  color: var(--faint);
-  font-size: .8rem;
-}
 
 /* What a slot asks is the accent of the form: putting a picture in is the decision rather than a
    detail to fill in, and the row of tiles under it stays plain until something arrives. */
@@ -2699,4 +2679,147 @@ body:not(.refines_latent) #video_upscale {
 .btn.small {
   padding: .4rem .7rem;
   font-size: .78rem;
+}
+
+/* Chips over the LoRA field: the row is the setting, and the field that holds it is hidden rather
+   than gone, so its id, its refusal and its info row still mean what they say. */
+.lora-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  margin-bottom: .4rem;
+}
+
+.lora-chips:empty {
+  margin-bottom: 0;
+}
+
+.lora-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  max-width: 100%;
+  padding: .2rem .3rem .2rem .55rem;
+  background: var(--accent-soft);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: .72rem;
+}
+
+.lora-chip.warn {
+  color: var(--dim);
+  background: var(--panel-2);
+  border-color: var(--err);
+}
+
+.lora-chip-x {
+  padding: 0 .15rem;
+  background: none;
+  border: none;
+  color: inherit;
+  font-size: .95rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: .65;
+}
+
+.lora-chip-x:hover {
+  opacity: 1;
+}
+
+.lora-add {
+  width: 100%;
+}
+
+/* The field of record is not shown: the chips above it are its visible form. */
+.lora-field textarea {
+  display: none;
+}
+
+/* The pool hangs below the input and is anchored to it: `top: 100%` means it can never cover the
+   field being typed into, and because it is out of the flow the pane does not grow — a list in the
+   flow pushed the pane's own tab strip out of view, which read as the tabs vanishing. */
+.lora-field {
+  position: relative;
+}
+
+.lora-suggest {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 6;
+  margin-top: .25rem;
+  width: auto;
+  max-height: 9rem;
+  overflow-y: auto;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: none;
+}
+
+.lora-suggest.open {
+  display: block;
+}
+
+/* A row is a real button so that pressing it can only ever mean that row; the reset keeps it
+   looking like a line of the list rather than a control inside one. */
+.lora-suggest .item {
+  display: block;
+  width: 100%;
+  padding: .3rem .55rem;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 0;
+  font-family: var(--mono);
+  font-size: .74rem;
+  line-height: 1.4;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.lora-suggest .item:hover,
+.lora-suggest .item.sel {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* The model popup reads the weights in one short line, so the dot sits beside the words instead of
+   at the far end of a three-column row, and the block is as tall as the text plus its bar. Cancel
+   leaves the flow so the pair stays centred with a button present. */
+.model-swap {
+  gap: .3rem;
+}
+
+.model-swap .job-line {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: .45rem;
+  min-height: 1rem;
+}
+
+.model-swap .timer {
+  display: inline-flex;
+  align-items: center;
+}
+
+.model-swap .job-progress-label {
+  text-align: left;
+  line-height: 1.2;
+}
+
+/* The stage's copy-as-reference belongs to a model that reads references. */
+body:not(.takes_refs) .stage-action.needs-i2i {
+  display: none;
+}
+
+.model-swap .cancel {
+  position: absolute;
+  right: 0;
 }

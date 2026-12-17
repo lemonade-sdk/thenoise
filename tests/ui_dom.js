@@ -10,6 +10,7 @@ const SWITCH = args.includes('--switch') ? args[args.indexOf('--switch') + 1] : 
 const CLICK = args.includes('--click') ? args[args.indexOf('--click') + 1] : null;
 const ATTACH = args.includes('--attach') ? args[args.indexOf('--attach') + 1] : null;
 const LORA = args.includes('--lora') ? args[args.indexOf('--lora') + 1] : null;
+const CHIPS = args.includes('--chips') ? args[args.indexOf('--chips') + 1] : null;
 const RUNS = args.includes('--runs') ? Number(args[args.indexOf('--runs') + 1])
            : args.includes('--run') ? 1 : 0;
 /* A story the page is walked through, so a bug that needs a run, a pick and another run in
@@ -29,6 +30,8 @@ const TAP = args.includes('--tap') ? args[args.indexOf('--tap') + 1] : null;
    panel and runs it: the request that follows must be the picture's own settings plus the
    cleaning, which is the whole promise of the panel. */
 const REFINE = args.includes('--refine') ? args[args.indexOf('--refine') + 1] : null;
+const ASREF = args.includes('--asref');
+const OPTIMIZE = args.includes('--optimize') ? args[args.indexOf('--optimize') + 1] : null;
 const DETACH = args.includes('--detach') ? args[args.indexOf('--detach') + 1] : null;
 const PIXEL = args.includes('--pixel') ? args[args.indexOf('--pixel') + 1] : null;
 const KNOB = args.includes('--knob') ? Number(args[args.indexOf('--knob') + 1]) : null;
@@ -252,15 +255,29 @@ function state() {
   return {
     flow_shown: Object.keys(window.FLOWS).filter((one) => shown($('flow-' + one))),
     run_word: $(window.FLOWS[MEDIUM].prefix + 'run').textContent.trim(),
-    lora_placeholder: $(window.FLOWS[MEDIUM].prefix + 'lora_specs').placeholder,
+    lora_placeholder: ($(window.FLOWS[MEDIUM].prefix + 'lora_add')
+      || $(window.FLOWS[MEDIUM].prefix + 'lora_specs')).placeholder,
     /* The containers the mounted selector offers — what the page would send, read off the
        select rather than off the source that builds it. */
     formats: [...($(window.FLOWS[MEDIUM].prefix + 'output_format') || {options: []}).options]
       .map((one) => one.value),
-    lora_ac: (() => {
-      const box = $(window.FLOWS[MEDIUM].prefix + 'lora_ac');
-      return {open: box.classList.contains('open'), items: box.querySelectorAll('.item').length};
+    lora_specs: $(window.FLOWS[MEDIUM].prefix + 'lora_specs').value,
+    optimizations: (() => {
+      const p = window.FLOWS[MEDIUM].prefix;
+      const seg = $(p + 'optimizations_seg');
+      const field = $(p + 'optimizations_field');
+      return {
+        hidden: !field || field.classList.contains('hidden'),
+        value: $(p + 'optimizations') ? $(p + 'optimizations').value : null,
+        cells: seg ? [...seg.querySelectorAll('.seg-cell')]
+          .map((one) => [one.dataset.value, one.classList.contains('on')]) : [],
+      };
     })(),
+    refs_held: doc.querySelectorAll(
+      `#${window.FLOWS[MEDIUM].prefix}refs_thumbs img`).length,
+    lora_chips: [...doc.querySelectorAll(
+      `#${window.FLOWS[MEDIUM].prefix}lora_chips .lora-chip`)]
+      .map((one) => one.textContent.replace(/\s+/g, ' ').replace(/ ×$/, '').trim()),
     status: $(window.FLOWS[MEDIUM].prefix + 'timer_text').textContent.trim(),
     /* The nets the upscale card offers: an installed pool the card does not show is a card
        that cannot do the one thing it is for. */
@@ -421,6 +438,7 @@ function state() {
   const report = {asked: MEDIUM, first: state()};
   let report_after_attach = null;
   let report_after_run = null;
+  let report_after_ref = null;
   let report_after_focus = null;
   let report_after_type = null;
   const FOCUS = args.includes('--focus');
@@ -433,7 +451,20 @@ function state() {
     listening = false;
   }
   const next = SWITCH === 'other' ? HEALTH.other : HEALTH[SWITCH];
-  if (LORA !== null) $(window.FLOWS[MEDIUM].prefix + 'lora_specs').value = LORA;
+  if (LORA !== null) {
+    const box = $(window.FLOWS[MEDIUM].prefix + 'lora_specs');
+    if (box) box.value = LORA;
+  }
+  /* Typed chips, so a test walks the same path a person does: the input commits on Enter. */
+  if (CHIPS !== null) {
+    const add = $(window.FLOWS[MEDIUM].prefix + 'lora_add');
+    for (const one of CHIPS.split(',')) {
+      if (!add) break;
+      add.value = one;
+      add.dispatchEvent(new window.KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+    }
+    report.after_chips = state();
+  }
   if (ATTACH) {
     const input = $(`${window.FLOWS[MEDIUM].prefix}${ATTACH}_input`);
     Object.defineProperty(input, 'files',
@@ -549,12 +580,30 @@ function state() {
     report.steps = steps;
     report_after_run = steps[steps.length - 1];
   }
+  /* The optimization cells, taken in the order named, as a person taps them. */
+  if (OPTIMIZE !== null) {
+    const p = window.FLOWS[MEDIUM].prefix;
+    for (const one of OPTIMIZE.split(',')) {
+      const cell = [...doc.querySelectorAll(`#${p}optimizations_seg .seg-cell`)]
+        .find((many) => many.dataset.value === one);
+      if (cell) cell.click();
+    }
+    report.after_optimize = state();
+  }
   if (RUNS) {
     listening = true;
     for (let i = 0; i < RUNS; i += 1) {
       $(window.FLOWS[MEDIUM].prefix + 'run').click();
       await settleRun();
       report_after_run = state();
+      /* Between two runs, the way a person would: the picture on the stage is sent back as the
+         reference of the run that follows it. */
+      if (ASREF && (i + 1 < RUNS || RUNS === 1)) {
+        const btn = $(window.FLOWS[MEDIUM].prefix + 'ref');
+        if (btn && !btn.disabled) btn.click();
+        await wait(400);
+        report_after_ref = state();
+      }
     }
     listening = false;
   }
@@ -705,6 +754,7 @@ function state() {
   listening = false;
   if (report_after_attach) report.after_attach = report_after_attach;
   if (report_after_run) report.after_run = report_after_run;
+  if (report_after_ref) report.after_ref = report_after_ref;
   if (report_after_focus) report.after_focus = report_after_focus;
   if (report_after_type) report.after_type = report_after_type;
   if (jsdomNoise.length) report.jsdom_noise = jsdomNoise;

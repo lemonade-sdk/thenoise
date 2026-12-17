@@ -271,7 +271,7 @@ async function loadKnobs(name, prefixes) {
 let loras = [];
 let loraRoles = [];
 
-const LORA_PLACEHOLDER = 'one per line, e.g. style:0.8\ndit_low: style:0.8 (low expert)';
+const LORA_PLACEHOLDER = 'part: name — e.g. dit_low: style 0.8, Enter to add';
 
 async function loadLoras() {
   const data = await fetchJSON('/lora');
@@ -284,107 +284,16 @@ async function loadLoras() {
    said the same in a smaller face, so the box carries it alone. A model change says it again. */
 function applyLoraPlaceholder() {
   for (const prefix of Object.keys(PANES)) {
-    const box = $(prefix + 'lora_specs');
+    /* The chip input is what is on screen now, so it is what carries the hint about parts. */
+    const box = $(prefix + 'lora_add') || $(prefix + 'lora_specs');
     if (box) box.placeholder = loraRoles.length > 1 ? LORA_PLACEHOLDER
       : FIELDS.lora_specs.placeholder;
   }
 }
 
 const lorasLoaded = loadLoras();
+lorasLoaded.then(applyLoraPlaceholder);
 
-function initLora(prefix) {
-  const specs = () => $(prefix + 'lora_specs');
-  const ac = () => $(prefix + 'lora_ac');
-
-  lorasLoaded.then(applyLoraPlaceholder);
-
-  const pool = (token) => (token ? loras.filter(n => n.toLowerCase().includes(token.toLowerCase()))
-                                 : loras);
-  function openAc() { ac().classList.add('open'); }
-  function closeAc() { ac().classList.remove('open'); ac().innerHTML = ''; }
-
-  function tokenAtCursor(ta) {
-    const s = ta.selectionStart;
-    const before = ta.value.slice(0, s);
-    const nl = before.lastIndexOf('\n');
-    const lineStart = nl === -1 ? 0 : nl + 1;
-    const sp = before.lastIndexOf(' ');
-    const tokenStart = sp > lineStart ? sp + 1 : lineStart;
-    return { token: ta.value.slice(tokenStart, s).trim(), tokenStart };
-  }
-
-  function insertLora(name, tokenStart) {
-    const s = specs().selectionStart;
-    specs().value = specs().value.slice(0, tokenStart) + name + specs().value.slice(s);
-    const pos = tokenStart + name.length;
-    specs().setSelectionRange(pos, pos);
-    specs().focus();
-  }
-
-  function renderAc(items, tokenStart) {
-    ac().innerHTML = '';
-    if (!items.length) {
-      const d = document.createElement('div');
-      d.className = 'empty';
-      d.textContent = 'No matching LoRAs';
-      ac().appendChild(d);
-      openAc();
-      return;
-    }
-    items.forEach(name => {
-      const d = document.createElement('div');
-      d.className = 'item';
-      d.dataset.name = name;
-      d.dataset.tokenStart = tokenStart;
-      d.textContent = name;
-      ac().appendChild(d);
-    });
-    openAc();
-  }
-
-  /* An empty box opened on focus shows the whole pool: the list is the answer to "which LoRAs
-     does this model have", and waiting for two letters made it a lookup for names you knew. */
-  specs().addEventListener('focus', () => {
-    const { token, tokenStart } = tokenAtCursor(specs());
-    renderAc(pool(token), tokenStart);
-  });
-  specs().addEventListener('blur', closeAc);
-  specs().addEventListener('input', () => {
-    const { token, tokenStart } = tokenAtCursor(specs());
-    renderAc(pool(token), tokenStart);
-  });
-
-  ac().addEventListener('mousedown', e => {
-    const item = e.target.closest('.item');
-    if (!item) return;
-    e.preventDefault();
-    insertLora(item.dataset.name, parseInt(item.dataset.tokenStart, 10));
-    closeAc();
-  });
-
-  specs().addEventListener('keydown', e => {
-    if (!ac().classList.contains('open')) return;
-    if (e.key === 'Escape') { closeAc(); return; }
-    const items = ac().querySelectorAll('.item');
-    if (!items.length) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      let idx = -1;
-      items.forEach((it, i) => { if (it.classList.contains('sel')) idx = i; });
-      idx = e.key === 'ArrowDown'
-        ? (idx + 1) % items.length
-        : (idx === -1 ? items.length - 1 : (idx - 1 + items.length) % items.length);
-      items.forEach((it, i) => it.classList.toggle('sel', i === idx));
-    } else if (e.key === 'Enter' || e.key === 'Tab') {
-      const sel = ac().querySelector('.item.sel');
-      if (sel) {
-        e.preventDefault();
-        insertLora(sel.dataset.name, parseInt(sel.dataset.tokenStart, 10));
-        closeAc();
-      }
-    }
-  });
-}
 
 function bindRange(sliderId, valId, digits = 2) {
   $(sliderId).addEventListener('input', e =>

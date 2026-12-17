@@ -76,8 +76,8 @@ const STAGE_ASK = {
 /* What the finished picture offers. A shape is looked at by turning, not by zooming to 1:1,
    so only the flat media ask for their real size. */
 const STAGE_ACTIONS = {
-  image: [['info', 'Settings'], ['full', 'Full screen'], ['upscale', 'Upscale', 'hide'],
-          ['download', 'Download', 'word']],
+  image: [['info', 'Settings'], ['full', 'Full screen'], ['ref', 'Edit', 'hide'],
+          ['upscale', 'Upscale', 'hide'], ['download', 'Download', 'word']],
   /* No full screen for a clip: the viewer is an <img>, and a shape is turned rather than
    zoomed, so the action belongs to the picture flow alone. */
   video: [['info', 'Settings'], ['upscale', 'Upscale', 'hide'],
@@ -92,11 +92,12 @@ function hasStageAction(prefix, action) {
 
 function actionHtml(prefix, [id, title, word]) {
   return `<button class="ctrl stage-action${word ? ' wide' : ''}${
-    id === 'download' ? ' dl' : ''}${word === 'hide' ? ' hidden' : ''}"
+    id === 'download' ? ' dl' : ''}${id === 'ref' ? ' needs-i2i' : ''}${
+    word === 'hide' ? ' hidden' : ''}"
     id="${prefix}${id}"${word === 'hide' ? ' data-wait="result"' : ''} disabled
     title="${title}" aria-label="${title}">${
     icon(id === 'upscale' ? 'image-up' : id === 'wire' ? 'shapes'
-      : id === 'full' ? 'maximize' : id)}${
+      : id === 'ref' ? 'image-plus' : id === 'full' ? 'maximize' : id)}${
     word ? title : ''}</button>`;
 }
 
@@ -274,7 +275,6 @@ function mountFlows() {
   for (const flow of Object.values(FLOWS)) {
     const p = flow.prefix;
     initSlots(p, flow);
-    initLora(p);
     if (PANES[p].includes('width')) bindSwap(p + 'swap', p + 'width', p + 'height');
     document.querySelectorAll(`#flow-${flow.medium} .swap-row`).forEach(initResCalc);
     for (const tab of flow.tabs) {

@@ -19,7 +19,15 @@ const FIELDS = {
   seed: {label: 'Seed', group: 'prompt', tab: {default: 'main'}, kind: 'int', check: COUNT,
          placeholder: 'random', hint: 'empty runs a fresh one each time'},
   lora_specs: {label: 'LoRA', group: 'lora', tab: {default: 'main'}, kind: 'lora',
-               cls: 'prompt', placeholder: 'type to add one',
+               /* A result that ran with no LoRAs has none to show: without this the field keeps
+                  whatever was in it, because a fill that finds no value writes nothing at all —
+                  which is right for a knob and wrong for the row of chips, where the absence is
+                  the answer. */
+               restore: (el, meta) => {
+                 const specs = meta.lora_specs;
+                 el.value = specs == null ? '' : formatLoraInput(specs, loraRoles);
+               },
+               cls: 'prompt', placeholder: 'name — e.g. style 0.8, Enter to add',
                refuse: (value) => loraRefusals(value, loraRoles),
                info: (v) => formatLora(v)},
 
@@ -70,7 +78,8 @@ const FIELDS = {
   kv_cache: {label: 'KV cache', group: 'reference', tab: {mesh: null, default: 'sampling'},
               kind: 'tri', seg: true},
   optimizations: {label: 'Optimizations', group: 'reference', tab: {default: 'sampling'},
-                 kind: 'words', hint: 'leave empty for the model defaults'},
+                 kind: 'words', seg: true,
+                 hint: 'leave on the model unless you know a name pays here'},
 
   octree_resolution: {label: 'Voxel resolution', group: 'surface', tab: {mesh: 'cutting'},
                       kind: 'int', check: WHOLE, modelOnly: true, control: 'select',
@@ -98,7 +107,7 @@ const FIELDS = {
 /* What a field of each kind is asked with. A field's `kind` is how its value is read, which
    is not always the control: a shape's menus hold numbers the loaded model filled. */
 const CONTROL = {text: 'textarea', int: 'number', real: 'number', grid: 'text',
-                 words: 'text', select: 'select', tri: 'tri', lora: 'lora'};
+                 words: 'words', select: 'select', tri: 'tri', lora: 'lora'};
 const FULL_WIDTH = ['textarea', 'tri', 'lora'];
 
 /* A control that is half a decision — a name, a number, a menu — so two of them make a row.
@@ -166,6 +175,16 @@ function inputHtml(prefix, name) {
     return field.seg ? segHtml(attrs, `${id}_label`, choices) : menu(choices);
   }
   if (control === 'text') return `<input type="text"${attrs} autocomplete="off">`;
+  if (control === 'words') {
+    /* The names arrive with the model, so the frame is drawn empty and `fillOptimizations`
+       fills the middle. The text box is the setting of record and the cells only mirror it, so
+       collecting, filling and refusing this setting follows the same path as every other. */
+    return `<span class="seg seg-words" id="${id}_seg" role="group" aria-labelledby="${id}_label">
+  <input type="text"${attrs} class="hidden" tabindex="-1" aria-hidden="true" autocomplete="off">
+  ${wordCell('', 'default')}
+  ${wordCell('none', 'none')}
+</span>`;
+  }
   if (control === 'textarea' || control === 'lora') {
     return `<textarea${attrs}${field.rows ? ` rows="${field.rows}"` : ''}></textarea>`;
   }
@@ -201,11 +220,44 @@ function slideEdges(name) {
           step: served.step ?? field.step};
 }
 
+/* One cell of the multi-choice strip. The value it carries is what the text box holds, and the
+   word shown is that value with its underscores read out — `int8_attention` asks as
+   `int8 attention` but is sent as the engine spells it. */
+function wordCell(value, shown) {
+  return `<button class="seg-cell ctrl" type="button" role="checkbox" tabindex="-1"
+    aria-checked="false" data-value="${value}">${shown}</button>`;
+}
+
+/* The names this model was built with, inserted between the two standing answers — `model` first
+   and `none` last stay where they are, so the strip reads as one row of answers whatever the
+   loaded model happens to support. */
+function renderWordCells(id, names) {
+  const seg = $(`${id}_seg`);
+  if (!seg) return;
+  seg.querySelectorAll('[data-built]').forEach(one => one.remove());
+  seg.lastElementChild.insertAdjacentHTML('beforebegin', (names || [])
+    .map(one => wordCell(one, one.replace(/_/g, ' '))
+      .replace('<button ', '<button data-built ')).join('\n  '));
+}
+
+/* What the cells ask for, as the field holds it. `none` names an empty list so it stands alone;
+   a name adds or takes back one permission, taking back `none` with it; nothing left asked is
+   the model's own list again, which is the empty box. */
+function wordsPick(value, chosen) {
+  if (chosen === 'none') return 'none';
+  if (chosen === '') return '';
+  const asked = value === 'none' ? []
+    : value.split(',').map(one => one.trim()).filter(one => one !== '');
+  const at = asked.indexOf(chosen);
+  if (at < 0) asked.push(chosen);
+  else asked.splice(at, 1);
+  return asked.join(',');
+}
+
 /* A choice of two or three has no room to be a menu you open in order to compare it. The
    select stays the setting of record and the cells only ever write to it, so collecting,
    filling and refusing a value never learns that this one has buttons. */
-function segHtml(attrs, labelled, choices) {
-  return `<span class="seg" role="radiogroup" aria-labelledby="${labelled}">
+function segHtml(attrs, labelled, choices) {  return `<span class="seg" role="radiogroup" aria-labelledby="${labelled}">
   <select${attrs} class="hidden" tabindex="-1" aria-hidden="true">
     ${choices.map(([one, shown]) => `<option value="${one}">${shown}</option>`).join('\n    ')}
   </select>
@@ -266,7 +318,11 @@ function fieldHtml(prefix, name) {
   <label class="label" id="${id}_label" for="${id}">${field.label}${
     note ? ` <span class="hint">${note}</span>` : ''}</label>
   ${inputHtml(prefix, name)}${field.kind === 'lora'
-    ? `\n  <div class="lora-ac" id="${prefix}lora_ac"></div>` : ''}
+    ? `\n  <div class="lora-chips" id="${prefix}lora_chips"></div>
+  <input type="text" class="lora-add ctrl" id="${prefix}lora_add" placeholder=""
+    autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list">
+  <div class="lora-suggest" id="${prefix}lora_suggest" role="listbox"></div>
+` : ''}
 </div>`;
   return field.fold
     ? foldHtml(id, {closed: field.fold, open: field.label,
@@ -545,7 +601,19 @@ function eachField(name, fn) {
 
 function refreshForm() {
   for (const id of Object.keys(FOLDS)) foldNote(id);
+  /* The chips are a view over lora_specs, so whoever wrote that field — a recipe's defaults, a
+     run's metadata, a selected result — has the row redrawn by the same call that repaints the
+     rest of the form. */
+  for (const prefix of Object.keys(PANES)) {
+    if (typeof renderLoraChips === 'function' && $(prefix + 'lora_chips')) renderLoraChips(prefix);
+  }
   for (const box of document.querySelectorAll('.slide-box')) syncSlide(box);
+  /* A written prompt is read as one thing rather than scrolled inside three lines, so the box
+     grows to its text and stops at the height CSS allows it. */
+  for (const box of document.querySelectorAll('textarea')) {
+    box.style.height = 'auto';
+    box.style.height = `${box.scrollHeight + 2}px`;
+  }
   paintRanges();
   syncSegs();
   for (const prefix of Object.keys(PANES)) {
@@ -624,7 +692,10 @@ function bindSliders() {
       % cells.length];
     e.preventDefault();
     next.focus();
-    pickSeg(next);
+    /* A radio strip moves by choosing, which is what an arrow means between two answers. The
+       multi strip only moves: entering a cell must not take a permission away. Enter and Space
+       still press the button, as they do on any button. */
+    if (!cell.parentElement.classList.contains('seg-words')) pickSeg(next);
   });
 }
 
@@ -666,10 +737,13 @@ function paintRanges() {
 }
 
 function pickSeg(cell) {
-  const box = cell.parentElement.querySelector('select');
+  const seg = cell.parentElement;
+  const box = seg.querySelector('select, input');
   if (!box || box.disabled) return;
-  if (box.value !== cell.dataset.value) {
-    box.value = cell.dataset.value;
+  const next = seg.classList.contains('seg-words')
+    ? wordsPick(box.value, cell.dataset.value) : cell.dataset.value;
+  if (box.value !== next) {
+    box.value = next;
     box.dispatchEvent(new Event('change', {bubbles: true}));
   }
   syncSegs();
@@ -677,9 +751,13 @@ function pickSeg(cell) {
 
 function syncSegs() {
   for (const seg of document.querySelectorAll('.seg')) {
-    const box = seg.querySelector('select');
+    const box = seg.querySelector('select, input');
+    /* The multi strip reads a list out of one box; the radio strip compares against it. */
+    const asked = seg.classList.contains('seg-words')
+      ? box.value.split(',').map(one => one.trim()).filter(one => one !== '') : null;
     for (const cell of seg.querySelectorAll('.seg-cell')) {
-      const on = cell.dataset.value === box.value;
+      const on = asked === null ? cell.dataset.value === box.value
+        : cell.dataset.value === '' ? asked.length === 0 : asked.includes(cell.dataset.value);
       cell.classList.toggle('on', on);
       cell.setAttribute('aria-checked', String(on));
       cell.tabIndex = on ? 0 : -1;

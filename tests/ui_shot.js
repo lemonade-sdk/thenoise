@@ -133,6 +133,55 @@ const SCENES = {
     await page.click(`#${P}history_reset`);
     console.log('after +: ' + await read());
   },
+  /* The chips write the field of record: two LoRAs (one with a weight), then the `+`, then the
+     same two again — the value must read exactly as the textarea it replaces would have. */
+  chips: async (page, P) => {
+    const value = () => page.evaluate((p) => JSON.stringify(
+      document.getElementById(p + 'lora_specs').value), P);
+    const chips = () => page.evaluate((p) => [...document.querySelectorAll(
+      `#${p}lora_chips .lora-chip`)].map(one => one.textContent.replace(/\s+/g, ' ').trim()), P);
+    await page.click(`#${P}lora_add`);
+    await page.type(`#${P}lora_add`, 'detail_v3');
+    await page.keyboard.press('Enter');
+    await page.type(`#${P}lora_add`, 'eyes 0.8');
+    await page.type(`#${P}lora_add`, ',');
+    await page.click(`#${P}lora_add`);
+    await page.type(`#${P}lora_add`, 'style 0.8');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    console.log('chips: ' + JSON.stringify(await chips()));
+    /* Same file, new weight: one chip, the weight changed — a LoRA is named, not counted. */
+    await page.click(`#${P}lora_add`);
+    await page.type(`#${P}lora_add`, 'style 0.4');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    console.log('after the same lora again: ' + JSON.stringify(await chips()));
+    /* `part:` in the box, then a pick: the name lands in the box, the chip waits for Enter. */
+    /* Escape closes the list and takes nothing back: the chips and the typed text both stay. */
+    await page.click(`#${P}lora_add`);
+    console.log('escape keeps: ' + JSON.stringify(await chips()) + ' (before) ');
+    await page.keyboard.press('Escape');
+    console.log('escape after: ' + JSON.stringify(await chips()));
+    await page.click(`#${P}lora_add`);
+    await page.type(`#${P}lora_add`, 'dit_low: ');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    console.log('box after a pick: ' + await page.evaluate((pp) => document.getElementById(pp
+      + 'lora_add').value, P) + ' | chips: ' + JSON.stringify(await chips()));
+    /* A click on the third row, having arrived from the first: the box gets the third row's name. */
+    await page.click(`#${P}lora_add`);
+    const rows = await page.$$(`#${P}lora_suggest .item`);
+    console.log('rows: ' + rows.length);
+    if (rows.length > 2) {
+      await rows[2].click();
+      console.log('box after clicking the third row: ' + await page.evaluate((pp) =>
+        document.getElementById(pp + 'lora_add').value, P));
+    }
+    console.log('lora_specs: ' + await value());
+    await page.click(`#${P}lora_chips .lora-chip-x`);
+    console.log('after remove: ' + await value());
+  },
   upscale: async (page) => { await page.click('[data-tab="upscale"]'); },
   maps: async (page) => { await page.click('[data-tab="controlmap"]'); },
   /* A kind's own options, in the order the server declares them: the choice, then the tick. */
