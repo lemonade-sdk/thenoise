@@ -3,15 +3,15 @@
 
 const MEDIA = {
   refs: {field: 'image', many: true, accept: 'image/*', label: 'Edit a picture',
-         note: 'the first sets the size', upTo: 4, fold: 'Editing',
+         note: 'the first sets the size', upTo: 4, pick: 'pictures',
          word: 'Edit', wordless: 'Generate'},
-  first: {field: 'image', accept: 'image/*', label: 'Initial frame'},
-  last: {field: 'end_image', accept: 'image/*', label: 'Last frame'},
+  first: {field: 'image', accept: 'image/*', label: 'Initial frame', pick: 'a frame'},
+  last: {field: 'end_image', accept: 'image/*', label: 'Last frame', pick: 'a frame'},
   guides: {field: 'references', many: true, accept: 'image/*,video/*,audio/*',
            label: 'Reference picture', note: 'what the clip should look like, not a frame of it',
-           upTo: 8},
+           upTo: 8, pick: 'references'},
   views: {field: 'image', many: true, accept: 'image/*', label: 'View of one shape',
-          note: 'front, left, back, right', upTo: 4},
+          note: 'front, left, back, right', upTo: 4, pick: 'views of the shape'},
 };
 
 const KIND_WORDS = { picture: 'image', video: 'clip', audio: 'sound' };
@@ -28,12 +28,17 @@ function slotFiles(prefix, id) {
   return (SLOTS[key] = SLOTS[key] || []);
 }
 
-/* A slot *holds* what was dropped. It is filled only while its switch is on as well: off says
-   this run is not an edit, and the files wait in queue for the mind to change. A slot with no
-   switch is always in play. */
+/* A slot is filled by what it holds, which is the whole of the question: a run with a picture in
+   it is an edit, a run without one is not. Nothing else decides it, so nothing else can disagree
+   with the request. */
 function slotFilled(prefix, id) {
-  return slotFiles(prefix, id).length > 0
-    && (!MEDIA[id].fold || !folded(`${prefix}${id}`));
+  return slotFiles(prefix, id).length > 0;
+}
+
+/* Whether the run about to go has anything a reference could act on: any slot that holds files
+   and has not been switched away. */
+function usesReference(prefix) {
+  return ['refs', 'first', 'last', 'views'].some((id) => slotFilled(prefix, id));
 }
 
 function slotCeiling(prefix, id) {
@@ -42,46 +47,26 @@ function slotCeiling(prefix, id) {
   return Math.min(MEDIA[id].upTo || Infinity, cap.upTo || Infinity);
 }
 
+/* A slot is a row of square tiles, always on the form: an empty one is a `+` the same size as a
+   preview, and the previews join it as they arrive. A slot that takes one picture ends up with the
+   picture in place of the `+`, and the row still answers a click, so changing it is one action. */
 function slotHtml(prefix, id) {
   const slot = MEDIA[id];
-  /* A folded slot is already named by its bar, so it says it once: the dropzone borrows the
-     bar's words instead of carrying a label of its own. */
-  const named = slot.fold ? '' : `
-  <label class="label" for="${slotId(prefix, id, 'input')}">${slot.label}${
-    slot.note ? ` <span class="hint">${slot.note}</span>` : ''}</label>`;
-  const box = `<div class="field" id="${slotId(prefix, id, 'field')}">${named}
-  <div class="dropzone" id="${slotId(prefix, id, 'drop')}"${
-    slot.fold ? ` aria-labelledby="${prefix}${id}_fold_word"` : ''}>
+  return `<div class="field" id="${slotId(prefix, id, 'field')}">
+  <label class="label slot-label" for="${slotId(prefix, id, 'input')}">${slot.label}${
+    slot.note ? ` <span class="hint">${slot.note}</span>` : ''}</label>
+  <div class="dz-row" id="${slotId(prefix, id, 'drop')}">
     <input type="file" id="${slotId(prefix, id, 'input')}" accept="${slot.accept}"
-      ${slot.many ? 'multiple' : ''} hidden${
-      slot.fold ? ` aria-labelledby="${prefix}${id}_fold_word"` : ''}>
-    ${icon('image')}
-    <div class="dz-hint" id="${slotId(prefix, id, 'hint')}">drop image(s),
-      <span class="kbd">click to browse</span></div>
-    <div class="dz-name" id="${slotId(prefix, id, 'name')}" style="display:none"></div>
+      ${slot.many ? 'multiple' : ''} hidden>
+    <div class="dz-tiles" id="${slotId(prefix, id, 'thumbs')}"></div>
   </div>
-  <div class="ref-thumbs" id="${slotId(prefix, id, 'thumbs')}"></div>
 </div>`;
-  /* The bar names what the block is for and never changes its mind, so the dropzone keeps
-     its own words for what to put in it. */
-  return slot.fold
-    ? foldHtml(`${prefix}${id}`, {closed: slot.fold, used: () => heldWords(prefix, id)}, box, true)
-    : box;
 }
 
-function heldWords(prefix, id) {
-  const held = slotFiles(prefix, id).length;
-  if (!held) return '';
-  if (held === 1) return slotFiles(prefix, id)[0].name;
-  return `${held} pictures`;
-}
-
-/* The box that stands or falls with the slot: its fold when it has one. Asked by name only
-   when declared, so a page does not go looking for folds that were never drawn. */
-const slotBox = (prefix, id) => (MEDIA[id].fold ? $(`${prefix}${id}_fold`) : null)
-  || $(slotId(prefix, id, 'field'));
+const slotBox = (prefix, id) => $(slotId(prefix, id, 'field'));
 
 function renderSlot(prefix, id) {
+  const slot = MEDIA[id];
   const files = slotFiles(prefix, id);
   const box = $(slotId(prefix, id, 'thumbs'));
   const counted = {};
@@ -95,18 +80,14 @@ function renderSlot(prefix, id) {
       cls: i === 0 ? 'first' : '', title: only ? item.name : `${item.name} — ${word} ${counted[word]}`,
       onRemove: () => { files.splice(i, 1); renderSlot(prefix, id); slotChanged(prefix); },
     });
-    if (i === 0 && MEDIA[id].note && files.length > 1) {
+    if (i === 0 && slot.note && files.length > 1) {
       const badge = document.createElement('span');
       badge.className = 'first-badge';
       badge.textContent = '1st';
       thumb.appendChild(badge);
     }
   });
-  $(slotId(prefix, id, 'hint')).style.display = files.length ? 'none' : '';
-  const names = files.map(one => one.name).filter(Boolean);
-  const name = $(slotId(prefix, id, 'name'));
-  name.textContent = names.length > 1 ? `${names.length} · ${names.join(', ')}` : names[0] || '';
-  name.style.display = name.textContent ? 'block' : 'none';
+  if (files.length < slotCeiling(prefix, id)) addTile(box, slot.pick || 'a picture');
   slotWords(prefix, id, files.length > 0);
 }
 
@@ -132,8 +113,6 @@ async function addSlotFiles(prefix, id, files) {
   }
   $(slotId(prefix, id, 'input')).value = '';
   renderSlot(prefix, id);
-  /* Whatever arrived is now what the run is about, so the box it came into opens. */
-  if (slot.fold && held.length) openFold(`${prefix}${id}`);
   if (refused) slotFail(prefix, `${slot.label.toLowerCase()} takes ${
     slotCeiling(prefix, id)} at most`);
   if (held.length) slotChanged(prefix);
@@ -206,14 +185,6 @@ function initSlots(prefix, flow) {
   for (const id of flow.slots) {
     bindDropzone(slotId(prefix, id, 'drop'), slotId(prefix, id, 'input'),
                  files => addSlotFiles(prefix, id, files));
-    /* The switch decides what the run is, so moving it says so twice: the button's word, and
-       the flow, whose panels were drawn for what the slot held a moment ago. */
-    if (MEDIA[id].fold && FOLDS[`${prefix}${id}`]) {
-      FOLDS[`${prefix}${id}`].changed = () => {
-        slotWords(prefix, id, slotFilled(prefix, id));
-        slotChanged(prefix);
-      };
-    }
     renderSlot(prefix, id);
   }
 }

@@ -29,6 +29,33 @@ const SCENES = {
   sampling: async (page, P) => { await page.click(`#${P}tab_sampling`); },
   post: async (page, P) => { await page.click(`#${P}tab_post`); },
   cutting: async (page, P) => { await page.click(`#${P}tab_cutting`); },
+  /* Where the accent ends against where the thumb is drawn, at several values. The accent is a
+     gradient over the element and the thumb travels inside it, so only pixels say whether the
+     two agree. */
+  slide: async (page, P) => {
+    await page.click(`#${P}tab_sampling`);
+    const rows = [];
+    for (const value of ['0', '25', '50', '80', '100']) {
+      await page.evaluate((v) => {
+        const box = document.getElementById('steps');
+        box.value = v;
+        box.dispatchEvent(new Event('input', {bubbles: true}));
+      }, value);
+      let one_diag = null;
+      const one = await page.evaluate(() => {
+        const t = document.getElementById('steps_range');
+        const r = t.getBoundingClientRect();
+        return {value: t.value, min: t.min, max: t.max,
+                accent: t.parentElement.style.getPropertyValue('--f'),
+                box: {x: Math.round(r.x), y: Math.round(r.y),
+                      w: Math.round(r.width), h: Math.round(r.height)}};
+      });
+      await page.screenshot({path: path.join(OUT, `track-${value}.png`),
+        clip: {x: one.box.x, y: one.box.y, width: one.box.w, height: one.box.h}});
+      rows.push(one);
+    }
+    console.log(JSON.stringify(rows));
+  },
   /* A picture in the dropzone: the fold opens itself, the run button changes its word. */
   editing: async (page, P) => {
     const input = await page.$(`#${P}refs_input`) || await page.$(`#${P}first_input`);

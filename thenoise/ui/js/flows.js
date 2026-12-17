@@ -169,10 +169,28 @@ ${flow.tabs.map((one, i) => `    <button class="pane-tab${i ? '' : ' active'}" r
   </div>`;
 }
 
+/* Where a clip starts and where it ends is one decision asked twice, so the two slots share a row
+   rather than pushing everything below the fold. */
+function slotRows(prefix, ids) {
+  const rows = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    if (ids[i] === 'first' && ids[i + 1] === 'last') {
+      rows.push(`<div class="slot-pair">
+  ${pad(slotHtml(prefix, 'first'), '  ')}
+  ${pad(slotHtml(prefix, 'last'), '  ')}
+</div>`);
+      i += 1;
+    } else {
+      rows.push(slotHtml(prefix, ids[i]));
+    }
+  }
+  return rows.map(one => pad(one, '  '));
+}
+
 function tabPanelHtml(prefix, tab) {
   const names = tabFields(prefix, tab);
   const listed = tab.groups || [];
-  const slots = (tab.slots || []).map(one => pad(slotHtml(prefix, one), '  '));
+  const slots = slotRows(prefix, tab.slots || []);
   const groups = listed.concat([null]).map((one) => {
     const asked = (name) => one === null ? !listed.includes(FIELDS[name].group)
                                          : FIELDS[name].group === one;
@@ -216,13 +234,7 @@ function tabFields(prefix, tab) {
 function mountFlows() {
   $('flows').innerHTML = Object.values(FLOWS).map(flowHtml).join('\n');
   for (const id of Object.keys(FOLDS)) {
-    if (FOLDS[id].sw) {
-      /* The label carries the click to the control, so the control is the only thing to ask. */
-      $(`${id}_fold_on`).addEventListener('change',
-        () => setFold(id, $(`${id}_fold_on`).checked));
-    } else {
-      $(`${id}_fold_bar`).addEventListener('click', () => setFold(id, folded(id)));
-    }
+    $(`${id}_fold_bar`).addEventListener('click', () => setFold(id, folded(id)));
   }
   for (const flow of Object.values(FLOWS)) {
     const p = flow.prefix;

@@ -214,21 +214,16 @@ function segHtml(attrs, labelled, choices) {
    asked and still sent; the bar hides room, not intent. */
 const FOLDS = {};
 
-function foldHtml(id, words, body, asSwitch) {
-  FOLDS[id] = Object.assign({sw: !!asSwitch}, words);
+function foldHtml(id, words, body) {
+  FOLDS[id] = words;
   /* A bar that renames itself on opening takes the field's label over; one that keeps its
      word is a heading, and the field underneath still says what it wants. */
   const renames = words.open && words.open !== words.closed;
   const named = `<span class="fold-word" id="${id}_fold_word">${words.closed}</span>
     <span class="fold-used" id="${id}_fold_used"></span>`;
-  /* A switch, not a bar, where the choice is a state the run depends on rather than a section
-     to browse: the word says what it is and the control says whether it is on. */
-  const bar = asSwitch
-    ? `  <label class="fold-bar switch-bar" id="${id}_fold_bar">${named}
-    <input type="checkbox" id="${id}_fold_on"></label>`
-    : `  <button class="fold-bar" id="${id}_fold_bar" aria-expanded="false"
+  const bar = `  <button class="fold-bar" id="${id}_fold_bar" aria-expanded="false"
     aria-controls="${id}_fold_body">${named}${icon('plus')}</button>`;
-  return `<div class="fold${asSwitch ? ' switched' : renames ? ' renames' : ''}" id="${id}_fold">
+  return `<div class="fold${renames ? ' renames' : ''}" id="${id}_fold">
 ${bar}
   <div class="fold-body hidden" id="${id}_fold_body">
 ${pad(body, '  ')}
@@ -242,10 +237,7 @@ function setFold(id, open) {
   if (!FOLDS[id]) return;
   $(`${id}_fold_body`).classList.toggle('hidden', !open);
   $(`${id}_fold`).classList.toggle('open', open);
-  /* A switch says its state on the control itself, which is also what the assistive tech reads;
-     only a bar has to say it as an expansion. */
-  if (FOLDS[id].sw) $(`${id}_fold_on`).checked = open;
-  else $(`${id}_fold_bar`).setAttribute('aria-expanded', String(open));
+  $(`${id}_fold_bar`).setAttribute('aria-expanded', String(open));
   $(`${id}_fold_word`).textContent = (open && FOLDS[id].open) || FOLDS[id].closed;
   foldNote(id);
   if (FOLDS[id].changed) FOLDS[id].changed();
@@ -631,17 +623,19 @@ function syncSlide(box) {
   const value = Number(box.value);
   const asked = box.value !== '' && Number.isFinite(value);
   track.parentElement.classList.toggle('inert', !asked);
-  if (asked) track.value = String(value);
+  /* Nothing asked of the model has no position of its own, so the knob comes back to the near
+     end of the rail instead of staying on the number that was erased. */
+  track.value = asked ? String(value) : track.min;
+  paintRange(track);
 }
 
-/* The filled part of a track is a gradient in CSS, so the value has to be handed over as a
-   percentage. Every range gets painted, including the ones outside the rails. */
+/* How far along the knob sits, as a fraction: the wrapper draws the accent from it, so every
+   range gets told, including the ones outside the rails. */
 function paintRange(track) {
   const min = Number(track.min || 0);
   const max = Number(track.max || 100);
   const part = max > min ? (Number(track.value) - min) / (max - min) : 0;
-  track.style.setProperty('--fill',
-    `${Math.round(Math.min(1, Math.max(0, part)) * 100)}%`);
+  track.parentElement.style.setProperty('--f', String(Math.min(1, Math.max(0, part))));
 }
 
 function paintRanges() {

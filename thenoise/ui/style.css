@@ -80,6 +80,10 @@ button, input, select, textarea {
   /* A control's corner: fields, their drop siblings and anything that reads as a box to fill. */
   --r-field: 12px;
   --field-h: 44px;
+  --slide-thumb: 12px;
+  --slide-rail: 6px;
+  --slide-h: 20px;
+  --dz-tile: 64px;
   --ok: #4ec9b0;
   --err: #f07178;
   --accent-hover: #d19c2a;
@@ -235,10 +239,12 @@ body {
   text-align: center;
 }
 
+/* The marks are a band of their own under the rail: sharing the strip the knob lives in puts a
+   tick under the handle and reads as part of the track. */
 .slide-track {
   position: relative;
   display: block;
-  padding-bottom: .85rem;
+  padding-bottom: 1.35rem;
 }
 
 .slide-range {
@@ -249,9 +255,9 @@ body {
 
 .slide-marks {
   position: absolute;
-  left: 2px;
-  right: 2px;
-  bottom: 0;
+  left: calc(var(--slide-thumb) / 2);
+  right: calc(var(--slide-thumb) / 2);
+  top: calc(var(--slide-h) + .5rem);
   display: flex;
   justify-content: space-between;
   color: var(--faint);
@@ -261,7 +267,7 @@ body {
 
 .slide-marks span {
   position: relative;
-  padding-top: .55rem;
+  padding-top: .5rem;
 }
 
 .slide-marks span::before {
@@ -1063,14 +1069,36 @@ body.light .sidebar select {
   width: 100%;
 }
 
-/* `--fill` is the value as a percentage, written by paintRanges(): the filled part of the
-   track is what a drag has already said, and no browser draws it for a styled range. */
+/* The accent and the rail are drawn by the wrapper, inset by half a knob on each side, because
+   that is exactly the distance the knob travels: the accent then ends under the knob's centre at
+   every value, which the browser's own track box — narrower than the travel — cannot do. The
+   input keeps only its knob and sits above the bar, so the rail's ring around the knob survives.
+   `--f` is the value as a fraction, written by paintRanges(). */
+.slide-track::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  left: calc(var(--slide-thumb) / 2);
+  right: calc(var(--slide-thumb) / 2);
+  top: 11px;
+  height: var(--slide-rail);
+  border-radius: calc(var(--slide-rail) / 2);
+  background: linear-gradient(to right,
+    var(--accent) calc(var(--f, 0) * 100%), var(--input) 0);
+  pointer-events: none;
+}
+
+.slide-track.inert::before {
+  background: var(--input);
+}
+
 input[type=range] {
-  --fill: 0%;
   -webkit-appearance: none;
   appearance: none;
+  position: relative;
+  z-index: 1;
   width: 100%;
-  height: 20px;
+  height: var(--slide-h);
   background: transparent;
   border: none;
   padding: 0;
@@ -1081,16 +1109,14 @@ input[type=range] {
 input[type=range]::-webkit-slider-runnable-track {
   -webkit-appearance: none;
   appearance: none;
-  height: 6px;
-  border-radius: 3px;
-  background: linear-gradient(to right, var(--accent) var(--fill), var(--input) var(--fill));
+  height: var(--slide-rail);
+  background: transparent;
   margin-top: 7px;
 }
 
 input[type=range]::-moz-range-track {
-  height: 6px;
-  border-radius: 3px;
-  background: linear-gradient(to right, var(--accent) var(--fill), var(--input) var(--fill));
+  height: var(--slide-rail);
+  background: transparent;
 }
 
 /* The handle is a dot ringed in the rail's colour, so it reads as lifted off the track
@@ -1098,8 +1124,8 @@ input[type=range]::-moz-range-track {
 input[type=range]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
+  width: var(--slide-thumb);
+  height: var(--slide-thumb);
   border-radius: 50%;
   background: var(--accent);
   border: none;
@@ -1109,8 +1135,8 @@ input[type=range]::-webkit-slider-thumb {
 }
 
 input[type=range]::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: var(--slide-thumb);
+  height: var(--slide-thumb);
   border-radius: 50%;
   background: var(--accent);
   border: none;
@@ -1876,65 +1902,76 @@ body.rgba_out .art img {
   font-size: .8rem;
 }
 
-.dropzone {
-  border: 1.5px dashed var(--border);
-  border-radius: var(--r-field);
-  padding: .5rem .8rem;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: .2rem;
-  min-height: 62px;
-  cursor: pointer;
-  position: relative;
-  transition: border-color .12s, background .12s;
+/* What a slot asks is the accent of the form: putting a picture in is the decision rather than a
+   detail to fill in, and the row of tiles under it stays plain until something arrives. */
+.slot-label {
+  color: var(--accent);
 }
 
-.dropzone:hover, .dropzone.over {
+/* A picture goes into a row of squares the size of its previews: an empty one is a plus, the rest
+   are the pictures, and the row answers one click wherever it lands — so changing a picture is
+   clicking on it. */
+.dz-row {
+  cursor: pointer;
+}
+
+.dz-row.over .dz-add {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
 
-.dropzone .ic {
-  width: 1.15rem;
-  height: 1.15rem;
-  color: var(--faint);
-}
-
-.dropzone:hover .ic,
-.dropzone.over .ic {
-  color: var(--accent);
-}
-
-.dropzone .dz-hint {
-  color: var(--faint);
-  font-size: .78rem;
-  text-align: center;
-}
-
-.dropzone .dz-hint .kbd {
-  color: var(--accent);
-}
-
-.dz-name {
-  color: var(--dim);
-  font-size: .78rem;
-  text-align: center;
-  word-break: break-all;
-}
-
-.ref-thumbs {
+.dz-tiles {
   display: flex;
   flex-wrap: wrap;
-  gap: .5rem;
-  margin-top: .4rem;
+  align-items: center;
+  gap: .45rem;
+}
+
+.dz-add {
+  width: var(--dz-tile);
+  height: var(--dz-tile);
+  flex: none;
+  border: 1.5px dashed var(--border);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--faint);
+  transition: border-color .12s, color .12s, background .12s;
+}
+
+.dz-row:hover .dz-add {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.dz-add .ic {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.dz-word {
+  color: var(--faint);
+  font-size: .78rem;
+}
+
+/* Where a clip starts and where it ends is one decision asked twice, so the two slots share a row
+   instead of pushing everything below the fold. */
+.slot-pair {
+  display: flex;
+  gap: .8rem;
+}
+
+.slot-pair > .field {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .ref-thumb {
   position: relative;
-  width: 64px;
-  height: 64px;
+  width: var(--dz-tile);
+  height: var(--dz-tile);
   border: 2px solid var(--border);
   border-radius: 8px;
   overflow: hidden;

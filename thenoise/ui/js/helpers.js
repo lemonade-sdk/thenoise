@@ -243,6 +243,10 @@ function restoreKnobs(name, prefix, meta) {
     else {
       input.value = Math.round(value * knobUnit(input).unit);
       showRangeValue(prefix, option.name);
+      /* A thumb follows a written value by itself; the accent is ours to repaint, so without this
+         a restored setting moves the knob and leaves the line at the number the last picture
+         used. */
+      paintRange(input);
     }
   }
 }
@@ -636,9 +640,25 @@ function showInputPreview(dataUrl, file, ids) {
   $(ids.single).classList.remove('hidden');
   $(ids.result).classList.add('hidden');
   $(ids.placeholder).style.display = 'none';
-  $(ids.dzName).textContent = file.name;
-  $(ids.dzName).style.display = 'block';
-  $(ids.dzHint).style.display = 'none';
+  /* The picture takes the empty tile's place rather than being named beside it, because the
+     picture is the answer and its file name is a thing to hover for. */
+  const tiles = $(ids.tiles);
+  tiles.innerHTML = '';
+  addThumb(tiles, {src: dataUrl, alt: 'input image', title: `${file.name} — click to change`});
+}
+
+/* A square the size of a preview, saying where a picture goes. */
+function addTile(box, pick) {
+  const tile = document.createElement('div');
+  tile.className = 'dz-add';
+  tile.innerHTML = icon('plus');
+  tile.title = `Add ${pick}`;
+  box.appendChild(tile);
+  const word = document.createElement('span');
+  word.className = 'dz-word';
+  word.textContent = `drop ${pick}, or click to browse`;
+  box.appendChild(word);
+  return tile;
 }
 
 function addThumb(box, { src, alt, title, cls, label, onRemove }) {
@@ -657,12 +677,19 @@ function addThumb(box, { src, alt, title, cls, label, onRemove }) {
     tag.textContent = label || '';
     div.appendChild(tag);
   }
-  const rm = document.createElement('button');
-  rm.className = 'ref-remove';
-  rm.textContent = '\u00d7';
-  rm.title = 'Remove';
-  rm.addEventListener('click', onRemove);
-  div.appendChild(rm);
+  if (onRemove) {
+    const rm = document.createElement('button');
+    rm.className = 'ref-remove';
+    rm.textContent = '\u00d7';
+    rm.title = 'Remove';
+    /* The row answers a click by opening the picker, so removing one preview is not a click
+       on it. */
+    rm.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onRemove();
+    });
+    div.appendChild(rm);
+  }
   box.appendChild(div);
   return div;
 }
@@ -924,6 +951,11 @@ function collectSettings(prefix) {
   for (const set of flowOfPrefix(prefix).knobs) {
     Object.assign(body, collectKnobs(set, prefix));
   }
+  /* A method says how a reference is used, and the server refuses the pair when the request
+     carries no reference. Copying a finished edit's settings is exactly how that happens: the
+     number stays in the box, the switch gets turned off, and what is wanted now is a plain
+     generation, which has no method to name. */
+  if (!usesReference(prefix)) delete body.ref_method;
   return body;
 }
 
@@ -1063,9 +1095,11 @@ function initResCalc(row) {
   }
 }
 
-function bindDropzone(dzId, inputId, onFile) {
+function bindDropzone(dzId, inputId, onFile, pick = 'a picture') {
   const dz = $(dzId);
   const input = $(inputId);
+  const tiles = dz.querySelector('.dz-tiles');
+  if (tiles) addTile(tiles, pick);
   dz.addEventListener('click', () => input.click());
   input.addEventListener('change', e => onFile(e.target.files));
   dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('over'); });

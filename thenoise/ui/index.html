@@ -61,12 +61,9 @@
 <aside class="sidebar">
   <div class="field">
     <label class="label" for="file">Input image</label>
-    <div class="dropzone" id="dropzone">
-    <span data-icon="image" aria-hidden="true"></span>
+    <div class="dz-row" id="dropzone">
       <input type="file" id="file" accept="image/*" hidden>
-      <div class="dz-hint" id="dz_hint">drop image, <span class="kbd">click to browse</span>
-      </div>
-      <div class="dz-name" id="dz_name" style="display:none"></div>
+      <div class="dz-tiles" id="dz_tiles"></div>
     </div>
   </div>
 
@@ -88,7 +85,12 @@
       <label class="label" for="u_factor">Upscale factor</label>
       <span class="val" id="u_factor_val">1.00</span>
     </div>
-    <input type="range" id="u_factor" min="1" max="8" step="0.25" value="1">
+    <span class="slide-track">
+      <input type="range" id="u_factor" min="1" max="8" step="0.25" value="1"
+        aria-label="Upscale factor">
+      <span class="slide-marks"><span id="u_factor_min">1</span
+        ><span id="u_factor_max">8</span></span>
+    </span>
     <span class="final-res" id="u_final_res"></span>
   </div>
 
@@ -119,11 +121,9 @@
 <aside class="sidebar">
   <div class="field">
     <label class="label" for="cm_file">Input image</label>
-    <div class="dropzone" id="cm_dropzone">
-    <span data-icon="image" aria-hidden="true"></span>
+    <div class="dz-row" id="cm_dropzone">
       <input type="file" id="cm_file" accept="image/*" hidden>
-      <div class="dz-hint" id="cm_dz_hint">drop image, <span class="kbd">click to browse</span></div>
-      <div class="dz-name" id="cm_dz_name" style="display:none"></div>
+      <div class="dz-tiles" id="cm_dz_tiles"></div>
     </div>
   </div>
 

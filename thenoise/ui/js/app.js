@@ -377,9 +377,16 @@ async function loadUpscalers() {
 }
 
 function updateUpscaleFactor() {
-  $('u_factor_val').textContent = (parseFloat($('u_factor').value) || 1).toFixed(2);
+  const factor = $('u_factor');
+  $('u_factor_val').textContent = (parseFloat(factor.value) || 1).toFixed(2);
   renderRes($('u_final_res'), uInputDims && uInputDims.w, uInputDims && uInputDims.h,
-    parseFloat($('u_factor').value) || 1);
+    parseFloat(factor.value) || 1);
+  /* This is the one function every change comes through — a drag, the net's own native scale,
+     the clamp that stops the slider there — so the ends of the rail and the accent are written
+     here rather than declared in the markup, where they would go stale against the clamp. */
+  $('u_factor_min').textContent = factor.min;
+  $('u_factor_max').textContent = factor.max;
+  paintRange(factor);
 }
 
 function applyUpscalerDefaults() {
@@ -414,13 +421,13 @@ async function loadUpscaleFile(file) {
   setStageActions($('udownload'), $('uinfo_btn'), false);
   showInputPreview(image.dataUrl, file, {
     singleImg: 'usingle_img', single: 'usingle', result: 'uresult',
-    placeholder: 'uplaceholder', dzName: 'dz_name', dzHint: 'dz_hint',
+    placeholder: 'uplaceholder', tiles: 'dz_tiles',
   });
   $('upscale_run').disabled = false;
   applyUpscalerDefaults();
 }
 
-bindDropzone('dropzone', 'file', files => loadUpscaleFile(files[0]));
+bindDropzone('dropzone', 'file', files => loadUpscaleFile(files[0]), 'an image to enlarge');
 $('u_factor').addEventListener('input', updateUpscaleFactor);
 $('upscaler_model').addEventListener('change', applyUpscalerDefaults);
 

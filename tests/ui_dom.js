@@ -29,7 +29,7 @@ const TAP = args.includes('--tap') ? args[args.indexOf('--tap') + 1] : null;
    panel and runs it: the request that follows must be the picture's own settings plus the
    cleaning, which is the whole promise of the panel. */
 const REFINE = args.includes('--refine') ? args[args.indexOf('--refine') + 1] : null;
-const TOGGLE = args.includes('--toggle') ? args[args.indexOf('--toggle') + 1] : null;
+const DETACH = args.includes('--detach') ? args[args.indexOf('--detach') + 1] : null;
 const KNOB = args.includes('--knob') ? Number(args[args.indexOf('--knob') + 1]) : null;
 /* Steps through the top bar: `--view upscale,generate` leaves for a tool and comes back. */
 const VIEW = args.includes('--view') ? args[args.indexOf('--view') + 1].split(',') : null;
@@ -160,7 +160,7 @@ process.on('unhandledRejection', (reason) => {
 
 /* One eval: separate calls share no lexical scope, the page's scripts do. The tail hands over
    what a later eval could not see, so the app itself exports nothing. */
-const HARNESS = '\nObject.assign(window, {FLOWS, FIELDS, PANES, applyModelState, showView, slotFiles});\n';
+const HARNESS = '\nObject.assign(window, {FLOWS, FIELDS, PANES, applyModelState, showView, slotFiles, slotClear});\n';
 listening = true;
 try {
   window.eval(scripts.map((one) => `\n/* ${one} */\n`
@@ -257,6 +257,26 @@ function state() {
       .options].map((one) => one.value),
     /* The detect row of the control-map rail: every kind the server can extract for. */
     cm_kinds: [...doc.querySelectorAll('.cm-kinds .seg-cell')].map(one => one.textContent),
+    /* The three things a slide is made of: the box that holds the setting, the knob that mirrors
+       it and the accent painted from it. A pick that moves one and not the other is the bug. */
+    /* The size popup's own knob: it is written rather than dragged when a picture is re-picked. */
+    slot_pair: [...doc.querySelectorAll('.slot-pair > .field')].map(one => one.id),
+    ref_method: (() => {
+      const one = $('ref_method');
+      return one ? {value: one.value, options: [...one.options].map(o => o.value),
+                    hidden: (one.closest('.row') || one).classList.contains('hidden')} : null;
+    })(),
+    knob: (() => {
+      const one = doc.querySelector(`#flow-${MEDIUM} .range input[type=range]`);
+      return one ? {id: one.id, value: one.value, min: one.min, max: one.max,
+                    accent: one.parentElement.style.getPropertyValue('--f')} : null;
+    })(),
+    slide: (() => {
+      const box = $('steps');
+      const track = $('steps_range');
+      return box && track ? {box: box.value, handle: track.value,
+                             accent: track.parentElement.style.getPropertyValue('--f')} : null;
+    })(),
     lora_after_seed: (() => {
       const seed = $('seed');
       const lora = $('lora_specs');
@@ -388,15 +408,12 @@ function state() {
     report.attached_count = window.slotFiles(window.FLOWS[MEDIUM].prefix, ATTACH).length;
     report_after_attach = state();
   }
-  if (TOGGLE) {
-    const on = $(`${window.FLOWS[MEDIUM].prefix}${TOGGLE}_fold_on`);
-    on.checked = !on.checked;
-    on.dispatchEvent(new window.Event('change', {bubbles: true}));
+  if (DETACH) {
+    window.slotClear(window.FLOWS[MEDIUM].prefix, DETACH);
     await wait(40);
-    report.toggled = {
-      slot: TOGGLE,
-      on: on.checked,
-      held: window.slotFiles(window.FLOWS[MEDIUM].prefix, TOGGLE).length,
+    report.detached = {
+      slot: DETACH,
+      held: window.slotFiles(window.FLOWS[MEDIUM].prefix, DETACH).length,
       run_word: $(window.FLOWS[MEDIUM].prefix + 'run').textContent.trim(),
     };
     report_after_attach = state();
@@ -430,7 +447,7 @@ function state() {
     report.knob = {
       percent: KNOB,
       before_paint: before,
-      after_paint: track.style.getPropertyValue('--fill'),
+      after_paint: track.parentElement.style.getPropertyValue('--f'),
       readout: $(track.id + '_val').value,
     };
   }
@@ -462,6 +479,24 @@ function state() {
     for (const step of SCRIPT) {
       if (step === 'run') {
         $(window.FLOWS[MEDIUM].prefix + 'run').click();
+      } else if (step.startsWith('set=')) {
+        /* `set=ref_method=index` in the middle of a story, once the page is up: a select rebuilt
+           from the loaded model's capabilities forgets anything written to it before then. */
+        const [, what, to] = step.split('=');
+        const el = $(`${window.FLOWS[MEDIUM].prefix}${what}`);
+        if (!el) throw new Error(`no field ${what}`);
+        el.value = to;
+        el.dispatchEvent(new doc.defaultView.Event('change', {bubbles: true}));
+        el.dispatchEvent(new doc.defaultView.Event('input', {bubbles: true}));
+        await wait(30);
+      } else if (step.startsWith('drag=')) {
+        /* `drag=steps=12` in the middle of a story, so two runs can carry two settings. */
+        const [, what, to] = step.split('=');
+        const track = $(`${window.FLOWS[MEDIUM].prefix}${what}_range`);
+        if (!track) throw new Error(`no track for ${what}`);
+        track.value = to;
+        track.dispatchEvent(new doc.defaultView.Event('input', {bubbles: true}));
+        await wait(30);
       } else if (step === 'pick') {
         const items = doc.querySelectorAll(`#${window.FLOWS[MEDIUM].prefix}history_items .hist-item`
           + `,.${window.FLOWS[MEDIUM].prefix}hist-item`);
@@ -487,6 +522,32 @@ function state() {
       report_after_run = state();
     }
     listening = false;
+  }
+  /* The two ways a setting comes back from elsewhere: a pick restoring a picture's numbers, and
+     a person emptying one to leave it to the model. Both have to move the widgets, not just the
+     boxes. */
+  if (args.includes('--apply')) {
+    for (const pair of args[args.indexOf('--apply') + 1].split(',')) {
+      const [what, to] = pair.split('=');
+      window.applySettings('', {[what]: Number.isNaN(Number(to)) ? to : Number(to)});
+    }
+    report.applied = state();
+  }
+  if (args.includes('--clear')) {
+    for (const what of args[args.indexOf('--clear') + 1].split(',')) {
+      const el = $(what);
+      el.value = '';
+      el.dispatchEvent(new doc.defaultView.Event('input', {bubbles: true}));
+    }
+    report.cleared = state();
+  }
+  if (args.includes('--slide')) {
+    const track = $('steps_range');
+    const before = track.parentElement.style.getPropertyValue('--f');
+    track.value = args[args.indexOf('--slide') + 1];
+    track.dispatchEvent(new doc.defaultView.Event('input', {bubbles: true}));
+    report.slide = {before, after: track.parentElement.style.getPropertyValue('--f'),
+                    box: $('steps').value, max: track.max};
   }
   if (args.includes('--detect')) {
     const wanted = args[args.indexOf('--detect') + 1];

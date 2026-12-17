@@ -161,7 +161,7 @@ function loadCmFile(file) {
     setStageActions($('cm_download'), $('cm_info_btn'), false);
     showInputPreview(reader.result, file, {
       singleImg: 'cm_single_img', single: 'cm_single', result: 'cm_result',
-      placeholder: 'cm_placeholder', dzName: 'cm_dz_name', dzHint: 'cm_dz_hint',
+      placeholder: 'cm_placeholder', tiles: 'cm_dz_tiles',
     });
     $('cm_run').disabled = !Object.keys(cmAvailable).length;
   };
@@ -192,7 +192,7 @@ function cmRequest() {
   };
 }
 
-bindDropzone('cm_dropzone', 'cm_file', files => loadCmFile(files[0]));
+bindDropzone('cm_dropzone', 'cm_file', files => loadCmFile(files[0]), 'an image to read');
 $('cm_type').addEventListener('change', () => { fillCmModels(); showCmOptions(); });
 
 $('cm_run').addEventListener('click', () => {

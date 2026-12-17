@@ -141,11 +141,12 @@ def test_the_seed_is_asked_with_the_ask():
         assert "seed" in _tab(_first(medium), medium, "main")["fields"], medium
 
 
-def test_the_parts_most_runs_leave_alone_start_behind_a_bar():
-    """A negative prompt and a picture to edit are both optional asks, so the form keeps them
-    off it until the bar is opened. A shape has neither to hide."""
+def test_only_the_prompt_has_a_bar_to_hide_behind():
+    """A negative prompt is an optional ask the form can keep off screen; a picture to edit is the
+    one thing that changes what the run is, so its slot sits on the form where it can be seen —
+    and a shape has neither."""
     main = _tab(_first("image"), "image", "main")
-    assert main["folded"] == ["refs", "negative_prompt"], main["folded"]
+    assert main["folded"] == ["negative_prompt"], main["folded"]
     assert "prompt" in main["fields"] and "prompt" not in main["folded"]
     assert _tab(_first("mesh"), "mesh", "main")["folded"] == []
 
@@ -154,7 +155,7 @@ def test_a_closed_bar_says_what_it_hides_and_what_is_behind_it():
     """Nothing the page holds may go unnoticed behind a bar."""
     state = _run("image", "--type", "negative_prompt=cartoon, blurry text")["after_type"]
     assert _tab(state, "image", "main")["fold_words"] == [
-        "Editing", "Add a negative prompt \u00b7 cartoon, blurry text"]
+        "Add a negative prompt \u00b7 cartoon, blurry text"]
 
 
 def test_a_folded_answer_is_still_sent():
@@ -365,6 +366,65 @@ def test_a_running_job_reports_the_rate_it_measured_and_no_forecast():
     assert "left" not in pace["label"], f"a forecast was promised: {pace['label']}"
 
 
+def test_a_field_slider_repaints_when_its_knob_moves():
+    """The size popup's sliders paint in their own builder; a field's slider is mirrored by
+    `syncSlide`, and a mirror that moves the thumb and leaves the accent behind reads as though
+    the step count had not changed."""
+    slid = _run("image", "--slide", "40")["slide"]
+    assert slid["box"] == "40", slid
+    assert slid["after"] == "0.4", slid
+    assert slid["before"] != slid["after"], slid
+
+
+def test_a_method_is_only_sent_with_the_reference_it_describes():
+    """Copy the settings of a finished edit and turn the editing off, and the page is left holding
+    a reference method with no reference — which the server refuses outright. What decides is what
+    the request carries, so the method goes with the picture."""
+    off = _run("image", "--attach", "refs", "--detach", "refs",
+               "--script", "set=ref_method=index,run")["steps"][-1]
+    assert off["ref_method"]["value"] == "index", off["ref_method"]
+    assert list(off["sent"]) == ["/jobs/text2image"], off["sent"]
+    assert "ref_method" not in off["sent"]["/jobs/text2image"], off["sent"]
+
+
+def test_a_reference_keeps_its_method_on_the_wire():
+    """The same field must survive the run that does carry the picture, or the refusal would have
+    been fixed by simply never sending the setting."""
+    on = _run("image", "--attach", "refs",
+              "--script", "set=ref_method=index,run")["steps"][-1]
+    assert list(on["sent"]) == ["/jobs/edit"], on["sent"]
+    assert on["sent"]["/jobs/edit"]["ref_method"] == "index", on["sent"]
+
+
+def test_a_restored_knob_repaints_its_own_line():
+    """A re-picked picture writes the popup's knobs rather than dragging them, and a thumb follows
+    a written value on its own while the accent does not — so the knob lands on the restored
+    number and the yellow line stays where the previous picture left it."""
+    knob = _run("image", "--apply", "saturation=1.5")["applied"]["knob"]
+    assert knob["id"] == "saturation", knob
+    assert knob["value"] == "150", knob   # the popup keeps its own hundredth-unit scale
+    assert knob["accent"] == "0.75", knob
+
+
+def test_a_restored_setting_moves_the_knob_and_the_accent_with_the_number():
+    """Re-picking a picture writes its numbers into the boxes; the knob and the painted part mirror
+    those numbers and hear nothing about the write, so a pick that only fills the boxes leaves the
+    widgets describing the picture that was showing before it."""
+    applied = _run("image", "--apply", "steps=33")["applied"]["slide"]
+    assert applied["box"] == "33", applied
+    assert applied["handle"] == "33", applied
+    assert applied["accent"] == "0.33", applied
+
+
+def test_an_empty_number_leaves_the_knob_no_value_of_its_own():
+    """A number erased back to nothing means the model decides, which the rail says by dimming;
+    a knob left where the erased number was claims a value the request will not carry."""
+    cleared = _run("image", "--apply", "steps=33", "--clear", "steps")["cleared"]["slide"]
+    assert cleared["box"] == "", cleared
+    assert cleared["handle"] == "0", cleared
+    assert cleared["accent"] == "0", cleared
+
+
 def test_the_lora_field_sits_after_the_seed_it_belongs_to():
     """LoRA is scoped by the run the seed starts, so reading the pane top to bottom should meet
     the seed first — a pane that lists its groups the other way round puts weights above intent."""
@@ -418,24 +478,29 @@ def test_the_upscale_card_offers_the_nets_that_are_installed():
         report["refine_state"]["refine_nets"])
 
 
-def test_the_editing_switch_decides_what_the_run_is():
-    """Off says this run is not an edit: the route changes, the picture is not sent, and the
-    files stay queued so switching back does not ask for them again."""
+def test_the_two_ends_of_a_clip_share_a_row():
+    """Where a clip starts and where it ends is one decision asked twice, so the two slots belong
+    side by side; two rows down the form push everything under them out of sight."""
+    assert _first("video")["slot_pair"] == ["video_first_field", "video_last_field"]
+
+
+def test_what_a_slot_holds_decides_what_the_run_is():
+    """Nothing else says whether this is an edit, so the picture itself is the whole answer: in the
+    slot it changes the route and the button's word, out of the slot both go back."""
     on = _run("image", "--attach", "refs", "--run")
-    off = _run("image", "--attach", "refs", "--toggle", "refs", "--run")
-    assert "/jobs/edit" in on["after_run"]["requests"]
-    assert "image" in on["after_run"]["sent"]["/jobs/edit"]
-    assert "/jobs/edit" not in off["after_run"]["requests"]
-    assert "image" not in off["after_run"]["sent"]["/jobs/text2image"]
-    assert off["toggled"] == {"slot": "refs", "on": False, "held": 1,
-                              "run_word": "Generate"}, off["toggled"]
+    assert "/jobs/edit" in on["after_run"]["requests"], on["after_run"]["requests"]
+    assert "image" in on["after_run"]["sent"]["/jobs/edit"], on["after_run"]["sent"]
+    off = _run("image", "--attach", "refs", "--detach", "refs", "--run")
+    assert off["detached"] == {"slot": "refs", "held": 0, "run_word": "Generate"}, off["detached"]
+    assert "/jobs/edit" not in off["after_run"]["requests"], off["after_run"]["requests"]
+    assert "image" not in off["after_run"]["sent"]["/jobs/text2image"], off["after_run"]["sent"]
 
 
 def test_a_dragged_knob_repaints_the_accent_on_its_track():
     """The filled part of a track is a gradient painted from the value, so a drag that moves the
     thumb and leaves the paint behind leaves the row reading as though nothing had changed."""
     knob = _run("image", "--knob", "40")["knob"]
-    assert knob["after_paint"] == "40%", knob
+    assert knob["after_paint"] == "0.4", knob
     assert knob["before_paint"] != knob["after_paint"], knob
 
 
