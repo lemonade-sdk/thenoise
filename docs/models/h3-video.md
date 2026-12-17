@@ -146,14 +146,8 @@ checkpoint has nothing for them to attach to.
 
 ## Notes
 
-`--attention optimized` runs attention through the block-sparse kernel where
-`comfy_kitchen` compiled it — 4.6x on the attention call at the release's own shape
-(gfx1151, bf16, tau 1.3). `auto`, the default, routes only clips long enough for it to pay,
-`full` never does; a box without the kernel does not answer `optimized` at all.
 
-The unpruned checkpoints and the `sol` codec are refused rather than half-supported: the
-first condition each block from a 2688-wide timestep embedding, the second's decoder is a
-different tree from the one implemented here.
+The unpruned checkpoint is not supported.
 
-For every flag (size, frames, fps, steps, seed, references, LoRAs, attention), see the
+For every flag (size, frames, fps, steps, seed, references, LoRAs, optimizations), see the
 [CLI reference](../cli.md) and the [HTTP API reference](../api.md).

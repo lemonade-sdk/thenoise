@@ -2,9 +2,9 @@
 reads, its arguments, and the gates a step passes before it is routed at all.
 
 Two halves, split by when they are known. :func:`routing_unavailable` answers whether this
-hardware and this trunk can route -- a fact of the load, so a model can say which attention
-methods it answers before a step runs. :func:`route` answers whether *this step* should,
-from the request, the schedule and the rows that must stay exact.
+hardware and this trunk can route -- a fact of the load, so a model can say which of its
+optimizations it answers before a step runs. :func:`route` answers whether *this step*
+should, from the schedule and the rows that must stay exact.
 
 What a family *ships* is not here: the threshold, the budget, the augmentation and the part
 of the schedule that routes are a recipe, and each family's lives in its own ``sparse``
@@ -80,8 +80,8 @@ def routing_unavailable(device, dtype: torch.dtype,
                         head_dim: int) -> Optional[str]:
     """Why this hardware cannot route this trunk, or ``None`` when it can.
 
-    A fact of the load rather than of a step: a model consults it once and answers
-    ``attention_methods`` from it, and every step that asks again hits the cache. The answer
+    A fact of the load rather than of a step: a model consults it once for what it
+    offers, and every step that asks again hits the cache. The answer
     is a sentence because it is what a refused request says.
 
     The device is refused outside :func:`available` because that is the seam a measurement
@@ -99,7 +99,7 @@ def routing_unavailable(device, dtype: torch.dtype,
     return None
 
 
-def route(*, tokens: int, sigma: float, method: str, sinks: Tuple[int, int],
+def route(*, tokens: int, sigma: float, sinks: Tuple[int, int],
           device, dtype: torch.dtype, head_dim: int, tau: float,
           order_refresh: int,
           window: Optional[Tuple[float, float]] = None,
@@ -109,9 +109,10 @@ def route(*, tokens: int, sigma: float, method: str, sinks: Tuple[int, int],
           token_aug: int = 0) -> Optional[SolAttention]:
     """This step's kernel arguments, or ``None`` to keep it dense.
 
-    The per-step half of the decision: what the request asked for, where the schedule has
-    got to, how long the sequence is, and which rows a family insists stay exact. Whether
-    this hardware can route at all is :func:`routing_unavailable`, so asking costs a lookup.
+    The per-step half of the decision: where the schedule has got to, how long the
+    sequence is, and which rows a family insists stay exact. Whether the run permits
+    routing is the caller's question, not this one; whether the hardware can is
+    :func:`routing_unavailable`, so asking costs a lookup.
 
     The selection -- ``tau``, ``topk_ratio``, ``token_aug``, and whether ``key_order_from``
     regroups the rows -- comes in from the caller, because it is the family's measured
@@ -121,13 +122,10 @@ def route(*, tokens: int, sigma: float, method: str, sinks: Tuple[int, int],
     ``min_tokens`` is read at call time rather than bound as a default, so it can be lowered
     without restating the other gates.
     """
-    if method == "full":
-        return None
     if routing_unavailable(device, dtype, head_dim) is not None:
         return None
     floor = MIN_TOKENS if min_tokens is None else min_tokens
-    # The crossover is an economy, so an explicit request walks past it.
-    if method != "optimized" and tokens < floor:
+    if tokens < floor:
         return None
     if window is not None and not window[1] <= sigma <= window[0]:
         return None

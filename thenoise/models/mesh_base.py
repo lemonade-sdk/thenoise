@@ -108,7 +108,7 @@ class MeshModel(DiffusionModel):
             images=request.images,
             steps=steps, sigmas=sigmas, flow_shift=flow_shift,
             guidance_scale=guidance_scale, sampler=sampler,
-            attention=self.resolve_attention(pref("attention")),
+            optimizations=self.resolve_optimizations(request.optimizations),
             seed=resolve_seed(request.seed), output_format=output_format,
             fields=fields_of(request, self, pref), lora_specs=loras,
             finish=options_from(request),
@@ -136,7 +136,7 @@ class MeshModel(DiffusionModel):
         return {
             "height": 0, "width": 0, "steps": resolved.steps, "seed": resolved.seed,
             "guidance_scale": resolved.guidance_scale, "sampler": resolved.sampler,
-            "attention": resolved.attention, "flow_shift": resolved.flow_shift,
+            "flow_shift": resolved.flow_shift,
         }
 
     def mesh_sampling_params(self, resolved: ResolvedMesh) -> SamplingParams:

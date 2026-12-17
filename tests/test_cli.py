@@ -131,15 +131,19 @@ def test_cli_generate_rejects_removed_types_and_flags(parse):
     ("video", ["--prompt", "a fox"]),
     ("mesh", ["--image", "chair.png"]),
 ])
-def test_attention_is_a_flag_of_every_diffused_medium(parse, command):
+def test_optimizations_is_a_flag_of_every_diffused_medium(parse, command):
     name, extra = command
     paths = ["--dit", "d.safetensors"] if name == "mesh" else PATHS
-    assert parse([name, *paths, *extra, "--attention", "full"]).attention == "full"
+    assert parse([name, *paths, *extra,
+                  "--optimizations", "int8_attention,sparse_attention",
+                  ]).optimizations == ("int8_attention", "sparse_attention")
+    assert parse([name, *paths, *extra,
+                  "--optimizations", "none"]).optimizations == ()
 
 
-def test_attention_refuses_a_word_no_model_answers(parse):
+def test_optimizations_refuses_a_name_the_engine_does_not_answer(parse):
     with pytest.raises(SystemExit):
-        parse(["generate", *PATHS, "--prompt", "x", "--attention", "magic"])
+        parse(["generate", *PATHS, "--prompt", "x", "--optimizations", "magic"])
 
 
 def test_cli_edit_parses_images_size_and_kv_cache(parse):

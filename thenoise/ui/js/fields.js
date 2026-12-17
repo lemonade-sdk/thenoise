@@ -52,7 +52,8 @@ const FIELDS = {
   guidance_scale: {label: 'Guidance', group: 'sampling', kind: 'real', check: REAL,
                    step: 0.1},
   sampler: {label: 'Sampler', group: 'sampling', tier: 'fine', kind: 'select'},
-  attention: {label: 'Attention', group: 'sampling', tier: 'fine', kind: 'select'},
+  optimizations: {label: 'Optimizations', group: 'sampling', tier: 'fine',
+                  kind: 'words', hint: 'leave empty for the model defaults'},
   flow_shift: {label: 'Flow shift', group: 'sampling', tier: 'fine', kind: 'real',
                check: ABOVE, step: 'any', resolved: true},
   sigmas: {label: 'Sigmas', group: 'sampling', tier: 'fine', kind: 'grid', check: GRID,
@@ -103,16 +104,16 @@ const FIELDS = {
    so a category is laid out as one block. */
 const PANES = {
   '': ['prompt', 'negative_prompt', 'lora_specs', 'seed', 'width', 'height', 'steps',
-       'guidance_scale', 'sampler', 'attention', 'flow_shift', 'sigmas', 'upscale',
+       'guidance_scale', 'sampler', 'optimizations', 'flow_shift', 'sigmas', 'upscale',
        'refine_steps', 'refine_denoise', 'refine_sigmas', 'pixel_upscaler',
        'output_format'],
   'edit_': ['ref_method', 'kv_cache', 'prompt', 'negative_prompt', 'lora_specs', 'seed',
-            'width', 'height', 'steps', 'guidance_scale', 'sampler', 'attention',
+            'width', 'height', 'steps', 'guidance_scale', 'sampler', 'optimizations',
             'flow_shift', 'sigmas', 'upscale', 'refine_steps', 'refine_denoise',
             'refine_sigmas', 'pixel_upscaler', 'output_format'],
   'video_': ['prompt', 'negative_prompt', 'lora_specs', 'seed', 'width', 'height',
              'duration', 'frames', 'fps', 'steps', 'guidance_scale', 'sampler',
-             'attention', 'flow_shift', 'sigmas', 'upscale', 'refine_steps',
+             'optimizations', 'flow_shift', 'sigmas', 'upscale', 'refine_steps',
              'refine_denoise', 'refine_sigmas', 'output_format'],
   'mesh_': ['lora_specs', 'seed', 'latents', 'steps', 'guidance_scale', 'sampler',
             'flow_shift', 'sigmas', 'octree_resolution', 'bounds', 'mc_level',
@@ -122,7 +123,7 @@ const PANES = {
 /* What a field of each kind is asked with. A field's `kind` is how its value is read, which
    is not always the control: a shape's menus hold numbers the loaded model filled. */
 const CONTROL = {text: 'textarea', int: 'number', real: 'number', grid: 'text',
-                 select: 'select', tri: 'tri', lora: 'lora'};
+                 words: 'text', select: 'select', tri: 'tri', lora: 'lora'};
 const FULL_WIDTH = ['textarea', 'tri', 'lora'];
 
 /* Labels for the names only a finished run uses: what the server resolved is not always
@@ -343,6 +344,9 @@ function fieldValues(prefix, names) {
     } else if (field.kind === 'grid') {
       const grid = parseGrid(value);
       if (grid) body[name] = grid;
+    } else if (field.kind === 'words') {
+      const words = parseWords(value);
+      if (words) body[name] = words;
     } else if (field.kind === 'lora') {
       const specs = parseLora(value);
       if (specs) body[name] = specs;
@@ -356,6 +360,16 @@ function fieldValues(prefix, names) {
 function parseGrid(value) {
   const parts = value.split(',').map(part => part.trim()).filter(part => part !== '');
   return parts.length ? parts.map(Number) : null;
+}
+
+/* Names as text. An empty box asks for nothing, which leaves the model's defaults
+   in charge -- not the same as the lone word `none`, which asks for the empty list,
+   exact-everything. */
+function parseWords(value) {
+  const parts = value.split(',').map(part => part.trim()).filter(part => part !== '');
+  if (!parts.length) return null;
+  if (parts.length === 1 && parts[0] === 'none') return [];
+  return parts;
 }
 
 const MODEL_EDGES = {};
@@ -529,6 +543,10 @@ function fillFields(prefix, names, meta, from = 'run') {
     if (value == null && from === 'recipe') continue;
     if (field.restore) field.restore(el, meta);
     else if (field.kind === 'text') el.value = value ?? '';
+    else if (field.kind === 'words') {
+      el.value = value == null ? ''
+           : Array.isArray(value) ? (value.length ? value.join(', ') : 'none') : value;
+    }
     else if (value != null) {
       if (field.menu) fillMenu(el, field, MODEL_EDGES[name] || {}, value);
       el.value = field.kind === 'lora' ? formatLoraInput(value)

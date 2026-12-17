@@ -8,7 +8,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-from thenoise.utils.attention import DEFAULT_ATTENTION
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS
 from PIL import Image
 
 from thenoise.__main__ import _QuietReads, _serve, main
@@ -85,7 +85,7 @@ class _FakeVideo:
     DEFAULTS = {"negative_prompt": "", "width": 480, "height": 272, "frames": 33,
                 "fps": 16, "steps": 40, "sigmas": None, "guidance_scale": 4.0,
                 "flow_shift": 12.0, "sampler": "euler", "output_format": "mp4",
-                "attention": DEFAULT_ATTENTION}
+                "optimizations": DEFAULT_OPTIMIZATIONS}
 
     def __init__(self):
         self.spec = None
@@ -388,6 +388,18 @@ def test_edit_wires_images_into_the_request(fake_runtime, tmp_path):
     assert len(req.image) == 1
     assert req.image[0].size == (64, 64)
     assert rt.loaded == ModelPaths(dit_path="d", vae_path="v", text_encoder_path="t")
+
+
+def test_generate_and_edit_carry_permitted_optimizations(fake_runtime, tmp_path):
+    img_path = tmp_path / "in.png"
+    Image.new("RGB", (64, 64)).save(img_path)
+    run_generate(_parse(["generate", "--dit", "d", "--vae", "v", "--text-encoder", "t",
+                         "--prompt", "x", "--optimizations", "none"]))
+    assert fake_runtime[0].pipeline.generate_request.optimizations == ()
+    run_edit(_parse(["edit", "--dit", "d", "--vae", "v", "--text-encoder", "t",
+                     "--prompt", "x", "--image", str(img_path),
+                     "--optimizations", "int8_attention"]))
+    assert fake_runtime[1].pipeline.edit_request.optimizations == ("int8_attention",)
 
 
 # ------------------------------------------------------------------- video

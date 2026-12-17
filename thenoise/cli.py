@@ -10,7 +10,7 @@ from thenoise.controlmap.options import OPTIONS_BY_KIND, add_option_args
 from thenoise.mesh.finish.options import MeshFinishOptions
 from thenoise.mesh.options import ShapeOptions
 from thenoise.postprocess.options import PostprocessOptions
-from thenoise.utils.attention import ATTENTION_CHOICES, ATTENTION_HELP
+from thenoise.utils.optimizations import OPTIMIZATIONS_HELP, parse_optimizations
 from thenoise.utils.options import add_flags
 from thenoise.utils.png import IMAGE_ENCODERS
 from thenoise.video.spec import OUTPUT_FORMATS
@@ -161,7 +161,8 @@ def _add_solver_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--sampler", metavar="NAME",
                    help="denoising solver (default: the model's)")
     p.add_argument("--seed", type=int)
-    p.add_argument("--attention", choices=list(ATTENTION_CHOICES), help=ATTENTION_HELP)
+    p.add_argument("--optimizations", metavar="LIST", default=None,
+                   type=parse_optimizations, help=OPTIMIZATIONS_HELP)
 
 
 def _add_device_arg(p: argparse.ArgumentParser) -> None:

@@ -4,8 +4,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, Optional
-from thenoise.utils.attention import DEFAULT_ATTENTION
+from typing import Annotated, Any, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -91,7 +90,8 @@ class ResolvedVideo:
     explicit_frames: bool = False
     #: What the clip is asked to look like, as opposed to the frame it starts or ends on.
     references: tuple[Guide, ...] = ()
-    attention: str = DEFAULT_ATTENTION
+    #: What this run permits, as the model answered; empty computes everything exactly.
+    optimizations: Tuple[str, ...] = ()
     #: The passes between the sampled canvas and the file. ``None`` is a spec nobody
     #: resolved, which delivers exactly what it sampled.
     plan: Optional[UpscalePlan] = None
@@ -120,7 +120,7 @@ class ResolvedVideo:
             "flow_shift": self.flow_shift,
             "seed": self.seed,
             "output_format": self.output_format,
-            "sampler": self.sampler, "attention": self.attention,
+            "sampler": self.sampler, "optimizations": list(self.optimizations),
             "lora_specs": self.lora_specs,
             "upscale": self.plan.describe() if self.plan is not None else None,
         }
@@ -162,8 +162,8 @@ class VideoSpec(BaseModel):
     image: Picture | None = None
     end_image: Picture | None = None
     references: list[Guide] = []
-    #: ``auto``, ``full``, ``exact`` or ``optimized``.
-    attention: str | None = None
+    #: Names to permit; null takes the model's own defaults.
+    optimizations: list[str] | None = None
     sampler: Annotated[str, Field(min_length=1)] | None = None
     lora_specs: LoraSpecs = None
 
@@ -221,5 +221,6 @@ class VideoSpec(BaseModel):
             output_format=output_format, image=self.image, end_image=self.end_image,
             sampler=sampler, lora_specs=lora_specs_by_role(self.lora_specs),
             explicit_frames=self.frames is not None,
-            references=tuple(self.references), attention=pref("attention"),
+            references=tuple(self.references),
+            optimizations=tuple(pref("optimizations")),
         )

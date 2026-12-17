@@ -60,7 +60,7 @@ def run_video(args) -> None:
             upscale=args.upscale, refine_steps=args.refine_steps,
             refine_denoise=args.refine_denoise, refine_sigmas=args.refine_sigmas,
             flow_shift=args.flow_shift, sampler=args.sampler,
-            seed=args.seed, attention=args.attention,
+            seed=args.seed, optimizations=args.optimizations,
             output_format=container_of(args.out, args.output_format, OUTPUT_FORMATS),
             image=read_media(args.image, "video") if args.image else None,
             end_image=(read_media(args.end_image, "video", "--end-image")

@@ -13,7 +13,7 @@ from typing import Optional, Tuple
 
 import torch
 
-from thenoise.utils.attention import DEFAULT_ATTENTION
+from thenoise.utils.optimizations import SPARSE_ATTENTION, allowed
 from thenoise.utils.sol_attention import BLOCK, SolAttention, route
 
 
@@ -66,14 +66,15 @@ def window_sigmas(sample_sigmas: torch.Tensor,
 
 def sol_plan(*, layout, tokens: int, dtype: torch.dtype, head_dim: int, device,
              sigma: float, sample_sigmas: Optional[torch.Tensor],
-             method: str = DEFAULT_ATTENTION,
              window: Tuple[float, float] = WINDOW,
              order_refresh: int = ORDER_REFRESH) -> Optional[SolAttention]:
     """This run's kernel arguments, or ``None`` to keep the step dense.
 
-    The whole step takes one answer, decided outside the compiled blocks: a per-step sigma
-    read inside them is a dynamo guard, and every block recompiles every step.
+    The whole step takes one answer, decided outside the compiled blocks: a per-step
+    sigma read inside them is a dynamo guard, and every block recompiles every step.
     """
+    if SPARSE_ATTENTION not in allowed():
+        return None
     if sample_sigmas is None:
         return None
     if layout.seq_len != tokens:
@@ -81,7 +82,7 @@ def sol_plan(*, layout, tokens: int, dtype: torch.dtype, head_dim: int, device,
         # say where they are. A pooled prompt row is what this feature must never do.
         return None
     sinks, rows = sol_sinks(layout)
-    return route(tokens=tokens, sigma=sigma, method=method, sinks=sinks, dense_rows=rows,
+    return route(tokens=tokens, sigma=sigma, sinks=sinks, dense_rows=rows,
                  device=device, dtype=dtype, head_dim=head_dim,
                  window=window_sigmas(sample_sigmas, window),
                  tau=TAU, topk_ratio=TOPK, token_aug=TOKEN_AUG,

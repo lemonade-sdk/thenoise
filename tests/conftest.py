@@ -17,7 +17,7 @@ import torch
 
 from thenoise.store.recipes import without_prefix
 from thenoise.utils import device as device_mod
-from thenoise.utils.attention import ATTENTION_METHODS
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, set_run
 
 # Every tensor in the suite is toy-sized, and the intra-op thread pool spends more in
 # barrier time than it can win back: one tiny Lumina forward is ~0.25s on 24 threads
@@ -32,6 +32,14 @@ torch.set_num_threads(1)
 os.environ["TORCHDYNAMO_DISABLE"] = "1"
 
 import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolate_run_optimizations():
+    """The run policy is process-global, so no test inherits another's permission."""
+    set_run(DEFAULT_OPTIMIZATIONS)
+    yield
+    set_run(DEFAULT_OPTIMIZATIONS)
 
 from thenoise.dit.quantized import QuantizedLinear  # noqa: E402
 from thenoise.upscale import (  # noqa: E402
@@ -1415,8 +1423,10 @@ def fake_model_cls():
             "CAPABILITIES": {},
             "upscale_capability": lambda self: False,
             "REF_METHODS": (),
-            "ATTENTION_METHODS": ATTENTION_METHODS,
-            "attention_methods": lambda self: self.ATTENTION_METHODS,
+            "optimizations_supported": lambda self: DEFAULT_OPTIMIZATIONS,
+            "resolve_optimizations": lambda self, requested: (
+                tuple(requested) if requested is not None
+                else DEFAULT_OPTIMIZATIONS),
             **attrs,
         }
         return type("FakeModel", (), namespace)

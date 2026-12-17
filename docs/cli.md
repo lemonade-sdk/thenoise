@@ -28,7 +28,7 @@ DiT checkpoint.
 | `--text-encoder` | — | — | Path to the text encoder checkpoint (`.safetensors`) |
 | `--lora-dir` | no | `<store>/thenoise/loras` | Directory containing LoRA `.safetensors` files |
 | `--device` | no | `cuda` | Inference device (ROCm aliases `cuda` → `hip`) |
-| `--attention` | `generate` / `edit` / `video` / `mesh` | `auto` | How attention is computed: `auto` picks block-sparse or exact at every step, `full` is always exact, `optimized` is block-sparse even where it does not pay off yet. Only a model with block-sparse attention takes `optimized` — `/health` lists what the loaded model answers |
+| `--optimizations` | `generate` / `edit` / `video` / `mesh` | the model's defaults | Comma-separated list of the lossy accelerations this run permits. `/health` lists what the loaded model answers |
 | `--devices` | no | — | `serve` / `generate` / `edit` / `video` / `mesh`: stack several GPUs for one model, e.g. `cuda:0,cuda:1`; see [Several GPUs](#several-gpus-for-one-model) |
 | `--place` | no | — | With `--devices`: where each component goes, e.g. `dit=split,text_encoder=cuda:1` |
 

@@ -370,8 +370,9 @@ def test_a_recipes_options_are_reported_in_the_names_a_request_sends():
     """The two renames are Lemonade's, not ours; every other key passes through by its own
     name, known to an engine or not (decision 10)."""
     assert wire_options({"steps": 8, "cfg_scale": 1.0, "video_frames": 81,
-                         "attention": "optimized"}) == {
-        "steps": 8, "guidance_scale": 1.0, "frames": 81, "attention": "optimized"}
+                         "optimizations": ["sparse_attention"]}) == {
+        "steps": 8, "guidance_scale": 1.0, "frames": 81,
+        "optimizations": ["sparse_attention"]}
 
 
 def test_a_recipe_is_answered_to_by_every_name_it_is_filed_under(tmp_path,

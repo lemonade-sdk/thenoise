@@ -221,7 +221,7 @@ class _Trunk:
         self.read = {}
 
     def __call__(self, video, audio, sigma, audio_sigma, context, layout, keyframes,
-                 *, audio_conditions, tags, seed, sample_sigmas, rope, attention):
+                 *, audio_conditions, tags, seed, sample_sigmas, rope):
         self.read = {"audio": audio, "sigma": sigma, "audio_sigma": audio_sigma}
         return torch.ones_like(video), torch.full_like(audio, 0.5)
 
@@ -229,7 +229,7 @@ class _Trunk:
 def _stepped(model, pack, params, *, refining):
     model._shift = float(params.flow_shift)
     model._keyframes, model._condition_audio = [], []
-    model._sample_sigmas, model._attention = None, "eager"
+    model._sample_sigmas = None
     model._refining = params if refining else None
     model.dit = trunk = _Trunk()
     return trunk, model._velocity(pack, 0.5, None, None, None)

@@ -33,7 +33,6 @@ from thenoise.models.h3_video import (
     guide_clip,
 )
 from thenoise.samplers import create_sampler
-from thenoise.utils.attention import ATTENTION_METHODS
 from thenoise.vae import AutoencoderKLH3Audio, AutoencoderKLH3Video
 from thenoise.vae.h3 import TemporalPlan
 from thenoise.video.spec import Guide, VideoSpec
@@ -206,7 +205,7 @@ def test_the_lossy_offer_is_about_this_checkpoint_and_this_box(monkeypatch):
     canvas = _canvas()
     canvas.device, canvas.dtype = "cuda:0", torch.bfloat16
     canvas.params = SimpleNamespace(head_dim=128)
-    assert canvas.attention_methods() == ("auto", "full")
+    assert canvas.optimizations_supported() == ()
     assert asked["ask"] == ("cuda:0", torch.bfloat16, 128)
 
 
