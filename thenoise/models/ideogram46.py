@@ -182,6 +182,9 @@ class Ideogram46Model(PixelModel):
         # Fitted on this engine's own latents (scripts/c2s_fit_spectrum.py)
         return C2SSupport(Spectrum(A_sp=73.41, beta_sp=1.45), name="ideogram46")
 
+    def c2s_fit_frame(self, latents: torch.Tensor) -> torch.Tensor:
+        return to_dit(latents)
+
     def prepare_latent(
         self,
         latents: torch.Tensor,

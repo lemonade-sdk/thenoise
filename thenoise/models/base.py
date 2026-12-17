@@ -319,6 +319,15 @@ class DiffusionModel(LoRASupport, ABC):
         """
         return None
 
+    def c2s_fit_frame(self, latents: torch.Tensor) -> torch.Tensor:
+        """The field the C2S spectrum is measured in: the latent as the walk
+        holds it, which is what the coarse transition resamples. The canonical
+        latent by default; a model whose loop frame applies an affine to it
+        returns the transformed tensor here — ``A`` read off the wrong frame
+        misleads, ``beta`` does not.
+        """
+        return latents
+
     def begin_sampling(self, schedule: list[Step]) -> None:
         """Called once per denoise pass with the schedule the solver is about to run.
 
