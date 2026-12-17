@@ -1763,6 +1763,7 @@ def main() -> None:
     torch._dynamo.config.recompile_limit = 256
     from thenoise.utils.attention import resolve_attention_kernels
     from thenoise.utils.device_patches import apply_device_patches
+    from thenoise.utils.optimizations import INT8_ATTENTION, set_run
 
     ap = argparse.ArgumentParser(
         description="Snapshot the cost of every DiT transformer block.",
@@ -1818,6 +1819,9 @@ def main() -> None:
           f"{ctx.repeats}x{ctx.iters} timed | {len(cases)} cases")
 
     apply_device_patches(args.device)
+    # The snapshot policy, pinned so no drift in the engine's default list can move
+    # these numbers: quantized attention on, nothing else.
+    set_run((INT8_ATTENTION,))
     resolve_attention_kernels(args.device)
     results, failed, last_tokens, case = [], 0, None, None
     stored: set[str] = set()             # fixtures whose bf16 rows carry a relayed store
