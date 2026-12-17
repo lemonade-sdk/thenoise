@@ -145,8 +145,13 @@ window.addEventListener('error', (event) => {
   if (listening) problems.push(String(event.message));
 });
 const jsdomNoise = [];
+/* jsdom has no media backend, so a clip the page hands to a <video> cannot play or load there —
+   that is the harness's limit, not the page's. Anything else the virtual console raises while the
+   page is running stays a fault. */
+const NO_MEDIA = /HTMLMediaElement|Could not load video/;
 dom.virtualConsole.on('jsdomError', (error) => {
-  (listening ? problems : jsdomNoise).push(`dom: ${error.message}`);
+  (listening && !NO_MEDIA.test(error.message) ? problems : jsdomNoise)
+    .push(`dom: ${error.message}`);
 });
 
 /* An input the page asks for that it never drew is the bug this harness exists for: the field

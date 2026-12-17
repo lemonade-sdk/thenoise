@@ -295,10 +295,8 @@ function bindFlow(prefix) {
     $(prefix + 'full').addEventListener('click', () => showActualSize(st.url));
   }
   if (hasStageAction(prefix, 'ref')) {
-    /* The picture you just made becomes the reference of the next run: the slot holds it, and the
-       slot alone decides that the run is an edit rather than a text2image. The pane opens on the
-       tab that shows the reference, because a filled slot nobody can see is a run the person did
-       not agree to. */
+    /* The picture you just made becomes the reference of the next run. The slot holds it, and the
+       slot alone decides whether a run is an edit — nothing here has to agree with it. */
     $(prefix + 'ref').addEventListener('click', async () => {
       const blob = await fetch(st.url).then(res => res.ok ? res.blob() : null);
       if (!blob) return;
@@ -655,50 +653,9 @@ const START_CARDS = [
   {view: 'controlmap', icon: 'layers', label: 'Map', title: 'Edges, depth or pose, out of a picture'},
 ];
 
-/* The welcome row under the asks: recipes of this app's own catalogue, chosen by hand, because
-   nothing on the server counts usage and the client guessing from its own history would be the
-   page inventing what is popular. `/models` lists recipes, so a family is the recipe directory
-   it came from (`family` = the directory name) — `h3image` and `h3video` are one house, hence
-   the same mark. */
-const START_SHELF = [
-  {family: 'moss-image', icon: 'moss'},
-  {family: 'qwen-image2.1', icon: 'qwen'},
-  {family: 'h3image', icon: 'minimax'},
-  {family: 'ideogram', icon: 'ideogram'},
-  {family: 'h3video', icon: 'minimax'},
-  {family: 'ltx2.5', icon: 'ltx'},
-  {family: 'krea2', icon: 'krea'},
-  {family: 'hunyuan3d2.1', icon: 'hunyuan'},
-];
-
-function shelfPick(models, family) {
-  /* INT8-ConvRot first — its own recipe, the smaller download and the faster run
-     (docs/lemonade.md) — then the Turbo recipe where the family has one, then the shortest
-     name, which is the base rather than an edit, ref2v or upscale spin of it. A family with no
-     INT8 sibling is offered plain rather than left out. */
-  const rank = (one) => (/-int8$/i.test(one.name) ? 0 : 2) + (/turbo/i.test(one.name) ? 0 : 1);
-  return models.filter(one => one.family === family)
-    .sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length)[0] || null;
-}
-
-function shelfTitle(entry) {
-  return entry.loaded ? `${entry.name} is the resident model`
-    : entry.downloaded ? `make ${entry.name} the resident model`
-      : `fetch ${entry.size_gb ? entry.size_gb + ' GB' : 'it'} and load ${entry.name}`;
-}
-
-/* The words a recipe's name carries that are not the model's name: how it is quantized, how it
-   is scheduled, how big it is. The row is where you recognise a model, so those go; the full
-   recipe name rides in the tile's title and in the chooser. */
-const SHELF_NOISE = /^(int8|convrot|turbo|sft|base|distilled|\d+steps?|\d+b)$/i;
-
-function shelfName(name) {
-  return name.split(/[-_ ]+/).filter(word => !SHELF_NOISE.test(word)).join('-');
-}
-
-function shelfFacts(index) {
+function startFacts(index) {
   /* What this server can actually do, in its own numbers, before anyone asks. The count of
-     recipes and of what is already in store come from the same answer the shelf is built from;
+     recipes and of what is already in store come from one answer about the catalogue;
      the media are the ones a job can run. Nothing here is a claim the page cannot check. */
   const models = ((index || {}).models) || [];
   if (!models.length) return '';
@@ -707,37 +664,6 @@ function shelfFacts(index) {
   return [`<span>${models.length} recipes</span>`,
           `<span>${store} in store</span>`,
           `<span>${media.join(' \u00b7 ')}</span>`].join('');
-}
-
-async function renderShelf() {
-  const index = await fetchJSON('/models');
-  const facts = $('start_facts');
-  if (facts) {
-    facts.innerHTML = shelfFacts(index);
-    facts.classList.toggle('hidden', !facts.innerHTML);
-  }
-  const picks = [];
-  for (const one of START_SHELF) {
-    const entry = shelfPick(((index || {}).models) || [], one.family);
-    if (entry) picks.push({entry, icon: one.icon});
-  }
-  const box = $('start_models');
-  if (!box) return;
-  $('start_shelf').classList.toggle('hidden', !picks.length);
-  /* What is already in store leads, so the first click loads rather than downloads. */
-  picks.sort((a, b) => Number(!!b.entry.downloaded) - Number(!!a.entry.downloaded));
-  box.innerHTML = picks.map(({entry, icon: key}) => `<button class="start-model" data-name="${
-    entry.name}" title="${entry.name} — ${shelfTitle(entry)}">
-    <span class="start-mark" style="-webkit-mask-image:url(static/img/models/${key}.svg);
-      mask-image:url(static/img/models/${key}.svg)"></span>
-    <span class="start-model-name">${shelfName(entry.name)}</span>
-  </button>`).join('');
-  for (const btn of box.querySelectorAll('.start-model')) {
-    const found = picks.find(one => one.entry.name === btn.dataset.name);
-    /* The swap's progress block lives in the chooser, so the chooser opens: one mechanism for
-       fetching and loading a model, entered from two places. */
-    btn.addEventListener('click', () => { openPanel(); loadModel(found.entry); });
-  }
 }
 
 function initIntents() {
@@ -750,16 +676,23 @@ function initIntents() {
       one.title ? `title="${one.title}"` : ''}>
       ${icon(one.icon)}<span>${one.label}</span>
     </button>`).join('')}</div>
-    <div class="start-shelf hidden" id="start_shelf">
-      <div class="start-models" id="start_models"></div>
-    </div>`;
+`;
   for (const btn of $('start').querySelectorAll('[data-intent]')) {
     btn.addEventListener('click', () => chooseModel(btn.dataset.intent));
   }
   for (const btn of $('start').querySelectorAll('[data-view]')) {
     btn.addEventListener('click', () => showView(btn.dataset.view));
   }
-  renderShelf();
+  factsLine();
+}
+
+/* The counts under the question come from the same answer as everything else about the
+   catalogue, so they are the server's numbers rather than a claim the page cannot check. */
+async function factsLine() {
+  const facts = $('start_facts');
+  if (!facts) return;
+  facts.innerHTML = startFacts(await fetchJSON('/models'));
+  facts.classList.toggle('hidden', !facts.innerHTML);
 }
 
 /* A glyph the markup names instead of draws, so index.html never repeats a path: `LUCIDE`

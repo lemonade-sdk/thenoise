@@ -717,11 +717,6 @@ body {
   height: 2.2rem;
 }
 
-.start-shelf {
-  display: flex;
-  justify-content: center;
-}
-
 .start-facts {
   display: flex;
   gap: 1.4rem;
@@ -737,73 +732,9 @@ body {
    wall nobody clicks. The mark is a mask rather than an image, so the one asset takes the page's
    ink in either theme instead of the vendor's colours, and the name is the recipe's own, which is
    the word the chooser and the chip will use for it afterwards. */
-.start-models {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: .9rem 2.4rem;
-  max-width: 52rem;
-}
-
 /* Not a button: a mark and a name, the way a gallery signs its walls. Recognition is the job
    here, so the recipe's quantization and weight are left out of the word (title and the chooser
    carry them) and the only chrome is an accent rule that draws itself under the name. */
-.start-model {
-  display: inline-flex;
-  align-items: center;
-  gap: .65rem;
-  padding: .2rem 0;
-  background: none;
-  border: none;
-  color: var(--dim);
-  cursor: pointer;
-  transition: color .12s;
-}
-
-.start-model-name {
-  position: relative;
-  font-size: 1.05rem;
-  font-weight: 650;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.start-model-name::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  bottom: -.2rem;
-  width: 100%;
-  height: 1px;
-  background: var(--accent);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform .18s ease-out;
-}
-
-.start-model:hover .start-mark {
-  background: var(--accent);
-}
-
-.start-model:hover .start-model-name::after {
-  transform: scaleX(1);
-}
-
-.start-mark {
-  width: 2.35rem;
-  height: 2.35rem;
-  background: currentColor;
-  /* The image itself is named inline, next to the file it points at: a relative URL carried
-     through a custom property resolves against a base nobody declared, and came out doubled. */
-  mask-position: center;
-  mask-size: contain;
-  mask-repeat: no-repeat;
-  -webkit-mask-position: center;
-  -webkit-mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-}
-
 .kbd {
   color: var(--text);
   background: var(--input);
@@ -1165,7 +1096,7 @@ body.light .sidebar select {
      paragraph is read as one thing. The cap is where it starts scrolling instead. */
   resize: none;
   min-height: 42px;
-  max-height: 60vh;
+  max-height: 70vh;
   overflow-y: auto;
   line-height: 1.4;
 }
@@ -2752,7 +2683,6 @@ body:not(.refines_latent) #video_upscale {
   right: 0;
   z-index: 6;
   margin-top: .25rem;
-  width: auto;
   max-height: 9rem;
   overflow-y: auto;
   background: var(--panel-2);

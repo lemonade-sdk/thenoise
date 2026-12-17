@@ -297,15 +297,20 @@ def test_the_optimization_cells_offer_what_the_loaded_model_answers():
 
 
 def test_the_optimizations_taken_are_the_ones_the_run_sends():
-    """The cells are a view over the list a run is asked for: two permissions are two names, and
-    taking both back returns the box to the model instead of sending an empty list."""
-    two = _run("image", "--optimize", "int8_attention,sparse_attention", "--run")
-    assert two["after_optimize"]["optimizations"]["value"] == "int8_attention,sparse_attention"
-    sent = two["after_run"]["sent"]["/jobs/text2image"]
-    assert sent["optimizations"] == ["int8_attention", "sparse_attention"], sent
-    back = _run("image", "--optimize", "int8_attention,int8_attention", "--run")
-    assert back["after_optimize"]["optimizations"]["value"] == ""
-    assert "optimizations" not in back["after_run"]["sent"]["/jobs/text2image"]
+    """The cells are a view over the list a run is asked for, on every flow that shows them: two
+    permissions are two names on the wire, and taking both back returns the box to `default`, which
+    sends no key rather than an empty list — the opposite answer."""
+    for medium, route in (("image", "/jobs/text2image"), ("video", "/jobs/video")):
+        asked = _run(medium, "--type", "prompt=a lighthouse at dusk",
+                     "--optimize", "int8_attention,sparse_attention", "--run")
+        assert asked["after_optimize"]["optimizations"]["value"] \
+            == "int8_attention,sparse_attention", medium
+        sent = asked["after_run"]["sent"][route]
+        assert sent["optimizations"] == ["int8_attention", "sparse_attention"], (medium, sent)
+        back = _run(medium, "--type", "prompt=a lighthouse at dusk",
+                    "--optimize", "int8_attention,int8_attention", "--run")
+        assert back["after_optimize"]["optimizations"]["value"] == ""
+        assert "optimizations" not in back["after_run"]["sent"][route], medium
 
 
 def test_none_names_exact_everything_and_stands_alone():
@@ -316,6 +321,8 @@ def test_none_names_exact_everything_and_stands_alone():
     assert exact["after_run"]["sent"]["/jobs/text2image"]["optimizations"] == []
     again = _run("image", "--optimize", "none,int8_attention", "--run")
     assert again["after_optimize"]["optimizations"]["value"] == "int8_attention"
+    left = _run("image", "--run")
+    assert "optimizations" not in left["after_run"]["sent"]["/jobs/text2image"]
 
 
 def test_a_model_that_answers_no_names_asks_for_none():

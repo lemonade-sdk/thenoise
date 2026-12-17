@@ -99,7 +99,7 @@ function renderLoraChips(prefix) {
 /* A name the pool has never heard of is marked, not refused: the pool belongs to the model that
    answered it, so a LoRA fetched after that answer — or typed from memory — is not an error. */
 function loraKnown(line) {
-  const name = (line.includes(':') ? line.split(':')[1] : line).trim().split(' ')[0];
+  const name = splitLoraInput(line).name;
   return !name || !loras.length || loras.some(one => one === name);
 }
 
@@ -108,9 +108,8 @@ function loraKnown(line) {
    appearing for the same file. The part is part of the identity, because with two experts the same
    file can genuinely be mounted twice. */
 function loraKey(line) {
-  const at = line.indexOf(':');
-  const role = at < 0 ? '' : line.slice(0, at).trim();
-  return `${role}\u0000${(at < 0 ? line : line.slice(at + 1)).trim().split(' ')[0]}`;
+  const {role, name} = splitLoraInput(line);
+  return `${role}\u0000${name}`;
 }
 
 function addLoraLine(prefix, text) {
@@ -128,25 +127,27 @@ function initLoraChips(prefix) {
   const input = $(prefix + 'lora_add');
   const list = $(prefix + 'lora_suggest');
   if (!box || !input || !list) return;
-  const commit = (text) => {
-    addLoraLine(prefix, text === undefined ? input.value : text);
+  const commit = () => {
+    addLoraLine(prefix, input.value);
     input.value = '';
     close();
   };
   const picked = () => list.querySelector('.sel');
   let selected = '';
-  /* A suggestion completes the box, it does not fill the row: what was typed around the name —
-     the `dit_low:` part in front, the weight behind — stays, and the chip only appears when Enter
-     or a comma says so. That is why typing `dit_low:` and picking a file leaves `dit_low: style 0.8`
-     in the input rather than a chip the user did not commit. */
-  const take = () => {
-    const one = picked();
-    if (!one) return false;
-    const {part, name, weight} = splitLoraInput(input.value);
-    if (one.dataset.name === name) return false;   /* already exactly this: Enter means commit */
-    input.value = `${part}${one.dataset.name}${weight ? ` ${weight}` : ''}`;
+  /* A suggestion completes the box rather than filling the row: the expert typed in front and the
+     weight behind survive it, and the chip waits for Enter or a comma. `selected` follows the
+     *name*, not the row number, so typing more letters keeps the file being looked at. */
+  const complete = (name) => {
+    const held = splitLoraInput(input.value);
+    if (held.name === name) return false;   /* already exactly this: Enter means commit */
+    input.value = loraTyped({...held, name});
+    selected = name;
     close();
     return true;
+  };
+  const take = () => {
+    const one = picked();
+    return !!one && complete(one.dataset.name);
   };
   function close() {
     list.classList.remove('open');
@@ -160,7 +161,7 @@ function initLoraChips(prefix) {
   function show(token) {
     const matches = (loras || []).filter(one => !token
       || one.toLowerCase().includes(token.toLowerCase())).slice(0, 8);
-    const keep = selected && matches.includes(selected) ? selected : '';
+    const keep = matches.includes(selected) ? selected : '';
     list.innerHTML = matches.map(one => `<button type="button" class="item${
       one === keep ? ' sel' : ''}" role="option" data-name="${
       one.replace(/"/g, '&quot;')}">${one}</button>`).join('');
@@ -177,11 +178,12 @@ function initLoraChips(prefix) {
     selected = next.dataset.name;
   };
 
-  input.addEventListener('input', () => show(namePart(input.value)));
-  input.addEventListener('focus', () => show(namePart(input.value)));
+  const asking = () => show(splitLoraInput(input.value).name);
+  input.addEventListener('input', asking);
+  input.addEventListener('focus', asking);
   /* Escape closes the list while the input keeps focus, and clicking a field that already has it
      fires no focus event — so the click reopens it, or the list would be gone for good. */
-  input.addEventListener('click', () => show(namePart(input.value)));
+  input.addEventListener('click', asking);
   input.addEventListener('blur', () => setTimeout(close, 120));
   list.addEventListener('mouseover', (e) => {
     const item = e.target.closest('.item');
@@ -190,19 +192,14 @@ function initLoraChips(prefix) {
     item.classList.add('sel');
     selected = item.dataset.name;
   });
-  /* A row is a button of its own, and the name it carries is written by the listener attached
-     when that row was built — delegation kept taking the row the keyboard had marked rather than
-     the row the pointer pressed. mousedown only holds the input's focus. */
+  /* mousedown holds the input's focus so the list is still there when the press is read. */
   list.addEventListener('mousedown', (e) => {
     if (e.target.closest('.item')) e.preventDefault();
   });
   list.addEventListener('click', (e) => {
     const item = e.target.closest('.item');
     if (!item) return;
-    const {part, weight} = splitLoraInput(input.value);
-    input.value = `${part}${item.dataset.name}${weight ? ` ${weight}` : ''}`;
-    selected = item.dataset.name;
-    close();
+    complete(item.dataset.name);
     input.focus();
   });
   input.addEventListener('keydown', (e) => {
@@ -215,7 +212,7 @@ function initLoraChips(prefix) {
       return;
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      if (!list.classList.contains('open')) show(namePart(input.value));
+      if (!list.classList.contains('open')) asking();
       e.preventDefault();
       move(e.key === 'ArrowDown' ? 1 : -1);
       return;
@@ -250,28 +247,13 @@ function initLoraChips(prefix) {
   });
 }
 
-/* `name 0.8` and `dit_low: name 0.8`: the pool answers names, so only the first word of the name
-   part is matched against it, and everything from the first space on is the weight the user is
-   already writing. */
-function namePart(text) {
-  const named = text.includes(':') ? text.slice(text.indexOf(':') + 1) : text;
-  return named.trim().split(' ')[0];
-}
-
-function weightTail(text) {
-  const named = text.includes(':') ? text.slice(text.indexOf(':') + 1) : text;
-  const rest = named.trim().split(' ').slice(1).join(' ');
-  const part = text.includes(':') ? `${text.split(':')[0].trim()}: ` : '';
-  return rest ? part + rest : '';
-}
-
-/* The three parts of what is being typed: which expert it is for, the name up to the first space,
-   and everything after it — the weight, kept through a completion so finishing a name does not
-   throw away the number written beside it. */
+/* The three parts of what is being typed — `dit_low: style 0.8` — since the pool answers names
+   while the expert and the weight belong on either side of it. */
 function splitLoraInput(text) {
   const at = text.indexOf(':');
-  const part = at < 0 ? '' : `${text.slice(0, at).trim()}: `;
-  const rest = (at < 0 ? text : text.slice(at + 1)).trim();
-  const words = rest.split(' ');
-  return {part, name: words[0] === '' ? '' : words[0], weight: words.slice(1).join(' ')};
+  const [name = '', ...rest] = (at < 0 ? text : text.slice(at + 1)).trim().split(' ');
+  return {role: at < 0 ? '' : text.slice(0, at).trim(), name, weight: rest.join(' ')};
 }
+
+const loraTyped = ({role, name, weight}) => `${role ? `${role}: ` : ''}${name}${
+  weight ? ` ${weight}` : ''}`;

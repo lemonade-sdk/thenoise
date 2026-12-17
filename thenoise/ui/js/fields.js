@@ -110,6 +110,9 @@ const CONTROL = {text: 'textarea', int: 'number', real: 'number', grid: 'text',
                  words: 'words', select: 'select', tri: 'tri', lora: 'lora'};
 const FULL_WIDTH = ['textarea', 'tri', 'lora'];
 
+/* What `scrollHeight` leaves out of a textarea's own box: its two borders. */
+const TEXTAREA_EDGES = 2;
+
 /* A control that is half a decision — a name, a number, a menu — so two of them make a row.
    Sliders, tracks of cells, a swap pair and anything folded want the column to themselves. */
 const HALF = ['text', 'number', 'select'];
@@ -223,21 +226,19 @@ function slideEdges(name) {
 /* One cell of the multi-choice strip. The value it carries is what the text box holds, and the
    word shown is that value with its underscores read out — `int8_attention` asks as
    `int8 attention` but is sent as the engine spells it. */
-function wordCell(value, shown) {
-  return `<button class="seg-cell ctrl" type="button" role="checkbox" tabindex="-1"
-    aria-checked="false" data-value="${value}">${shown}</button>`;
+function wordCell(value, shown, built) {
+  return `<button${built ? ' data-built' : ''} class="seg-cell ctrl" type="button"
+    role="checkbox" tabindex="-1" aria-checked="false" data-value="${value}">${shown}</button>`;
 }
 
-/* The names this model was built with, inserted between the two standing answers — `model` first
-   and `none` last stay where they are, so the strip reads as one row of answers whatever the
-   loaded model happens to support. */
+/* The names this model was built with, between the two standing answers: `default` first and
+   `none` last, wherever the loaded model's list stops. */
 function renderWordCells(id, names) {
   const seg = $(`${id}_seg`);
   if (!seg) return;
   seg.querySelectorAll('[data-built]').forEach(one => one.remove());
-  seg.lastElementChild.insertAdjacentHTML('beforebegin', (names || [])
-    .map(one => wordCell(one, one.replace(/_/g, ' '))
-      .replace('<button ', '<button data-built ')).join('\n  '));
+  seg.lastElementChild.insertAdjacentHTML('beforebegin',
+    (names || []).map(one => wordCell(one, one.replace(/_/g, ' '), true)).join('\n  '));
 }
 
 /* What the cells ask for, as the field holds it. `none` names an empty list so it stands alone;
@@ -246,8 +247,7 @@ function renderWordCells(id, names) {
 function wordsPick(value, chosen) {
   if (chosen === 'none') return 'none';
   if (chosen === '') return '';
-  const asked = value === 'none' ? []
-    : value.split(',').map(one => one.trim()).filter(one => one !== '');
+  const asked = value === 'none' ? [] : (parseWords(value) || []);
   const at = asked.indexOf(chosen);
   if (at < 0) asked.push(chosen);
   else asked.splice(at, 1);
@@ -257,7 +257,8 @@ function wordsPick(value, chosen) {
 /* A choice of two or three has no room to be a menu you open in order to compare it. The
    select stays the setting of record and the cells only ever write to it, so collecting,
    filling and refusing a value never learns that this one has buttons. */
-function segHtml(attrs, labelled, choices) {  return `<span class="seg" role="radiogroup" aria-labelledby="${labelled}">
+function segHtml(attrs, labelled, choices) {
+  return `<span class="seg" role="radiogroup" aria-labelledby="${labelled}">
   <select${attrs} class="hidden" tabindex="-1" aria-hidden="true">
     ${choices.map(([one, shown]) => `<option value="${one}">${shown}</option>`).join('\n    ')}
   </select>
@@ -608,11 +609,14 @@ function refreshForm() {
     if (typeof renderLoraChips === 'function' && $(prefix + 'lora_chips')) renderLoraChips(prefix);
   }
   for (const box of document.querySelectorAll('.slide-box')) syncSlide(box);
-  /* A written prompt is read as one thing rather than scrolled inside three lines, so the box
-     grows to its text and stops at the height CSS allows it. */
+  /* A written prompt is read as one thing rather than scrolled inside its first lines, so each
+     box is sized to its text up to the height CSS allows. Measuring needs the height released
+     first, which costs a reflow, so a box whose text has not moved is left alone. */
   for (const box of document.querySelectorAll('textarea')) {
+    if (box.dataset.grown === box.value) continue;
+    box.dataset.grown = box.value;
     box.style.height = 'auto';
-    box.style.height = `${box.scrollHeight + 2}px`;
+    box.style.height = `${box.scrollHeight + TEXTAREA_EDGES}px`;
   }
   paintRanges();
   syncSegs();
