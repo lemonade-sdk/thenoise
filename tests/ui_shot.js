@@ -36,6 +36,13 @@ const SCENES = {
   clip: async (page, P) => {
     await page.evaluate((one) => window.showClip(one, 'about:blank', {output_format: 'mkv'}), P);
   },
+  /* What a finished picture says about itself, in the panel beside it. */
+  info: async (page, P) => {
+    await page.click(`#${P}run`);
+    await page.waitForFunction((one) => !document.getElementById(one + 'download').disabled,
+      {timeout: 20000}, P);
+    await page.click(`#${P}info`);
+  },
   slide: async (page, P) => {
     await page.click(`#${P}tab_sampling`);
     const rows = [];

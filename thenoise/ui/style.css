@@ -78,7 +78,8 @@ button, input, select, textarea {
   --accent: #e3b341;
   --accent-soft: rgba(227, 179, 65, .14);
   /* A control's corner: fields, their drop siblings and anything that reads as a box to fill. */
-  --r-field: 12px;
+  --label-size: .82rem;
+  --r-field: 8px;
   --field-h: 44px;
   --slide-thumb: 12px;
   --slide-rail: 6px;
@@ -215,7 +216,7 @@ body {
 }
 
 .label {
-  font-size: .82rem;
+  font-size: var(--label-size);
   color: var(--dim);
   font-weight: 500;
 }
@@ -311,8 +312,9 @@ body {
 .res-chip {
   flex: 1;
   min-height: 28px;
-  border: 1px solid transparent;
-  border-radius: 9px;
+  border: none;
+  background: none;
+  border-radius: 6px;
   background: none;
   color: var(--faint);
   font: inherit;
@@ -329,10 +331,7 @@ body {
 
 .seg-cell.on,
 .res-chip.on {
-  /* The mockup's bar marks its choice in greys; chosen is chosen in accent everywhere
-     else, so the cell follows the chips and the tabs rather than the drawing. */
   background: var(--accent-soft);
-  border-color: var(--accent);
   color: var(--accent);
   font-weight: 600;
 }
@@ -357,7 +356,7 @@ body {
   padding: 0;
   color: var(--faint);
   font: inherit;
-  font-size: .95rem;
+  font-size: var(--label-size);
   font-weight: 700;
   text-align: left;
   cursor: pointer;
@@ -414,7 +413,7 @@ body {
   background: var(--panel-2);
   color: var(--dim);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--r-field);
   cursor: pointer;
 }
 
@@ -1029,12 +1028,12 @@ body.light .sidebar select {
 }
 
 .sidebar textarea#prompt {
-  min-height: 180px;
+  min-height: 240px;
   font-size: .95rem;
 }
 
 .sidebar textarea#negative_prompt {
-  min-height: 70px;
+  min-height: 96px;
 }
 
 .range {
