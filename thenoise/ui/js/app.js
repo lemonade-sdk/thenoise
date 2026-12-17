@@ -271,6 +271,7 @@ function bindFlow(prefix) {
     },
   });
   $(prefix + 'run').addEventListener('click', () => startRun(prefix));
+  $(prefix + 'history_reset').addEventListener('click', () => freshForm(prefix));
   if (hasStageAction(prefix, 'upscale')) {
     $(prefix + 'upscale').addEventListener('click', () => showRefine(prefix));
     $(prefix + 'refine_hide').addEventListener('click', () => showRefine(prefix, false));
@@ -316,6 +317,29 @@ function applySettings(prefix, meta) {
     restoreKnobs(set, prefix, meta[set] || meta);
   }
   showSize(prefix);
+}
+
+/* The `+` at the head of the strip: a fresh form for this flow. Every field goes back to what it
+   declares, the slots let go of their files, the knob sets empty, and the resident recipe's
+   numbers are poured on top — the state a model swap leaves, without the swap. Clearing everything
+   is the point: selecting a result fills the form from that run's metadata, which the recipe pass
+   alone has no claim on, because it only touches the fields the model names. `resolved` fields are
+   left alone; they mirror what a run answered rather than what anyone typed. */
+function freshForm(prefix) {
+  const flow = flowOfPrefix(prefix);
+
+  for (const name of PANES[prefix]) {
+    const field = FIELDS[name];
+    if (field.resolved) continue;
+    const el = $(prefix + name);
+    if (el) el.value = field.default ?? '';
+  }
+  /* `SLOTS` is what a slot holds, so it is what says which slots this flow has files in. */
+  for (const id of Object.keys(SLOTS[prefix] || {})) slotClear(prefix, id);
+  for (const set of flow.knobs) restoreKnobs(set, prefix, {});
+  refreshForm();
+  defaultsApplied = null;
+  applyRecipeDefaults();
 }
 
 /* --------------------------------------------------------- what the loaded model says */
@@ -534,7 +558,6 @@ $('upscale_run').addEventListener('click', () => {
   }
   runWithBusy({
     btn: $('upscale_run'),
-    overlay: $('uoverlay'),
     timerEl: 'utimer',
     timerTextEl: 'utimer_text',
     request: () => postJSON('/upscale', {
@@ -609,6 +632,8 @@ const START_SHELF = [
   {family: 'ideogram', icon: 'ideogram'},
   {family: 'h3video', icon: 'minimax'},
   {family: 'ltx2.5', icon: 'ltx'},
+  {family: 'krea2', icon: 'krea'},
+  {family: 'hunyuan3d2.1', icon: 'hunyuan'},
 ];
 
 function shelfPick(models, family) {

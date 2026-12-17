@@ -174,6 +174,10 @@ ${STAGE_ACTIONS[flow.stage].map(one => pad(actionHtml(p, one), '        ')).join
       </div>
     </div>
     <div class="filmstrip hidden" id="${p}history" aria-label="This session">
+      <button class="hist-reset" id="${p}history_reset" type="button"
+        title="settings back to what this model asks for">
+        ${icon('plus')}<span>Reset to default</span>
+      </button>
       <div class="filmstrip-items" id="${p}history_items"></div>
     </div>
 ${hasStageAction(p, 'upscale') ? pad(refineHtml(p), '    ') : ''}

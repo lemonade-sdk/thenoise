@@ -119,6 +119,20 @@ const SCENES = {
     }, {timeout: 4000}, `${P}download`);
   },
   /* The two tool views, which the same mockups cover under other names. */
+  /* Press the strip's `+` and read back what the form holds: it should be the recipe's own
+     numbers with nothing left over from the run whose picture is on the stage. */
+  fresh: async (page, P) => {
+    const read = () => page.evaluate((p) => ['prompt', 'steps', 'guidance_scale', 'seed']
+      .map(n => `${n}=${(document.getElementById(p + n) || {}).value ?? '-'}`).join(' '), P);
+    await page.type(`#${P}prompt`, 'a lighthouse in a storm');
+    await page.type(`#${P}steps`, '47');
+    await page.click(`#${P}run`);
+    await page.waitForFunction((ids) => document.querySelectorAll(ids.items).length,
+      {timeout: 9000}, {items: `#${P}history_items .hist-item`});
+    console.log('run put: ' + await read());
+    await page.click(`#${P}history_reset`);
+    console.log('after +: ' + await read());
+  },
   upscale: async (page) => { await page.click('[data-tab="upscale"]'); },
   maps: async (page) => { await page.click('[data-tab="controlmap"]'); },
   /* A kind's own options, in the order the server declares them: the choice, then the tick. */

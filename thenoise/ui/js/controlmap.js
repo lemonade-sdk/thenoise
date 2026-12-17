@@ -198,7 +198,6 @@ $('cm_type').addEventListener('change', () => { fillCmModels(); showCmOptions();
 $('cm_run').addEventListener('click', () => {
   runWithBusy({
     btn: $('cm_run'),
-    overlay: $('cm_overlay'),
     timerEl: 'cm_timer',
     timerTextEl: 'cm_timer_text',
     request: () => postJSON('/controlmap', cmRequest()),
