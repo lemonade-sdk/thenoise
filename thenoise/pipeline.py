@@ -447,9 +447,11 @@ class PipelineController:
                                "coarse schedule; running dense",
                                getattr(model, "name", model))
             else:
-                transition = c2s.C2STransition(schedule_sigmas(schedule),
-                                               tuple(latents.shape[-2:]),
-                                               support, params.seed)
+                view = model.c2s_view(params)
+                target = (view.target if view is not None
+                          else tuple(latents.shape[-2:]))
+                transition = c2s.C2STransition(schedule_sigmas(schedule), target,
+                                               support, params.seed, view=view)
         if ref_latents is not None:
             x = model.prepare_latent(
                 latents, cond, params, ref=ref_latents, ref_method=ref_method

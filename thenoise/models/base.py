@@ -16,7 +16,7 @@ from thenoise.dit.kvcache import KVCache
 from thenoise.memory import MemoryManager
 from thenoise.models.lora_support import LoRASupport
 from thenoise.utils.device_patches import apply_device_patches
-from thenoise.utils.c2s import C2SSupport
+from thenoise.utils.c2s import C2SSupport, C2SView
 from thenoise.utils.attention import (
     int8_attention_for,
     resolve_attention_kernels,
@@ -327,6 +327,13 @@ class DiffusionModel(LoRASupport, ABC):
         misleads, ``beta`` does not.
         """
         return latents
+
+    def c2s_view(self, params: SamplingParams) -> Optional[C2SView]:
+        """The bridge for a walk tensor that hides its grid — a token-packed
+        frame gives ``C2SView``; ``None`` means the latent carries its grid in
+        its shape, which is the common case.
+        """
+        return None
 
     def begin_sampling(self, schedule: list[Step]) -> None:
         """Called once per denoise pass with the schedule the solver is about to run.

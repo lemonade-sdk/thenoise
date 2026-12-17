@@ -29,7 +29,7 @@ from __future__ import annotations
 import math
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 import torch
 
@@ -548,6 +548,26 @@ class C2SSupport:
     name: str = ""
 
 
+@dataclass(frozen=True)
+class C2SView:
+    """The bridge for models whose walk tensor is not the resampled field.
+
+    Token-packed frames (``[B, N, C]``) hide their grid, so the transition
+    cannot slice spectra out of the tensor the way it does for a ``[B, C, H, W]`
+    latent. ``to_canvas`` lifts a frame tensor at ``grid`` to the
+    ``[B, C, *grid]`` field the spectral ops run on, ``to_frame`` gives it back
+    to the walk, and ``on_grid`` — optional — tells the model that the plan has
+    moved, so anything it built from the old grid (token ids, rope tables,
+    shape lists) gets rebuilt before the next step. ``target`` is the full
+    grid of the canvas view: the one the plan ends at and decode expects.
+    """
+
+    target: tuple[int, ...]
+    to_canvas: Callable[[torch.Tensor, tuple[int, ...]], torch.Tensor]
+    to_frame: Callable[[torch.Tensor], torch.Tensor]
+    on_grid: Optional[Callable[[tuple[int, ...]], None]] = None
+
+
 class C2STransition:
     """The coarse plan of one denoising pass.
 
@@ -565,35 +585,55 @@ class C2STransition:
 
     def __init__(self, sigmas: Sequence[float], target: tuple[int, ...],
                  support: C2SSupport, seed: int, *,
-                 use_timestep_alignment: bool = True):
+                 use_timestep_alignment: bool = True,
+                 view: Optional[C2SView] = None):
         self.grids = coarse_grids(sigmas, target, support.spectrum, support.delta,
                                   min_spatial_scale=support.min_spatial_scale,
                                   spatial_align=support.spatial_align)
         self.seed = seed
         self.use_timestep_alignment = use_timestep_alignment
+        self.view = view
+        self._current = tuple(target)
 
     def open(self, x: torch.Tensor) -> torch.Tensor:
         target = self.grids[0]
-        if tuple(x.shape[-len(target):]) == target:
+        if self.view is None:
+            if tuple(x.shape[-len(target):]) == target:
+                return x
+            return spectral_downsample(x, target)
+        if self._current == target:
             return x
-        return spectral_downsample(x, target)
+        canvas = self.view.to_canvas(x, self._current)
+        self._current = target
+        if self.view.on_grid is not None:
+            self.view.on_grid(target)
+        return self.view.to_frame(spectral_downsample(canvas, target))
 
     def enter(self, x: torch.Tensor, step: Step,
               i: int) -> tuple[torch.Tensor, Step, bool]:
         target = self.grids[i]
-        jumped = tuple(x.shape[-len(target):]) != target
+        if self.view is None:
+            jumped = tuple(x.shape[-len(target):]) != target
+        else:
+            jumped = self._current != target
         if jumped:
             gen = torch.Generator(device=x.device)
             gen.manual_seed((self.seed + i * 10007 + 17) & 0x7FFF_FFFF_FFFF_FFFF)
             t = float(step.t)
+            field = x if self.view is None else self.view.to_canvas(x, self._current)
             x_new, t_eff = spectral_noise_expansion(
-                x, target, t, generator=gen,
+                field, target, t, generator=gen,
                 align_timestep=self.use_timestep_alignment)
             dtype = getattr(step.t, "dtype", torch.float32)
             device = getattr(step.t, "device", torch.device("cpu"))
             step = Step(t=torch.as_tensor(t_eff, dtype=dtype, device=device),
                         delta=torch.as_tensor(t_eff - (t - float(step.delta)),
                                               dtype=dtype, device=device))
-            x = x_new
+            self._current = target
+            if self.view is not None:
+                self.view.on_grid(target)
+                x = self.view.to_frame(x_new)
+            else:
+                x = x_new
         return x, step, jumped
 

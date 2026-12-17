@@ -492,6 +492,57 @@ class TestRunGlue:
         assert support.spatial_align == 2
 
 
+class TestC2SView:
+    """A token-frame model walks ``[B, N, C]``; a view bridges the grid."""
+
+    SIGMAS = [1.0, 0.5, 0.0]
+    SUPPORT = c2s.C2SSupport(IMAGE, delta=0.01, name="view")
+
+    @staticmethod
+    def _view(recorder):
+        def to_canvas(x, grid):
+            assert x.dim() == 3 and x.shape[1] == grid[0] * grid[1]
+            return x.permute(0, 2, 1).reshape(1, 2, *grid)
+
+        def to_frame(canvas):
+            return canvas.flatten(2).transpose(1, 2)
+
+        return c2s.C2SView((8, 8), to_canvas, to_frame, recorder.append)
+
+    def _transition(self, recorder):
+        return c2s.C2STransition(self.SIGMAS, (8, 8), self.SUPPORT, 7,
+                                 view=self._view(recorder))
+
+    def test_open_parks_tokens_on_the_coarse_grid(self):
+        rec: list = []
+        g = torch.Generator().manual_seed(0)
+        tokens = torch.randn(1, 64, 2, generator=g)
+        opened = self._transition(rec).open(tokens)
+        assert opened.shape == (1, 16, 2)
+        assert rec == [(4, 4)]
+        canvas = self._view([]).to_canvas(tokens, (8, 8))
+        got = self._view([]).to_canvas(opened, (4, 4))
+        assert torch.equal(got, c2s.spectral_downsample(canvas, (4, 4)))
+
+    def test_enter_expands_notifies_and_reframes(self):
+        rec: list = []
+        t = self._transition(rec)
+        opened = t.open(torch.randn(1, 64, 2))
+        step = Step(t=torch.tensor(0.5), delta=torch.tensor(0.5))
+        out, _, jumped = t.enter(opened, step, 1)
+        assert jumped and out.shape == (1, 64, 2)
+        assert rec == [(4, 4), (8, 8)]
+        out2, _, jumped2 = t.enter(out, step, 1)
+        assert not jumped2 and out2 is out
+
+    def test_viewless_models_keep_reading_the_shape(self):
+        # The default path must not consult the view machinery at all.
+        t = c2s.C2STransition(self.SIGMAS, (8, 8), self.SUPPORT, 7)
+        x = torch.randn(1, 2, 8, 8)
+        opened = t.open(x)
+        assert opened.shape == (1, 2, 4, 4)
+
+
 @cuda_only
 class TestDevice:
     def test_expansion_bf16_roundtrip(self):
