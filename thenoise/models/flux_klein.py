@@ -33,9 +33,10 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
+from thenoise.utils.c2s import C2SSupport, C2SView, Spectrum
 from thenoise.utils.lora_names import QKV, Alias
 from thenoise.utils.math import round_up
-from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS, KVCACHE
 from thenoise.vae import load_flux2_vae
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,10 @@ logger = logging.getLogger(__name__)
 
 class FluxKleinModel(PixelModel):
     name = "flux_klein"
+
+    #: Coarse early steps are on offer: fitted on this engine's klein latents,
+    #: awaiting the maintainer's validation before it joins the defaults.
+    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     # Distilled defaults; base models: --steps 50 --guidance-scale 4.
     DEFAULT_PREFS = {
@@ -217,6 +222,35 @@ class FluxKleinModel(PixelModel):
         )
 
         return x
+
+    def c2s_support(self) -> C2SSupport:
+        # Fitted with scripts/c2s_fit_spectrum.py (klein corpora, 47 images —
+        # refit against a larger pool before this ships default-on).
+        return C2SSupport(Spectrum(A_sp=34.30, beta_sp=1.461), name="flux_klein")
+
+    def c2s_view(self, params: SamplingParams) -> C2SView:
+        """The walk carries ``[B, seq, 128]`` tokens, one per latent cell: the
+        bridge reshapes them to the canvas the spectral ops cut, and every grid
+        move rebuilds the image rope table the stashed one would misstate.
+        """
+        sc = self.vae.spatial_compression
+        target = (params.height // sc, params.width // sc)
+
+        def to_canvas(x: torch.Tensor, grid):
+            return x.transpose(1, 2).reshape(x.shape[0], x.shape[-1], *grid)
+
+        def to_frame(canvas: torch.Tensor):
+            return canvas.flatten(2).transpose(1, 2)
+
+        def on_grid(grid):
+            # prc_img reads only shape and device for the ids, so a dummy of
+            # the new grid reproduces prepare's table exactly.
+            _, ids = prc_img(torch.zeros(1, 1, *grid, device=torch.device(self.device),
+                                         dtype=self.dtype))
+            self._img_ids = ids
+            self.dit.pe_embedder.store("img", ids, dtype=self.dtype)
+
+        return C2SView(target, to_canvas, to_frame, on_grid)
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         image_seq_len = (params.width // self.vae.spatial_compression) * (

@@ -543,6 +543,89 @@ class TestC2SView:
         assert opened.shape == (1, 2, 4, 4)
 
 
+class TestWiredModels:
+    """The three fitted models: stated spectra, offered names, jump rebuilds."""
+
+    def test_stated_spectra_and_offer(self):
+        from types import SimpleNamespace
+        from thenoise.models.flux_klein import FluxKleinModel
+        from thenoise.models.moss_image import MossImageModel
+        from thenoise.models.qwen_image21 import QwenImage21Model
+        from thenoise.utils.optimizations import COARSE_PHASE
+        specs = {
+            FluxKleinModel: (34.30, 1.461, "flux_klein"),
+            MossImageModel: (66.00, 1.450, "moss_image"),
+            QwenImage21Model: (423.09, 2.359, "qwen_image21"),
+        }
+        for cls, (a, beta, name) in specs.items():
+            support = object.__new__(cls).c2s_support()
+            assert (support.spectrum.A_sp, support.spectrum.beta_sp) == (a, beta)
+            assert support.name == name
+            assert COARSE_PHASE in cls.EXTRA_OPTIMIZATIONS
+            assert COARSE_PHASE not in cls.DEFAULT_PREFS.get("optimizations", ())
+
+    def test_klein_view_roundtrips_and_rebuilds_the_rope_table(self):
+        from types import SimpleNamespace
+        from thenoise.models.flux_klein import FluxKleinModel
+        model = object.__new__(FluxKleinModel)
+        model.device = "cpu"
+        model.dtype = torch.float32
+        model.vae = SimpleNamespace(spatial_compression=16)
+        stored = {}
+        model.dit = SimpleNamespace(pe_embedder=SimpleNamespace(
+            store=lambda name, ids, dtype=None: stored.__setitem__(name, ids)))
+        view = model.c2s_view(SimpleNamespace(height=64, width=128))
+        assert view.target == (4, 8)
+        tokens = torch.randn(1, 32, 128)
+        canvas = view.to_canvas(tokens, (4, 8))
+        assert canvas.shape == (1, 128, 4, 8)
+        assert torch.equal(view.to_frame(canvas), tokens)
+        view.on_grid((2, 4))
+        assert stored["img"].shape == (1, 8, 4)
+        assert model._img_ids is stored["img"]
+
+    def test_moss_rebuilds_branch_tables_on_jump(self):
+        from types import SimpleNamespace
+        from thenoise.models.moss_image import MossImageModel
+        model = object.__new__(MossImageModel)
+        model._grid = (8, 4)
+        model._txt, model._un_txt = "ctx", "neg"
+        model._txt_states = {"cond": "old", "uncond": "old-u"}
+        calls = []
+        model._prepare_branch = lambda branch, ctx, h, w: (
+            calls.append((branch, h, w)) or f"state-{branch}")
+        cleared = []
+        model.dit = SimpleNamespace(pe_embedder=SimpleNamespace(
+            clear=lambda: cleared.append(True)))
+        model._fit_grid(torch.empty(1, 1, 6, 4))
+        assert cleared == [True]
+        assert calls == [("cond", 6, 4), ("uncond", 6, 4)]
+        assert model._txt_states == {"cond": "state-cond", "uncond": "state-uncond"}
+        model._fit_grid(torch.empty(1, 1, 6, 4))   # idempotent on a dense step
+        assert len(calls) == 2
+
+    def test_qwen21_rebuilds_sequences_on_jump(self):
+        from types import SimpleNamespace
+        from thenoise.models.qwen_image21 import QwenImage21Model
+        model = object.__new__(QwenImage21Model)
+        model.dtype = torch.float32
+        model._grid = (8, 8)
+        model._c2s_refs = None
+        built = []
+
+        def build_sequence(x, text, refs, slots, name, dtype):
+            built.append((name, tuple(x.shape[-2:])))
+            return f"seq:{name}"
+
+        model.dit = SimpleNamespace(build_sequence=build_sequence)
+        cond = SimpleNamespace(cond="c", null="n", cond_slots=None, null_slots=None)
+        model._fit_grid(torch.empty(1, 1, 4, 6), cond)
+        assert built == [("seq", (4, 6)), ("seq_uncond", (4, 6))]
+        assert model._seqs == {"cond": "seq:seq", "uncond": "seq:seq_uncond"}
+        model._fit_grid(torch.empty(1, 1, 4, 6), cond)
+        assert len(built) == 2
+
+
 @cuda_only
 class TestDevice:
     def test_expansion_bf16_roundtrip(self):

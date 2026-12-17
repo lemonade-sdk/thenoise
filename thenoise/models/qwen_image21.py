@@ -45,9 +45,10 @@ from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
+from thenoise.utils.c2s import C2SSupport, Spectrum
 from thenoise.utils.lora_names import GATE_UP
 from thenoise.utils.math import round_up
-from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS, KVCACHE
 from thenoise.vae import load_wan22_vae
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,10 @@ class QwenImage21Conditioning(Conditioning):
 
 class QwenImage21Model(PixelModel):
     name = "qwen_image21"
+
+    #: Coarse early steps are on offer: fitted on this engine's qwen 2.1 latents
+    #: (the wan-lineage codec gives this family its own, steeper spectrum).
+    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     DEFAULT_PREFS = {
         **PixelModel.DEFAULT_PREFS,
@@ -185,6 +190,8 @@ class QwenImage21Model(PixelModel):
                 x, cond.null, refs, getattr(cond, "null_slots", None),
                 name="seq_uncond", dtype=self.dtype,
             )
+        self._c2s_refs = refs
+        self._grid = tuple(int(s) for s in x.shape[-2:])
 
         self.start_kv_caches(
             cacheable=self._seqs["cond"].prefix is not None,  # text also caches in T2I
@@ -200,6 +207,27 @@ class QwenImage21Model(PixelModel):
                                        flow_shift=self.ladder_shift(params))
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(params.steps)]
 
+    def c2s_support(self) -> C2SSupport:
+        # Fitted with scripts/c2s_fit_spectrum.py (qi21 corpora, 270 images).
+        return C2SSupport(Spectrum(A_sp=423.09, beta_sp=2.359), name="qwen_image21")
+
+    def _fit_grid(self, latents: torch.Tensor, cond: Conditioning) -> None:
+        """Rebuild both branches' causal sequences when a coarse jump moved the
+        grid — their rope tables embed the target tokens. Refs come from what
+        prepare stashed; text and slots from this step's conditioning.
+        """
+        grid = tuple(int(s) for s in latents.shape[-2:])
+        if grid == self._grid:
+            return
+        self._grid = grid
+        self._seqs = {"cond": self.dit.build_sequence(
+            latents, cond.cond, self._c2s_refs, getattr(cond, "cond_slots", None),
+            name="seq", dtype=self.dtype)}
+        if cond.null is not None:
+            self._seqs["uncond"] = self.dit.build_sequence(
+                latents, cond.null, self._c2s_refs, getattr(cond, "null_slots", None),
+                name="seq_uncond", dtype=self.dtype)
+
     def denoise_step(
         self,
         latents: torch.Tensor,
@@ -210,6 +238,7 @@ class QwenImage21Model(PixelModel):
     ) -> torch.Tensor:
         """One DiT forward (+ CFG) returning the velocity, in canonical latent form."""
         dev = torch.device(self.device)
+        self._fit_grid(latents, cond)
         t_full = torch.full((1,), float(t), dtype=latents.dtype, device=dev)
         with torch.autocast(device_type=dev.type, dtype=self.dtype):
             pos = self.dit(latents, t_full, self._seqs["cond"], self.kv_cache("cond"))
@@ -223,6 +252,7 @@ class QwenImage21Model(PixelModel):
     def finalize_latent(self, latents: torch.Tensor, params: SamplingParams) -> torch.Tensor:
         self.end_kv_caches()
         self._seqs = {}
+        self._c2s_refs = None
         return latents
 
     def resolve_size(self, width: int, height: int) -> tuple[int, int]:

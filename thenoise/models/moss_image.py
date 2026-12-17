@@ -29,8 +29,10 @@ from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import Refine, UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
+from thenoise.utils.c2s import C2SSupport, Spectrum
 from thenoise.utils.lora_names import stacked
 from thenoise.utils.math import round_up
+from thenoise.utils.optimizations import COARSE_PHASE
 from thenoise.vae import load_flux2_vae
 
 logger = logging.getLogger(__name__)
@@ -38,6 +40,9 @@ logger = logging.getLogger(__name__)
 
 class MossImageModel(PixelModel):
     name = "moss_image"
+
+    #: Coarse early steps are on offer: fitted on this engine's moss latents.
+    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     DEFAULT_PREFS = {
         **PixelModel.DEFAULT_PREFS,
@@ -152,7 +157,24 @@ class MossImageModel(PixelModel):
         self._txt_states["uncond"] = (
             None if self._un_txt is None else self._prepare_branch("uncond", self._un_txt, height, width)
         )
+        self._grid = (height, width)
         return x
+
+    def _fit_grid(self, latents: torch.Tensor) -> None:
+        """Rebuild both branch tables when a coarse-to-fine jump moved the grid.
+
+        The rotary tables embed the target grid; the stashed ones would misstate
+        the token count and positions of the new one. Idempotent on a dense run.
+        """
+        grid = tuple(int(s) for s in latents.shape[-2:])
+        if grid == self._grid:
+            return
+        self._grid = grid
+        self.dit.pe_embedder.clear()
+        self._txt_states["cond"] = self._prepare_branch("cond", self._txt, *grid)
+        if self._txt_states.get("uncond") is not None:
+            self._txt_states["uncond"] = self._prepare_branch(
+                "uncond", self._un_txt, *grid)
 
     def _prepare_branch(self, branch: str, ctx: torch.Tensor, height: int, width: int) -> torch.Tensor:
         """One branch's tables and refined tokens, from its own prompt length.
@@ -164,6 +186,10 @@ class MossImageModel(PixelModel):
         self.dit.pe_embedder.store(joint_name, ids, dtype=self.dtype)
         self.dit.pe_embedder.store(txt_name, ids[height * width:], dtype=self.dtype)
         return self.dit.text_states(ctx, self.dit.pe_embedder[txt_name])
+
+    def c2s_support(self) -> C2SSupport:
+        # Fitted with scripts/c2s_fit_spectrum.py (moss corpora, 400 images).
+        return C2SSupport(Spectrum(A_sp=66.00, beta_sp=1.450), name="moss_image")
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         image_ts = get_schedule(params.steps, shift=self.ladder_shift(params))
@@ -185,6 +211,7 @@ class MossImageModel(PixelModel):
         what the shared sampler expects back.
         """
         dev = torch.device(self.device)
+        self._fit_grid(latents)
         t_full = torch.full((len(latents),), float(t), dtype=latents.dtype, device=dev)
         with torch.autocast(device_type=dev.type, dtype=self.dtype):
             pos = self._dit_forward(latents, t_full, "cond")
