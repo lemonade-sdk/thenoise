@@ -31,6 +31,7 @@ from thenoise.models.base import Conditioning, Step
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.upscale import UpscalerSpec
+from thenoise.utils.c2s import C2SSupport, Spectrum
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
@@ -172,6 +173,10 @@ class Ideogram46Model(PixelModel):
         noise = torch.randn(shape, generator=generator, device=dev, dtype=torch.float32)
         return from_dit(noise).to(self.dtype)
 
+    def c2s_support(self) -> C2SSupport:
+        # Fitted on this engine's own latents (scripts/c2s_fit_spectrum.py)
+        return C2SSupport(Spectrum(A_sp=73.41, beta_sp=1.45), name="ideogram46")
+
     def prepare_latent(
         self,
         latents: torch.Tensor,
@@ -180,18 +185,24 @@ class Ideogram46Model(PixelModel):
         ref: Optional[torch.Tensor] = None,
         ref_method: str = "index",
     ) -> torch.Tensor:
-        """Both branches' sequences and rotary tables, built ONCE before the loop.
+        """Both branches' sequences and rotary tables, built for this latent grid.
 
         Everything that depends on the prompt length and the reference shapes is
-        step-invariant — the embedded prefix, every token's position, the rope table — so
-        it is paid for here and :meth:`denoise_step` is a pure forward. Each branch keeps
-        its own table under its own name; the latent and the references cross into the
-        DiT's frame on the way in.
+        step-invariant — the embedded prefix, every token's position, the rope table —
+        so it is paid for here and :meth:`denoise_step` is a pure forward. Each branch
+        keeps its own table under its own name; the latent and the references cross
+        into the DiT's frame on the way in. A coarse-to-sparse expansion changes the
+        grid mid-run, and the tables are exactly what that invalidates:
+        :meth:`_fit_grid` rebuilds them from what this call caches.
         """
         dev = torch.device(self.device)
         refs = [to_dit(one.to(device=dev, dtype=self.dtype)) for one in ref or ()]
         self._warn_reference_budget(refs)
+        self._fit_grid(latents, cond, refs)
+        return to_dit(latents.to(device=dev, dtype=self.dtype))
 
+    def _fit_grid(self, latents: torch.Tensor, cond: Conditioning,
+                  refs: Sequence[torch.Tensor]) -> None:
         grid = (latents.shape[-2], latents.shape[-1])
         self.dit.pe_embedder.clear()
         self._seq = self._branch(cond.cond, grid, refs, "joint")
@@ -199,7 +210,8 @@ class Ideogram46Model(PixelModel):
             None if cond.null is None
             else self._branch(cond.null, grid, refs, "joint_uncond")
         )
-        return to_dit(latents.to(device=dev, dtype=self.dtype))
+        self._seq_grid = grid
+        self._grid_inputs = (cond, refs)
 
     def _branch(
         self,
@@ -254,6 +266,9 @@ class Ideogram46Model(PixelModel):
         i: int,
     ) -> torch.Tensor:
         """One DiT forward (+ CFG), answering the velocity the Euler update integrates."""
+        if (latents.shape[-2], latents.shape[-1]) != self._seq_grid:
+            # A coarse-to-sparse expansion: positions and rope follow the grid.
+            self._fit_grid(latents, *self._grid_inputs)
         dev = torch.device(self.device)
         t_full = torch.full((len(latents),), float(t), dtype=latents.dtype, device=dev)
         with torch.autocast(device_type=dev.type, dtype=self.dtype):

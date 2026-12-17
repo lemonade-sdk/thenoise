@@ -16,6 +16,7 @@ from thenoise.dit.kvcache import KVCache
 from thenoise.memory import MemoryManager
 from thenoise.models.lora_support import LoRASupport
 from thenoise.utils.device_patches import apply_device_patches
+from thenoise.utils.c2s import C2SSupport
 from thenoise.utils.attention import (
     int8_attention_for,
     resolve_attention_kernels,
@@ -311,6 +312,12 @@ class DiffusionModel(LoRASupport, ABC):
     @abstractmethod
     def schedule(self, params: SamplingParams) -> list[Step]:
         """Build the model's denoising schedule (one ``Step`` per iteration)."""
+
+    def c2s_support(self) -> Optional[C2SSupport]:
+        """This model's coarse-schedule stance: a spectrum and floors fitted on
+        its own latents, or ``None`` — which serves a C2S request dense, loudly.
+        """
+        return None
 
     def begin_sampling(self, schedule: list[Step]) -> None:
         """Called once per denoise pass with the schedule the solver is about to run.

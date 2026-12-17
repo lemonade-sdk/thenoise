@@ -30,10 +30,11 @@ from thenoise.jobs import UNCANCELLABLE, Cancellation, Progress, idle, stepping
 from thenoise.models.base import LATENT_REF_METHODS, Conditioning
 from thenoise.models.config import EncodePromptArgs, GenerateRequest, SamplingParams
 from thenoise.models.pixel_base import PixelModel
-from thenoise.samplers import check_sampler, run_schedule, walk
+from thenoise.samplers import check_sampler, run_schedule, schedule_sigmas, walk
 from thenoise.stages import Stages
 from thenoise.upscale import UpscalePlan, plan_upscale, run_pass
 from thenoise.upscale.pixel import PixelUpscalerManager
+from thenoise.utils import c2s
 from thenoise.utils.pipeline_cache import PipelineCache, content_digest
 from thenoise.utils.image_tensor import load_image, pil_to_pixels, pixels_to_pil
 from thenoise.postprocess import DECODE, PostprocessOptions, apply_stage
@@ -435,16 +436,27 @@ class PipelineController:
         shift applied).
         """
         model = self.model
+        schedule = run_schedule(model, params, sigmas)
         latents = model.init_latents(params)
+        transition = c2s.transition_from_env(
+            model, schedule_sigmas(schedule), tuple(latents.shape[-2:]),
+            params.seed)
         if ref_latents is not None:
             x = model.prepare_latent(
                 latents, cond, params, ref=ref_latents, ref_method=ref_method
             )
         else:
             x = model.prepare_latent(latents, cond, params)
-        x = walk(model, x, run_schedule(model, params, sigmas), cond,
+        if transition is not None:
+            # Spectral resampling must see the model's frame, not the canonical
+            # one: the canonical field carries the latent shift, and a
+            # coefficient-preserving DCT crop scales any constant by
+            # sqrt(n_old/n_new) — a per-channel offset the affine can no longer
+            # cancel, which the model then reads as signal.
+            x = transition.open(x)
+        x = walk(model, x, schedule, cond,
                  params.guidance_scale, params.seed, sampler=params.sampler,
-                 step_callback=stepping(token, progress))
+                 step_callback=stepping(token, progress), transition=transition)
         return model.finalize_latent(x, params)
 
     # ------------------------------------------------------------- resolution

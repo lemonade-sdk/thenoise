@@ -11,7 +11,7 @@ from typing import Callable, List
 import torch
 from tqdm import tqdm
 
-from .base import Sampler, Step
+from .base import Sampler, Step, enter_step
 
 
 class ErSdeSampler(Sampler):
@@ -24,6 +24,7 @@ class ErSdeSampler(Sampler):
         seed: int,
         desc: str = "sampling",
         step_callback: Callable[[torch.Tensor, int, int], torch.Tensor] | None = None,
+        transition=None,
     ) -> torch.Tensor:
         model = self.model
         dtype = x.dtype
@@ -51,8 +52,20 @@ class ErSdeSampler(Sampler):
 
         old_denoised = None
         old_denoised_d = None
-        for i in tqdm(range(len(sigmas) - 1), desc=desc):
+        lam_prev = None
+        lam_prev2 = None
+        since_jump = 0
+        for i, step in tqdm(enumerate(schedule), total=len(schedule), desc=desc):
+            x, step, jumped = enter_step(transition, x, step, i)
+            if jumped:
+                # The history and its lambda anchors live on the retired grid.
+                old_denoised = old_denoised_d = None
+                lam_prev = lam_prev2 = None
+                since_jump = 0
+            since_jump += 1
             sigma_i = sigmas[i]
+            if jumped:
+                sigma_i = sigmas.new_tensor(float(step.t))
             v = model.denoise_step(x, sigma_i.to(dtype), cond, guidance_scale, i)
             xf = x.float()
             denoised = xf - sigma_i * v.float()
@@ -60,7 +73,7 @@ class ErSdeSampler(Sampler):
             if sigmas[i + 1] == 0:
                 x = denoised.to(dtype)
             else:
-                er_lambda_s = er_lambdas[i]
+                er_lambda_s = sigma_i / (1 - sigma_i) if jumped else er_lambdas[i]
                 er_lambda_t = er_lambdas[i + 1]
                 alpha_s = sigmas[i] / er_lambda_s
                 alpha_t = sigmas[i + 1] / er_lambda_t
@@ -70,16 +83,14 @@ class ErSdeSampler(Sampler):
                 # Stage 1 (Euler).
                 xf = r_alpha * r * xf + alpha_t * (1.0 - r) * denoised
 
-                stage_used = min(3, i + 1)
+                stage_used = min(3, since_jump)
                 if stage_used >= 2:
                     dt = er_lambda_t - er_lambda_s
                     lambda_step_size = -dt / num_points
                     lambda_pos = er_lambda_t + point_indice * lambda_step_size
                     scaled_pos = noise_scaler(lambda_pos)
                     s = torch.sum(1.0 / scaled_pos) * lambda_step_size
-                    denoised_d = (denoised - old_denoised) / (
-                        er_lambda_s - er_lambdas[i - 1]
-                    )
+                    denoised_d = (denoised - old_denoised) / (er_lambda_s - lam_prev)
                     xf = xf + alpha_t * (dt + s * noise_scaler(er_lambda_t)) * denoised_d
 
                     if stage_used >= 3:
@@ -87,7 +98,7 @@ class ErSdeSampler(Sampler):
                             (lambda_pos - er_lambda_s) / scaled_pos
                         ) * lambda_step_size
                         denoised_u = (denoised_d - old_denoised_d) / (
-                            (er_lambda_s - er_lambdas[i - 2]) / 2
+                            (er_lambda_s - lam_prev2) / 2
                         )
                         xf = xf + alpha_t * (
                             (dt ** 2) / 2 + s_u * noise_scaler(er_lambda_t)
@@ -104,6 +115,8 @@ class ErSdeSampler(Sampler):
                 x = xf.to(dtype)
 
             old_denoised = denoised
+            if sigmas[i + 1] != 0:
+                lam_prev2, lam_prev = lam_prev, er_lambda_s
             if step_callback is not None:
                 x = step_callback(x, i + 1, len(schedule))
             self.sync(x)

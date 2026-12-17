@@ -8,7 +8,7 @@ from typing import Callable
 import torch
 from tqdm import tqdm
 
-from .base import Sampler, Step
+from .base import Sampler, Step, enter_step
 
 
 def _log_snr(sigma: float) -> float:
@@ -87,13 +87,18 @@ class UniPCSampler(Sampler):
 
     def sample(self, x, schedule: list[Step], cond, guidance_scale: float,
                seed: int, desc: str = "sampling",
-               step_callback: Callable[[torch.Tensor, int, int], torch.Tensor] | None = None) -> torch.Tensor:
+               step_callback: Callable[[torch.Tensor, int, int], torch.Tensor] | None = None,
+               transition=None) -> torch.Tensor:
         if not schedule:
             return x
         self.model.begin_sampling(schedule)
         solver = UniPCStepper()
         dtype = x.dtype
         for i, step in tqdm(enumerate(schedule), total=len(schedule), desc=desc):
+            x, step, jumped = enter_step(transition, x, step, i)
+            if jumped:
+                # A previous denoise lives on the retired grid.
+                solver = UniPCStepper()
             sigma = float(step.t)
             next_sigma = float(step.t - step.delta)
             def velocity(y, t):
