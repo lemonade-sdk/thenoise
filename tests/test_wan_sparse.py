@@ -20,6 +20,7 @@ from thenoise.dit.wan_video.model import (Wan22Params, WanNativeAttention, WanNa
                                           WanNativeDiT)
 from thenoise.dit.wan_video.sparse import (TOKEN_AUG, TOPK, TAU, WINDOW, ORDER_REFRESH,
                                            wan_plan, wan_sinks, window_sigmas)
+from thenoise.utils.optimizations import SPARSE_ATTENTION, set_run
 from thenoise.utils.sol_attention import (BLOCK, MIN_TOKENS, SolAttention,
                                           routing_unavailable)
 from conftest import kernels_at
@@ -43,6 +44,12 @@ def _no_stale_hw_verdict():
     routing_unavailable.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _sparse_permitted():
+    """These plans assume a run that permits routing; refusal is a case of its own."""
+    set_run((SPARSE_ATTENTION,))
+
+
 def _plan(**over):
     """The plan for a clip that passes every gate, with these few details changed."""
     args = dict(tokens=MIN_TOKENS, tokens_per_frame=1600, dtype=torch.bfloat16,
@@ -53,18 +60,17 @@ def _plan(**over):
 # ---------------------------------------------------------------- the policy
 
 
-def test_a_request_for_full_attention_is_honoured(monkeypatch):
+def test_a_run_that_permits_no_routing_stays_dense(monkeypatch):
     monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
     assert _plan() is not None
-    assert _plan(method="full") is None
+    set_run(())
+    assert _plan() is None
 
 
-def test_a_request_for_optimized_attention_asks_past_the_crossover(monkeypatch):
-    """The crossover is an economy, so a request may overrule it -- the gates may not be."""
+def test_the_crossover_holds_whatever_the_permission(monkeypatch):
+    """The floors decide for every run that asks: no permission walks past them."""
     monkeypatch.setattr(sol, "available", kernels_at(HEAD_WIDTH))
     assert _plan(tokens=MIN_TOKENS - 1) is None
-    assert _plan(tokens=MIN_TOKENS - 1, method="optimized") is not None
-    assert _plan(tokens=MIN_TOKENS - 1, method="optimized", head_dim=HEAD_WIDTH * 2) is None
 
 
 def test_a_long_bf16_clip_on_a_gpu_with_the_kernel_routes(monkeypatch):

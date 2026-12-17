@@ -25,7 +25,7 @@ from thenoise.controlmap.options import OPTIONS_BY_KIND
 from thenoise.postprocess import POSTPROCESS_NAMES, PostprocessOptions
 from thenoise.runtime import Loaded, ModelPaths, Runtime, Settings
 from thenoise.samplers import SAMPLERS
-from thenoise.utils.attention import ATTENTION_METHODS
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS
 
 
 class FakePipeline:
@@ -133,8 +133,7 @@ def test_health_reports_the_loaded_model():
         # this runtime did or did not load.
         "upscale_capability": lambda self: {"default": False, "passes": passes},
         "REF_METHODS": ("index", "index_timestep_zero", "vision"),
-        "ATTENTION_METHODS": ATTENTION_METHODS,
-        "attention_methods": lambda self: self.ATTENTION_METHODS,
+        "optimizations_supported": lambda self: DEFAULT_OPTIMIZATIONS,
         "pixel_channels": 4,
     })()
     res = _endpoint(create_app(runtime), "/health")()
@@ -150,7 +149,8 @@ def test_health_reports_the_loaded_model():
                                    "upscale": {"default": False, "passes": passes},
                                    "ref_methods": ["index", "index_timestep_zero",
                                                    "vision"],
-                                   "attention_methods": list(ATTENTION_METHODS)}
+                                   "optimizations_supported":
+                                       list(DEFAULT_OPTIMIZATIONS)}
     # Every solver this build has, whichever model is loaded.
     assert res["samplers"] == sorted(SAMPLERS)
     assert res["pixel_channels"] == 4
@@ -167,8 +167,8 @@ def test_health_names_the_shape_fields_the_loaded_model_accepts():
                               "default_prefs": {"scale": 1.0, "octree_resolution": 384,
                                                 "bounds": 1.01},
                               "upscale_capability": lambda self: False,
-                              "REF_METHODS": (), "ATTENTION_METHODS": ATTENTION_METHODS,
-                              "attention_methods": lambda self: self.ATTENTION_METHODS})()
+                              "REF_METHODS": (),
+                              "optimizations_supported": lambda self: DEFAULT_OPTIMIZATIONS})()
 
     runtime = _runtime()
     health = lambda: _endpoint(create_app(runtime), "/health")()["capabilities"]["mesh_fields"]

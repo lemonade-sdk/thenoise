@@ -142,16 +142,17 @@ function fillSamplers(names) {
   }
 }
 
-function fillAttention(methods) {
-  const words = (methods || []).filter((m) => m !== 'auto');
-  const choice = words.length >= 2;
-  for (const id of ['attention', 'edit_attention', 'video_attention', 'mesh_attention']) {
-    const sel = $(id);
-    if (!sel) continue;
-    const keep = sel.value;
-    fillSelect(sel, words);
-    sel.value = choice && words.includes(keep) ? keep : '';
-    $(id + '_field').classList.toggle('hidden', !choice);
+function fillOptimizations(supported) {
+  const offered = supported || [];
+  for (const id of ['optimizations', 'edit_optimizations', 'video_optimizations',
+                    'mesh_optimizations']) {
+    const el = $(id);
+    if (!el) continue;
+    el.placeholder = offered.length ? offered.join(', ') + ' · none' : 'none';
+    const keep = el.value.trim();
+    if (keep && keep !== 'none'
+        && !keep.split(',').every((one) => offered.includes(one.trim()))) el.value = '';
+    $(id + '_field').classList.toggle('hidden', offered.length === 0);
   }
 }
 
@@ -258,7 +259,7 @@ async function applyModelState() {
     }
   }
   fillSamplers(samplers);
-  fillAttention(caps.attention_methods);
+  fillOptimizations(caps.optimizations_supported);
   applyRecipeDefaults();
   refreshForm();
   updateFinalRes('');

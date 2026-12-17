@@ -14,7 +14,7 @@ from typing import Sequence, Tuple
 import torch
 
 from thenoise.samplers import sigma_at
-from thenoise.utils.attention import DEFAULT_ATTENTION
+from thenoise.utils.optimizations import SPARSE_ATTENTION, allowed
 from thenoise.utils.sol_attention import BLOCK, SolAttention, route
 
 
@@ -50,16 +50,18 @@ def window_sigmas(sigmas: Sequence[float],
 
 
 def wan_plan(*, tokens: int, tokens_per_frame: int, dtype: torch.dtype, head_dim: int,
-             device, sigma: float, window: Tuple[float, float],
-             method: str = DEFAULT_ATTENTION) -> SolAttention | None:
+             device, sigma: float, window: Tuple[float, float]) -> SolAttention | None:
     """This step's kernel arguments, or ``None`` to keep the step dense.
 
-    Decided by the adapter, outside the compiled blocks: reading a per-step sigma inside them
-    would be a dynamo guard on a value that changes every step. ``window`` is in sigmas, high
-    first, because that is what a flow schedule with a shift can answer in.
+    Decided by the adapter, outside the compiled blocks: reading a per-step sigma
+    inside them would be a dynamo guard on a value that changes every step.
+    ``window`` is in sigmas, high first, because that is what a flow schedule with
+    a shift can answer in.
     """
+    if SPARSE_ATTENTION not in allowed():
+        return None
     sinks = wan_sinks(tokens_per_frame)
-    return route(tokens=tokens, sigma=sigma, method=method,
+    return route(tokens=tokens, sigma=sigma,
                  sinks=sinks, device=device, dtype=dtype,
                  head_dim=head_dim, window=window, tau=TAU, topk_ratio=TOPK,
                  token_aug=TOKEN_AUG, order_refresh=ORDER_REFRESH,

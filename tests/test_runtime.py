@@ -8,7 +8,7 @@ import torch
 from safetensors.torch import save_file
 
 import thenoise.models as model_catalog
-from thenoise.utils.attention import ATTENTION_METHODS
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS
 from conftest import StubVideo, resolves_to
 from thenoise.errors import ModelReloadNeeded
 from thenoise.inference import inference_lock
@@ -148,7 +148,8 @@ def test_model_capabilities_are_reported_verbatim(catalog):
     assert runtime.model_capabilities() == {"image": {"t2i": True, "i2i": True},
                                             "kv_cache": False, "upscale": False,
                                             "ref_methods": ["index", "vision"],
-                                            "attention_methods": list(ATTENTION_METHODS)}
+                                            "optimizations_supported":
+                                                list(DEFAULT_OPTIMIZATIONS)}
     runtime.model_capabilities()["kv_cache"] = True
     assert runtime.model_capabilities()["kv_cache"] is False
 

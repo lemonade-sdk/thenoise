@@ -7,30 +7,13 @@ import torch.nn.functional as F
 from typing import Callable, Optional, Union
 
 from thenoise.utils.device import nvidia_capability
+from thenoise.utils.optimizations import INT8_ATTENTION, allowed
 from thenoise.utils.wide_head_attention import (
     wide_head_attention,
     wide_head_attention_for,
     wide_head_attention_serves,
 )
 from thenoise.utils.head_major import head_major
-
-#: How a request may ask for attention to be computed. ``exact`` excludes quantized
-#: and routed kernels; ``full`` is the dense attention as shipped, which does take a
-#: quantized kernel where SDPA serves the head badly. ``optimized`` adds whatever lossy
-#: acceleration the architecture has, so a model offers it only where one exists.
-EXACT_ATTENTION = "exact"
-ATTENTION_METHODS = ("auto", "full", EXACT_ATTENTION)
-LOSSY_ATTENTION = "optimized"
-#: Every word a request may carry, whether a given model answers it or not: what a
-#: client is offered to choose from, before the model and the hardware have answered.
-ATTENTION_CHOICES = (*ATTENTION_METHODS, LOSSY_ATTENTION)
-DEFAULT_ATTENTION = ATTENTION_METHODS[0]
-
-#: One home for what the words mean, which the CLI, the wire and the docs all say.
-ATTENTION_HELP = (
-    "auto lets the model choose, full is the default, exact never quantizes or "
-    "routes, optimized takes the model's lossy speedups even where they do not pay "
-    "off yet; /health lists what the loaded model answers.")
 
 
 @dataclass
@@ -281,20 +264,6 @@ WIDE_MAX_QUERIES = 4608
 
 _int8_kernels: dict[int, Optional[Callable]] = {}
 
-#: Whether the quantized kernels may answer. ``resolve_attention`` is the only writer:
-#: the ``exact`` word sets it, every other word clears it, always at run setup.
-_quantized_allowed = True
-
-
-def set_quantized_attention(allow: bool) -> None:
-    """Allow or exclude the quantized attention kernels until told otherwise.
-
-    A trace-time read: compiled regions guard on it, so switching retraces the
-    attention-carrying ones once per direction. Call outside a trace.
-    """
-    global _quantized_allowed
-    _quantized_allowed = allow
-
 
 def int8_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
     """comfy_kitchen's INT8 attention on ``device``, ``None`` when it has none.
@@ -342,9 +311,11 @@ def int8_attention_kernel(device: Union[str, torch.device], head_dim: int,
                           work: int) -> Optional[Callable]:
     """The INT8 kernel for this call, ``None`` when SDPA serves it at least as well.
 
-    ``work`` is ``queries x keys``; the bounds above say who qualifies at how much.
+    The trace guards on :func:`~thenoise.utils.optimizations.allowed`, so switching
+    the permission retraces the gated blocks once. ``work`` is ``queries x keys``;
+    the bounds above say who qualifies at how much.
     """
-    if not _quantized_allowed:
+    if INT8_ATTENTION not in allowed():
         return None
     if not INT8_HEAD_DIM_MIN <= head_dim <= INT8_HEAD_DIM_MAX:
         return None

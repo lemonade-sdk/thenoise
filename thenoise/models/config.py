@@ -12,7 +12,6 @@ import torch
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, List, Optional, Union
 
-from thenoise.utils.attention import DEFAULT_ATTENTION
 from thenoise.utils.lora_roles import LoraSpecs
 from thenoise.utils.safetensors import Header, read_header
 
@@ -139,9 +138,8 @@ class GenerateRequest:
     kv_cache: Optional[bool] = None
     # Reference conditioning method for editing (edit only); None = auto.
     ref_method: Optional[str] = None
-    # How attention is computed (``auto`` / ``full`` / ``exact`` / ``optimized``);
-    # None = auto.
-    attention: Optional[str] = None
+    # Lossy accelerations to permit; None takes the model's defaults, [] exact-everything.
+    optimizations: Optional[List[str]] = None
 
     def postprocess_options(self) -> PostprocessOptions:
         """The post-decode knobs, as the filter chain wants them."""
@@ -158,11 +156,6 @@ class SamplingParams:
     seed: int
     guidance_scale: float
     sampler: str
-    #: ``auto`` / ``full`` / ``exact`` / ``optimized``, as the request asked and the
-    #: model answered.
-    #: Every medium carries it; a trunk with one way of computing attention simply never
-    #: reads it, and such a model does not offer ``optimized``.
-    attention: str = DEFAULT_ATTENTION
     # Resolved K/V caching preference for this sampling run.
     kv_cache: bool = False
     #: The ladder's shift, or ``None`` for "the model's own": the resolved value, which a

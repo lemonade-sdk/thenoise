@@ -17,7 +17,6 @@ from thenoise.models.config import VideoSamplingParams
 from thenoise.models.pixel_base import PixelModel
 from thenoise.samplers import Step
 from thenoise.upscale import plan_upscale
-from thenoise.utils.attention import DEFAULT_ATTENTION
 from thenoise.utils.image_tensor import load_image
 from thenoise.utils.media import media_size
 from thenoise.video.spec import ResolvedVideo, VideoSpec
@@ -86,7 +85,6 @@ class VideoModel(PixelModel):
     #: The params of the canvas a latent pass is cleaning at, while it runs: the trunk
     #: reads its geometry from run state, not from a sigma.
     _refining: Optional[VideoSamplingParams] = None
-    _attention: str = DEFAULT_ATTENTION
 
     # ------------------------------------------------------------ request
     @property
@@ -111,7 +109,8 @@ class VideoModel(PixelModel):
                 width, height = self.size_from_reference(None, None, seen)
                 spec = spec.model_copy(update={"width": width, "height": height})
         resolved = spec.resolve(self.default_prefs)
-        self.resolve_attention(resolved.attention)
+        # The raw field: ``None`` must survive to mean "the model's defaults".
+        optimizations = self.resolve_optimizations(spec.optimizations)
         width, height = self.resolve_size(resolved.width, resolved.height)
         plan = plan_upscale(
             model=self.name, sampled=(width, height), spec=self.latent_pass(),
@@ -119,7 +118,8 @@ class VideoModel(PixelModel):
             refine_denoise=spec.refine_denoise, refine_sigmas=spec.refine_sigmas,
             main_steps=resolved.steps)
         # Attached whatever it says: a declined pass echoes an empty list, not silence.
-        resolved = dataclasses.replace(resolved, width=width, height=height, plan=plan)
+        resolved = dataclasses.replace(resolved, width=width, height=height, plan=plan,
+                                       optimizations=optimizations)
         return resolved
 
     # ------------------------------------------------------------ schedule
@@ -157,7 +157,6 @@ class VideoModel(PixelModel):
     def begin_segment(self, segment: Segment) -> None:
         """Called before each segment with the one the run is now inside."""
         self._segment = segment
-        self._attention = segment.params.attention
 
     # ------------------------------------------------------------ codec
     def audio_components(self) -> tuple[str, ...]:

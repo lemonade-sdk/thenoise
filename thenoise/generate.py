@@ -98,6 +98,7 @@ def run_generate(args) -> None:
         pixel_upscaler=pixel_upscaler,
         kv_cache=args.kv_cache,
         ref_method=args.ref_method,
+        optimizations=args.optimizations,
     )
 
     image = runtime.run(lambda pipeline: pipeline.generate(request))
@@ -136,6 +137,7 @@ def run_edit(args) -> None:
         pixel_upscaler=pixel_upscaler,
         kv_cache=args.kv_cache,
         ref_method=args.ref_method,
+        optimizations=args.optimizations,
     )
 
     from thenoise.utils.image_tensor import load_image

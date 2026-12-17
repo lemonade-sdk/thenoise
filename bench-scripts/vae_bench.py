@@ -835,6 +835,10 @@ def main() -> None:
     # life of its graph. Ask once, here, so the cases measure the availability the
     # server would have had.
     from thenoise.utils.attention import resolve_attention_kernels
+    from thenoise.utils.optimizations import INT8_ATTENTION, set_run
+    # The snapshot policy, pinned so no drift in the engine's default list can move
+    # these numbers: quantized attention on, nothing else.
+    set_run((INT8_ATTENTION,))
     resolve_attention_kernels(args.device)
 
     env = env_info(args.device)

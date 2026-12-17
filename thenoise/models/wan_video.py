@@ -23,7 +23,7 @@ from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
 from thenoise.models.pixel_base import expect_latent_width
 from thenoise.models.video_base import Segment, VideoModel
 from thenoise.samplers import Step, schedule_sigmas, sigma_steps
-from thenoise.utils.attention import DEFAULT_ATTENTION
+from thenoise.utils.optimizations import INT8_ATTENTION, SPARSE_ATTENTION
 from thenoise.text_encoders.wan_video import load_wan_text_encoder
 from thenoise.utils.image_tensor import cover_crop
 from thenoise.utils.safetensors import Header
@@ -146,10 +146,11 @@ class Wan22Model(VideoModel):
                     "video": {**VideoModel.CAPABILITIES["video"], "t2v": True}}
 
     LATENT_UPSCALE = None
-    DEFAULT_PREFS = {**VideoModel.DEFAULT_PREFS, "ref_method": "index_timestep_zero"}
-    ATTENTION_METHODS = (*VideoModel.ATTENTION_METHODS, "optimized")
+    DEFAULT_PREFS = {**VideoModel.DEFAULT_PREFS,
+                     "ref_method": "index_timestep_zero",
+                     "optimizations": (INT8_ATTENTION, SPARSE_ATTENTION)}
 
-    def attention_routing_blocked(self):
+    def sparse_routing_blocked(self):
         return routing_unavailable(self.device, self.dtype, self.params.head_dim)
 
     def pref(self, name: str, request_value=None):
@@ -419,7 +420,6 @@ class Wan22Model(VideoModel):
 
     def denoise_step(self, latents, t, cond, guidance_scale: float, i: int) -> torch.Tensor:
         module = self._segment.module
-        method = self._attention
         x = latents.to(module.dtype)
         clip = ClipReference() if self._clip is None else self._clip
         if clip.channels is not None:
@@ -437,28 +437,28 @@ class Wan22Model(VideoModel):
             timestep = clip.timestep_mask * timestep
         sigma = float(t)
         vel = self._velocity(module, x, timestep, cond.cond,
-                             self._sol(module, x, sigma, method))
+                             self._sol(module, x, sigma))
         if cond.null is None:
             return vel
         uncond = self._velocity(module, x, timestep, cond.null,
-                                self._sol(module, x, sigma, method))
+                                self._sol(module, x, sigma))
         return uncond + guidance_scale * (vel - uncond)
 
-    def _sol(self, module, x: torch.Tensor, sigma: float,
-             method: str = DEFAULT_ATTENTION) -> SolAttention | None:
+    def _sol(self, module, x: torch.Tensor,
+             sigma: float) -> SolAttention | None:
         """Whether this step's self-attention routes, and with what sinks.
 
-        The patchified geometry is all the trunk's policy needs beside the sigma: the token
-        count decides whether routing is worth its overhead, the tokens in a frame where the
-        first frame's exact range ends. Both come out of the latent shape the step already
-        has, so nothing new is plumbed through the sampler.
+        The patchified geometry is all the trunk's policy needs beside the sigma: the
+        token count decides whether routing is worth its overhead, the tokens in a
+        frame where the first frame's exact range ends. Both come out of the latent
+        shape the step already has, so nothing new is plumbed through the sampler.
         """
         pt, ph, pw = module.params.patch_size
         _, _, t, h, w = x.shape
         return wan_plan(tokens=(t // pt) * (h // ph) * (w // pw),
                         tokens_per_frame=(h // ph) * (w // pw), dtype=x.dtype,
                         head_dim=module.params.head_dim, device=x.device, sigma=sigma,
-                        window=window_sigmas(self._clip_sigmas), method=method)
+                        window=window_sigmas(self._clip_sigmas))
 
     @staticmethod
     def _velocity(module, x, timestep, context,

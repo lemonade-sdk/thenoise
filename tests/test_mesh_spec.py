@@ -12,7 +12,7 @@ from thenoise.mesh.options import ShapeOptions
 from thenoise.mesh.spec import OUTPUT_FORMATS, MeshSpec, ResolvedMesh, mode_of
 from thenoise.mesh.write import write_mesh
 from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
-from thenoise.utils.attention import DEFAULT_ATTENTION
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS
 
 DEFAULTS = Hunyuan3D21ShapeModel.DEFAULT_PREFS
 GRID = [1.0, 0.6, 0.2]
@@ -47,7 +47,7 @@ def test_the_models_own_numbers_answer_what_the_request_left_out():
     resolved = resolve()
     assert (resolved.steps, resolved.guidance_scale, resolved.sampler) == (
         DEFAULTS["steps"], DEFAULTS["guidance_scale"], DEFAULTS["sampler"])
-    assert resolved.attention == DEFAULT_ATTENTION
+    assert resolved.optimizations == DEFAULT_OPTIMIZATIONS
     assert resolved.output_format == DEFAULTS["output_format"]
     assert resolved.fields == {one: DEFAULTS[one] for one in Hunyuan3D21ShapeModel.MESH_FIELDS}
 
@@ -149,7 +149,8 @@ def test_the_echo_leaves_the_picture_out():
     assert "image" not in public
     assert public["mode"] == "i2d"
     assert set(public) <= {"mode", "steps", "sigmas", "flow_shift", "guidance_scale",
-                           "sampler", "seed", "attention", "output_format", "lora_specs",
+                           "sampler", "seed", "optimizations", "output_format",
+                           "lora_specs",
                            "finish", "scale", "latents", "octree_resolution", "bounds",
                            "mc_level"}
     assert public["sigmas"] is None, "the ladder is part of what the run answers to"
@@ -170,7 +171,7 @@ def test_no_shape_field_is_named_like_a_run_record_key():
     """`public()` lays the resolved fields down between its own names, so a field the medium
     named `steps` or `seed` would answer for the solver in every run record and job echo."""
     record = ResolvedMesh(images=(b"png",), steps=3, sigmas=None, flow_shift=None,
-                          guidance_scale=5.0, sampler="euler", attention="auto", seed=7,
+                          guidance_scale=5.0, sampler="euler", optimizations=(), seed=7,
                           output_format="glb", fields={}, lora_specs={},
                           finish=MeshFinishOptions()).public()
     declared = [one.name for one in dataclasses.fields(ShapeOptions)]

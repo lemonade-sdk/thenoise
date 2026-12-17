@@ -8,7 +8,7 @@ import logging
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, Iterable, List, Optional, Tuple
 
 import torch
 
@@ -16,14 +16,16 @@ from thenoise.dit.kvcache import KVCache
 from thenoise.memory import MemoryManager
 from thenoise.models.lora_support import LoRASupport
 from thenoise.utils.device_patches import apply_device_patches
-from thenoise.utils.attention import ATTENTION_METHODS as ATTENTION_WORDS
 from thenoise.utils.attention import (
-    DEFAULT_ATTENTION,
-    EXACT_ATTENTION,
-    LOSSY_ATTENTION,
     int8_attention_for,
     resolve_attention_kernels,
-    set_quantized_attention,
+)
+from thenoise.utils.optimizations import (
+    DEFAULT_OPTIMIZATIONS,
+    INT8_ATTENTION,
+    SPARSE_ATTENTION,
+    checked,
+    set_run,
 )
 from thenoise.utils.dynamo import apply_recompile_limit
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
@@ -80,9 +82,7 @@ class DiffusionModel(LoRASupport, ABC):
 
     #: Model defaults behind ``pref``; an adapter merges the entries it differs on.
     DEFAULT_PREFS: ClassVar[Dict[str, Any]] = {
-        # Every medium carries the field, whether its trunk has more than one way to
-        # compute attention yet or not: a client asks the same question of all of them.
-        "attention": DEFAULT_ATTENTION,
+        "optimizations": DEFAULT_OPTIMIZATIONS,
         "steps": 28,
         # CFG scale; <= 1.0 disables the unconditional forward.
         "guidance_scale": 0.0,
@@ -99,11 +99,6 @@ class DiffusionModel(LoRASupport, ABC):
 
     #: How this model can use a reference picture, best first; empty means none.
     REF_METHODS: ClassVar[Tuple[str, ...]] = ()
-
-    #: What this model answers for ``attention``: the words in
-    #: :data:`thenoise.utils.attention.ATTENTION_METHODS`, plus ``optimized`` where the
-    #: architecture has a lossy path to offer.
-    ATTENTION_METHODS: ClassVar[Tuple[str, ...]] = ATTENTION_WORDS
 
     #: Created by ``start_kv_caches``, dropped by ``end_kv_caches``.
     _kv_caches: Optional[Dict[str, KVCache]] = None
@@ -415,48 +410,49 @@ class DiffusionModel(LoRASupport, ABC):
         self._kv_caches = None
 
     # ------------------------------------------------------- LoRA-able components
-    def attention_methods(self) -> Tuple[str, ...]:
-        """The ``attention`` words this model answers on the hardware it is loaded onto.
-
-        :attr:`ATTENTION_METHODS` is the architecture's vocabulary; a lossy word is
-        offered only where it means something on this box: ``optimized`` where the
-        routing runs, ``exact`` where something would otherwise run lossy.
+    def optimizations_supported(self) -> Tuple[str, ...]:
+        """The optimization names this model answers on its hardware: the defaults
+        minus what ``optimization_blocked`` refuses.
         """
-        methods = self.ATTENTION_METHODS
-        routing = (LOSSY_ATTENTION in methods
-                   and self.attention_routing_blocked() is None)
-        if not routing:
-            methods = tuple(w for w in methods if w != LOSSY_ATTENTION)
-        if (EXACT_ATTENTION in methods and not routing
-                and int8_attention_for(self.device) is None):
-            methods = tuple(w for w in methods if w != EXACT_ATTENTION)
-        return methods
+        return tuple(one for one in self.default_prefs["optimizations"]
+                     if self.optimization_blocked(one) is None)
 
-    def resolve_attention(self, method: str) -> str:
-        """The attention a request asked for, checked against this model and this box.
-
-        Every request passes here, so this is where ``exact`` sets the run's policy on
-        the quantized kernels and every other word clears it.
-        """
-        if method not in self.ATTENTION_METHODS:
-            raise ValueError(
-                f"{self.name} does not answer {method!r} attention; it answers "
-                f"{', '.join(self.ATTENTION_METHODS)}")
-        blocked = (self.attention_routing_blocked()
-                   if method == LOSSY_ATTENTION else None)
-        if blocked is not None:
-            raise ValueError(
-                f"{self.name} cannot run optimized attention here: {blocked}")
-        set_quantized_attention(method != EXACT_ATTENTION)
-        return method
-
-    def attention_routing_blocked(self) -> Optional[str]:
-        """Why this box cannot run the model's lossy attention path, ``None`` when it can.
-
-        A model that offers ``optimized`` answers this from its own trunk width, which is a
-        checkpoint fact rather than a class one.
-        """
+    def optimization_blocked(self, name: str) -> Optional[str]:
+        """Why ``name`` is not on offer here, as one sentence; ``None`` when it is."""
+        if name not in self.default_prefs["optimizations"]:
+            answered = ", ".join(self.optimizations_supported()) or "nothing"
+            return f"{self.name} does not ship {name!r}; it answers {answered}"
+        if name == INT8_ATTENTION and int8_attention_for(self.device) is None:
+            return (f"{self.name} cannot run {name!r} here: no quantized "
+                    f"attention kernel on {self.device}")
+        if name == SPARSE_ATTENTION:
+            blocked = self.sparse_routing_blocked()
+            if blocked is not None:
+                return f"{self.name} cannot run {name!r} here: {blocked}"
         return None
+
+    def sparse_routing_blocked(self) -> Optional[str]:
+        """Why this box cannot run block-sparse routing, ``None`` when it can."""
+        return f"{self.name} has no block-sparse attention"
+
+    def resolve_optimizations(self, requested: Optional[Iterable[str]]) -> Tuple[str, ...]:
+        """The optimizations this run takes, installed as the run's policy.
+
+        ``None`` takes the model's defaults unchecked; an explicit list replaces them
+        wholesale and must be answered for.
+        """
+        if requested is None:
+            permitted = tuple(self.default_prefs["optimizations"])
+        else:
+            permitted = checked(requested)
+            for one in permitted:
+                blocked = self.optimization_blocked(one)
+                if blocked is not None:
+                    raise ValueError(blocked)
+        logger.debug("optimizations = %s (%s)", permitted or "none",
+                     "model default" if requested is None else "request")
+        set_run(permitted)
+        return permitted
 
     def lora_components(self) -> dict[str, torch.nn.Module]:
         """This model's LoRA-able components, by the role a request names them with.
