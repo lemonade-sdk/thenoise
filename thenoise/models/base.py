@@ -422,16 +422,24 @@ class DiffusionModel(LoRASupport, ABC):
         self._kv_caches = None
 
     # ------------------------------------------------------- LoRA-able components
+    #: Names this model can answer beyond the ones it permits: a request may
+    #: permit them, an unset run does not take them.
+    EXTRA_OPTIMIZATIONS: Tuple[str, ...] = ()
+
+    def optimizations_offered(self) -> Tuple[str, ...]:
+        """Every name this model can answer, permitted or not."""
+        return tuple(self.default_prefs["optimizations"]) + self.EXTRA_OPTIMIZATIONS
+
     def optimizations_supported(self) -> Tuple[str, ...]:
-        """The optimization names this model answers on its hardware: the defaults
-        minus what ``optimization_blocked`` refuses.
+        """The optimization names this model answers on its hardware: what it
+        offers, minus what ``optimization_blocked`` refuses.
         """
-        return tuple(one for one in self.default_prefs["optimizations"]
+        return tuple(one for one in self.optimizations_offered()
                      if self.optimization_blocked(one) is None)
 
     def optimization_blocked(self, name: str) -> Optional[str]:
         """Why ``name`` is not on offer here, as one sentence; ``None`` when it is."""
-        if name not in self.default_prefs["optimizations"]:
+        if name not in self.optimizations_offered():
             answered = ", ".join(self.optimizations_supported()) or "nothing"
             return f"{self.name} does not ship {name!r}; it answers {answered}"
         if name == INT8_ATTENTION and int8_attention_for(self.device) is None:

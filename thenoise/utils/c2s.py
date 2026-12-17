@@ -26,9 +26,7 @@ Latents use this engine's canonical layout: ``[B, C, H, W]`` images,
 """
 from __future__ import annotations
 
-import logging
 import math
-import os
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Optional, Sequence
@@ -36,8 +34,6 @@ from typing import Optional, Sequence
 import torch
 
 from thenoise.samplers.base import Step
-
-log = logging.getLogger(__name__)
 
 #: Node-author stage heuristics (not from the paper), kept so schedules agree
 #: with the reference node; see tests/test_c2s.py against the vendored oracle.
@@ -601,52 +597,3 @@ class C2STransition:
             x = x_new
         return x, step, jumped
 
-
-#: Temporary validation switch, one home: unset or ``0`` runs dense; ``1`` runs
-#: the model's own plan; comma-separated ``key=value`` overrides tune it per run
-#: (delta, min_scale, A, beta, no_align). The optimizations seam retires it.
-C2S_ENV = "THENOISE_C2S"
-
-
-def transition_from_env(model, sigmas: Sequence[float],
-                        target: tuple[int, ...], seed: int) -> Optional[C2STransition]:
-    raw = os.environ.get(C2S_ENV, "").strip()
-    if not raw or raw == "0":
-        return None
-    support = model.c2s_support()
-    if support is None:
-        log.warning("%s is set but model '%s' offers no coarse schedule; running dense",
-                    C2S_ENV, getattr(model, "name", model))
-        return None
-    fields = {"delta": "delta", "min_scale": "min_spatial_scale"}
-    delta, min_scale = support.delta, support.min_spatial_scale
-    spectrum = support.spectrum
-    align_t = True
-    for item in (part.strip() for part in raw.split(",")):
-        if item in ("", "1", "on"):
-            continue
-        key, _, value = item.partition("=")
-        try:
-            if key in fields:
-                num = float(value)
-                if fields[key] == "delta":
-                    delta = num
-                else:
-                    min_scale = num
-            elif key == "A":
-                spectrum = Spectrum(float(value), spectrum.beta_sp,
-                                    spectrum.A_tm, spectrum.beta_tm)
-            elif key == "beta":
-                spectrum = Spectrum(spectrum.A_sp, float(value),
-                                    spectrum.A_tm, spectrum.beta_tm)
-            elif key == "no_align":
-                align_t = False
-            else:
-                raise ValueError()
-        except ValueError:
-            raise ValueError(f"{C2S_ENV}: unrecognized {item!r}; keys are "
-                             "delta, min_scale, A, beta, no_align") from None
-    support = C2SSupport(spectrum, delta, min_scale,
-                         support.spatial_align, support.name)
-    return C2STransition(sigmas, target, support, seed,
-                         use_timestep_alignment=align_t)

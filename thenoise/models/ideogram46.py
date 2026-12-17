@@ -32,6 +32,7 @@ from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.c2s import C2SSupport, Spectrum
+from thenoise.utils.optimizations import COARSE_PHASE
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
@@ -61,6 +62,10 @@ class Ideogram46Model(PixelModel):
         "guidance_scale": 1.0,
         "sampler": "euler",
     }
+
+    #: Coarse early steps are on offer, not the default: the plan is fitted on
+    #: this engine's latents and pays by canvas size, but the request permits it.
+    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     CAPABILITIES = {
         **PixelModel.CAPABILITIES,

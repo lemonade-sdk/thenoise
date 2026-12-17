@@ -412,37 +412,35 @@ class TestFitSpectrum:
 
 
 class TestRunGlue:
-    """The temporary ``THENOISE_C2S`` plan glue (pipeline-side)."""
-
-    class _Model:
-        name = "glue-test"
-
-        def __init__(self, support):
-            self._support = support
-
-        def c2s_support(self):
-            return self._support
+    """C2S answers the ``optimizations`` seam: plan, open, enter."""
 
     SIGMAS = [1.0, 0.5, 0.0]
     SUPPORT = c2s.C2SSupport(IMAGE, delta=0.01, name="glue")
 
-    def _from_env(self, monkeypatch, value, support=SUPPORT):
-        if value is None:
-            monkeypatch.delenv(c2s.C2S_ENV, raising=False)
-        else:
-            monkeypatch.setenv(c2s.C2S_ENV, value)
-        return c2s.transition_from_env(self._Model(support), self.SIGMAS, (8, 8), 7)
+    def _transition(self):
+        return c2s.C2STransition(self.SIGMAS, (8, 8), self.SUPPORT, 7)
 
-    def test_off_and_unsupported(self, monkeypatch, caplog):
-        import logging
-        assert self._from_env(monkeypatch, None) is None
-        assert self._from_env(monkeypatch, "0") is None
-        with caplog.at_level(logging.WARNING):
-            assert self._from_env(monkeypatch, "1", support=None) is None
-        assert "running dense" in caplog.text
+    def test_coarse_phase_is_an_optimization(self):
+        from thenoise.utils.optimizations import COARSE_PHASE, OPTIMIZATIONS
+        assert COARSE_PHASE in OPTIMIZATIONS
 
-    def test_plan_open_and_enter(self, monkeypatch):
-        t = self._from_env(monkeypatch, "1")
+    def test_ideogram46_ships_coarse_phase(self):
+        from thenoise.models.ideogram46 import Ideogram46Model
+        from thenoise.utils.optimizations import COARSE_PHASE
+        assert COARSE_PHASE in Ideogram46Model.EXTRA_OPTIMIZATIONS
+        assert COARSE_PHASE not in Ideogram46Model.DEFAULT_PREFS["optimizations"]
+
+    def test_offered_is_a_permission_not_a_default(self):
+        from thenoise.models.ideogram46 import Ideogram46Model
+        from thenoise.utils.optimizations import COARSE_PHASE
+        model = object.__new__(Ideogram46Model)
+        model.device = "cpu"
+        assert COARSE_PHASE in model.optimizations_supported()
+        assert COARSE_PHASE not in model.resolve_optimizations(None)
+        assert model.resolve_optimizations([COARSE_PHASE]) == (COARSE_PHASE,)
+
+    def test_plan_open_and_enter(self):
+        t = self._transition()
         assert [tuple(g) for g in t.grids] == [(4, 4), (8, 8)]
         g = torch.Generator().manual_seed(0)
         x = torch.randn(1, 1, 8, 8, generator=g)
@@ -464,25 +462,28 @@ class TestRunGlue:
         # The solver must travel from the aligned timestep to the same next rung.
         assert float(step.delta) == pytest.approx(t_eff - 0.0)
 
-    def test_enter_is_deterministic_in_the_run_seed(self, monkeypatch):
-        a = self._from_env(monkeypatch, "1")
-        b = self._from_env(monkeypatch, "1")
+    def test_enter_is_deterministic_in_the_run_seed(self):
+        a = self._transition()
+        b = self._transition()
         x = torch.randn(1, 1, 4, 4)
         step = Step(t=torch.tensor(0.5), delta=torch.tensor(0.5))
         xa, sa, _ = a.enter(x, step, 1)
         xb, sb, _ = b.enter(x, step, 1)
         assert torch.equal(xa, xb) and float(sa.t) == float(sb.t)
 
-    def test_overrides_and_rejects(self, monkeypatch):
-        t = self._from_env(monkeypatch, "delta=0.01,min_scale=0.75")
+    def test_overrides_shape_the_plan(self):
+        t = c2s.C2STransition(self.SIGMAS, (8, 8),
+                              c2s.C2SSupport(IMAGE, delta=0.01,
+                                             min_spatial_scale=0.75, name="g"), 7)
         assert t.grids[0] == (6, 6)
-        t = self._from_env(monkeypatch, "A=100,beta=2,no_align")
+        t = c2s.C2STransition(
+            self.SIGMAS, (8, 8),
+            c2s.C2SSupport(c2s.Spectrum(100.0, 2.0), delta=0.01, name="g"), 7,
+            use_timestep_alignment=False)
         assert t.grids[0] == (4, 4)  # delta unchanged; new spectrum still coarse early
         x = torch.randn(1, 1, 4, 4)
         _, step, jumped = t.enter(x, Step(t=torch.tensor(0.5), delta=torch.tensor(0.5)), 1)
         assert jumped and float(step.t) == 0.5  # no_align: the sample stays at t
-        with pytest.raises(ValueError, match="unrecognized"):
-            self._from_env(monkeypatch, "wat=1")
 
     def test_ideogram46_states_the_fitted_spectrum(self):
         from thenoise.models.ideogram46 import Ideogram46Model

@@ -35,6 +35,7 @@ from thenoise.stages import Stages
 from thenoise.upscale import UpscalePlan, plan_upscale, run_pass
 from thenoise.upscale.pixel import PixelUpscalerManager
 from thenoise.utils import c2s
+from thenoise.utils.optimizations import COARSE_PHASE, allowed
 from thenoise.utils.pipeline_cache import PipelineCache, content_digest
 from thenoise.utils.image_tensor import load_image, pil_to_pixels, pixels_to_pil
 from thenoise.postprocess import DECODE, PostprocessOptions, apply_stage
@@ -438,9 +439,17 @@ class PipelineController:
         model = self.model
         schedule = run_schedule(model, params, sigmas)
         latents = model.init_latents(params)
-        transition = c2s.transition_from_env(
-            model, schedule_sigmas(schedule), tuple(latents.shape[-2:]),
-            params.seed)
+        transition = None
+        if COARSE_PHASE in allowed():
+            support = model.c2s_support()
+            if support is None:
+                logger.warning("coarse_phase permitted but model '%s' has no fitted "
+                               "coarse schedule; running dense",
+                               getattr(model, "name", model))
+            else:
+                transition = c2s.C2STransition(schedule_sigmas(schedule),
+                                               tuple(latents.shape[-2:]),
+                                               support, params.seed)
         if ref_latents is not None:
             x = model.prepare_latent(
                 latents, cond, params, ref=ref_latents, ref_method=ref_method
