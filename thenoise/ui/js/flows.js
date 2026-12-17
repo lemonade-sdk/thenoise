@@ -100,9 +100,18 @@ function actionHtml(prefix, [id, title, word]) {
     word ? title : ''}</button>`;
 }
 
-/* Refining the picture that is on the stage is the same job with the cleaning asked for, so
-   the panel adds to the body that produced the result rather than inventing a second kind of
-   run. Empty knobs are left out: null is the model's own answer, and the server says so. */
+/* One card, one ask, two things that may be done to the picture on the stage. Each half is ticked
+   or left alone, and the single button posts what is ticked:
+
+   - the **model half** re-runs this request with the cleaning asked for. The latent pass belongs
+     to the loaded model and is offered only while `capabilities.upscale` says it can run one now.
+   - the **pixel half** runs a net over the picture being shown. It needs no model, so the picture
+     flow always offers it.
+
+   Ticked alone, the pixel half takes the shown bytes to `/upscale`, where a factor between 1 and
+   the net's own scale is honoured. Ticked with the model half, the ask is one job whose pass list
+   ends in the net at its native scale — that route takes no factor, so the rail says so and goes
+   dead. Which half exists follows `pixelOffered`/`latentOffered` in app.js, mirrored in CSS. */
 function refineHtml(p) {
   return `<div class="refine hidden" id="${p}refine" role="group" aria-label="Upscale this result">
     <div class="refine-head">
@@ -110,25 +119,46 @@ function refineHtml(p) {
       <button class="refine-close ctrl" id="${p}refine_hide" type="button" data-icon="x"
         title="Close" aria-label="Close"></button>
     </div>
-    <div class="field">
-      <label class="label" for="${p}pixel_upscaler">Upscaler model</label>
-      <select id="${p}pixel_upscaler"></select>
-      <div class="final-res" id="${p}refine_res"></div>
-    </div>
-    <div class="refine-pair">
-      <div class="field">
-        <label class="label" for="${p}refine_steps">Refine steps</label>
-        <input type="number" id="${p}refine_steps" min="0" max="20" step="1" placeholder="own">
+    <div class="refine-half" id="${p}refine_latent">
+      <span class="label refine-name">Refiner</span>
+      <label class="check"><span>Refine the picture</span>
+        <input type="checkbox" id="${p}refine_on"></label>
+      <div class="refine-pair">
+        <div class="field">
+          <label class="label" for="${p}refine_steps">Refine steps</label>
+          <input type="number" id="${p}refine_steps" min="0" max="20" step="1" placeholder="own">
+        </div>
+        <div class="field">
+          <label class="label" for="${p}refine_denoise">Refine denoise</label>
+          <input type="number" id="${p}refine_denoise" min="0" max="1" step="0.05"
+            placeholder="own">
+        </div>
       </div>
+    </div>
+    <div class="refine-half" id="${p}refine_pixel">
+      <span class="label refine-name">Upscaler</span>
+      <label class="check"><span>Upscale the picture</span>
+        <input type="checkbox" id="${p}pixel_on"></label>
       <div class="field">
-        <label class="label" for="${p}refine_denoise">Refine denoise</label>
-        <input type="number" id="${p}refine_denoise" min="0" max="1" step="0.05"
-          placeholder="own">
+        <label class="label" for="${p}pixel_upscaler">Upscaler model</label>
+        <select id="${p}pixel_upscaler"></select>
+      </div>
+      <div class="field" id="${p}refine_scale_field">
+        <label class="label" for="${p}refine_scale_range">Scale</label>
+        <div class="slide">
+          <span class="slide-track">
+            <input type="range" class="slide-range" id="${p}refine_scale_range"
+              min="1" max="4" step="0.25" value="2">
+            <span class="slide-marks"><span id="${p}refine_scale_min">1</span><span
+              id="${p}refine_scale_max">4</span></span>
+          </span>
+        </div>
+        <div class="final-res" id="${p}refine_res"></div>
       </div>
     </div>
     <div class="hint hidden" id="${p}refine_pool">No nets in the upscaler pool — fetch them with
       <span class="kbd">thenoise models download upscalers</span>.</div>
-    <button class="btn" id="${p}refine_run">Upscale</button>
+    <button class="btn" id="${p}refine_run" disabled>Upscale</button>
   </div>`;
 }
 

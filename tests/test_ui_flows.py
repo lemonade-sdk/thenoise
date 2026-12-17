@@ -373,7 +373,7 @@ def test_a_field_slider_repaints_when_its_knob_moves():
     slid = _run("image", "--slide", "40")["slide"]
     assert slid["box"] == "40", slid
     # the painted part reaches the knob, wherever this build's ceiling sits
-    assert float(slid["after"]) == round(40 / int(slid["max"]), 2), slid
+    assert float(slid["after"]) == pytest.approx(40 / int(slid["max"])), slid
     assert slid["before"] != slid["after"], slid
 
 
@@ -414,7 +414,7 @@ def test_a_restored_setting_moves_the_knob_and_the_accent_with_the_number():
     applied = _run("image", "--apply", "steps=33")["applied"]["slide"]
     assert applied["box"] == "33", applied
     assert applied["handle"] == "33", applied
-    assert float(applied["accent"]) == round(33 / int(applied["max"]), 2), applied
+    assert float(applied["accent"]) == pytest.approx(33 / int(applied["max"])), applied
 
 
 def test_a_number_over_the_ceiling_stays_numbered_and_parks_the_knob():
@@ -481,12 +481,67 @@ def test_upscaling_a_result_resubmits_it_with_the_cleaning_asked():
     assert sent["refine_denoise"] == 0.3 and sent["width"] == 1024, sent
 
 
+def test_the_pixel_half_alone_asks_the_route_that_only_runs_a_net():
+    """A pixel pass is not a generation: ticked alone it takes the picture being shown, with a
+    factor between 1 and the net's own scale, to the route that runs no model. Through the job route
+    it would be paid for twice, in seconds and in a picture redrawn from the prompt."""
+    report = _run("image", "--run", "--pixel", "model=RealESRGAN,factor=2")
+    halves = report["pixel_halves"]
+    assert halves["ends"] == ["1", "4"], f"the rail does not span the net's own scale: {halves}"
+    assert halves["fields"]["steps"] and "Refine" in halves["fields"]["steps_why"], (
+        f"a half that is not ticked left its boxes live: {halves['fields']}")
+    assert halves["ticks"]["pixel"] and not halves["ticks"]["model"], halves["ticks"]
+    posted = report["pixel_state"]["sent"]["/upscale"]
+    assert posted["upscale_factor"] == 2 and posted["pixel_upscaler"] == "RealESRGAN", posted
+    assert posted["image_b64"], "the shown bytes did not go with it"
+    jobs = [one for one in report["pixel_state"]["sent"] if one.startswith("/jobs/")]
+    assert jobs == ["/jobs/text2image"], f"it generated as well as upscaled: {jobs}"
+    assert report["pixel_closed"], "the card stayed open over its own result"
+
+
+def test_an_unticked_card_asks_nothing():
+    """The one button means whatever is ticked, so with nothing ticked there is nothing to press:
+    a card that silently ran the model's pass would be a surprise paid for in minutes."""
+    opened = _run("image", "--run", "--pixel", "")
+    assert not opened["pixel_halves"]["ticks"]["pixel"], opened["pixel_halves"]
+    assert opened["pixel_halves"]["ask_disabled"], opened["pixel_halves"]
+    assert "/upscale" not in opened["pixel_state"]["sent"], opened["pixel_state"]["sent"]
+
+
+def test_both_ticks_make_one_job_and_no_room_for_a_factor():
+    """Both halves are one request whose pass list ends in the net at its native scale; that route
+    reads no factor, so the rail goes dead rather than moving a number nothing will honour."""
+    report = _run("image", "--run", "--refine", "steps=6,model=RealESRGAN")
+    halves = report["refine_state"]["refine_halves"]
+    assert halves["rail_dead"], halves
+    assert not halves["fields"]["steps"], f"the ticked half had its boxes disabled: {halves}"
+    assert not halves["fields"]["net"], halves
+    assert not halves["ask_disabled"], halves
+    sent = report["refine_state"]["sent"]["/jobs/text2image"]
+    assert sent["upscale"] is True and sent["refine_steps"] == 6, sent
+    assert sent["pixel_upscaler"] == "RealESRGAN", sent
+    assert "/upscale" not in report["refine_state"]["sent"], "it went twice, on two routes"
+
+
+def test_the_model_half_is_offered_only_to_a_model_that_can_run_it():
+    """`capabilities.upscale` is the latent pass the resident model can run now, or False for one it
+    would have to fetch first. A tick for a pass the model does not have is an ask that ends in a
+    refusal, and for video the pixel half never exists either — so the card has nothing to ask."""
+    with_pass = _run("image", "--run", "--refine", "steps=4")
+    assert not with_pass["refine_state"]["refine_halves"]["ticks"]["model_disabled"]
+    sent = with_pass["refine_state"]["sent"]["/jobs/text2image"]
+    assert sent["upscale"] is True and sent["refine_steps"] == 4, sent
+    without = _run("video", "--run", "--refine", "steps=4")
+    assert without["refine_state"]["refine_halves"]["ticks"]["model_disabled"], without["refine_state"]["refine_halves"]
+    assert "/jobs/text2video" not in without["refine_state"]["sent"], without["refine_state"]["sent"]
+
+
 def test_the_upscale_card_offers_the_nets_that_are_installed():
     """A card offering only the server's choice cannot be asked for the net that was installed
     for the job — and the card is rebuilt whenever the flows are, so the pool arrives with it."""
     report = _run("image", "--run", "--refine", "steps=1")
-    assert report["refine_state"]["refine_nets"] == ["", "RealESRGAN"], (
-        report["refine_state"]["refine_nets"])
+    assert report["refine_state"]["refine_halves"]["nets"] == ["RealESRGAN"], (
+        report["refine_state"]["refine_halves"]["nets"])
 
 
 def test_a_container_the_browser_cannot_play_says_so_and_still_gives_the_file():

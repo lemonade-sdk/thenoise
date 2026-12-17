@@ -84,6 +84,9 @@ function startRun(prefix) {
     submit: run.submit(prefix, body),
     body,
     btn: $(prefix + 'run'),
+    /* The ask over the picture acts on the same stage and the same job, so it waits with the
+       rest: a second job while one is running has nothing to answer from but the first one's id. */
+    also: [$(prefix + 'upscale')],
     cancelBtn: $(prefix + 'cancel'),
     timerEl: prefix + 'timer',
     timerTextEl: prefix + 'timer_text',
@@ -116,29 +119,65 @@ function showRefine(prefix, open) {
   if (shown) {
     fillNets($(prefix + 'pixel_upscaler'), upscalerPool);
     sayRefineSize(prefix);
+    paintRefineAsk(prefix);
   }
 }
 
+/* Which half of the card a flow may show. The stylesheet hides the same two things, and these are
+   the rules it copies: a pixel net works on any picture, so only the picture flow asks for one,
+   and the latent pass is a model's to run or not. */
+const pixelOffered = (prefix) => mediumOf(prefix) === 'image';
+const latentOffered = () => !!MODEL_CAPS.upscale;
+
+const refineOn = (prefix) => latentOffered() && $(prefix + 'refine_on').checked;
+const pixelWanted = (prefix) => pixelOffered(prefix) && $(prefix + 'pixel_on').checked;
+
 function fillNets(box, names) {
+  /* A pixel pass needs a net named: `/upscale` refuses an empty one, and the job route reads an
+     empty one as no pixel pass at all. So the menu lists the installed nets and starts on the first
+     of them — there is no answer either route would give to "whatever you like". */
   const chosen = box.value;
-  box.innerHTML = `<option value="">server default</option>`
-    + names.map(one => `<option value="${one.replace(/\.safetensors$/, '')}">${one}</option>`)
-      .join('');
-  if (names.some(one => one.replace(/\.safetensors$/, '') === chosen)) box.value = chosen;
+  const short = names.map(one => one.replace(/\.safetensors$/, ''));
+  box.innerHTML = names.map((one, i) => `<option value="${short[i]}">${one}</option>`).join('');
+  box.value = short.includes(chosen) ? chosen : (short[0] || '');
+  box.disabled = !names.length;
 }
 
-/* The net's own scale is what a refine of a latent gets — a job carries no factor of its own, so
-   the card states the size rather than offering a knob the wire has not. Left to the server to
-   choose, the scale is not known here, and a number this page made up would be read as an answer. */
-function sayRefineSize(prefix) {
+/* One button, and what it does is what is ticked. Neither ticked asks nothing, so it cannot be
+   pressed; both ticked is one job whose pass list ends in the net at its native scale, which is why
+   the factor rail goes dead there rather than moving a number no route will read. */
+function paintRefineAsk(prefix) {
+  $(prefix + 'refine_on').disabled = !latentOffered();
+  $(prefix + 'pixel_on').disabled = !pixelOffered(prefix);
+  $(prefix + 'refine_run').disabled = !(refineOn(prefix) || pixelWanted(prefix));
+  $(prefix + 'refine_scale_range').disabled = refineOn(prefix) || !pixelWanted(prefix);
+  /* A half that is not ticked keeps its fields out of the way: they answer nothing, and a live box
+     there promises the number inside it will be read. */
+  for (const part of ['refine_steps', 'refine_denoise']) {
+    $(prefix + part).disabled = !refineOn(prefix);
+    $(prefix + part).title = refineOn(prefix) ? '' : 'tick Refine the picture first';
+  }
   const net = $(prefix + 'pixel_upscaler');
+  net.disabled = !pixelWanted(prefix) || !upscalerPool.length;
+  net.title = pixelWanted(prefix) ? '' : 'tick Upscale the picture first';
+  sayRefineSize(prefix);
+}
+
+function sayRefineSize(prefix) {
   const media = $(prefix + 'media');
-  const scale = upscalerScales[net.value];
-  $(prefix + 'refine_res').textContent = scale && media.naturalWidth
+  const range = $(prefix + 'refine_scale_range');
+  const native = upscalerScales[$(prefix + 'pixel_upscaler').value];
+  range.max = native || range.max;
+  if (Number(range.value) > Number(range.max)) range.value = range.max;
+  const factor = refineOn(prefix) ? native : (Number(range.value) || 1);
+  $(prefix + 'refine_scale_min').textContent = range.min;
+  $(prefix + 'refine_scale_max').textContent = range.max;
+  paintRange(range);
+  $(prefix + 'refine_res').textContent = factor && media.naturalWidth
     ? `${media.naturalWidth} × ${media.naturalHeight} → `
-      + `${Math.round(media.naturalWidth * scale)} × ${Math.round(media.naturalHeight * scale)}`
+      + `${Math.round(media.naturalWidth * factor)} × ${Math.round(media.naturalHeight * factor)}`
     : '';
-  $(prefix + 'refine_pool').classList.toggle('hidden', net.options.length > 1);
+  $(prefix + 'refine_pool').classList.toggle('hidden', upscalerPool.length > 0);
 }
 
 function refineBody(prefix) {
@@ -147,37 +186,71 @@ function refineBody(prefix) {
      last. A seed left to chance would answer a different picture every press, so the seed that
      made this result stands in when the form does not carry one. */
   const body = runOf(prefix).body(prefix);
-  /* The cleaning belongs to the latent that made *this* picture, so its seed rides along even if
-     the form has gone back to chance — otherwise every press answers someone else's image. */
   const made = (stageOf(prefix).meta || {}).seed;
   if (made !== undefined && made !== null) body.seed = made;
   body.upscale = true;
-  for (const [part, key] of [['refine_steps', 'refine_steps'],
-                             ['refine_denoise', 'refine_denoise'],
-                             ['pixel_upscaler', 'pixel_upscaler']]) {
+  for (const part of ['refine_steps', 'refine_denoise']) {
     const asked = $(prefix + part).value;
-    if (asked !== '') body[key] = key === 'pixel_upscaler' ? asked : Number(asked);
+    if (asked !== '') body[part] = Number(asked);
   }
+  if (pixelWanted(prefix)) body.pixel_upscaler = $(prefix + 'pixel_upscaler').value;
   return body;
 }
 
-/* The Upscale button over the picture: the same settings, plus the cleaning, on the route the
-   form answers to — refining an edit is still an edit. */
-function startRefine(prefix) {
-  const body = refineBody(prefix);
+/* The pixel half alone asks nothing of the loaded model: it takes the bytes being shown, as they
+   are, to the route that only runs a net over them, and that is the one route where a factor
+   between 1 and the net's scale is honoured. Re-encoding them here would make the card answer a
+   slightly different picture from the one on the stage. */
+async function startRefinePixel(prefix) {
+  const st = stageOf(prefix);
+  const net = $(prefix + 'pixel_upscaler').value;
+  if (!st.url) return;
+  if (!net) {
+    setTimer(prefix + 'timer', prefix + 'timer_text', 'error', 'error: no net in the pool');
+    return;
+  }
+  const media = await readMediaFile(await (await fetch(st.url)).blob());
+  if (!media) {
+    setTimer(prefix + 'timer', prefix + 'timer_text', 'error', 'error: nothing to upscale');
+    return;
+  }
+  const body = {image_b64: media.b64, upscale_factor: Number($(prefix + 'refine_scale_range').value),
+                pixel_upscaler: net};
   showRefine(prefix, false);
-  runQueuedJob({
-    job: stageOf(prefix).job,
-    submit: runOf(prefix).submit(prefix, body),
-    body,
+  await runWithBusy({
     btn: $(prefix + 'refine_run'),
-    cancelBtn: $(prefix + 'cancel'),
+    also: [$(prefix + 'upscale')],
+    settle: () => paintRefineAsk(prefix),
     timerEl: prefix + 'timer',
     timerTextEl: prefix + 'timer_text',
-    progress: progressOf(prefix),
-    onArtifact: async (blob, status) =>
-      showArtifact(prefix, blob, await runOf(prefix).meta(prefix, blob, status, body)),
+    request: () => postJSON('/upscale', body),
+    onSuccess: async (blob) =>
+      showArtifact(prefix, blob, await decodeMeta(blob, 'upscale_data')),
   });
+}
+
+/* The ask, on the route what is ticked belongs to. */
+function startRefine(prefix) {
+  if (refineOn(prefix)) {
+    const body = refineBody(prefix);
+    showRefine(prefix, false);
+    runQueuedJob({
+      job: stageOf(prefix).job,
+      submit: runOf(prefix).submit(prefix, body),
+      body,
+      btn: $(prefix + 'refine_run'),
+      also: [$(prefix + 'upscale')],
+      settle: () => paintRefineAsk(prefix),
+      cancelBtn: $(prefix + 'cancel'),
+      timerEl: prefix + 'timer',
+      timerTextEl: prefix + 'timer_text',
+      progress: progressOf(prefix),
+      onArtifact: async (blob, status) =>
+        showArtifact(prefix, blob, await runOf(prefix).meta(prefix, blob, status, body)),
+    });
+    return;
+  }
+  if (pixelWanted(prefix)) startRefinePixel(prefix);
 }
 
 function bindFlow(prefix) {
@@ -200,8 +273,12 @@ function bindFlow(prefix) {
   $(prefix + 'run').addEventListener('click', () => startRun(prefix));
   if (hasStageAction(prefix, 'upscale')) {
     $(prefix + 'upscale').addEventListener('click', () => showRefine(prefix));
-    $(prefix + 'pixel_upscaler').addEventListener('change', () => sayRefineSize(prefix));
     $(prefix + 'refine_hide').addEventListener('click', () => showRefine(prefix, false));
+    for (const tick of ['refine_on', 'pixel_on']) {
+      $(prefix + tick).addEventListener('change', () => paintRefineAsk(prefix));
+    }
+    $(prefix + 'pixel_upscaler').addEventListener('change', () => sayRefineSize(prefix));
+    $(prefix + 'refine_scale_range').addEventListener('input', () => sayRefineSize(prefix));
     $(prefix + 'refine_run').addEventListener('click', () => startRefine(prefix));
   }
   $(prefix + 'cancel').addEventListener('click', () => cancelJob(st.job, $(prefix + 'cancel')));
@@ -304,6 +381,9 @@ async function applyModelState() {
   }
   const hasModel = models !== null && models.length > 0;
   MODEL_CAPS = caps;
+  /* Whether the model half of the Upscale card exists at all. A model reports `upscale` as the
+     latent pass it can run now, or False for one it would have to fetch first. */
+  document.body.classList.toggle('refines_latent', !!caps.upscale);
   const video = caps.video || null;
   const mesh = caps.mesh || null;
   document.body.classList.toggle('rgba_out', (modelHealth?.pixel_channels || 3) > 3);
@@ -394,6 +474,19 @@ function applyUpscalerDefaults() {
   if (scale) $('u_factor').value = scale;
   clampSlider($('u_factor'), ($('upscaler_model').value ? upscalerScales[$('upscaler_model').value] : 0) || 2);
   updateUpscaleFactor();
+  paintUpscaleReady();
+}
+
+/* Until a picture is on this view there is nothing to enlarge, so the net and its rail wait for it
+   rather than offering a drag that answers nothing. The reason rides in the title, because a dead
+   control with no word on it reads as a page that has stopped. */
+function paintUpscaleReady() {
+  const asked = !!uInputB64;
+  for (const id of ['u_factor', 'upscaler_model']) {
+    $(id).disabled = !asked;
+    $(id).title = asked ? '' : 'drop a picture to enlarge first';
+  }
+  $('u_factor').closest('.slide-track').classList.toggle('inert', !asked);
 }
 
 function renderUpscaleInfo() {

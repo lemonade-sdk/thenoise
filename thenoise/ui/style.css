@@ -311,7 +311,7 @@ body {
 .seg-cell,
 .res-chip {
   flex: 1;
-  min-height: 28px;
+  min-height: 35px;
   border: none;
   background: none;
   border-radius: 6px;
@@ -412,14 +412,16 @@ body {
 .ctrl {
   background: var(--panel-2);
   color: var(--dim);
-  border: 1px solid var(--border);
+  /* Not a box: the fields around it carry the only line. Dropping the declaration would leave the
+     browser's own button border standing in, which reads as a heavier frame than the one removed. */
+  border: none;
   border-radius: var(--r-field);
   cursor: pointer;
 }
 
 .ctrl:hover {
   color: var(--text);
-  border-color: var(--faint);
+  background: var(--input);
 }
 
 /* The rail runs the height of the window and holds only what is being decided; the bar --
@@ -965,7 +967,9 @@ button.hint {
 .sidebar input:not([type=range]):not([type=checkbox]),
 .sidebar textarea,
 .sidebar select,
-.refine input:not([type=range]),
+/* A tick is a switch, not a field: without the exclusion the row's control is stretched to the
+   card's width and pushed past its edge. */
+.refine input:not([type=range]):not([type=checkbox]),
 .refine select {
   /* surface2 on the rail's surface, so a field is one step up rather than a hole cut in
      the panel. */
@@ -1027,12 +1031,16 @@ body.light .sidebar select {
   line-height: 1.4;
 }
 
-.sidebar textarea#prompt {
+/* Both media carry paragraphs, so both get the same room; the negative is shorter but no longer a
+   single line. The ids name the prompt fields of each flow, and the LoRA box shares their class. */
+.sidebar textarea#prompt,
+.sidebar textarea#video_prompt {
   min-height: 240px;
   font-size: .95rem;
 }
 
-.sidebar textarea#negative_prompt {
+.sidebar textarea#negative_prompt,
+.sidebar textarea#video_negative_prompt {
   min-height: 96px;
 }
 
@@ -1063,11 +1071,15 @@ body.light .sidebar select {
   padding: .14rem .55rem;
 }
 
-/* The two tool views end in their one action, pinned to the foot of the rail as the mockups draw
-   it: the fields above scroll, the ask does not wander. */
+/* The two tool views end in their one action, and it stays where the hand left it: the fields above
+   scroll past it, the ask does not. Flush with the foot of the rail, because a pinned thing that
+   floats an inch above the edge reads as an element that has not finished arriving. */
 .view .sidebar > .btn {
+  position: sticky;
+  bottom: 0;
   margin-top: auto;
   width: 100%;
+  z-index: 3;
 }
 
 /* The accent and the rail are drawn by the wrapper, inset by half a knob on each side, because
@@ -1231,7 +1243,10 @@ input[type=range]:hover::-webkit-slider-thumb {
 }
 
 .btn:disabled {
-  opacity: .45;
+  /* A muted fill rather than transparency: the ask pinned at the foot of the rail stands over the
+     fields it scrolls past, and a see-through one lets them read through the words. */
+  background: var(--input);
+  color: var(--faint);
   cursor: default;
 }
 
@@ -1680,11 +1695,11 @@ body.rgba_out .art img {
   bottom: 3.2rem;
   transform: translateX(-50%);
   z-index: 6;
-  width: min(22rem, calc(100% - 3rem));
+  width: min(30rem, calc(100% - 4rem));
   display: flex;
   flex-direction: column;
-  gap: .8rem;
-  padding: .9rem 1rem 1rem;
+  gap: 1.15rem;
+  padding: 1.15rem 1.3rem 1.3rem;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -1715,6 +1730,51 @@ body.rgba_out .art img {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: .7rem;
+}
+
+/* The two asks are named before they are offered, in the accent, so the tick under each reads as
+   belonging to that name rather than to the card. */
+/* The boxes of a half nobody ticked must read as waiting, not merely uncoloured: at their default
+   they are almost indistinguishable from live ones, and a number typed into one is a number lost. */
+.refine input:disabled,
+.refine select:disabled {
+  opacity: .45;
+  color: var(--faint);
+}
+
+/* The factor rail spans the card like the menu and the boxes above it: a span tracks its content
+   unless it is told to fill the column. */
+.refine .slide,
+.refine .slide-track {
+  display: block;
+  width: 100%;
+}
+
+.refine-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Each half of the card is a job of its own and ends in its own button. The line between them is a
+   seam rather than a frame: two answers to one question, not two boxes. */
+.refine-half {
+  display: flex;
+  flex-direction: column;
+  gap: .7rem;
+}
+
+.refine-half + .refine-half {
+  border-top: 1px solid var(--border);
+  padding-top: .9rem;
+}
+
+/* What cannot be done is not offered. A pixel net works on any picture, so that half belongs to
+   the picture flow alone; the latent half needs a model that reports the pass, and for video the
+   latent half is all the stage's action ever was. These copy pixelOffered() and latentOffered(). */
+body:not(.refines_latent) .refine-latent,
+#flow-video .refine-pixel,
+body:not(.refines_latent) #video_upscale {
+  display: none;
 }
 
 /* A button that pairs with a gold one must not be gold as well: .btn wins over a bare .ctrl. */
@@ -1835,6 +1895,14 @@ body.rgba_out .art img {
   display: flex;
 }
 
+/* A kind's own options stack with the same air as the rail's fields — two of them touching reads
+   as one control, and one of them is a tick that belongs to neither neighbour. */
+.opts {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
 .res-set {
   display: flex;
   flex-direction: column;
@@ -1851,7 +1919,10 @@ body.rgba_out .art img {
    their bottom edge — otherwise it floats at the top of the row, off the boxes it belongs to. */
 .swap {
   align-self: flex-end;
-  width: 2.2rem;
+  /* Between two fields, so it wears their line and their corner rather than the frameless fill
+     every other control got: a plain square there reads as a gap in the row. */
+  border: 1px solid var(--border);
+  width: var(--field-h);
   height: var(--field-h);
   flex: none;
   padding: 0;
@@ -1862,7 +1933,7 @@ body.rgba_out .art img {
 
 .swap:hover {
   color: var(--accent);
-  border-color: var(--accent);
+  border-color: var(--faint);
 }
 
 .lora-field {

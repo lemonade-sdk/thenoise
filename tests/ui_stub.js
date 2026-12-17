@@ -8,6 +8,9 @@ const HEALTH = {
           recipe: 'builtin.image', pixel_channels: 3, models: [{name: 'image-a'}],
           samplers: ['euler', 'dpmpp_2m'], defaults: {steps: 28, width: 1024, height: 1024},
           capabilities: {image: {i2i: true}, kv_cache: true,
+                         /* The latent pass this model can run right now — what the model half of
+                            the Upscale card is offered on. */
+                         upscale: {name: 'builtin.image-a.refine'},
                          ref_methods: ['index', 'index_timestep_zero'],
                          attention_methods: ['auto', 'full', 'optimized']}},
   video: {model_state: 'loaded', engine: 'a-video-engine', medium: 'video',
@@ -21,6 +24,8 @@ const HEALTH = {
           recipe: 'builtin.image-other', pixel_channels: 3, models: [{name: 'image-b'}],
           samplers: ['euler'], defaults: {steps: 40},
           capabilities: {image: {}, attention_methods: ['auto']}},
+  /* No `upscale`: this one would have to fetch a pass before running it, so the card's model half
+     and the video stage's action are not offered. */
   mesh: {model_state: 'loaded', engine: 'a-shape-engine', medium: 'mesh',
          recipe: 'builtin.mesh', pixel_channels: 3, models: [{name: 'mesh-a'}],
          defaults: {steps: 30, seed: 42},
@@ -49,7 +54,14 @@ const ROUTES = {
      loaded: false, components: {main: {present: true}}, defaults: {}}]},
   '/controlmaps': {controlmaps: {canny: ['sketchkiste-sdxl-dldweights-canny'],
     lineart: ['skip-xl-lineart'], depth: ['depth-anything-pro-sdxl']},
-    defaults: {}, detectors: ['canny', 'lineart', 'depth'], options: {}, missing: {}},
+    defaults: {}, detectors: ['canny', 'lineart', 'depth'],
+    /* The depth kind's request fields, in the order its dataclass declares them — the page stacks
+       them exactly as served, so the choice comes before the tick. */
+    options: {depth: [
+      {name: 'colormap', label: 'Colormap', type: 'select', default: 'gray',
+       choices: ['gray', 'turbo'], help: 'paint the depth field'},
+      {name: 'invert', label: 'Invert (near = dark)', type: 'boolean', default: false,
+       help: 'swap near/far'}]}, missing: {}},
 };
 
   const job = {status: 'completed', model: 'image-a',

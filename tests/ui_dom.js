@@ -30,6 +30,7 @@ const TAP = args.includes('--tap') ? args[args.indexOf('--tap') + 1] : null;
    cleaning, which is the whole promise of the panel. */
 const REFINE = args.includes('--refine') ? args[args.indexOf('--refine') + 1] : null;
 const DETACH = args.includes('--detach') ? args[args.indexOf('--detach') + 1] : null;
+const PIXEL = args.includes('--pixel') ? args[args.indexOf('--pixel') + 1] : null;
 const KNOB = args.includes('--knob') ? Number(args[args.indexOf('--knob') + 1]) : null;
 /* Steps through the top bar: `--view upscale,generate` leaves for a tool and comes back. */
 const VIEW = args.includes('--view') ? args[args.indexOf('--view') + 1].split(',') : null;
@@ -63,7 +64,9 @@ const reply = (body) => Promise.resolve({
 window.fetch = (url, init) => {
   const where = String(url);
   requests.push(where);
-  if (init && init.body && /^\/jobs/.test(where)) {
+  /* Every request body is kept: a setting that never reaches the wire is a setting the page only
+     pretends to have, and the pixel half answers on a route that is not a job. */
+  if (init && init.body) {
     try { sent[where] = JSON.parse(init.body); } catch (e) { sent[where] = String(init.body); }
   }
   if (where === '/jobs/job-1') {
@@ -160,6 +163,14 @@ process.on('unhandledRejection', (reason) => {
 
 /* One eval: separate calls share no lexical scope, the page's scripts do. The tail hands over
    what a later eval could not see, so the app itself exports nothing. */
+/* A tick a person would have pressed, events and all: the card decides what its button means when
+   the tick changes, so writing `.checked` in silence is not the same as asking. */
+function tickHalf(p, which) {
+  const box = $(p + which);
+  box.checked = true;
+  box.dispatchEvent(new window.Event('change', {bubbles: true}));
+}
+
 const HARNESS = '\nObject.assign(window, {FLOWS, FIELDS, PANES, applyModelState, showView, slotFiles, slotClear, showClip, clipWords});';
 listening = true;
 try {
@@ -253,6 +264,25 @@ function state() {
     status: $(window.FLOWS[MEDIUM].prefix + 'timer_text').textContent.trim(),
     /* The nets the upscale card offers: an installed pool the card does not show is a card
        that cannot do the one thing it is for. */
+    refine_halves: (() => {
+      const p = window.FLOWS[MEDIUM].prefix;
+      /* A flow whose stage has no ask of this kind draws no card at all: say so rather than
+         reading a control that was never built. */
+      if (!$(p + 'refine')) return null;
+      const range = $(p + 'refine_scale_range');
+      return {latent_offered: doc.body.classList.contains('refines_latent'),
+              nets: [...($(p + 'pixel_upscaler') || {options: []}).options].map(o => o.value),
+              net_disabled: !!$(p + 'pixel_upscaler').disabled,
+              ticks: {model: $(p + 'refine_on').checked, model_disabled: $(p + 'refine_on').disabled,
+                      pixel: $(p + 'pixel_on').checked, pixel_disabled: $(p + 'pixel_on').disabled},
+              ends: range ? [range.min, range.max] : null,
+              factor: range ? range.value : null,
+              rail_dead: !!range.disabled,
+              fields: {steps: $(p + 'refine_steps').disabled,
+                       steps_why: $(p + 'refine_steps').title,
+                       net: $(p + 'pixel_upscaler').disabled},
+              ask_disabled: $(p + 'refine_run').disabled};
+    })(),
     refine_nets: [...($(window.FLOWS[MEDIUM].prefix + 'pixel_upscaler') || {options: []})
       .options].map((one) => one.value),
     /* The detect row of the control-map rail: every kind the server can extract for. */
@@ -618,15 +648,41 @@ function state() {
     for (const part of REFINE.split(',')) {
       const [key, value] = part.split('=');
       /* `model=` and the two refine knobs belong to the panel; anything else is written to the
-         form the picture is answered from, which is what makes the seed travel with it. */
+         form the picture is answered from, which is what makes the seed travel with it. Naming a
+         net or sizing the cleaning ticks the half it belongs to, as a person would. */
       const box = key === 'model' ? $(p + 'pixel_upscaler')
         : key === 'seed' ? $(p + 'seed') : $(p + `refine_${key}`);
       box.value = value;
+      if (key === 'model') tickHalf(p, 'pixel_on');
+      if (key === 'steps' || key === 'denoise') tickHalf(p, 'refine_on');
     }
     $(`${p}refine_run`).click();
     await wait(1200);
     report.refine_closed = box.classList.contains('hidden');
     report.refine_state = state();
+  }
+  if (PIXEL !== null) {
+    const p = window.FLOWS[MEDIUM].prefix;
+    const box = $(`${p}refine`);
+    $(`${p}upscale`).click();
+    report.pixel_opened = !box.classList.contains('hidden');
+    /* `--pixel ""` opens the card and ticks nothing, which is the state the ask must refuse. */
+    if (PIXEL) tickHalf(p, 'pixel_on');
+    for (const part of PIXEL.split(',').filter(one => one !== '')) {
+      const [key, value] = part.split('=');
+      const target = key === 'model' ? $(p + 'pixel_upscaler') : $(p + 'refine_scale_range');
+      target.value = value;
+      target.dispatchEvent(new doc.defaultView.Event(
+        key === 'model' ? 'change' : 'input', {bubbles: true}));
+    }
+    report.pixel_halves = state().refine_halves;
+    $(`${p}refine_run`).click();
+    /* Read before the answer lands: the ask over the picture must be put away for the duration,
+       or a second press pays for the same minutes again. */
+    report.while_running = $(p + 'upscale').disabled;
+    await wait(600);
+    report.pixel_closed = box.classList.contains('hidden');
+    report.pixel_state = state();
   }
   if (FOCUS) {
     const box = $(window.FLOWS[MEDIUM].prefix + 'lora_specs');

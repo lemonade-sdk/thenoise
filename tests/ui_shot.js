@@ -25,6 +25,12 @@ const HEIGHT = Number(process.env.SHOT_HEIGHT || 800);
    and shape. */
 const SCENES = {
   /* What the form looks like before anything is asked of it. */
+  /* The rail part-way down its own scroll, to see what the pinned ask leaves visible. */
+  scrolled: async (page, P) => {
+    await page.evaluate(() => {
+      document.querySelector('.flow:not(.hidden) .sidebar').scrollTop = 520;
+    });
+  },
   idle: async () => {},
   sampling: async (page, P) => { await page.click(`#${P}tab_sampling`); },
   post: async (page, P) => { await page.click(`#${P}tab_post`); },
@@ -79,6 +85,18 @@ const SCENES = {
     await page.waitForFunction((id) => !document.getElementById(id).disabled,
       {timeout: 8000}, `${P}download`);
     await page.click(`#${P}upscale`);
+    await page.evaluate((one) => {
+      const tick = document.getElementById(one + 'pixel_on');
+      tick.checked = true;
+      tick.dispatchEvent(new Event('change', {bubbles: true}));
+    }, P);
+    const box = await page.evaluate((one) => {
+      const card = document.getElementById(one + 'refine');
+      const r = card.getBoundingClientRect();
+      const kids = [...card.children].map((el) => [el.className, Math.round(el.getBoundingClientRect().width), el.textContent.trim().slice(0, 30)]);
+      return {r: [r.left, r.top, r.width, r.height].map(Math.round), kids};
+    }, P);
+    console.log('CARD ' + JSON.stringify(box));
   },
   /* A job in flight: the bar, the stage's own placeholder, the cancel control. */
   running: async (page, P) => {
@@ -103,6 +121,15 @@ const SCENES = {
   /* The two tool views, which the same mockups cover under other names. */
   upscale: async (page) => { await page.click('[data-tab="upscale"]'); },
   maps: async (page) => { await page.click('[data-tab="controlmap"]'); },
+  /* A kind's own options, in the order the server declares them: the choice, then the tick. */
+  mapopts: async (page) => {
+    await page.click('[data-tab="controlmap"]');
+    await page.evaluate(() => {
+      const row = document.getElementById('cm_type').closest('.seg');
+      const cell = [...row.querySelectorAll('.seg-cell')].find((one) => one.dataset.value === 'depth');
+      cell.click();
+    });
+  },
   /* The preference menu, since half its contents are toggles. */
   /* A swap in flight: the zone that says which weights are being read, and the way out. */
   swapping: async (page) => {

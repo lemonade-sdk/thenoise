@@ -886,9 +886,12 @@ function clearProgress(els) {
   $(els.bar).style.width = '0';
 }
 
-async function withBusy({ btn, overlay, timerEl, timerTextEl }, work) {
+async function withBusy({ btn, also = [], overlay, timerEl, timerTextEl, settle }, work) {
   const set = (state, text) => setTimer(timerEl, timerTextEl, state, text);
-  btn.disabled = true;
+  /* Everything that could start this ask again is put away for the duration, not only the button
+     that was pressed: the card and the icon over the picture start the same job. */
+  const asked = [btn, ...also];
+  for (const one of asked) one.disabled = true;
   if (overlay) overlay.classList.remove('hidden');
   const start = Date.now();
   const elapsed = () => ((Date.now() - start) / 1000).toFixed(1) + 's';
@@ -902,29 +905,38 @@ async function withBusy({ btn, overlay, timerEl, timerTextEl }, work) {
   } finally {
     clearInterval(clock);
     if (overlay) overlay.classList.add('hidden');
-    btn.disabled = false;
+    for (const one of asked) one.disabled = false;
+    /* An ask whose enabled state follows what is ticked says so again, rather than coming back
+       pressable with nothing asked. */
+    if (settle) settle();
   }
 }
 
 async function runQueuedJob({ job, submit, body, btn, cancelBtn, overlay,
                               timerEl, timerTextEl, progress, onArtifact }) {
+  let id = null;
   try {
     await withBusy({ btn, overlay, timerEl, timerTextEl }, async (elapsed) => {
-      job.id = (await postJSONData(submit, body)).id;
+      /* The id is kept in this run's own hand. `job` is shared and published for Cancel, so reading
+         it back after a wait can name someone else's job — or none, once that one has finished and
+         cleared it — which is how a finished run came to ask for /jobs/null. */
+      id = (await postJSONData(submit, body)).id;
+      job.id = id;
       cancelBtn.disabled = false;
       setProgress(progress, { stage: 'queued' });
-      const status = await pollJob(job.id, (p) => setProgress(progress, p));
+      const status = await pollJob(id, (p) => setProgress(progress, p));
       if (status.status === 'canceled') return { state: 'error', text: STAGE_WORDS.canceled };
       if (status.status !== 'completed') {
         throw new Error(status.error || STAGE_WORDS[status.status] || status.status);
       }
-      const res = await fetchOrGone('/jobs/' + job.id + '/content', undefined, PATIENCE);
+      const res = await fetchOrGone('/jobs/' + id + '/content', undefined, PATIENCE);
       if (!res.ok) throw new Error('downloading the result failed: ' + await errorMessage(res));
       await onArtifact(await res.blob(), status);
       return { state: 'done', text: elapsed() };
     });
   } finally {
-    job.id = null;
+    /* Only this run's own claim is dropped: a second ask that is still going owns `job` by now. */
+    if (job.id === id) job.id = null;
     cancelBtn.disabled = true;
     clearProgress(progress);
   }

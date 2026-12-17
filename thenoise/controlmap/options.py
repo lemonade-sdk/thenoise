@@ -96,10 +96,12 @@ class DepthOptions(ControlMapOptions):
 
     kind: ClassVar[str] = "depth"
 
-    invert: bool = option(False, label="Invert (near = dark)", help="swap near/far")
+    # The choice first, the tick after it: the colormap is what a person comes here to set, and the
+    # order these are declared in is the order the web UI stacks them.
     colormap: str = option(
         "gray", label="Colormap", choices=COLORMAPS,
         help="paint the depth field as grayscale or as the turbo rainbow")
+    invert: bool = option(False, label="Invert (near = dark)", help="swap near/far")
 
 
 @dataclass
