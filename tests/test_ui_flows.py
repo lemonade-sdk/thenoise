@@ -336,6 +336,10 @@ def test_a_model_that_cannot_edit_loses_the_dropzone():
     assert "refs" not in _tab(report["after_switch"], "image", "main")["fields"]
 
 
+#: What each medium delivers when nobody has touched the row: its own container leads the list.
+DEFAULT_FORMAT = {"image": "png", "video": "mp4", "mesh": "glb"}
+
+
 def test_the_format_selector_offers_the_containers_the_writers_have():
     """A medium whose list drifted from its encoder offers a format the server then refuses. The
     options are read off the mounted select, so the page is checked rather than its source."""
@@ -345,9 +349,10 @@ def test_the_format_selector_offers_the_containers_the_writers_have():
 
     for medium, writers in (("image", IMAGE_ENCODERS), ("video", VIDEO), ("mesh", MESH)):
         offered = _first(medium)["formats"]
-        assert offered[0] == "", offered      # a choice to leave it to the server
-        assert offered[1:], f"{medium} offers no container at all"
-        assert set(offered[1:]) <= set(writers), (medium, offered, list(writers))
+        assert "" not in offered, offered     # a container is always chosen, never left to chance
+        assert offered, f"{medium} offers no container at all"
+        assert offered[0] == DEFAULT_FORMAT[medium], offered
+        assert set(offered) <= set(writers), (medium, offered, list(writers))
 
 
 def test_a_running_job_reports_the_rate_it_measured_and_no_forecast():
@@ -356,8 +361,14 @@ def test_a_running_job_reports_the_rate_it_measured_and_no_forecast():
     pace = _run("image", "--run")["after_run"]["pace"]
     assert not pace["shown"], "the progress row stayed up after the job ended"
     assert "/12" in pace["label"], pace["label"]
-    assert "it/s" in pace["label"], pace["label"]
+    assert "s/it" in pace["label"], pace["label"]
     assert "left" not in pace["label"], f"a forecast was promised: {pace['label']}"
+
+
+def test_the_lora_field_sits_after_the_seed_it_belongs_to():
+    """LoRA is scoped by the run the seed starts, so reading the pane top to bottom should meet
+    the seed first — a pane that lists its groups the other way round puts weights above intent."""
+    assert _first("image")["lora_after_seed"]
 
 
 def test_the_detect_row_offers_every_kind_the_server_can_extract_for():

@@ -849,7 +849,7 @@ function pace(els, step) {
   const seconds = (now - els.watched.now) / 1000;
   const done = step - els.watched.step;
   if (done <= 0 || seconds <= 0) return '';
-  return ` · ${(done / seconds).toFixed(1)} it/s`;
+  return ` · ${(seconds / done).toFixed(2)} s/it`;
 }
 
 function clearProgress(els) {

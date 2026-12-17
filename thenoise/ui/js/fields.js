@@ -33,8 +33,8 @@ const FIELDS = {
            check: WHOLE},
 
   output_format: {label: 'Format', group: 'output', tab: {default: 'main'}, kind: 'select',
-                  seg: true,
-                  options: {image: ['png', 'webp', 'avif'], video: ['webm', 'mp4', 'mkv'],
+                  seg: true, blank: false,
+                  options: {image: ['png', 'webp', 'avif'], video: ['mp4', 'webm', 'mkv'],
                             mesh: ['glb', 'obj', 'stl']}},
   scale: {label: 'Export scale', group: 'output', tab: {mesh: 'main'}, kind: 'real',
           step: 0.1, placeholder: '1'},
@@ -44,9 +44,9 @@ const FIELDS = {
             menu: [['lean', 0.5], ['standard', 1], ['detailed', 2]]},
 
   steps: {label: 'Steps', group: 'render', tab: {default: 'sampling'}, kind: 'int',
-          check: WHOLE, slide: {max: 50}},
+          check: WHOLE, slide: {max: 100}},
   guidance_scale: {label: 'Guidance', group: 'render', tab: {default: 'sampling'},
-                   kind: 'real', check: REAL, step: 0.1, slide: {max: 20}},
+                   kind: 'real', check: REAL, step: 0.1, slide: {max: 50}},
   sampler: {label: 'Sampler', group: 'sampler', tab: {default: 'sampling'}, kind: 'select'},
   flow_shift: {label: 'Flow shift', group: 'sampler', tab: {default: 'sampling'},
                kind: 'real', check: ABOVE, step: 'any', resolved: true},
@@ -155,8 +155,8 @@ function inputHtml(prefix, name) {
     return field.seg ? segHtml(attrs, `${id}_label`, choices) : menu(choices);
   }
   if (control === 'select') {
-    const choices = [['', field.blank || 'auto']]
-      .concat((forField(field.options, prefix) || []).map(one => [one, one]));
+    const lead = field.blank === false ? [] : [['', field.blank || 'auto']];
+    const choices = lead.concat((forField(field.options, prefix) || []).map(one => [one, one]));
     return field.seg ? segHtml(attrs, `${id}_label`, choices) : menu(choices);
   }
   if (control === 'text') return `<input type="text"${attrs} autocomplete="off">`;

@@ -257,6 +257,12 @@ function state() {
       .options].map((one) => one.value),
     /* The detect row of the control-map rail: every kind the server can extract for. */
     cm_kinds: [...doc.querySelectorAll('.cm-kinds .seg-cell')].map(one => one.textContent),
+    lora_after_seed: (() => {
+      const seed = $('seed');
+      const lora = $('lora_specs');
+      return !!seed && !!lora
+        && !!(seed.compareDocumentPosition(lora) & 4);   // DOCUMENT_POSITION_FOLLOWING
+    })(),
     /* What the resident block says about the model underneath its name. */
     resident_sub: $('model_resident_sub').textContent.trim(),
     /* The last line the progress row was allowed to say before the job ended. */

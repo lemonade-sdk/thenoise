@@ -5,7 +5,7 @@ const FLOWS = {
                       decoding: 'finishing the image' },
     tabs: [
       { id: 'main', label: 'Main', slots: ['refs'],
-        groups: ['lora', 'prompt', 'canvas', 'output'] },
+        groups: ['prompt', 'lora', 'canvas', 'output'] },
       { id: 'sampling', label: 'Sampling',
         groups: ['render', 'sampler', 'reference'] },
       { id: 'post', label: 'Post-processing', knobs: ['postprocess'] },
@@ -19,7 +19,7 @@ const FLOWS = {
                       encoding: 'writing the video' },
     tabs: [
       { id: 'main', label: 'Main', slots: ['first', 'last', 'guides'],
-        groups: ['lora', 'prompt', 'canvas', 'length', 'output'] },
+        groups: ['prompt', 'lora', 'canvas', 'length', 'output'] },
       { id: 'sampling', label: 'Sampling',
         groups: ['render', 'sampler', 'frames', 'reference'] },
     ],
@@ -30,7 +30,7 @@ const FLOWS = {
                       cutting: 'cutting the surface' },
     tabs: [
       { id: 'main', label: 'Main', slots: ['views'],
-        groups: ['lora', 'prompt', 'shape', 'output'] },
+        groups: ['prompt', 'lora', 'shape', 'output'] },
       { id: 'sampling', label: 'Sampling',
         groups: ['render', 'sampler'] },
       { id: 'cutting', label: 'Cutting', groups: ['surface'] },
