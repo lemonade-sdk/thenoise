@@ -597,21 +597,90 @@ const START_CARDS = [
   {view: 'controlmap', icon: 'layers', label: 'Map', title: 'Edges, depth or pose, out of a picture'},
 ];
 
+/* The welcome row under the asks: recipes of this app's own catalogue, chosen by hand, because
+   nothing on the server counts usage and the client guessing from its own history would be the
+   page inventing what is popular. `/models` lists recipes, so a family is the recipe directory
+   it came from (`family` = the directory name) — `h3image` and `h3video` are one house, hence
+   the same mark. */
+const START_SHELF = [
+  {family: 'moss-image', icon: 'moss'},
+  {family: 'qwen-image2.1', icon: 'qwen'},
+  {family: 'h3image', icon: 'minimax'},
+  {family: 'ideogram', icon: 'ideogram'},
+  {family: 'h3video', icon: 'minimax'},
+  {family: 'ltx2.5', icon: 'ltx'},
+];
+
+function shelfPick(models, family) {
+  /* INT8-ConvRot first — its own recipe, the smaller download and the faster run
+     (docs/lemonade.md) — then the Turbo recipe where the family has one, then the shortest
+     name, which is the base rather than an edit, ref2v or upscale spin of it. A family with no
+     INT8 sibling is offered plain rather than left out. */
+  const rank = (one) => (/-int8$/i.test(one.name) ? 0 : 2) + (/turbo/i.test(one.name) ? 0 : 1);
+  return models.filter(one => one.family === family)
+    .sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length)[0] || null;
+}
+
+function shelfTitle(entry) {
+  return entry.loaded ? `${entry.name} is the resident model`
+    : entry.downloaded ? `make ${entry.name} the resident model`
+      : `fetch ${entry.size_gb ? entry.size_gb + ' GB' : 'it'} and load ${entry.name}`;
+}
+
+/* The words a recipe's name carries that are not the model's name: how it is quantized, how it
+   is scheduled, how big it is. The row is where you recognise a model, so those go; the full
+   recipe name rides in the tile's title and in the chooser. */
+const SHELF_NOISE = /^(int8|convrot|turbo|sft|base|distilled|\d+steps?|\d+b)$/i;
+
+function shelfName(name) {
+  return name.split(/[-_ ]+/).filter(word => !SHELF_NOISE.test(word)).join('-');
+}
+
+async function renderShelf() {
+  const index = await fetchJSON('/models');
+  const picks = [];
+  for (const one of START_SHELF) {
+    const entry = shelfPick(((index || {}).models) || [], one.family);
+    if (entry) picks.push({entry, icon: one.icon});
+  }
+  const box = $('start_models');
+  if (!box) return;
+  $('start_shelf').classList.toggle('hidden', !picks.length);
+  /* What is already in store leads, so the first click loads rather than downloads. */
+  picks.sort((a, b) => Number(!!b.entry.downloaded) - Number(!!a.entry.downloaded));
+  box.innerHTML = picks.map(({entry, icon: key}) => `<button class="start-model" data-name="${
+    entry.name}" title="${entry.name} — ${shelfTitle(entry)}">
+    <span class="start-mark" style="-webkit-mask-image:url(static/img/models/${key}.svg);
+      mask-image:url(static/img/models/${key}.svg)"></span>
+    <span class="start-model-name">${shelfName(entry.name)}</span>
+  </button>`).join('');
+  for (const btn of box.querySelectorAll('.start-model')) {
+    const found = picks.find(one => one.entry.name === btn.dataset.name);
+    /* The swap's progress block lives in the chooser, so the chooser opens: one mechanism for
+       fetching and loading a model, entered from two places. */
+    btn.addEventListener('click', () => { openPanel(); loadModel(found.entry); });
+  }
+}
+
 function initIntents() {
   $('start').innerHTML = `<img class="start-logo" src="static/logo.png"
     alt="TheNoise" title="TheNoise">
     <div class="start-ask">What do you want to make?</div>
-    <div class="start-cards">${START_CARDS.map((one) => `<button class="start-card ctrl"${
-      one.intent ? ` data-intent="${one.intent}"` : ` data-view="${one.view}"`} ${
+    <div class="start-cards">${START_CARDS.map((one) => `<button class="start-card ctrl ask-${
+      one.intent || one.view}"${one.intent ? ` data-intent="${one.intent}"` : ` data-view="${one.view}"`} ${
       one.title ? `title="${one.title}"` : ''}>
       ${icon(one.icon)}<span>${one.label}</span>
-    </button>`).join('')}</div>`;
+    </button>`).join('')}</div>
+    <div class="start-shelf hidden" id="start_shelf">
+      <div class="start-models" id="start_models"></div>
+    </div>`;
   for (const btn of $('start').querySelectorAll('[data-intent]')) {
     btn.addEventListener('click', () => chooseModel(btn.dataset.intent));
   }
   for (const btn of $('start').querySelectorAll('[data-view]')) {
     btn.addEventListener('click', () => showView(btn.dataset.view));
   }
+  renderShelf();
 }
 
 /* A glyph the markup names instead of draws, so index.html never repeats a path: `LUCIDE`

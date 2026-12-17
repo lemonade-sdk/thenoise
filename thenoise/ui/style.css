@@ -1,36 +1,36 @@
-/* Manrope for the interface, JetBrains Mono for anything read as a number — the pairing the
+/* Hanken Grotesk for the interface, JetBrains Mono for anything read as a number — the pairing the
    mockups were reviewed at. Both are SIL OFL; the subsets cover Latin and general
    punctuation, and the licence has to travel with them (fonts/README.md). */
 @font-face {
-  font-family: Manrope;
+  font-family: "Hanken Grotesk";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url(fonts/manrope-400.woff2) format("woff2");
+  src: url(fonts/hanken-grotesk-400.woff2) format("woff2");
 }
 
 @font-face {
-  font-family: Manrope;
+  font-family: "Hanken Grotesk";
   font-style: normal;
   font-weight: 500;
   font-display: swap;
-  src: url(fonts/manrope-500.woff2) format("woff2");
+  src: url(fonts/hanken-grotesk-500.woff2) format("woff2");
 }
 
 @font-face {
-  font-family: Manrope;
+  font-family: "Hanken Grotesk";
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url(fonts/manrope-600.woff2) format("woff2");
+  src: url(fonts/hanken-grotesk-600.woff2) format("woff2");
 }
 
 @font-face {
-  font-family: Manrope;
+  font-family: "Hanken Grotesk";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url(fonts/manrope-700.woff2) format("woff2");
+  src: url(fonts/hanken-grotesk-700.woff2) format("woff2");
 }
 
 @font-face {
@@ -50,7 +50,7 @@
 }
 
 
-/* Two faces are used here: Manrope for the words and JetBrains Mono for the digits, ids and
+/* Two faces are used here: Hanken Grotesk for the words and JetBrains Mono for the digits, ids and
    file names. A browser gives a control the platform's own font unless it is told otherwise,
    which left every button set in a third face the design never chose. */
 button, input, select, textarea {
@@ -165,8 +165,14 @@ html, body {
   height: 100%;
 }
 
+/* Hanken Grotesk draws smaller on the box than the face this layout was measured against, so the
+   root carries the correction: one number, and every rem-sized word and field moves together. */
+html {
+  font-size: 17px;
+}
+
 body {
-  font-family: Manrope, sans-serif;
+  font-family: "Hanken Grotesk", sans-serif;
   background: var(--bg);
   color: var(--text);
   color-scheme: dark;
@@ -624,45 +630,152 @@ body {
 }
 
 .start-ask {
-  font-size: 1rem;
+  font-size: 1.25rem;
   font-weight: 600;
   color: var(--text);
 }
 
 
+/* The five asks are one slab, not five cards: no gaps, no radius, and Image holding a two-by-two
+   block of equal cells so its area is four of them. Hierarchy comes from area, and the filled
+   accent is kept for the one cell the page is actually about — a fill is what the run button
+   means elsewhere, so spending it on four tiles would leave nothing to spend on the ask. */
 .start-cards {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: .8rem;
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  grid-template-rows: repeat(2, minmax(6.4rem, 1fr));
+  grid-template-areas:
+    "image video shape"
+    "image upscale map";
+  width: min(38rem, 100%);
 }
+
 
 .start-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: .9rem;
-  width: 7.5rem;
-  padding: 1.7rem 1rem 1.3rem;
-  font-size: .82rem;
-  font-weight: 650;
-  color: var(--dim);
+  justify-content: center;
+  gap: .7rem;
+  padding: .6rem;
+  /* Glass, not framed cards: no border and no ring, a translucent sheet over whatever the page
+     puts behind it. The cells are attached, so without borders they read as one slab with five
+     words on it, which is what the shape has been all along. */
+  /* The most glass a flat ground and square corners allow: a material slightly lighter than the
+     page, a two-pixel blur that softens only the seam it sits on, and the one highlight light from
+     above leaves on a sheet — a bright inner line along the top edge, no gradient across the face
+     and nothing cast below it. */
   background: var(--panel);
-  border-color: var(--border);
-  border-radius: 14px;
-  transition: color .12s, border-color .12s, transform .12s;
+  backdrop-filter: blur(2px) saturate(1.6) brightness(1.04);
+  -webkit-backdrop-filter: blur(2px) saturate(1.6) brightness(1.04);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg) 45%, transparent);
+  border: none;
+  border-radius: 0;
+  box-shadow: inset 0 0 0 1px var(--bg);
+  z-index: 1;
+  font-family: var(--mono);
+  font-size: .78rem;
+  font-weight: 500;
+  letter-spacing: .02em;
+  color: var(--dim);
+  transition: color .12s, background .12s;
 }
 
-.start-card:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: var(--panel-2);
-  transform: translateY(-2px);
-}
+.ask-image { grid-area: image; background: var(--accent); color: var(--btn-text);
+  backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; font-size: .9rem; }
+.ask-video { grid-area: video; }
+.ask-shape { grid-area: shape; }
+.ask-upscale { grid-area: upscale; }
+.ask-map { grid-area: map; }
+
+.start-card:hover { color: var(--accent); background: var(--accent-soft); }
+.ask-image:hover { background: var(--accent-hover); color: var(--btn-text); }
 
 .start-card .ic {
-  width: 2rem;
-  height: 2rem;
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.ask-image .ic {
+  width: 2.2rem;
+  height: 2.2rem;
+}
+
+.start-shelf {
+  display: flex;
+  justify-content: center;
+}
+
+/* The models this app is good at, under the asks: the mark and the recipe's real name. It is a
+   load control, so it is drawn at the size of one — a strip of tiny grey logos reads as a sponsor
+   wall nobody clicks. The mark is a mask rather than an image, so the one asset takes the page's
+   ink in either theme instead of the vendor's colours, and the name is the recipe's own, which is
+   the word the chooser and the chip will use for it afterwards. */
+.start-models {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .9rem 2.4rem;
+  max-width: 52rem;
+}
+
+/* Not a button: a mark and a name, the way a gallery signs its walls. Recognition is the job
+   here, so the recipe's quantization and weight are left out of the word (title and the chooser
+   carry them) and the only chrome is an accent rule that draws itself under the name. */
+.start-model {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+  padding: .2rem 0;
+  background: none;
+  border: none;
+  color: var(--dim);
+  cursor: pointer;
+  transition: color .12s;
+}
+
+.start-model-name {
+  position: relative;
+  font-size: .95rem;
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.start-model-name::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -.2rem;
+  width: 100%;
+  height: 1px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform .18s ease-out;
+}
+
+.start-model:hover .start-mark {
+  background: var(--accent);
+}
+
+.start-model:hover .start-model-name::after {
+  transform: scaleX(1);
+}
+
+.start-mark {
+  width: 2.1rem;
+  height: 2.1rem;
+  background: currentColor;
+  /* The image itself is named inline, next to the file it points at: a relative URL carried
+     through a custom property resolves against a base nobody declared, and came out doubled. */
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
 }
 
 .kbd {

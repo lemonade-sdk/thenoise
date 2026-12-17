@@ -205,7 +205,10 @@ let swapPolls = 0;
     }
     if (where.startsWith('/static/')) {
       const file = path.join(UI, where.slice('/static/'.length));
-      if (!fs.existsSync(file)) return request.respond({status: 404, body: 'no such file'});
+      if (!fs.existsSync(file)) {
+        noise.push(`missing ${where}`);
+        return request.respond({status: 404, body: 'no such file'});
+      }
       return request.respond({contentType: MIME[path.extname(file)] || 'application/octet-stream',
         body: fs.readFileSync(file)});
     }
