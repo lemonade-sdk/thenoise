@@ -33,7 +33,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.samplers import Step, sigma_ladder
-from thenoise.utils.optimizations import INT8_ATTENTION, SPARSE_ATTENTION
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE, SPARSE_ATTENTION
 from thenoise.utils.sol_attention import routing_unavailable
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing, resize_to_short_edge
@@ -77,10 +77,10 @@ class H3ImageModel(PixelModel):
         "guidance_scale": 1.0,
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
-        "optimizations": (INT8_ATTENTION, SPARSE_ATTENTION),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION, KVCACHE),
     }
 
-    CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": True,
+    CAPABILITIES = {**PixelModel.CAPABILITIES,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
     KV_CACHED_SLICE = "suffix"
 
@@ -204,8 +204,7 @@ class H3ImageModel(PixelModel):
             self.dit.prepare_rope(self._null_layout, self.dtype, name="uncond")
 
         self.start_kv_caches(
-            params,
-            has_reference=bool(refs),
+            cacheable=bool(refs),
             has_uncond=params.guidance_scale > 1.0 and self._null_layout is not None,
         )
         return x

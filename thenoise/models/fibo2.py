@@ -38,6 +38,7 @@ from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import cover_crop
 from thenoise.utils.lora_names import QKV, stacked
 from thenoise.utils.math import round_up
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE
 from thenoise.vae import load_flux2_vae
 
 if TYPE_CHECKING:  # pragma: no cover - only for annotations
@@ -59,9 +60,10 @@ class Fibo2Model(PixelModel):
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
         "flow_shift": FIBO_SHIFT,
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE),
     }
 
-    CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": True,
+    CAPABILITIES = {**PixelModel.CAPABILITIES,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
     KV_CACHED_SLICE = "suffix"
 
@@ -150,8 +152,7 @@ class Fibo2Model(PixelModel):
             self._branches["uncond"] = (null, self._prepare_branch("uncond", null, height, width))
 
         self.start_kv_caches(
-            params,
-            has_reference=bool(self._refs),
+            cacheable=bool(self._refs),
             has_uncond=params.guidance_scale > 1.0 and "uncond" in self._branches,
         )
         return x

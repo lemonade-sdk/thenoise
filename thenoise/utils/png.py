@@ -108,7 +108,7 @@ def build_pnginfo(
     sigmas: Optional[List[float]] = None,
     flow_shift: Optional[float] = None,
     ref_method: Optional[str] = None,
-    kv_cache: Optional[bool] = None,
+    optimizations: Optional[List[str]] = None,
     source: Optional["PIL.Image.Image"] = None,
 ) -> PngInfo:
     """A ``generation_data`` JSON chunk of every resolved parameter, plus a
@@ -125,13 +125,13 @@ def build_pnginfo(
         "seed": seed,
         "upscale": upscale.describe(),
         "sampler": sampler,
+        "optimizations": optimizations,
         **option_values(postprocess),
         "lora_specs": lora_specs,
         "sigmas": sigmas,
         # Both answers to what ladder, since a grid says nothing about the other one.
         "flow_shift": flow_shift,
         "ref_method": ref_method,
-        "kv_cache": kv_cache,
     }
     if source is not None:
         return _provenance(source, "edit_data", record)

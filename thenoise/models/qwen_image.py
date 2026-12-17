@@ -34,6 +34,7 @@ from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.latents import pack_latents, unpack_latents
 from thenoise.utils.math import round_up
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE
 from thenoise.utils.safetensors import Header
 from thenoise.utils.text_encoder import (
     QWEN25_TOKENIZER_CONFIG_DIR,
@@ -54,11 +55,11 @@ class QwenImageModel(PixelModel):
         "steps": 28,
         "guidance_scale": 2.5,
         "sampler": "euler",
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE),
     }
 
-    # Instruction-based editing off the Qwen-Image-Edit recipe. The KV cache is valid
-    # only with ``ref_method="index_timestep_zero"``.
-    CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": True,
+    # Instruction-based editing off the Qwen-Image-Edit recipe.
+    CAPABILITIES = {**PixelModel.CAPABILITIES,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
     # Qwen2.5-VL was built multimodal, so the same reference can be read by the
     # conditioner instead of encoded: a hint rather than a canvas to repaint.
@@ -196,9 +197,10 @@ class QwenImageModel(PixelModel):
         zero_cond_t = ref_method == "index_timestep_zero" and self._ref_tokens is not None
         self._timestep_zero_index = num_img_tokens if zero_cond_t else None
 
+        # The cached slice is step-invariant only when the references were conditioned
+        # at timestep zero; an ``index`` run has nothing to freeze.
         self.start_kv_caches(
-            params,
-            has_reference=self._ref_tokens is not None,
+            cacheable=zero_cond_t,
             has_uncond=params.guidance_scale > 1.0 and self._null_txt is not None,
         )
 

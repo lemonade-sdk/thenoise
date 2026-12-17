@@ -45,6 +45,7 @@ from thenoise.memory import MemoryManager
 from thenoise.models.base import Conditioning, VISION_REF_METHOD
 from thenoise.models.config import EncodePromptArgs, SamplingParams
 from thenoise.samplers import sigma_steps
+from thenoise.utils.optimizations import KVCACHE, set_run
 from thenoise.upscale import SesquiLSRUpscaler
 
 # The released rope split covers a 128-wide head and nothing narrower, so the tiny
@@ -569,8 +570,9 @@ def test_the_cache_reads_back_the_sequence_it_replaced(dit):
 def test_the_cache_is_filled_by_the_first_step_and_read_by_the_rest(dit):
     model = _bare(dit=dit, params=_params_dict(), vae=FakeVAE())
     cond = Conditioning(cond=_n(1, 6, CTX))
+    set_run((KVCACHE,))
     x = model.prepare_latent(
-        _n(1, Z, 4, 3), cond, _params(kv_cache=True), ref=[torch.ones(1, Z, 2, 2)],
+        _n(1, Z, 4, 3), cond, _params(), ref=[torch.ones(1, Z, 2, 2)],
         ref_method="index_timestep_zero",
     )
     cache = model.kv_cache("cond")
@@ -589,8 +591,9 @@ def test_the_cache_is_filled_by_the_first_step_and_read_by_the_rest(dit):
 def test_every_branch_gets_its_own_frozen_references(dit):
     model = _bare(dit=dit, params=_params_dict(), vae=FakeVAE())
     cond = Conditioning(cond=_n(1, 6, CTX), null=_n(1, 6, CTX))
+    set_run((KVCACHE,))
     model.prepare_latent(
-        _n(1, Z, 4, 3), cond, _params(kv_cache=True, guidance_scale=3.0),
+        _n(1, Z, 4, 3), cond, _params(guidance_scale=3.0),
         ref=[torch.ones(1, Z, 2, 2)], ref_method="index_timestep_zero",
     )
 
@@ -601,8 +604,9 @@ def test_every_branch_gets_its_own_frozen_references(dit):
 def test_a_run_without_references_starts_no_cache(dit):
     """What the cache freezes is reference K/V; a plain generation has none to freeze."""
     model = _bare(dit=dit, params=_params_dict(), vae=FakeVAE())
+    set_run((KVCACHE,))
     model.prepare_latent(
-        _n(1, Z, 4, 3), Conditioning(cond=_n(1, 6, CTX)), _params(kv_cache=True)
+        _n(1, Z, 4, 3), Conditioning(cond=_n(1, 6, CTX)), _params()
     )
 
     assert model.kv_cache("cond") is None

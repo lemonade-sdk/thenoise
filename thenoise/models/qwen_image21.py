@@ -47,6 +47,7 @@ from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.lora_names import GATE_UP
 from thenoise.utils.math import round_up
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE
 from thenoise.vae import load_wan22_vae
 
 logger = logging.getLogger(__name__)
@@ -74,10 +75,11 @@ class QwenImage21Model(PixelModel):
         "guidance_scale": 1.0,
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
-        "sigmas": [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568]
+        "sigmas": [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568],
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE),
     }
 
-    CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": True,
+    CAPABILITIES = {**PixelModel.CAPABILITIES,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
     # Qwen2.5-VL was built multimodal, so the same reference can be read by the
     # conditioner instead of encoded: a hint rather than a canvas to repaint.
@@ -185,8 +187,7 @@ class QwenImage21Model(PixelModel):
             )
 
         self.start_kv_caches(
-            params,
-            has_reference=self._seqs["cond"].prefix is not None,  # text also caches in T2I
+            cacheable=self._seqs["cond"].prefix is not None,  # text also caches in T2I
             has_uncond=params.guidance_scale > 1.0 and "uncond" in self._seqs,
         )
         return x

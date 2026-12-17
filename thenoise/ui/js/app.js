@@ -449,11 +449,6 @@ async function applyModelState() {
   showSlot('', 'refs', models === null || !!caps.image?.i2i);
   /* A model that reads no reference has no use for the stage's copy-as-reference button. */
   document.body.classList.toggle('takes_refs', models === null || !!caps.image?.i2i);
-  eachField('kv_cache', (kv) => {
-    kv.disabled = !caps.kv_cache;
-    if (kv.disabled) kv.value = '';
-    kv.title = kv.disabled ? 'the loaded model has no reference-latent KV cache' : '';
-  });
   const methods = caps.ref_methods || [];
   eachField('ref_method', (method) => {
     const picked = method.value;

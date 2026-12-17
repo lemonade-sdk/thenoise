@@ -73,7 +73,6 @@ class ResolvedImage:
     #: What this run permits, as the model answered; empty computes everything exactly.
     optimizations: Tuple[str, ...]
     seed: int
-    kv_cache: bool
     #: How a reference reaches the run (``index``, ``index_timestep_zero``, ``vision``),
     #: or None when it brought no picture. Meaningless in the other modes.
     ref_method: Optional[str]
@@ -106,7 +105,6 @@ class ResolvedImage:
             "guidance_scale": self.guidance_scale, "sampler": self.effective_sampler,
             "optimizations": list(self.optimizations),
             "seed": self.seed, "upscale": self.plan.describe(),
-            "kv_cache": self.kv_cache,
             "ref_method": self.ref_method,
             "lora_specs": dict(self.lora_specs),
         }
@@ -202,7 +200,6 @@ class PipelineController:
         sampler: str,
         optimizations: Tuple[str, ...],
         ref_method: Optional[str] = None,
-        kv_cache: bool = False,
         sigmas: Optional[Tuple[float, ...]] = None,
         flow_shift: Optional[float] = None,
     ) -> Tuple:
@@ -210,16 +207,15 @@ class PipelineController:
 
         Embeds the prompt key so any prompt/guidance/LoRA change cascades, and the
         custom ``sigmas`` grid so two grids of the same length never share cached
-        latents. The KV-cache flag is part of both T2I and edit keys so toggling
-        it cannot reuse an incompatible sampling result -- and so is the run's set of
-        optimizations, since a routed or quantized attention is a different function
+        latents. The run's set of optimizations is part of both T2I and edit keys,
+        since a routed, quantized or K/V-cached attention is a different function
         over the same rows.
         """
         base = (prompt_key, width, height, steps, seed, sampler, optimizations, sigmas,
                 flow_shift)
         if ref_method is None:
-            return ("sampling",) + base + (kv_cache,)
-        return ("sampling_edit",) + base + (ref_method, kv_cache)
+            return ("sampling",) + base
+        return ("sampling_edit",) + base + (ref_method,)
 
     def _cache_key_decode(
         self,
@@ -345,7 +341,7 @@ class PipelineController:
         )
         sampling_key = self._cache_key_sampling(
             prompt_key, r.width, r.height, r.steps, r.seed, r.effective_sampler,
-            r.optimizations, ref_method=r.ref_method, kv_cache=r.kv_cache, sigmas=r.sigmas,
+            r.optimizations, ref_method=r.ref_method, sigmas=r.sigmas,
             flow_shift=r.flow_shift,
         )
         decode_key = self._cache_key_decode(sampling_key, r.plan)
@@ -379,7 +375,6 @@ class PipelineController:
             params = SamplingParams(
                 height=r.height, width=r.width, steps=r.steps, seed=r.seed,
                 guidance_scale=r.guidance_scale, sampler=r.effective_sampler,
-                kv_cache=r.kv_cache,
                 flow_shift=r.flow_shift,
             )
             token.check()
@@ -492,19 +487,6 @@ class PipelineController:
         sigmas, steps = resolve_ladder(request, prefer(request, model.default_prefs),
                                        rivals=("flow_shift",))
 
-        if request.kv_cache is None:
-            kv_cache = bool(
-                ref_method == "index_timestep_zero"
-                and model.capability("kv_cache")
-            )
-        else:
-            if request.kv_cache and not model.capability("kv_cache"):
-                raise ValueError(
-                    f"model '{model.name}' does not support the "
-                    "reference-latent KV cache"
-                )
-            kv_cache = request.kv_cache
-
         # Roles are components of this model, so a request naming one it does not have
         # is refused here rather than silently dropping the LoRAs at the switch.
         loras = lora_specs_by_role(request.lora_specs)
@@ -530,17 +512,6 @@ class PipelineController:
             main_steps=steps,
         )
 
-        # Reference-method restrictions apply only to a run with a reference latent;
-        # a cache that freezes something else takes whatever method the run resolved.
-        if kv_cache and ref_method in LATENT_REF_METHODS and request.ref_method is None:
-            ref_method = "index_timestep_zero"
-        if kv_cache and ref_method and ref_method != "index_timestep_zero":
-            raise ValueError(
-                "kv_cache requires ref_method='index_timestep_zero': the cached "
-                "reference K/V are only step-invariant when the reference tokens are "
-                "conditioned at timestep zero"
-            )
-
         seed = resolve_seed(request.seed)
 
         return ResolvedImage(
@@ -549,7 +520,7 @@ class PipelineController:
             guidance_scale=guidance_scale,
             plan=plan,
             effective_sampler=effective_sampler, optimizations=optimizations, seed=seed,
-            kv_cache=kv_cache, ref_method=ref_method, mode=mode, lora_specs=loras,
+            ref_method=ref_method, mode=mode, lora_specs=loras,
         )
 
     def _finalize(
@@ -596,7 +567,7 @@ class PipelineController:
             sigmas=list(r.sigmas) if r.sigmas else None,
             flow_shift=r.flow_shift,
             ref_method=r.ref_method,
-            kv_cache=r.kv_cache,
+            optimizations=list(r.optimizations),
             source=source,
         )
         image._pnginfo = pnginfo

@@ -312,23 +312,28 @@ def test_kv_cache_freed_in_finalize():
 
 
 def test_kv_caches_are_started_only_for_a_cached_edit_run():
-    """``start_kv_caches`` gates on the request, the reference and CFG (base protocol)."""
-    model = _bare_adapter()
+    """``start_kv_caches`` gates on the run's permission, the reference and CFG
+    (base protocol)."""
+    from thenoise.utils.optimizations import KVCACHE, set_run
 
-    model.start_kv_caches(_params(kv_cache=True), has_reference=True, has_uncond=True)
+    model = _bare_adapter()
+    set_run((KVCACHE,))
+
+    model.start_kv_caches(cacheable=True, has_uncond=True)
     assert set(model._kv_caches) == {"cond", "uncond"}
     assert model.kv_cache("cond") is model._kv_caches["cond"]
 
     # CFG off: no uncond branch, so no second cache to allocate buffers in.
-    model.start_kv_caches(_params(kv_cache=True), has_reference=True, has_uncond=False)
+    model.start_kv_caches(cacheable=True, has_uncond=False)
     assert set(model._kv_caches) == {"cond"}
 
-    # No reference latent -> nothing step-invariant to freeze.
-    model.start_kv_caches(_params(kv_cache=True), has_reference=False, has_uncond=True)
+    # No timestep-zero reference slice -> nothing step-invariant to freeze.
+    model.start_kv_caches(cacheable=False, has_uncond=True)
     assert model._kv_caches is None
 
-    # ``kv_cache`` off (the default) never starts one either.
-    model.start_kv_caches(_params(), has_reference=True, has_uncond=True)
+    # A run that does not permit ``kv_cache`` never starts one either.
+    set_run(())
+    model.start_kv_caches(cacheable=True, has_uncond=True)
     assert model.kv_cache("cond") is None
 
 

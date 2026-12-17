@@ -75,8 +75,6 @@ const FIELDS = {
   ref_method: {label: 'Reference method', group: 'reference',
               tab: {mesh: null, default: 'sampling'},
                kind: 'select'},
-  kv_cache: {label: 'KV cache', group: 'reference', tab: {mesh: null, default: 'sampling'},
-              kind: 'tri', seg: true},
   optimizations: {label: 'Optimizations', group: 'reference', tab: {default: 'sampling'},
                  kind: 'words', seg: true,
                  hint: 'leave on the model unless you know a name pays here'},

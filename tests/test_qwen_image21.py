@@ -100,6 +100,7 @@ def test_text_only_run_can_create_kv_caches():
 
     from thenoise.models.base import Conditioning
     from thenoise.models.config import SamplingParams
+    from thenoise.utils.optimizations import KVCACHE, set_run
 
     dit = SimpleNamespace(
         build_sequence=lambda *_args, **_kwargs: SimpleNamespace(
@@ -107,9 +108,10 @@ def test_text_only_run_can_create_kv_caches():
         )
     )
     model = _bare(dit=dit)
+    set_run((KVCACHE,))
     params = SamplingParams(
         height=32, width=32, steps=2, seed=1,
-        guidance_scale=1.0, sampler="euler", kv_cache=True,
+        guidance_scale=1.0, sampler="euler",
     )
     model.prepare_latent(
         torch.zeros(1, 4, 2, 2), Conditioning(cond=torch.zeros(1, 2, 4)), params

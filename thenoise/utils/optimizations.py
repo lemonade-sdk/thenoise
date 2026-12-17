@@ -10,9 +10,11 @@ from typing import Iterable, Tuple
 INT8_ATTENTION = "int8_attention"
 #: Block-sparse routing, per the family's own ``sparse`` recipe.
 SPARSE_ATTENTION = "sparse_attention"
+#: The step-invariant-prefix K/V cache of ``thenoise.dit.kvcache``.
+KVCACHE = "kv_cache"
 
 #: Every name the engine knows; anything else a request names is a typo.
-OPTIMIZATIONS = (INT8_ATTENTION, SPARSE_ATTENTION)
+OPTIMIZATIONS = (INT8_ATTENTION, SPARSE_ATTENTION, KVCACHE)
 
 #: What an unset request permits; models override it in their ``DEFAULT_PREFS``.
 DEFAULT_OPTIMIZATIONS = (INT8_ATTENTION,)
@@ -67,6 +69,6 @@ def allowed() -> Tuple[str, ...]:
     return _allowed
 
 
-__all__ = ["INT8_ATTENTION", "SPARSE_ATTENTION", "OPTIMIZATIONS",
-           "DEFAULT_OPTIMIZATIONS", "NONE", "OPTIMIZATIONS_HELP",
+__all__ = ["INT8_ATTENTION", "SPARSE_ATTENTION", "KVCACHE",
+           "OPTIMIZATIONS", "DEFAULT_OPTIMIZATIONS", "NONE", "OPTIMIZATIONS_HELP",
            "parse_optimizations", "checked", "set_run", "allowed"]

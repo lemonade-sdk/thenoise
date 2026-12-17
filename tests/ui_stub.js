@@ -7,7 +7,7 @@ const HEALTH = {
   image: {model_state: 'loaded', engine: 'an-image-engine', medium: 'image',
           recipe: 'builtin.image', pixel_channels: 3, models: [{name: 'image-a'}],
           samplers: ['euler', 'dpmpp_2m'], defaults: {steps: 28, width: 1024, height: 1024},
-          capabilities: {image: {i2i: true}, kv_cache: true,
+          capabilities: {image: {i2i: true},
                          /* The latent pass this model can run right now — what the model half of
                             the Upscale card is offered on. */
                          upscale: {name: 'builtin.image-a.refine'},
@@ -17,7 +17,7 @@ const HEALTH = {
           recipe: 'builtin.video', pixel_channels: 3, models: [{name: 'video-a'}],
           samplers: ['euler'],
           defaults: {steps: 50, width: 1280, height: 720, fps: 24, frames: 81, duration: 3.375},
-          capabilities: {video: {i2v: true, flf2v: false, ref2v: true}, kv_cache: true,
+          capabilities: {video: {i2v: true, flf2v: false, ref2v: true},
                          ref_methods: ['index', 'index_timestep_zero'],
                          optimizations_supported: ['int8_attention', 'sparse_attention']}},
   other: {model_state: 'loaded', engine: 'another-image-engine', medium: 'image',

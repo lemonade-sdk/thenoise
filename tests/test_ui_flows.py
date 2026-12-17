@@ -273,7 +273,7 @@ def test_the_reference_knobs_sit_with_the_other_knobs():
         main = _tab(state, medium, "main")["fields"]
         sampling = _tab(state, medium, "sampling")["fields"]
         assert not {"ref_method", "kv_cache"} & set(main), f"{medium}: still in Main: {main}"
-        assert {"ref_method", "kv_cache", "optimizations"} <= set(sampling), f"{medium}: {sampling}"
+        assert {"ref_method", "optimizations"} <= set(sampling), f"{medium}: {sampling}"
     assert _tab(_first("image"), "image", "sampling")["fields"][-1] == "optimizations"
 
 

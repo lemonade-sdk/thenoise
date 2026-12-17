@@ -90,7 +90,6 @@ class _ImageBody(BaseModel):
     # LoRA-able component: {"dit": [...], "dit_low": [...]}.
     lora_specs: LoraSpecs = None
     pixel_upscaler: Optional[str] = None  # name (no .safetensors) in upscaler_dir
-    kv_cache: Optional[bool] = None  # T2I opt-in, compatible edits auto; null = auto
     ref_method: Optional[str] = None  # reference conditioning (edit only; null = auto)
     #: Lossy accelerations to permit; null takes the model's defaults, ``[]`` is exact.
     optimizations: Optional[List[str]] = None

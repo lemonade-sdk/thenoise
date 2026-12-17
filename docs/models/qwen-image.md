@@ -105,7 +105,6 @@ Edit (Qwen-Image-Edit 2511 - `--image` is repeatable):
   --recipe Qwen-Image-Edit-2511 \
   --image fox.png \
   --prompt "a fox wearing a red scarf" \
-  --kv-cache \
   --out fox_edited.png
 ```
 

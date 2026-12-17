@@ -146,21 +146,20 @@ def test_optimizations_refuses_a_name_the_engine_does_not_answer(parse):
         parse(["generate", *PATHS, "--prompt", "x", "--optimizations", "magic"])
 
 
-def test_cli_edit_parses_images_size_and_kv_cache(parse):
+def test_cli_edit_parses_images_and_size(parse):
     args = parse([
         "edit", *PATHS,
         "--prompt", "make it sunny",
         "--image", "a.png", "--image", "b.png",
         "--width", "1024", "--height", "512",
         "--out", "e.png", "--seed", "9",
-        "--kv-cache", "--ref-method", "index_timestep_zero",
+        "--ref-method", "index_timestep_zero",
     ])
     assert args.command == "edit"
     assert args.image == ["a.png", "b.png"]
     assert (args.width, args.height) == (1024, 512)
     assert args.prompt == "make it sunny"
     assert (args.out, args.seed) == ("e.png", 9)
-    assert args.kv_cache is True
     assert args.ref_method == "index_timestep_zero"
 
 
@@ -172,16 +171,11 @@ def test_the_read_only_reference_method_parses(parse):
 
 
 def test_cli_edit_defaults(parse):
-    """No size on the CLI -> the pipeline derives it from the image. ``kv_cache`` is
-    a tri-state: both ``--kv-cache`` and ``--no-kv-cache`` override a ``None`` default.
-    """
+    """No size on the CLI -> the pipeline derives it from the image."""
     args = parse(["edit", *PATHS, "--prompt", "x", "--image", "in.png"])
     assert args.out == "out_edit.png"
     assert args.width is None and args.height is None
-    assert args.kv_cache is None and args.ref_method is None
-
-    assert parse(["edit", *PATHS, "--prompt", "x", "--image", "i.png",
-                  "--no-kv-cache"]).kv_cache is False
+    assert args.ref_method is None
 
 
 def test_cli_edit_requires_an_image(parse):

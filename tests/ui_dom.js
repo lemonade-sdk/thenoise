@@ -397,7 +397,7 @@ function state() {
                         cell.getAttribute('aria-checked'), cell.tabIndex])};
       };
       return [one, {steps: slide('steps'), guidance: slide('guidance_scale'),
-                    format: seg('output_format'), kv: seg('kv_cache')}];
+                    format: seg('output_format')}];
     })),
     /* Only one view may be on screen, and coming back to it must bring its own parts back:
        a bar that names no view hides all of them and the page reads as unstyled. */

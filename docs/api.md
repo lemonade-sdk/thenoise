@@ -69,7 +69,7 @@ file to hand back. `status` runs
               "guidance_scale": 1.0, "sampler": "euler", "seed": 7412,
               "upscale": {"passes": [], "sampled": [1024, 1024],
                           "delivered": [1024, 1024]},
-              "kv_cache": false, "ref_method": null, "lora_specs": {}}}
+              "optimizations": ["int8_attention"], "ref_method": null, "lora_specs": {}}}
 ```
 
 `resolved` is the request as this model will actually run it: every default filled in,
@@ -424,13 +424,13 @@ of silence.
   "engine": "qwen_image", "recipe": "user.Anima-Turbo", "model_state": "ready",
   "defaults": {"steps": 8, "guidance_scale": 1.0, "width": 768, "height": 1024},
   "samplers": ["er_sde", "euler", "unipc"],
-  "capabilities": {"image": {"t2i": true, "i2i": true}, "kv_cache": true,
+  "capabilities": {"image": {"t2i": true, "i2i": true},
                    "upscale": {"default": false,
                                "passes": [{"domain": "latent", "name": "sesqui:wan21",
                                            "scale": 2,
                                            "refine": {"steps": 1, "denoise": 0.25}}]},
                    "ref_methods": ["index", "index_timestep_zero", "vision"],
-                   "optimizations_supported": ["int8_attention"]}}
+                   "optimizations_supported": ["int8_attention", "kv_cache"]}}
 ```
 
 With a video model:
@@ -438,7 +438,7 @@ With a video model:
 ```json
 {"status": "ok", "models": ["wan22"], "medium": "video",
   "samplers": ["er_sde", "euler", "unipc"],
-  "capabilities": {"image": null, "kv_cache": false, "upscale": false,
+  "capabilities": {"image": null, "upscale": false,
                    "video": {"t2v": true, "i2v": true, "flf2v": true, "ref2v": false},
                    "optimizations_supported": ["int8_attention", "sparse_attention"]}}
 ```
@@ -448,7 +448,7 @@ With a mesh model:
 ```json
 {"status": "ok", "models": ["hunyuan3d21"], "medium": "mesh",
   "samplers": ["er_sde", "euler", "unipc"],
-  "capabilities": {"kv_cache": false, "mesh": {"i2d": true, "t2d": false},
+  "capabilities": {"mesh": {"i2d": true, "t2d": false},
                    "optimizations_supported": ["int8_attention"]}}
 ```
 
@@ -456,7 +456,10 @@ With a mesh model:
 is `null` with nothing loaded (a refusal then blames the image route, so a caller posting
 to `/video` still learns where it landed), and `capabilities` is that
 adapter's own `CAPABILITIES` dict plus the two lists a request chooses from:
-`ref_methods` and `optimizations_supported` (`{}` with nothing loaded).
+`ref_methods` and `optimizations_supported` (`{}` with nothing loaded). The K/V cache has
+no capability of its own: a model that ships one answers `kv_cache` in
+`optimizations_supported` — and a load that spreads its DiT across devices stops
+answering it there.
 
 `engine`, `recipe`, `defaults` and `model_state` say what is resident and what it was
 loaded *as*. `engine` is the adapter — the same word `models` holds — and `null` with
@@ -471,7 +474,6 @@ model default. `model_state` is `ready` or `empty` at rest, and `downloading` or
 
 The request modes sit under their medium: `t2i` and `i2i` under `image`, `t2v`, `i2v`,
 `flf2v` and `ref2v` under `video`. A model answers the other medium with `null`.
-`kv_cache` is not a mode, so it stays at the top; either medium can use it.
 
 `upscale` is the latent pass on offer, or `false` where the model has none — a shape
 model, whose latent has no grid to grow, a clip whose release ships no upscaler, and any
@@ -535,9 +537,8 @@ may imply a value, and failing that the model's own default applies.
 | `refine_sigmas` | `float[]\|null` | the model's recipe | The cleaning's ladder written out, decreasing to an implied `0.0`: where it starts and how long it runs. Refused beside the two above. Asks for the latent pass |
 | `pixel_upscaler` | `string` | `null` | Pixel upscaler name (no `.safetensors` suffix) from `--upscaler-dir`, run after the decode. Its own scale comes off its file |
 | `sampler` | `string` | model default | Denoising solver — one of `GET /health`'s `samplers` |
-| `optimizations` | `string[]` | model defaults | The lossy accelerations this run permits — names from `GET /health`'s `optimizations_supported`. The list replaces the model's defaults wholesale; `[]` computes everything exactly; omitted takes them. A name permits rather than forces: the engine takes one only where it pays off |
+| `optimizations` | `string[]` | model defaults | The lossy accelerations this run permits — names from `GET /health`'s `optimizations_supported`, where a model that freezes step-invariant K/V across steps answers `kv_cache`. The list replaces the model's defaults wholesale; `[]` computes everything exactly; omitted takes them. A name permits rather than forces: the engine takes one only where it pays off, and one the run cannot use (a permitted `kv_cache` on an `index`-method edit, say) simply runs without it — but a name the loaded model does not answer is a **400** |
 | `output_format` | `string` | `png` | Container of the answer: `png` (lossless), `webp` or `avif` (lossy). The generation data rides along in all three — tEXt chunks in PNG, an XMP packet in the others |
-| `kv_cache` | `boolean` | auto | Reuse step-invariant K/V across denoising steps. T2I defaults off (opt-in); compatible edits auto-enable based on `ref_method`. Explicit `true` requires model support |
 | `qwen_vae_enhance` | `bool` | `false` | Nyquist notch post-filter (removes 2px grid artifacts) |
 | `saturation` | `float` | `0.0` | Colour saturation around neutral `0.0`: -1.0 greyscales, 1.0 doubles |
 | `vibrance` | `float` | `0.0` | Saturation that lifts washed-out pixels and leaves vivid ones alone |
@@ -624,15 +625,16 @@ Accepts all `/text2image` fields plus:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `image` | `string` \| `string[]` | *(required)* | One or more base64-encoded reference images (OpenAI-style; first sets the output size when `width`/`height` omitted) |
-| `ref_method` | `string` | auto | How the reference is used: `index`, `index_timestep_zero` (reference tokens conditioned at timestep zero, which is what makes the KV cache valid), or `vision` (the text encoder reads the picture; no latent, nothing repainted). Auto = detected from the checkpoint, else the model's first listed method. The cache default follows it |
+| `ref_method` | `string` | auto | How the reference is used: `index`, `index_timestep_zero` (reference tokens conditioned at timestep zero, which is what makes the KV cache valid), or `vision` (the text encoder reads the picture; no latent, nothing repainted). Auto = detected from the checkpoint, else the model's first listed method |
 
 > **Reference method.** Checkpoints trained to condition their reference tokens
 > at timestep zero carry the `__index_timestep_zero__` marker, which makes
 > `ref_method` resolve to `index_timestep_zero` automatically — and the KV cache
 > with it. An explicit `ref_method` always wins over detection: markers are only
-> a hint, and some trained checkpoints do not carry one. An explicit `kv_cache`
-> together with an explicit `ref_method: index` is rejected rather than silently
-> degraded. A method the loaded model does not list is a **400** too, as is any
+> a hint, and some trained checkpoints do not carry one. Permitting the
+> `kv_cache` optimization neither rewrites a resolved method nor is refused by
+> one: an `index` run has nothing step-invariant to freeze and simply runs
+> uncached. A method the loaded model does not list is a **400** too, as is any
 > `ref_method` on a request without an image: what cannot be acted on is refused
 > rather than ignored.
 
@@ -837,7 +839,7 @@ A route answers a refusal in the format it speaks.
 
 | Status | Meaning |
 |--------|---------|
-| `400` | A value the loaded model refuses: a capability it lacks (e.g. `/edit` without an editing model, `kv_cache` with `ref_method: index`), a `ref_method` it does not offer, a sampler it does not implement, an `image` it cannot decode. Or a `variant` no pool entry answers to. A job's `400` arrives at submit, never in its status |
+| `400` | A value the loaded model refuses: a capability it lacks (e.g. `/edit` without an editing model), a `ref_method` it does not offer, a sampler it does not implement, an `image` it cannot decode. Or a `variant` no pool entry answers to. A job's `400` arrives at submit, never in its status |
 | `404` | No such job, or its content has already been handed out |
 | `409` | A job is not in the state the request needs: content before completion, cancel after it settled. Or the request asked the resident model for another medium's work. Or this machine disagrees with the write: a store mounted read-only, no room for what was asked, a pool with no entries to fetch |
 | `429` | The job queue is full |

@@ -49,7 +49,7 @@ from thenoise.samplers import Step
 from thenoise.upscale import (UPSCALER_ROLE, STRATEGIES, LatentUpscaler, Refine,
                               Strategy, UpscalerSpec)
 from thenoise.upscale.h3_net import load_h3_latent_resizer
-from thenoise.utils.optimizations import INT8_ATTENTION, SPARSE_ATTENTION
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION
 from thenoise.utils.sol_attention import routing_unavailable
 from thenoise.utils.image_tensor import (
     ReferenceSizing, cover_crop, resize_to_short_edge)
@@ -154,7 +154,7 @@ class H3VideoModel(VideoModel):
         "width": 1344, "height": 768, "frames": 124, "fps": 24,
         "steps": 20, "guidance_scale": 1.0, "flow_shift": 12.0,
         "sampler": "euler", "ref_method": "index_timestep_zero",
-        "optimizations": (INT8_ATTENTION, SPARSE_ATTENTION),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION),
     }
 
     CAPABILITIES = {**VideoModel.CAPABILITIES,

@@ -127,7 +127,7 @@ def test_health_reports_the_loaded_model():
                "refine": {"steps": 1, "denoise": 0.1}}]
     runtime._model = type("M", (), {
         "MEDIUM": "image",
-        "CAPABILITIES": {"image": {"t2i": True, "i2i": True}, "kv_cache": True,
+        "CAPABILITIES": {"image": {"t2i": True, "i2i": True},
                          "video": None},
         # The pass is asked of the adapter, not read off the class: it can be a component
         # this runtime did or did not load.
@@ -140,12 +140,12 @@ def test_health_reports_the_loaded_model():
 
     assert res["models"] == ["fake"]
     assert res["medium"] == "image"
-    # The UI gates Edit, the KV cache and transparent output on these, and an image model
+    # The UI gates Edit and transparent output on these, and an image model
     # answers the video group null rather than leaving the key out. ``ref_methods`` says
     # what a reference would be used for, so a client can ask for one it can have. Shape
     # fields are reported only by a model that has them.
     assert res["capabilities"] == {"image": {"t2i": True, "i2i": True},
-                                   "kv_cache": True, "video": None,
+                                   "video": None,
                                    "upscale": {"default": False, "passes": passes},
                                    "ref_methods": ["index", "index_timestep_zero",
                                                    "vision"],

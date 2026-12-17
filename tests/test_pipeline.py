@@ -875,7 +875,7 @@ def test_pnginfo_json_block_covers_every_field():
         ),
         lora_specs=["a:1.0"],
         sigmas=[1.0, 0.5, 0.0], flow_shift=2.0,
-        ref_method="index_timestep_zero", kv_cache=True,
+        ref_method="index_timestep_zero", optimizations=["kv_cache"],
     )
     data = json.loads(_chunk_text(info, "generation_data"))
     assert data == {
@@ -894,7 +894,7 @@ def test_pnginfo_json_block_covers_every_field():
         "lora_specs": ["a:1.0"],
         "sigmas": [1.0, 0.5, 0.0], "flow_shift": 2.0,
         "ref_method": "index_timestep_zero",
-        "kv_cache": True,
+        "optimizations": ["kv_cache"],
     }
 
 
@@ -911,7 +911,7 @@ def test_generation_data_carries_every_post_decode_knob():
 
 def test_pnginfo_keeps_the_reference_flags_out_of_the_a1111_text():
     """``parameters`` is read by third-party tools: it stays byte-compatible."""
-    assert "kv_cache" not in _parameters(kv_cache=True)
+    assert "kv_cache" not in _parameters(optimizations=["kv_cache"])
     assert "ref_method" not in _parameters(ref_method="index")
 
 
@@ -990,35 +990,6 @@ def test_pnginfo_of_an_image_that_carries_none():
     assert pnginfo_of(Image.new("RGB", (2, 2))) is None
 
 
-def test_t2i_kv_cache_is_opt_in_and_uses_a_distinct_sampling_key():
-    model = StubModel(capabilities={"kv_cache": True})
-    controller = _controller(model)
-    assert controller._resolve_pipeline(_request(), is_edit=False).kv_cache is False
-    controller.generate(_request(kv_cache=False))
-    controller.generate(_request(kv_cache=True))
-    assert model.calls["denoise_step"] == 4
-
-
-def test_kv_cache_requires_a_model_that_supports_it():
-    """The KV cache is per-adapter: the pipeline refuses instead of ignoring it.
-
-    ``EditingStubModel`` edits (so it has a reference latent to freeze) but never
-    wired ``thenoise.dit.kvcache`` into its blocks, which is what the ``kv_cache``
-    capability advertises.
-    """
-    from PIL import Image
-
-    from conftest import EditingStubModel
-
-    controller = _controller(EditingStubModel())
-    with pytest.raises(ValueError, match="does not support the reference-latent KV cache"):
-        controller.generate(_request(kv_cache=True))
-    with pytest.raises(ValueError, match="does not support the reference-latent KV cache"):
-        controller.edit(
-            _request(image=Image.new("RGB", (64, 64), "white"), steps=1, kv_cache=True)
-        )
-
-
 def test_the_request_mode_is_checked_against_the_adapter():
     """Whichever mode the request's shape names, a group that answers it False is a
     refusal: no shipped adapter has to be asked for a still it cannot do, and none for
@@ -1048,7 +1019,7 @@ def test_a_vision_reference_is_read_by_the_conditioner_and_stops_there():
     controller = _controller(model)
     request, r = controller.resolve(_request(image=image, width=64, height=64),
                                     is_edit=True)
-    assert (r.mode, r.ref_method, r.kv_cache) == ("i2i", "vision", False)
+    assert (r.mode, r.ref_method) == ("i2i", "vision")
     assert r.public()["ref_method"] == "vision"  # the record says which way it went
 
     assert controller.produce(request, r).size == (64, 64)

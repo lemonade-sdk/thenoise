@@ -21,6 +21,7 @@ from thenoise.utils.checkpoint import (
     detect_checkpoint_prefs,
 )
 from thenoise.utils.loader import drop_checkpoint_markers
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE
 
 ZERO_COND_KEY = "__index_timestep_zero__"
 
@@ -109,7 +110,7 @@ def test_pref_rejects_unknown_names():
     """Asking for an unregistered preference is a bug, not a silent default."""
     with pytest.raises(KeyError, match="unknown preference"):
         StubModel().pref("upscale_type")
-    # The KV cache is derived from the resolved reference method, never a preference.
+    # The KV cache is an optimization name, never a preference.
     with pytest.raises(KeyError, match="unknown preference"):
         StubModel().pref("kv_cache")
 
@@ -118,16 +119,19 @@ def test_pref_rejects_unknown_names():
 
 
 class _KvCacheModel(EditingStubModel):
-    """An editing adapter that wired the reference KV cache into its blocks."""
+    """An editing adapter that ships the reference KV cache among its optimizations."""
 
-    CAPABILITIES = {**EditingStubModel.CAPABILITIES, "kv_cache": True}
+    DEFAULT_PREFS = {
+        **EditingStubModel.DEFAULT_PREFS,
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE),
+    }
 
 
 class _ZeroCondModel(_KvCacheModel):
     """An adapter conditioning its references at timestep zero (Qwen-Image 2.1)."""
 
     DEFAULT_PREFS = {
-        **EditingStubModel.DEFAULT_PREFS,
+        **_KvCacheModel.DEFAULT_PREFS,
         "ref_method": "index_timestep_zero",
     }
 
@@ -145,7 +149,6 @@ def test_resolve_takes_the_reference_method_from_the_checkpoint():
     detected = controller._resolve_pipeline(_edit_request(), is_edit=True)
     assert detected.ref_method == "index_timestep_zero"
     assert controller._resolve_pipeline(_request(), is_edit=False).ref_method is None
-    assert detected.kv_cache is False  # the stub has no KV cache to switch on
 
 
 def test_a_reference_method_without_a_picture_is_refused():
@@ -157,61 +160,37 @@ def test_a_reference_method_without_a_picture_is_refused():
             _request(ref_method="index"), is_edit=False)
 
 
-def test_the_reference_method_decides_the_cache():
-    """Auto cache = timestep-zero conditioning on an edit."""
-    zero = _controller(_ZeroCondModel())._resolve_pipeline(_edit_request(), is_edit=True)
-    assert (zero.kv_cache, zero.ref_method) == (True, "index_timestep_zero")
-
-    # ``index`` re-conditions the references every step, so freezing them is off.
-    assert _controller(_KvCacheModel())._resolve_pipeline(
-        _edit_request(), is_edit=True
-    ).kv_cache is False
-
-
-def test_the_cache_default_respects_the_capability():
-    """Auto never asks an adapter for a cache it never wired in."""
-    model = _ZeroCondModel(capabilities={"kv_cache": False})
-    r = _controller(model)._resolve_pipeline(_edit_request(), is_edit=True)
-    assert r.kv_cache is False
+def test_the_kv_cache_is_permitted_by_default_where_the_model_ships_it():
+    """The optimization joins the run's permitted names wherever the model ships it,
+    in either mode — whether it is actually taken is the model's own answer, given
+    where the cache starts (``start_kv_caches``)."""
+    r = _controller(_ZeroCondModel())._resolve_pipeline(_edit_request(), is_edit=True)
+    assert KVCACHE in r.optimizations
+    assert (KVCACHE in
+            _controller(_KvCacheModel())._resolve_pipeline(_request(), is_edit=False).optimizations)
+    # A model that ships no cache does not permit one on its own.
+    assert KVCACHE not in _controller(EditingStubModel())._resolve_pipeline(
+        _edit_request(), is_edit=True).optimizations
 
 
-def test_the_cache_default_stays_off_for_a_generation():
-    """Even on a model whose reference method is timestep-zero by default."""
-    controller = _controller(_ZeroCondModel())
-    assert controller._resolve_pipeline(_request(), is_edit=False).kv_cache is False
-
-
-def test_resolve_kv_cache_pulls_in_the_reference_method():
-    """``kv_cache`` on with the method on auto picks the method that makes it valid."""
-    r = _controller(_KvCacheModel())._resolve_pipeline(
-        _edit_request(kv_cache=True), is_edit=True
-    )
-    assert r.kv_cache is True
-    assert r.ref_method == "index_timestep_zero"
-
-
-def test_resolve_explicit_index_with_kv_cache_is_rejected():
-    """An explicit ``index`` stays explicit: the frozen K/V would not be valid."""
-    with pytest.raises(ValueError, match="index_timestep_zero"):
-        _controller(_KvCacheModel())._resolve_pipeline(
-            _edit_request(kv_cache=True, ref_method="index"), is_edit=True
+def test_a_permitted_kv_cache_a_model_does_not_ship_is_refused():
+    """Naming an optimization the model cannot answer is a refusal, the cache like
+    every other name: a request listing it expects to get it."""
+    with pytest.raises(ValueError, match="does not ship 'kv_cache'"):
+        _controller(EditingStubModel())._resolve_pipeline(
+            _edit_request(optimizations=[KVCACHE]), is_edit=True
         )
 
 
-def test_an_explicit_false_wins_over_the_derived_default():
-    r = _controller(_ZeroCondModel())._resolve_pipeline(
-        _edit_request(kv_cache=False), is_edit=True
+def test_a_permitted_kv_cache_never_rewrites_the_reference_method():
+    """A permission does not force: an explicit ``index`` stays ``index``, and the
+    cache simply finds nothing step-invariant to freeze (the old knob silently
+    swapped the method, and refused when the request insisted on ``index``)."""
+    r = _controller(_KvCacheModel())._resolve_pipeline(
+        _edit_request(optimizations=[KVCACHE], ref_method="index"), is_edit=True
     )
-    assert r.kv_cache is False
-
-
-def test_t2i_kv_cache_does_not_require_a_reference_method():
-    """A cache can freeze what is step-invariant besides a reference — a model's own
-    text prefix — so asking for one without a picture stays legal."""
-    r = _controller(_ZeroCondModel())._resolve_pipeline(
-        _request(kv_cache=True), is_edit=False
-    )
-    assert (r.kv_cache, r.ref_method) == (True, None)
+    assert r.ref_method == "index"
+    assert KVCACHE in r.optimizations
 
 
 def test_edit_passes_the_resolved_method_to_the_model():

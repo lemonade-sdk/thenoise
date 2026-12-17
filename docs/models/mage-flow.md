@@ -107,7 +107,7 @@ Generate (Turbo):
 ```
 
 Edit (`--image` is repeatable; the first image sets the output size — and note
-there is no `--kv-cache` on this model):
+there is no KV cache on this model):
 
 ```bash
 ./thenoise.sh edit \
