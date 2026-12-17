@@ -598,16 +598,14 @@ const START_CARDS = [
 ];
 
 function initIntents() {
-  $('start').innerHTML = `<img class="start-logo" src="static/logo-small.png"
+  $('start').innerHTML = `<img class="start-logo" src="static/logo.png"
     alt="TheNoise" title="TheNoise">
     <div class="start-ask">What do you want to make?</div>
     <div class="start-cards">${START_CARDS.map((one) => `<button class="start-card ctrl"${
       one.intent ? ` data-intent="${one.intent}"` : ` data-view="${one.view}"`} ${
       one.title ? `title="${one.title}"` : ''}>
       ${icon(one.icon)}<span>${one.label}</span>
-    </button>`).join('')}</div>
-    <div class="start-hint">Nothing is loaded — or start the server with
-      <span class="kbd">--recipe NAME</span></div>`;
+    </button>`).join('')}</div>`;
   for (const btn of $('start').querySelectorAll('[data-intent]')) {
     btn.addEventListener('click', () => chooseModel(btn.dataset.intent));
   }

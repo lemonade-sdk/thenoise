@@ -209,7 +209,14 @@ let swapPolls = 0;
       return request.respond({contentType: MIME[path.extname(file)] || 'application/octet-stream',
         body: fs.readFileSync(file)});
     }
-    if (where === '/health') return request.respond(json(HEALTH[medium] || HEALTH.image));
+    if (where === '/health') {
+      /* SHOT_EMPTY=1 says nothing is resident, which is the state the landing page is: the chooser
+         and the drop target, with no model to answer a prompt. */
+      const told = process.env.SHOT_EMPTY
+        ? Object.assign({}, HEALTH[medium] || HEALTH.image, {model_state: 'empty', models: []})
+        : HEALTH[medium] || HEALTH.image;
+      return request.respond(json(told));
+    }
     if (where === '/jobs/job-1/content') {
       return request.respond({contentType: 'image/png', body: stub.picture()});
     }

@@ -629,10 +629,6 @@ body {
   color: var(--text);
 }
 
-.start-hint {
-  font-size: .75rem;
-  color: var(--faint);
-}
 
 .start-cards {
   display: flex;
