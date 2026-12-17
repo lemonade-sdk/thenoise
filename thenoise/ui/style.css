@@ -1053,6 +1053,8 @@ body.light .sidebar select {
 
 .val {
   font-size: .76rem;
+  /* Digits are read, not read past: the mono keeps a column of them aligned. */
+  font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   color: var(--text);
   background: var(--input);
@@ -1202,6 +1204,7 @@ input[type=range]:hover::-webkit-slider-thumb {
 
 .final-res {
   font-size: .75rem;
+  font-family: var(--mono);
   color: var(--accent);
   font-variant-numeric: tabular-nums;
   align-self: flex-end;
@@ -1438,6 +1441,7 @@ body.rgba_out .art img {
 .job-progress-label {
   grid-column: 2;
   text-align: center;
+  font-family: var(--mono);
   font-size: .78rem;
   color: var(--dim);
   font-variant-numeric: tabular-nums;

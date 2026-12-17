@@ -372,7 +372,8 @@ def test_a_field_slider_repaints_when_its_knob_moves():
     the step count had not changed."""
     slid = _run("image", "--slide", "40")["slide"]
     assert slid["box"] == "40", slid
-    assert slid["after"] == "0.4", slid
+    # the painted part reaches the knob, wherever this build's ceiling sits
+    assert float(slid["after"]) == round(40 / int(slid["max"]), 2), slid
     assert slid["before"] != slid["after"], slid
 
 
@@ -413,7 +414,17 @@ def test_a_restored_setting_moves_the_knob_and_the_accent_with_the_number():
     applied = _run("image", "--apply", "steps=33")["applied"]["slide"]
     assert applied["box"] == "33", applied
     assert applied["handle"] == "33", applied
-    assert applied["accent"] == "0.33", applied
+    assert float(applied["accent"]) == round(33 / int(applied["max"]), 2), applied
+
+
+def test_a_number_over_the_ceiling_stays_numbered_and_parks_the_knob():
+    """The track spans where a useful request lands and the box stays free: a bigger number is
+    kept as written — the server decides, and a slider that rewrote the request would be a second
+    answer to the same question — while the knob says "at the end" rather than pretending."""
+    over = _run("image", "--apply", "steps=180")["applied"]["slide"]
+    assert over["box"] == "180", f"the widget rewrote what was asked: {over}"
+    assert int(over["handle"]) == int(over["max"]), f"the knob did not park: {over}"
+    assert float(over["accent"]) == 1.0, over
 
 
 def test_an_empty_number_leaves_the_knob_no_value_of_its_own():

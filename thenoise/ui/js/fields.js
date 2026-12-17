@@ -43,10 +43,15 @@ const FIELDS = {
             check: WHOLE, modelOnly: true, control: 'select',
             menu: [['lean', 0.5], ['standard', 1], ['detailed', 2]]},
 
+  /* A slide is drawn to a ceiling, not to what the widest net can swallow: these are where a
+     useful request actually lands, and `clampSlider` widens the track when a served default or
+     a typed value asks for more. Mesh is the case that trusts it -- its knobs arrive from
+     `capabilities.mesh_fields` and those bounds win, so this number is only ever the guess
+     printed when a server says nothing. */
   steps: {label: 'Steps', group: 'render', tab: {default: 'sampling'}, kind: 'int',
-          check: WHOLE, slide: {max: 100}},
+          check: WHOLE, slide: {max: 50}},
   guidance_scale: {label: 'Guidance', group: 'render', tab: {default: 'sampling'},
-                   kind: 'real', check: REAL, step: 0.1, slide: {max: 50}},
+                   kind: 'real', check: REAL, step: 0.1, slide: {max: 20}},
   sampler: {label: 'Sampler', group: 'sampler', tab: {default: 'sampling'}, kind: 'select'},
   flow_shift: {label: 'Flow shift', group: 'sampler', tab: {default: 'sampling'},
                kind: 'real', check: ABOVE, step: 'any', resolved: true},

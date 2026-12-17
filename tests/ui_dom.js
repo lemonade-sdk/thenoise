@@ -279,7 +279,8 @@ function state() {
       const box = $('steps');
       const track = $('steps_range');
       return box && track ? {box: box.value, handle: track.value,
-                             accent: track.parentElement.style.getPropertyValue('--f')} : null;
+                             accent: track.parentElement.style.getPropertyValue('--f'),
+                           max: track.max} : null;
     })(),
     lora_after_seed: (() => {
       const seed = $('seed');
