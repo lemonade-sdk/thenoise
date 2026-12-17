@@ -322,6 +322,9 @@ registerRun('image', {
 
 function applySettings(prefix, meta) {
   if (!meta) return;
+  /* A picture made by another model answers other questions; the form stays with its own. */
+  const resident = (modelHealth && modelHealth.models || []).map((one) => one.name);
+  if (meta.model && resident.length && !resident.includes(meta.model)) return;
   fillFields(prefix, PANES[prefix], meta);
   for (const set of flowOfPrefix(prefix).knobs) {
     restoreKnobs(set, prefix, meta[set] || meta);
