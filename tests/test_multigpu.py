@@ -434,23 +434,41 @@ def test_unknown_placement_is_refused_before_loading(monkeypatch, fake_model_cls
     assert constructed == []
 
 
-@pytest.mark.parametrize("placement, cached", [("", False), ("dit=cuda:1", True)])
-def test_split_dit_refuses_kv_cache_without_changing_other_instances(monkeypatch, placement, cached):
+@pytest.mark.parametrize("placement, demoted", [("", True), ("dit=cuda:1", False)])
+def test_split_dit_stops_shipping_the_kv_cache_without_changing_other_instances(
+        monkeypatch, placement, demoted):
     from conftest import StubModel
-    from thenoise.pipeline import PipelineController
-    from thenoise.models.config import GenerateRequest
-    model = StubModel(capabilities={"kv_cache": True})
+    from thenoise.utils.optimizations import (
+        DEFAULT_OPTIMIZATIONS,
+        KVCACHE,
+        set_run,
+    )
+
+    class Cached(StubModel):
+        """A stub that ships the reference KV cache among its optimizations."""
+
+        DEFAULT_PREFS = {**StubModel.DEFAULT_PREFS,
+                         "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE)}
+
+    model = Cached()
     model.memory.register("dit", _ToyDiT())
-    original = model.CAPABILITIES
     monkeypatch.setattr(multigpu, "apply", lambda *args: {})
     monkeypatch.setattr(multigpu, "device_room", lambda *args: None)     # no driver here
     runtime = Runtime(Settings(devices="cuda:0,cuda:1", placement=placement))
     runtime._stack(model, ["dit"])
-    assert model.capability("kv_cache") is cached
-    assert original["kv_cache"] is True
-    if not cached:
-        with pytest.raises(ValueError, match="does not support.*KV cache"):
-            PipelineController(model, runtime.pixel_upscalers).generate(GenerateRequest(prompt="test", kv_cache=True))
+    assert (KVCACHE in model.default_prefs["optimizations"]) is not demoted
+    assert (KVCACHE in model.optimizations_supported()) is not demoted
+    # The demotion is this instance's alone...
+    assert KVCACHE in Cached().default_prefs["optimizations"]
+    # ... a run that asks for it by name is refused, as any unshipped name is...
+    if demoted:
+        with pytest.raises(ValueError, match="does not ship 'kv_cache'"):
+            model.resolve_optimizations([KVCACHE])
+    # ... and even a directly-permitted cache stays unstarted: split blocks cannot
+    # share one run-long buffer.
+    set_run((KVCACHE,))
+    model.start_kv_caches(cacheable=True, has_uncond=False)
+    assert (model._kv_caches is not None) is not demoted
 
 
 def test_unknown_headroom_uses_weight_share_and_respects_caps(monkeypatch):
@@ -703,6 +721,7 @@ def test_stack_places_by_measured_room_and_counts_place(monkeypatch):
     class Model:
         memory = MemoryManager("cpu", "meta")
         CAPABILITIES: dict = {}
+        DEFAULT_PREFS: dict = {"optimizations": ()}
 
     model = Model()
     for name, size in (("dit", 3), ("text_encoder", 9), ("vae", 8)):
@@ -730,6 +749,7 @@ def test_stack_hands_the_caps_to_the_encoder_choice(monkeypatch):
     class Model:
         memory = MemoryManager("cpu", "meta")
         CAPABILITIES: dict = {}
+        DEFAULT_PREFS: dict = {"optimizations": ()}
 
     Runtime(Settings(devices="cuda:0,cuda:1@4"))._stack(Model(), ["dit"])
     assert seen["caps"] == {torch.device("cuda", 1): 4 << 30}

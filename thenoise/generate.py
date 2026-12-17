@@ -96,7 +96,6 @@ def run_generate(args) -> None:
         **flat_options(args),
         lora_specs=args.lora or None,
         pixel_upscaler=pixel_upscaler,
-        kv_cache=args.kv_cache,
         ref_method=args.ref_method,
         optimizations=args.optimizations,
     )
@@ -135,7 +134,6 @@ def run_edit(args) -> None:
         **flat_options(args),
         lora_specs=args.lora or None,
         pixel_upscaler=pixel_upscaler,
-        kv_cache=args.kv_cache,
         ref_method=args.ref_method,
         optimizations=args.optimizations,
     )

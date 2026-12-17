@@ -23,7 +23,9 @@ from thenoise.utils.attention import (
 from thenoise.utils.optimizations import (
     DEFAULT_OPTIMIZATIONS,
     INT8_ATTENTION,
+    KVCACHE,
     SPARSE_ATTENTION,
+    allowed,
     checked,
     set_run,
 )
@@ -95,7 +97,7 @@ class DiffusionModel(LoRASupport, ABC):
     }
 
     #: Features ``/health`` reports verbatim; a medium nests its own under its name.
-    CAPABILITIES: ClassVar[Dict[str, Any]] = {"kv_cache": False}
+    CAPABILITIES: ClassVar[Dict[str, Any]] = {}
 
     #: How this model can use a reference picture, best first; empty means none.
     REF_METHODS: ClassVar[Tuple[str, ...]] = ()
@@ -384,16 +386,19 @@ class DiffusionModel(LoRASupport, ABC):
     # ------------------------------------------------------- reference KV cache
     def start_kv_caches(
         self,
-        params: SamplingParams,
-        has_reference: bool,
+        cacheable: bool,
         has_uncond: bool,
     ) -> None:
         """Create this run's K/V caches, one per conditioning branch.
 
         Call in ``prepare_latent``. The branches can have different token counts, so
-        they cannot share buffers; the uncond cache exists only under CFG.
+        they cannot share buffers; the uncond cache exists only under CFG. Whether the
+        model ships a cache at all was answered when the request resolved; what is
+        settled here is what *this run* offers — no step-invariant slice
+        (``cacheable``) and the permission goes untaken, never refusing the run.
         """
-        if not (params.kv_cache and has_reference and self.capability("kv_cache")):
+        if not (KVCACHE in allowed() and cacheable
+                and self.optimization_blocked(KVCACHE) is None):
             self._kv_caches = None
             return
         caches = {"cond": KVCache("cond", self.KV_CACHED_SLICE)}

@@ -23,7 +23,7 @@ from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
 from thenoise.models.pixel_base import expect_latent_width
 from thenoise.models.video_base import Segment, VideoModel
 from thenoise.samplers import Step, schedule_sigmas, sigma_steps
-from thenoise.utils.optimizations import INT8_ATTENTION, SPARSE_ATTENTION
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION
 from thenoise.text_encoders.wan_video import load_wan_text_encoder
 from thenoise.utils.image_tensor import cover_crop
 from thenoise.utils.safetensors import Header
@@ -148,7 +148,7 @@ class Wan22Model(VideoModel):
     LATENT_UPSCALE = None
     DEFAULT_PREFS = {**VideoModel.DEFAULT_PREFS,
                      "ref_method": "index_timestep_zero",
-                     "optimizations": (INT8_ATTENTION, SPARSE_ATTENTION)}
+                     "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION)}
 
     def sparse_routing_blocked(self):
         return routing_unavailable(self.device, self.dtype, self.params.head_dim)

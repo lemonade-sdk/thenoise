@@ -141,17 +141,19 @@ def test_model_capabilities_are_reported_verbatim(catalog):
     """``/health`` gets the adapter's own capability dict, copied not aliased, plus the
     reference methods it can honour and the pass it can run.
     """
-    catalog(CAPABILITIES={"image": {"t2i": True, "i2i": True}, "kv_cache": False},
+    catalog(CAPABILITIES={"image": {"t2i": True, "i2i": True}},
           REF_METHODS=("index", "vision"))
     runtime = Runtime(Settings())
     runtime.load(ModelPaths("dit", "vae", "te"))
     assert runtime.model_capabilities() == {"image": {"t2i": True, "i2i": True},
-                                            "kv_cache": False, "upscale": False,
+                                            "upscale": False,
                                             "ref_methods": ["index", "vision"],
                                             "optimizations_supported":
+                                                list(DEFAULT_OPTIMIZATIONS),
+                                            "optimizations_default":
                                                 list(DEFAULT_OPTIMIZATIONS)}
-    runtime.model_capabilities()["kv_cache"] = True
-    assert runtime.model_capabilities()["kv_cache"] is False
+    runtime.model_capabilities()["upscale"] = True
+    assert runtime.model_capabilities()["upscale"] is False
 
 
 def test_a_video_model_reports_inside_its_own_group(monkeypatch, catalog):

@@ -134,8 +134,6 @@ class GenerateRequest:
     lora_specs: LoraSpecs = None
     pixel_upscaler: Optional[str] = None
     image: Optional[Union[Image.Image, List[Image.Image]]] = None
-    # KV cache for supported models; T2I defaults off, editing may auto-enable.
-    kv_cache: Optional[bool] = None
     # Reference conditioning method for editing (edit only); None = auto.
     ref_method: Optional[str] = None
     # Lossy accelerations to permit; None takes the model's defaults, [] exact-everything.
@@ -156,8 +154,6 @@ class SamplingParams:
     seed: int
     guidance_scale: float
     sampler: str
-    # Resolved K/V caching preference for this sampling run.
-    kv_cache: bool = False
     #: The ladder's shift, or ``None`` for "the model's own": the resolved value, which a
     #: model with a shift of its own never sees as ``None``, and one whose ladder is a
     #: published grid does.

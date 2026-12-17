@@ -11,7 +11,6 @@ their kernel reads: no checkpoints, no device.
 """
 from __future__ import annotations
 
-from dataclasses import replace
 import logging
 import math
 from types import SimpleNamespace
@@ -46,6 +45,7 @@ from thenoise.models.config import VideoSamplingParams
 from thenoise.models.hunyuan3d21 import Hunyuan3D21ShapeModel
 from thenoise.models.h3_image import PDD_SHIFT
 from thenoise.samplers import sigma_ladder, sigma_steps
+from thenoise.utils.optimizations import KVCACHE, set_run
 from thenoise.upscale import STRATEGIES, Strategy
 from thenoise.utils.math import round_up
 
@@ -271,8 +271,9 @@ def test_image_model_capabilities_describe_the_adapter(name):
         one of them. A latent method implies the ``encode_reference`` kernel; the
         ``vision`` method belongs to the conditioner and implies no kernel at all,
         which is why the pipeline, not the base class, is where it is checked.
-      * ``kv_cache`` -> the shared cache protocol really starts a run cache, and
-        freezing reference K/V needs a reference latent, so it implies a latent method.
+      * ``kv_cache`` -> the optimization is in the adapter's defaults exactly where
+        the shared cache protocol really starts a run cache, and freezing reference
+        K/V needs a reference latent, so it implies a latent method.
 
     A clip answers the group null, so video's vocabulary is pinned in
     ``test_video_shared.py`` instead.
@@ -284,12 +285,13 @@ def test_image_model_capabilities_describe_the_adapter(name):
     # A model that can take a reference defaults to one of its own ways.
     assert not ref_methods or model.pref("ref_method") in ref_methods
     latent = bool(set(ref_methods) & set(LATENT_REF_METHODS))
-    assert model.capability("kv_cache") is kv_cache
+    assert (KVCACHE in model.default_prefs["optimizations"]) is kv_cache
     assert not kv_cache or latent  # freezing reference K/V needs a reference latent
     # ``encode_reference`` is the kernel the pipeline calls for a latent. There is no
     # matching kernel for ``vision``: the conditioner takes the picture itself.
     assert (model_cls.encode_reference is not PixelModel.encode_reference) is latent
-    model.start_kv_caches(replace(_params(), kv_cache=True), True, True)
+    set_run(model.default_prefs["optimizations"])
+    model.start_kv_caches(True, True)
     assert (model._kv_caches is not None) is kv_cache
 
 

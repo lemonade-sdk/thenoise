@@ -1,203 +1,81 @@
-
 const MESH_GLYPH = 'data:image/svg+xml;utf8,' + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
   + '<g fill="none" stroke="#8b8fa3" stroke-width="3" stroke-linejoin="round">'
   + '<path d="M32 6 58 20v24L32 58 6 44V20z"/><path d="M6 20l26 14 26-14M32 34v24"/></g></svg>');
 
-let meshOutUrl = null;
-let meshOutMeta = null;
+const MESH_FORMATS = {glb: 'model/gltf-binary', obj: 'text/plain', stl: 'model/stl'};
+
 let meshShown = 0;
 
-const meshJob = { id: null };
-const MESH_PROGRESS = { root: 'mesh_progress', label: 'mesh_progress_label', bar: 'mesh_bar',
-  labels: { conditioning: 'reading the image', sampling: 'shaping' } };
-const MESH_MODES = {i2d: 'image-to-shape', mv2d: 'views-to-shape', t2d: 'text-to-shape'};
-const MESH_FORMATS = { glb: 'model/gltf-binary', obj: 'text/plain', stl: 'model/stl' };
-const MESH_MAX_VIEWS = 4;
-const meshViews = [];
-
-function meshCeiling() {
-  return $('mesh_file').multiple ? MESH_MAX_VIEWS : 1;
-}
-
-function meshViewLabel(index) {
-  return meshCeiling() > 1 ? 'view ' + (index + 1) : 'image';
-}
-
-const meshFail = paneFail('mesh_timer', 'mesh_timer_text');
-
-function renderMeshViews() {
-  const box = $('mesh_refs');
-  box.innerHTML = '';
-  meshViews.forEach((view, i) => addThumb(box, {
-    src: view.dataUrl, alt: meshViewLabel(i), cls: i === 0 ? 'first' : '',
-    title: meshViewLabel(i) + (view.name ? ': ' + view.name : ''),
-    onRemove: () => {
-      meshViews.splice(i, 1);
-      renderMeshViews();
-      resetMeshResult();
-    },
-  }));
-  $('mesh_dz_hint').style.display = meshViews.length ? 'none' : '';
-  const nameEl = $('mesh_dz_name');
-  const names = meshViews.map(view => view.name).filter(Boolean).join(', ');
-  nameEl.textContent = names
-    ? (meshCeiling() > 1 && meshViews.length > 1
-       ? meshViews.length + ' views: ' + names : names)
-    : '';
-  nameEl.style.display = nameEl.textContent ? 'block' : 'none';
-}
-
-async function loadMeshPicture(file) {
-  const ceiling = meshCeiling();
-  if (meshViews.length >= ceiling) {
-    return meshFail(ceiling > 1 ? 'a shape takes at most ' + ceiling + ' views'
-                                : 'this model takes one image');
-  }
-  const image = await readImageFile(file);
-  if (!image) return;
-  meshViews.push({ dataUrl: image.dataUrl, b64: image.b64, name: file.name, file });
-  renderMeshViews();
-  resetMeshResult();
-}
-
-bindDropzone('mesh_dropzone', 'mesh_file', async files => {
-  for (const file of files) await loadMeshPicture(file);
-});
-initLora('mesh_');
-
-const meshHist = makeHistory({
-  containerId: 'mesh_history_items', rootId: 'mesh_history', alt: 'shape',
-  onSelect: showMeshShape,
-});
-
-async function showMeshShape(item) {
-  meshOutMeta = item.meta;
-  meshOutUrl = item.url;
-  await adoptMeshImages(item.meta);
-  fillFields('mesh_', PANES.mesh_, item.meta);
-  try {
-    const answer = await fetch(item.url);
-    if (!answer.ok) throw new Error('the browser has let it go');
-    showMeshResult(await answer.blob());
-  } catch (error) {
-    meshFail('cannot show that shape again: ' + error.message);
-  }
-}
-
-async function adoptMeshImages(meta) {
-  meshViews.length = 0;
-  for (const file of meta.files || []) {
-    const image = await readImageFile(file);
-    if (image) meshViews.push({ dataUrl: image.dataUrl, b64: image.b64, name: file.name, file });
-  }
-  renderMeshViews();
-}
+MODE_WORDS.mesh = {i2d: 'image-to-shape', mv2d: 'views-to-shape', t2d: 'text-to-shape'};
 
 registerKnobs('finish', '/postprocess');
 loadKnobs('finish', ['mesh_']);
 
-function collectMeshSettings() {
-  const body = fieldValues('mesh_', PANES.mesh_);
-  body.image = meshViews.length === 1 ? meshViews[0].b64
-                                      : meshViews.map(view => view.b64);
-  return { ...body, ...collectKnobs('finish', 'mesh_') };
-}
-
-function validateMeshInputs() {
-  if (!meshViews.length) {
-    return meshFail(meshHist.items.length
-      ? 'a shape needs an image \u2014 or pick one from History to bring its pictures back'
-      : 'a shape needs an image');
-  }
-  return checkPane('mesh_', PANES.mesh_, meshFail);
-}
-
-function meshName(meta) {
-  return 'thenoise_mesh_' + seedName(meta, 'x') + '.' + ((meta && meta.output_format) || 'glb');
-}
-
-function resetMeshResult() {
-  meshOutMeta = null;
-  meshShown += 1;
-  clearMesh();
-  $('mesh_wire').disabled = true;
-  setStageActions($('mesh_download'), $('mesh_info_btn'), false);
-  $('mesh_out').style.display = 'none';
-  $('meshplaceholder').style.display = '';
-}
-
-function showMeshResult(blob) {
-  $('meshplaceholder').style.display = 'none';
-  $('mesh_out').style.display = 'flex';
-  $('mesh_out_name').textContent = meshName(meshOutMeta);
-  setStageActions($('mesh_download'), $('mesh_info_btn'), true);
-  const note = $('mesh_out_note');
-  if (!meshViewerReady()) {
-    note.textContent = 'this browser cannot show 3D — download it to look at the shape';
-    return Promise.resolve(null);
-  }
-  note.textContent = 'putting it on screen\u2026';
-  const shown = meshShown;
-  return showMeshBlob(blob, meshOutMeta.output_format).then(
-    (shape) => {
-      if (shown !== meshShown) return null;
-      $('mesh_wire').disabled = false;
-      note.textContent = shape.triangles.toLocaleString() + ' triangles, '
-        + shape.vertices.toLocaleString() + ' vertices'
-        + ' \u2014 drag to turn, wheel to zoom';
-      return meshSnapshot();
-    },
-    (error) => {
-      if (shown === meshShown) note.textContent = 'could not open it: ' + error.message;
-      return null;
-    },
-  );
-}
-
-$('mesh_generate').addEventListener('click', () => {
-  if (!validateMeshInputs()) return;
-  const body = collectMeshSettings();
-  resetMeshResult();
-  runQueuedJob({
-    job: meshJob,
-    submit: '/jobs/mesh',
-    body,
-    btn: $('mesh_generate'),
-    cancelBtn: $('mesh_cancel'),
-    overlay: $('mesh_overlay'),
-    timerEl: 'mesh_timer',
-    timerTextEl: 'mesh_timer_text',
-    progress: MESH_PROGRESS,
-    onArtifact: async (blob, status) => {
-      meshOutMeta = { ...status.resolved, model: status.model, job: status.id,
-                      files: meshViews.map(view => view.file),
-                      picture: meshViews.map(view => view.name).join(', ') };
-      const url = URL.createObjectURL(new Blob([blob], {
-        type: MESH_FORMATS[meshOutMeta.output_format] || 'application/octet-stream',
-      }));
-      meshOutUrl = url;
-      const meta = meshOutMeta;
-      showMeshResult(blob).then((still) => {
-        meshHist.add(url, meta, still || MESH_GLYPH);
-      });
-    },
-  });
+registerRun('mesh', {
+  submit: () => '/jobs/mesh',
+  check: (prefix, fail) => slotFilled(prefix, 'views') || MODEL_CAPS.mesh?.t2d
+    ? true
+    : fail(meshHasHistory(prefix)
+      ? 'a shape needs an image — or pick one from history to bring its pictures back'
+      : 'a shape needs an image'),
+  /* History cannot hold a File, so the shape's own pictures travel with its record. */
+  meta: (prefix, blob, status) => Object.assign({model: status.model}, status.resolved || {}, {
+    files: slotFiles(prefix, 'views').map(one => one.file),
+    picture: slotFiles(prefix, 'views').map(one => one.name).join(', '),
+  }),
+  name: (prefix, meta) =>
+    `thenoise_mesh_${seedName(meta, 'x')}.${(meta || {}).output_format || 'glb'}`,
+  show: (prefix, url, blob, meta) => drawShape(prefix, blob, meta),
+  hide: (prefix) => clearShape(prefix),
+  select: async (prefix, item) => {
+    applySettings(prefix, item.meta);
+    await slotAdopt(prefix, 'views', item.meta.files || []);
+    try {
+      const answer = await fetch(item.url);
+      if (!answer.ok) throw new Error('the browser has let it go');
+      clearShape(prefix);
+      await drawShape(prefix, await answer.blob(), item.meta);
+    } catch (error) {
+      setTimer(prefix + 'timer', prefix + 'timer_text', 'error',
+        'error: cannot show that shape again: ' + error.message);
+    }
+  },
 });
 
-$('mesh_cancel').addEventListener('click', () => cancelJob(meshJob, $('mesh_cancel')));
+function meshHasHistory(prefix) {
+  return stageOf(prefix).hist.items.length > 0;
+}
 
-$('mesh_download').addEventListener('click', () => download(meshOutUrl, meshName(meshOutMeta)));
+function clearShape(prefix) {
+  meshShown += 1;
+  clearMesh();
+  $(prefix + 'wire').disabled = true;
+  $(prefix + 'out').style.display = 'none';
+  $(prefix + 'placeholder').style.display = '';
+}
 
-$('mesh_info_btn').addEventListener('click', () => openInfo('Shape info', renderMeshInfo));
-
-function renderMeshInfo() {
-  const m = meshOutMeta || {};
-  const rows = [];
-  if (m.model) rows.push(['Model', m.model, '']);
-  if (m.mode) rows.push([RECORD_LABELS.mode, MESH_MODES[m.mode] || m.mode, '']);
-  rows.push(...fieldRows(m, PANES.mesh_));
-  if (m.picture) rows.push([RECORD_LABELS.picture, m.picture, '']);
-  rows.push(...knobInfoRows('finish', m.finish || {}));
-  renderInfoRows(rows);
+async function drawShape(prefix, blob, meta) {
+  meshShown += 1;
+  const shown = meshShown;
+  $(prefix + 'placeholder').style.display = 'none';
+  $(prefix + 'out').style.display = 'flex';
+  $(prefix + 'out_name').textContent = MEDIUM_RUN.mesh.name(prefix, meta);
+  const note = $(prefix + 'out_note');
+  if (!meshViewerReady()) {
+    note.textContent = 'this browser cannot show 3D — download it to look at the shape';
+    return null;
+  }
+  note.textContent = 'putting it on screen\u2026';
+  try {
+    const shape = await showMeshBlob(blob, (meta || {}).output_format);
+    if (shown !== meshShown) return null;
+    $(prefix + 'wire').disabled = false;
+    note.textContent = `${shape.triangles.toLocaleString()} triangles, `
+      + `${shape.vertices.toLocaleString()} vertices \u2014 drag to turn, wheel to zoom`;
+    return meshSnapshot();
+  } catch (error) {
+    if (shown === meshShown) note.textContent = 'could not open it: ' + error.message;
+    return null;
+  }
 }

@@ -63,7 +63,6 @@ class Ideogram46Model(PixelModel):
 
     CAPABILITIES = {
         **PixelModel.CAPABILITIES,
-        "kv_cache": False,
         "image": {**PixelModel.CAPABILITIES["image"], "i2i": True},
     }
 

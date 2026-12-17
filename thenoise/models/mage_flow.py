@@ -58,8 +58,8 @@ class MageFlowModel(PixelModel):
     }
 
     # The single-row timestep embedding modulates the references at ``t``, so their
-    # K/V change every step.
-    CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": False,
+    # K/V change every step and ``kv_cache`` has nothing step-invariant to freeze.
+    CAPABILITIES = {**PixelModel.CAPABILITIES,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
     # The Qwen3-VL conditioner is multimodal already, so a reference can be read by it
     # instead of encoded: no alignment, and no reference tokens in the sequence.

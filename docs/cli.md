@@ -232,11 +232,7 @@ Then open <http://localhost:8000/> for the web UI. Full endpoint reference:
 | `--tint` | no | `0.0` | White balance across the green–magenta axis: -1.0 greens, 1.0 magentas (-1.0–1.0) |
 | `--sharpening` | no | `0.0` | RCAS sharpening strength (0.0–1.0) |
 | `--film-grain` | no | `0.0` | Film grain strength (0.0–10.0) |
-| `--kv-cache` / `--no-kv-cache` | no | auto | Reuse step-invariant K/V across denoising steps. T2I defaults off (opt-in); compatible edits auto-enable for `index_timestep_zero` |
-| `--ref-method` | no | auto | How a reference is used for editing: `index`, `index_timestep_zero` (reference tokens conditioned at timestep zero, which is what makes the KV cache valid) or `vision` (the text encoder reads the picture instead of the VAE, so nothing is repainted). Auto = detected from the checkpoint, else the model's first listed method. The cache default follows it |
-
-> **Note:** T2I caching is supported by models with a cacheable text prefix;
-> other cache-capable models may accept the flag without a T2I speedup.
+| `--ref-method` | no | auto | How a reference is used for editing: `index`, `index_timestep_zero` (reference tokens conditioned at timestep zero, which is what makes the KV cache valid) or `vision` (the text encoder reads the picture instead of the VAE, so nothing is repainted). Auto = detected from the checkpoint, else the model's first listed method |
 
 ## Edit an image
 
@@ -445,7 +441,7 @@ thenoise generate --devices cuda:0,cuda:1 --dit ... --vae ... --text-encoder ...
   `--devices` with `cpu` in it and `--place dit=cpu` are refused, as is `--place` without
   `--devices` or naming a device that is not in `--devices`.
 - Unknown component names in `--place` are refused before loading.
-- A split DiT does not support KV caching; explicit cache requests are refused.
+- A split DiT does not support KV caching; a request naming `kv_cache` is refused.
 
 ## Upscaling
 

@@ -58,8 +58,8 @@ class Flux3Model(PixelModel):
         "flow_shift": FLOW_SHIFT,
     }
 
-    # Reference-latent editing, no KV cache (see the module docstring).
-    CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": False,
+    # Reference-latent editing (see the module docstring); no kv_cache optimization.
+    CAPABILITIES = {**PixelModel.CAPABILITIES,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
     # Qwen3-VL-4B carries a vision tower, but it is not run: ``Flux3TextEncoder``
     # takes a prompt alone, and it has no way to know whether the run resolved

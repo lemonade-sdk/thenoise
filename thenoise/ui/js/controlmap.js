@@ -29,17 +29,6 @@ function optionLabel(name) {
   return name;
 }
 
-function cmCheckbox(option) {
-  const label = document.createElement('label');
-  label.className = 'check';
-  const input = document.createElement('input');
-  input.type = 'checkbox';
-  input.id = 'cm_opt_' + option.name;
-  input.checked = option.default === true;
-  label.append(input, document.createTextNode(' ' + option.label));
-  return label;
-}
-
 function cmField(option) {
   const id = 'cm_opt_' + option.name;
   const field = document.createElement('div');
@@ -75,7 +64,8 @@ function buildCmOptions(kind) {
   for (const option of optionFields(kind)) {
     if (!isNumberField(option)) {
       if (pending) { box.append(pending); pending = null; }
-      box.append(option.type === 'boolean' ? cmCheckbox(option) : cmField(option));
+      box.append(option.type === 'boolean' ? checkControl('cm_opt_', option)
+                                         : cmField(option));
       continue;
     }
     if (!pending) { pending = cmField(option); continue; }
@@ -99,6 +89,27 @@ function cmOptionValues(kind) {
     } else values[option.name] = input.value;
   }
   return values;
+}
+
+/* The kinds are a row of choices rather than a list to open: what can be extracted is short, and
+   seeing all of it at once is the point. It is the app's own segmented control, so the select
+   that holds the answer lives inside the row and the row's own handler writes to it — the
+   methods and per-kind options follow exactly as they did from the dropdown. */
+function paintCmKinds() {
+  const kinds = Object.keys(cmAvailable);
+  const box = $('cm_type').parentElement;
+  for (const cell of [...box.querySelectorAll('.seg-cell')]) cell.remove();
+  for (const kind of kinds) {
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.className = 'seg-cell ctrl';
+    cell.setAttribute('role', 'radio');
+    cell.dataset.value = kind;
+    cell.textContent = kindLabel(kind);
+    box.appendChild(cell);
+  }
+  box.classList.toggle('hidden', kinds.length <= 1);
+  syncSegs();
 }
 
 function fillCmModels() {
@@ -134,6 +145,7 @@ async function loadControlmaps() {
   showCmMissing(data && data.missing);
   paintFill('controlmaps', data || {});
   fillSelect($('cm_type'), Object.keys(cmAvailable), kindLabel);
+  paintCmKinds();
   fillCmModels();
   showCmOptions();
   $('cm_run').disabled = cmInputB64 === null || !Object.keys(cmAvailable).length;
@@ -149,7 +161,7 @@ function loadCmFile(file) {
     setStageActions($('cm_download'), $('cm_info_btn'), false);
     showInputPreview(reader.result, file, {
       singleImg: 'cm_single_img', single: 'cm_single', result: 'cm_result',
-      placeholder: 'cm_placeholder', dzName: 'cm_dz_name', dzHint: 'cm_dz_hint',
+      placeholder: 'cm_placeholder', tiles: 'cm_dz_tiles',
     });
     $('cm_run').disabled = !Object.keys(cmAvailable).length;
   };
@@ -180,13 +192,12 @@ function cmRequest() {
   };
 }
 
-bindDropzone('cm_dropzone', 'cm_file', files => loadCmFile(files[0]));
+bindDropzone('cm_dropzone', 'cm_file', files => loadCmFile(files[0]), 'an image to read');
 $('cm_type').addEventListener('change', () => { fillCmModels(); showCmOptions(); });
 
 $('cm_run').addEventListener('click', () => {
   runWithBusy({
     btn: $('cm_run'),
-    overlay: $('cm_overlay'),
     timerEl: 'cm_timer',
     timerTextEl: 'cm_timer_text',
     request: () => postJSON('/controlmap', cmRequest()),

@@ -47,7 +47,7 @@ class MossImageModel(PixelModel):
         "flow_shift": FLOW_SHIFT,
     }
 
-    CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": False,
+    CAPABILITIES = {**PixelModel.CAPABILITIES,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
     # There is no latent path here: the one reference goes through the Qwen3.5 vision
     # tower its conditioner already ships with, and nothing is repainted.

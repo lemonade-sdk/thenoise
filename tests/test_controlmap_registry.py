@@ -11,6 +11,7 @@ import torch
 
 from thenoise.controlmap import depth, pose
 from thenoise.controlmap.manager import ControlMapManager
+from thenoise.controlmap.options import DepthOptions, options_schema
 from thenoise.store.hub import pool_dir
 
 
@@ -229,3 +230,10 @@ def test_last_used_stays_resident_and_swaps_on_kind_change(tmp_path, monkeypatch
     # Re-requesting the same controlmap is a no-op.
     assert manager.get("depth") is depth_pre
     assert calls == ["processor", "model"]
+
+
+def test_the_served_option_order_is_the_order_the_page_stacks():
+    """The web UI builds a kind's options straight off this list, so what is declared first is what
+    a person reads first: the colormap a depth map is painted with, then the invert tick under it."""
+    served = [one["name"] for one in options_schema(DepthOptions)]
+    assert served == ["colormap", "invert"], served

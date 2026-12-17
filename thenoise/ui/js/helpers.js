@@ -14,8 +14,8 @@ function initToggle({ key, btnId, initial, current, apply, next }) {
 }
 
 const THEME_UI = {
-  light: { icon: '\u2600', label: 'Light' },
-  dark: { icon: '\u263E', label: 'Dark' },
+  light: { icon: 'sun', label: 'Light' },
+  dark: { icon: 'moon', label: 'Dark' },
 };
 
 function applyTheme(theme) {
@@ -24,8 +24,8 @@ function applyTheme(theme) {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', getComputedStyle(document.body).getPropertyValue('--bg').trim());
   const ui = THEME_UI[theme];
-  const icon = $('theme_icon');
-  if (icon) icon.textContent = ui.icon;
+  const mark = $('theme_icon');
+  if (mark) mark.innerHTML = icon(ui.icon);
   const label = $('theme_label');
   if (label) label.textContent = ui.label;
 }
@@ -39,8 +39,8 @@ initToggle({
 });
 
 const SIDEBAR_UI = {
-  left: { icon: '\u21E5' },
-  right: { icon: '\u21E4' },
+  left: { icon: 'panel-left' },
+  right: { icon: 'panel-right' },
 };
 
 function applySidebar(side) {
@@ -48,8 +48,8 @@ function applySidebar(side) {
   document.body.classList.toggle('sidebar-right', right);
   const label = $('sidebar_label');
   if (label) label.textContent = right ? 'Right' : 'Left';
-  const icon = $('sidebar_icon');
-  if (icon) icon.textContent = right ? SIDEBAR_UI.right.icon : SIDEBAR_UI.left.icon;
+  const mark = $('sidebar_icon');
+  if (mark) mark.innerHTML = icon(right ? SIDEBAR_UI.right.icon : SIDEBAR_UI.left.icon);
 }
 
 initToggle({
@@ -58,6 +58,39 @@ initToggle({
   current: () => document.body.classList.contains('sidebar-right') ? 'right' : 'left',
   apply: applySidebar, next: v => v === 'right' ? 'left' : 'right',
 });
+
+/* The caption hangs at the rail's edge, so it starts at the dock when the view in front has no
+   rail to hang from — which is the page before a model is loaded. */
+function markRail() {
+  const view = document.querySelector('.view:not(.hidden)');
+  /* Nothing to hang the bar off: no rail in front, or an overlay that lies across the rail —
+     the page that asks what to make, and the tool view that says its job is unavailable. */
+  const asking = view && (view.querySelector('.start:not(.hidden)')
+    || view.querySelector('.no-model:not(.hidden)'));
+  const rails = view ? Array.from(view.querySelectorAll('.sidebar')) : [];
+  const inFront = rails.some(one => one.offsetParent !== null);
+  document.body.classList.toggle('no-rail', !!asking || !inFront);
+}
+
+/* The edge is re-marked whenever the page changes what is in front — a model loading, a
+   medium being switched, a tool opening — because a fixed bar cannot see that from its own
+   place in the markup, and a mark left over from boot puts the bar over the wrong column. */
+/* Asked for directly as well as observed: the class must not be left over from a layout that
+   has just changed, because that puts the bar over the rail it is supposed to stop at. */
+function markRailSoon() {
+  requestAnimationFrame(markRail);
+}
+
+let railPending = 0;
+new MutationObserver(() => {
+  if (railPending) return;
+  railPending = requestAnimationFrame(() => {
+    railPending = 0;
+    markRail();
+  });
+}).observe(document.querySelector('.views'),
+  {subtree: true, attributes: true, attributeFilter: ['class']});
+markRail();
 
 const knobSets = {};
 
@@ -74,34 +107,34 @@ function hintSpan(text) {
 function checkControl(prefix, option) {
   const label = document.createElement('label');
   label.className = 'check';
+  const name = document.createElement('span');
+  name.textContent = option.label;
   const input = document.createElement('input');
   input.type = 'checkbox';
   input.id = prefix + option.name;
   input.checked = option.default === true;
-  input.addEventListener('change', refreshKnobNotes);
-  label.append(input, document.createTextNode(' ' + option.label));
-  if (option.hint) label.append(hintSpan(option.hint));
+  label.append(name, input);
+  if (option.hint) label.insertBefore(hintSpan(option.hint), input);
   return label;
 }
 
+/* A track and a number are one control, as they are for Steps and Guidance: the track is for
+   choosing, the box is for typing the value already in mind. The box holds the value as the
+   model takes it while the track holds it scaled to whole steps, so the two are kept in step
+   by hand — and only the track's value is ever sent. */
 function rangeControl(prefix, option) {
   const id = prefix + option.name;
   const box = document.createElement('div');
   box.className = 'range';
 
-  const head = document.createElement('div');
-  head.className = 'range-head';
   const label = document.createElement('label');
   label.className = 'label';
   label.htmlFor = id;
   label.textContent = option.label;
-  const val = document.createElement('span');
-  val.className = 'val';
-  val.id = id + '_val';
-  head.append(label, val);
 
   const input = document.createElement('input');
   input.type = 'range';
+  input.className = 'slide-range';
   input.id = id;
   const bounds = ['min', 'max'].map(key => option['ui_' + key] ?? option[key]);
   const step = option.ui_step ?? option.step;
@@ -120,12 +153,44 @@ function rangeControl(prefix, option) {
     input.step = 1;
     input.value = Math.round(option.default * unit);
   }
+  const track = document.createElement('span');
+  track.className = 'slide-track';
+  const marks = document.createElement('span');
+  marks.className = 'slide-marks';
+  for (const end of [input.min, input.max]) {
+    const one = document.createElement('span');
+    one.textContent = (Number(end) / knobUnit(input).unit)
+      .toFixed(knobUnit(input).decimals);
+    marks.append(one);
+  }
+  track.append(input, marks);
+
+  const val = document.createElement('input');
+  val.type = 'number';
+  /* Not `.slide-box`: that class is the pairing between a field's number and the track that
+     mirrors it, and this pair keeps its own step scale. */
+  val.id = id + '_val';
+  val.step = 'any';
+  val.setAttribute('aria-label', option.label);
+  val.value = knobValue(input).toFixed(knobUnit(input).decimals);
+
+  /* The accent on the track is a gradient painted from the value, so a drag has to hand the
+     value over as well as move its own thumb. */
   input.addEventListener('input', () => {
     showRangeValue(prefix, option.name);
-    refreshKnobNotes();
+    paintRange(input);
+  });
+  val.addEventListener('input', () => {
+    const typed = Number(val.value);
+    if (!Number.isFinite(typed)) return;
+    input.value = String(Math.round(typed * knobUnit(input).unit));
+    paintRanges();
   });
 
-  box.append(head, input);
+  const row = document.createElement('div');
+  row.className = 'slide';
+  row.append(track, val);
+  box.append(label, row);
   return box;
 }
 
@@ -138,32 +203,6 @@ function buildKnobs(name, prefix) {
       ? checkControl(prefix, option) : rangeControl(prefix, option));
   }
   tuck(box, !knobSets[name].options.length);
-}
-
-function knobNote(name, prefix) {
-  const active = [];
-  for (const option of knobSets[name].options) {
-    const input = $(prefix + option.name);
-    if (!input) continue;
-    if (option.type === 'boolean') {
-      if (input.checked !== option.default) active.push(option.label);
-      continue;
-    }
-    const value = knobValue(input);
-    if (Number.isFinite(value) && value !== option.default) {
-      active.push(option.label + ' ' + value.toFixed(knobUnit(input).decimals));
-    }
-  }
-  return active.join(' · ');
-}
-
-function refreshKnobNotes() {
-  for (const [name, set] of Object.entries(knobSets)) {
-    for (const prefix of set.prefixes) {
-      const note = $(prefix + name + '_note');
-      if (note) note.textContent = knobNote(name, prefix);
-    }
-  }
 }
 
 function ticks(step) {
@@ -182,7 +221,7 @@ function knobValue(input) {
 function showRangeValue(prefix, name) {
   const input = $(prefix + name);
   const val = $(prefix + name + '_val');
-  if (val && input) val.textContent = knobValue(input).toFixed(knobUnit(input).decimals);
+  if (val && input) val.value = knobValue(input).toFixed(knobUnit(input).decimals);
 }
 
 function collectKnobs(name, prefix) {
@@ -204,9 +243,28 @@ function restoreKnobs(name, prefix, meta) {
     else {
       input.value = Math.round(value * knobUnit(input).unit);
       showRangeValue(prefix, option.name);
+      /* A thumb follows a written value by itself; the accent is ours to repaint, so without this
+         a restored setting moves the knob and leaves the line at the number the last picture
+         used. */
+      paintRange(input);
     }
   }
-  refreshKnobNotes();
+}
+
+/* Every knob back to its declared default. `restoreKnobs` answers from a run's metadata and
+   goes silent on the knobs that metadata does not name, so a fresh form that asked it for
+   nothing would keep the numbers the last picture was made with — and send them. */
+function resetKnobs(name, prefix) {
+  for (const option of knobSets[name].options) {
+    const input = $(prefix + option.name);
+    if (!input) continue;
+    if (option.type === 'boolean') input.checked = !!option.default;
+    else {
+      input.value = Math.round((option.default ?? 0) * knobUnit(input).unit);
+      showRangeValue(prefix, option.name);
+      paintRange(input);
+    }
+  }
 }
 
 function knobInfoRows(name, meta) {
@@ -223,14 +281,13 @@ async function loadKnobs(name, prefixes) {
   knobSets[name].options = (data && data.options) || [];
   knobSets[name].prefixes = prefixes;
   for (const prefix of prefixes) buildKnobs(name, prefix);
-  refreshKnobNotes();
   refreshForm();
 }
 
 let loras = [];
 let loraRoles = [];
 
-const LORA_PLACEHOLDER = 'one per line, e.g. style:0.8\ndit_low: style:0.8 (low expert)';
+const LORA_PLACEHOLDER = 'part: name — e.g. dit_low: style 0.8, Enter to add';
 
 async function loadLoras() {
   const data = await fetchJSON('/lora');
@@ -238,154 +295,21 @@ async function loadLoras() {
   loraRoles = data ? (data.roles || []) : [];
 }
 
-/* Whether a LoRA line may also name the component it belongs to is a fact about the loaded
-   model, so it is said again after a swap. */
-function applyLoraPlaceholders() {
+/* A model of several experts takes LoRAs per part, and the box says so by asking for the part
+   in its own shape; a one-part model asks for a name and nothing more. A readout under the box
+   said the same in a smaller face, so the box carries it alone. A model change says it again. */
+function applyLoraPlaceholder() {
   for (const prefix of Object.keys(PANES)) {
-    const el = $(prefix + 'lora_specs');
-    if (el) el.placeholder = loraRoles.length > 1 ? LORA_PLACEHOLDER
+    /* The chip input is what is on screen now, so it is what carries the hint about parts. */
+    const box = $(prefix + 'lora_add') || $(prefix + 'lora_specs');
+    if (box) box.placeholder = loraRoles.length > 1 ? LORA_PLACEHOLDER
       : FIELDS.lora_specs.placeholder;
   }
 }
 
 const lorasLoaded = loadLoras();
+lorasLoaded.then(applyLoraPlaceholder);
 
-function parseLora(value) {
-  const lines = value.trim() ? value.split('\n').map(l => l.trim()).filter(Boolean) : [];
-  if (!lines.length) return null;
-  if (loraRoles.length <= 1) return lines;
-  const byRole = {};
-  for (const line of lines) {
-    const named = line.match(/^([a-z_]+):\s*(.+)$/);
-    const role = named && loraRoles.includes(named[1]) ? named[1] : null;
-    (byRole[role || 'dit'] = byRole[role || 'dit'] || []).push(role ? named[2] : line);
-  }
-  const roles = Object.keys(byRole);
-  return roles.length === 1 && roles[0] === 'dit' ? byRole.dit : byRole;
-}
-
-function formatLora(specs) {
-  if (Array.isArray(specs)) return specs.join(', ');
-  if (specs && typeof specs === 'object') {
-    return Object.entries(specs)
-      .map(([role, list]) => list.join(', ') + (role === 'dit' ? '' : `  [${role}]`))
-      .join('\n');
-  }
-  return String(specs);
-}
-
-function initLora(prefix) {
-  const specs = () => $(prefix + 'lora_specs');
-  const ac = () => $(prefix + 'lora_ac');
-
-  lorasLoaded.then(applyLoraPlaceholders);
-
-  function openAc() { ac().classList.add('open'); }
-  function closeAc() { ac().classList.remove('open'); ac().innerHTML = ''; }
-
-  function tokenAtCursor(ta) {
-    const s = ta.selectionStart;
-    const before = ta.value.slice(0, s);
-    const nl = before.lastIndexOf('\n');
-    const lineStart = nl === -1 ? 0 : nl + 1;
-    const sp = before.lastIndexOf(' ');
-    const tokenStart = sp > lineStart ? sp + 1 : lineStart;
-    return { token: ta.value.slice(tokenStart, s).trim(), tokenStart };
-  }
-
-  function insertLora(name, tokenStart) {
-    const s = specs().selectionStart;
-    specs().value = specs().value.slice(0, tokenStart) + name + specs().value.slice(s);
-    const pos = tokenStart + name.length;
-    specs().setSelectionRange(pos, pos);
-    specs().focus();
-  }
-
-  function renderAc(items, tokenStart) {
-    ac().innerHTML = '';
-    if (!items.length) {
-      const d = document.createElement('div');
-      d.className = 'empty';
-      d.textContent = 'No matching LoRAs';
-      ac().appendChild(d);
-      openAc();
-      return;
-    }
-    items.forEach(name => {
-      const d = document.createElement('div');
-      d.className = 'item';
-      d.dataset.name = name;
-      d.dataset.tokenStart = tokenStart;
-      d.textContent = name;
-      ac().appendChild(d);
-    });
-    openAc();
-  }
-
-  specs().addEventListener('input', () => {
-    const { token, tokenStart } = tokenAtCursor(specs());
-    if (token.length < 2) { closeAc(); return; }
-    const q = token.toLowerCase();
-    renderAc(loras.filter(n => n.toLowerCase().includes(q)), tokenStart);
-  });
-
-  ac().addEventListener('mousedown', e => {
-    const item = e.target.closest('.item');
-    if (!item) return;
-    e.preventDefault();
-    insertLora(item.dataset.name, parseInt(item.dataset.tokenStart, 10));
-    closeAc();
-  });
-
-  specs().addEventListener('keydown', e => {
-    if (!ac().classList.contains('open')) return;
-    if (e.key === 'Escape') { closeAc(); return; }
-    const items = ac().querySelectorAll('.item');
-    if (!items.length) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      let idx = -1;
-      items.forEach((it, i) => { if (it.classList.contains('sel')) idx = i; });
-      idx = e.key === 'ArrowDown'
-        ? (idx + 1) % items.length
-        : (idx === -1 ? items.length - 1 : (idx - 1 + items.length) % items.length);
-      items.forEach((it, i) => it.classList.toggle('sel', i === idx));
-    } else if (e.key === 'Enter' || e.key === 'Tab') {
-      const sel = ac().querySelector('.item.sel');
-      if (sel) {
-        e.preventDefault();
-        insertLora(sel.dataset.name, parseInt(sel.dataset.tokenStart, 10));
-        closeAc();
-      }
-    }
-  });
-}
-
-function collapsibles(pref) {
-  return Array.from(document.querySelectorAll(`details.collapse[data-pref="${pref}"]`));
-}
-
-function initCollapses() {
-  const prefKeys = new Set(
-    Array.from(document.querySelectorAll('details.collapse[data-pref]'))
-      .map(box => box.dataset.pref)
-  );
-  for (const pref of prefKeys) {
-    const boxes = collapsibles(pref);
-    const open = localStorage.getItem(pref) === '1';
-    for (const box of boxes) {
-      box.open = open;
-      box.addEventListener('toggle', () => {
-        localStorage.setItem(pref, box.open ? '1' : '0');
-        for (const other of collapsibles(pref)) {
-          if (other !== box) other.open = box.open;
-        }
-      });
-    }
-  }
-}
-
-initCollapses();
 
 function bindRange(sliderId, valId, digits = 2) {
   $(sliderId).addEventListener('input', e =>
@@ -499,23 +423,6 @@ function formatUpscale(upscale) {
   return w ? `${passes} -> ${w}x${h}` : passes;
 }
 
-function renderInfo(meta, names) {
-  if (!meta || typeof meta !== 'object') {
-    const grid = $('info_modal_grid');
-    grid.innerHTML = '';
-    const dd = document.createElement('dd');
-    dd.className = 'none';
-    dd.textContent = 'No metadata found in this image.';
-    grid.appendChild(dd);
-    return;
-  }
-  const rows = [];
-  if (meta.model) rows.push(['Model', meta.model, '']);
-  rows.push(...fieldRows(meta, names || PANES['']));
-  rows.push(...knobInfoRows('postprocess', meta));
-  renderInfoRows(rows);
-}
-
 function makeHistory({ containerId, rootId, alt, onSelect, video: isVideo = false }) {
   const items = [];
   function select(i) {
@@ -572,10 +479,43 @@ function download(url, filename) {
   a.remove();
 }
 
+/* The buttons over a stage belong to the result, so they all go dead together: a view that
+   adds an action of its own does not have to say so as well. */
 function setStageActions(dlBtn, infoBtn, enabled) {
-  dlBtn.disabled = !enabled;
-  infoBtn.disabled = !enabled;
+  const group = dlBtn.closest('.actions');
+  for (const one of (group ? group.querySelectorAll('button') : [dlBtn, infoBtn])) {
+    one.disabled = !enabled;
+    /* An action that waits for a result is put away until there is one — every button in the
+       row appears together, so a view adding an action does not have to say so as well. */
+    if (one.dataset.wait === 'result') one.classList.toggle('hidden', !enabled);
+  }
 }
+
+/* A result is often larger than the stage it arrived in, and the only honest way to read it
+   is at the size it was made: the picture opens over everything, one image pixel to one
+   screen pixel, and the window scrolls when the picture outgrows it. */
+function showActualSize(url) {
+  const box = $('fullbox');
+  if (!box || !url) return;
+  $('fullbox_img').src = url;
+  box.classList.remove('hidden');
+  $('fullbox_close').focus();
+}
+
+function hideActualSize() {
+  const box = $('fullbox');
+  if (!box || box.classList.contains('hidden')) return;
+  box.classList.add('hidden');
+  $('fullbox_img').removeAttribute('src');
+}
+
+$('fullbox_close').addEventListener('click', hideActualSize);
+$('fullbox').addEventListener('click', (e) => {
+  if (e.target === $('fullbox')) hideActualSize();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') hideActualSize();
+});
 
 function showResult(imgId, placeholderId, url) {
   $(imgId).src = url;
@@ -625,9 +565,25 @@ function showInputPreview(dataUrl, file, ids) {
   $(ids.single).classList.remove('hidden');
   $(ids.result).classList.add('hidden');
   $(ids.placeholder).style.display = 'none';
-  $(ids.dzName).textContent = file.name;
-  $(ids.dzName).style.display = 'block';
-  $(ids.dzHint).style.display = 'none';
+  /* The picture takes the empty tile's place rather than being named beside it, because the
+     picture is the answer and its file name is a thing to hover for. */
+  const tiles = $(ids.tiles);
+  tiles.innerHTML = '';
+  addThumb(tiles, {src: dataUrl, alt: 'input image', title: `${file.name} — click to change`});
+}
+
+/* A square the size of a preview, saying where a picture goes. */
+function addTile(box, pick) {
+  const tile = document.createElement('div');
+  tile.className = 'dz-add';
+  tile.innerHTML = icon('plus');
+  tile.title = `Add ${pick}`;
+  box.appendChild(tile);
+  const word = document.createElement('span');
+  word.className = 'dz-word';
+  word.textContent = `drop ${pick}, or click to browse`;
+  box.appendChild(word);
+  return tile;
 }
 
 function addThumb(box, { src, alt, title, cls, label, onRemove }) {
@@ -646,12 +602,19 @@ function addThumb(box, { src, alt, title, cls, label, onRemove }) {
     tag.textContent = label || '';
     div.appendChild(tag);
   }
-  const rm = document.createElement('button');
-  rm.className = 'ref-remove';
-  rm.textContent = '\u00d7';
-  rm.title = 'Remove';
-  rm.addEventListener('click', onRemove);
-  div.appendChild(rm);
+  if (onRemove) {
+    const rm = document.createElement('button');
+    rm.className = 'ref-remove';
+    rm.textContent = '\u00d7';
+    rm.title = 'Remove';
+    /* The row answers a click by opening the picker, so removing one preview is not a click
+       on it. */
+    rm.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onRemove();
+    });
+    div.appendChild(rm);
+  }
   box.appendChild(div);
   return div;
 }
@@ -796,8 +759,10 @@ async function pollJob(id, onProgress) {
     }
     if (status === null) throw new Error('the server no longer knows this job');
     misses = 0;
-    onProgress(status.progress || {});
     if (status.status !== 'queued' && status.status !== 'running') return status;
+    /* The answer that ends a job carries no progress of its own, so it must not be drawn: a
+       line that had just said its pace would read "waiting" for the moment before the result. */
+    onProgress(status.progress || {});
   }
 }
 
@@ -808,25 +773,51 @@ function setProgress(els, p) {
   const bar = $(els.bar);
   if (p.of > 0) {
     const [step, of] = els.fmt ? [els.fmt(p.step), els.fmt(p.of)] : [p.step, p.of];
-    $(els.label).textContent = `${stage} ${step}/${of}`;
+    $(els.label).textContent = `${stage} ${step}/${of}${pace(els, p.step)}${tail(els)}`;
     bar.classList.remove('indeterminate');
     bar.style.width = (100 * p.step / p.of).toFixed(1) + '%';
   } else {
-    $(els.label).textContent = stage;
+    $(els.label).textContent = stage + tail(els);
     bar.classList.add('indeterminate');
   }
 }
 
+/* Some rows can name what they are on about; the model swap says which weights it is reading. */
+function tail(els) {
+  return typeof els.suffix === 'function' ? els.suffix() : '';
+}
+
+/* The rate is measured here rather than asked for, and only over what has been watched: from
+   the first step this page saw to this one. Counting the seconds since the job was accepted
+   would blame the queue, the text encoder and the weights moving in for the model's own pace.
+   Nothing forecasts the seconds remaining — the steps left are not known to cost what the ones
+   behind them did, and a line that guessed would be read as a promise. */
+function pace(els, step) {
+  const now = Date.now();
+  if (!els.watched) {
+    if (step > 0) els.watched = {step, now};
+    return '';
+  }
+  const seconds = (now - els.watched.now) / 1000;
+  const done = step - els.watched.step;
+  if (done <= 0 || seconds <= 0) return '';
+  return ` · ${(seconds / done).toFixed(2)} s/it`;
+}
+
 function clearProgress(els) {
+  delete els.watched;
   $(els.root).classList.add('hidden');
   $(els.bar).classList.remove('indeterminate');
   $(els.bar).style.width = '0';
 }
 
-async function withBusy({ btn, overlay, timerEl, timerTextEl }, work) {
+async function withBusy({ btn, also = [], overlay, timerEl, timerTextEl, settle }, work) {
   const set = (state, text) => setTimer(timerEl, timerTextEl, state, text);
-  btn.disabled = true;
-  overlay.classList.remove('hidden');
+  /* Everything that could start this ask again is put away for the duration, not only the button
+     that was pressed: the card and the icon over the picture start the same job. */
+  const asked = [btn, ...also];
+  for (const one of asked) one.disabled = true;
+  if (overlay) overlay.classList.remove('hidden');
   const start = Date.now();
   const elapsed = () => ((Date.now() - start) / 1000).toFixed(1) + 's';
   set('running', '0.0s');
@@ -838,30 +829,39 @@ async function withBusy({ btn, overlay, timerEl, timerTextEl }, work) {
     set('error', 'error: ' + e.message);
   } finally {
     clearInterval(clock);
-    overlay.classList.add('hidden');
-    btn.disabled = false;
+    if (overlay) overlay.classList.add('hidden');
+    for (const one of asked) one.disabled = false;
+    /* An ask whose enabled state follows what is ticked says so again, rather than coming back
+       pressable with nothing asked. */
+    if (settle) settle();
   }
 }
 
 async function runQueuedJob({ job, submit, body, btn, cancelBtn, overlay,
                               timerEl, timerTextEl, progress, onArtifact }) {
+  let id = null;
   try {
     await withBusy({ btn, overlay, timerEl, timerTextEl }, async (elapsed) => {
-      job.id = (await postJSONData(submit, body)).id;
+      /* The id is kept in this run's own hand. `job` is shared and published for Cancel, so reading
+         it back after a wait can name someone else's job — or none, once that one has finished and
+         cleared it — which is how a finished run came to ask for /jobs/null. */
+      id = (await postJSONData(submit, body)).id;
+      job.id = id;
       cancelBtn.disabled = false;
       setProgress(progress, { stage: 'queued' });
-      const status = await pollJob(job.id, (p) => setProgress(progress, p));
+      const status = await pollJob(id, (p) => setProgress(progress, p));
       if (status.status === 'canceled') return { state: 'error', text: STAGE_WORDS.canceled };
       if (status.status !== 'completed') {
         throw new Error(status.error || STAGE_WORDS[status.status] || status.status);
       }
-      const res = await fetchOrGone('/jobs/' + job.id + '/content', undefined, PATIENCE);
+      const res = await fetchOrGone('/jobs/' + id + '/content', undefined, PATIENCE);
       if (!res.ok) throw new Error('downloading the result failed: ' + await errorMessage(res));
       await onArtifact(await res.blob(), status);
       return { state: 'done', text: elapsed() };
     });
   } finally {
-    job.id = null;
+    /* Only this run's own claim is dropped: a second ask that is still going owns `job` by now. */
+    if (job.id === id) job.id = null;
     cancelBtn.disabled = true;
     clearProgress(progress);
   }
@@ -882,12 +882,17 @@ async function runWithBusy({ btn, overlay, timerEl, timerTextEl, request, onSucc
   });
 }
 
-function collectSettings(prefix, extra) {
-  const body = {
-    ...fieldValues(prefix, PANES[prefix]),
-    ...collectKnobs('postprocess', prefix),
-  };
-  Object.assign(body, extra);
+/* What a run sends: its fields, and whatever knobs the loaded medium publishes for it. */
+function collectSettings(prefix) {
+  const body = fieldValues(prefix, PANES[prefix]);
+  for (const set of flowOfPrefix(prefix).knobs) {
+    Object.assign(body, collectKnobs(set, prefix));
+  }
+  /* A method says how a reference is used, and the server refuses the pair when the request
+     carries no reference. Copying a finished edit's settings is exactly how that happens: the
+     number stays in the box, the switch gets turned off, and what is wanted now is a plain
+     generation, which has no method to name. */
+  if (!usesReference(prefix)) delete body.ref_method;
   return body;
 }
 
@@ -940,9 +945,19 @@ function pixelsFor(ratio, stop, kind) {
   return { w: onGrid(tall * ratio), h: tall };
 }
 
+/* The chips and the readout follow the two boxes however they moved — a typed digit, a chip,
+   a model's defaults, a finished run's settings put back — so a row hands its repaint out
+   under the flow's prefix. */
+const SIZE_SHOWN = {};
+
+function showSize(prefix) {
+  if (SIZE_SHOWN[prefix]) SIZE_SHOWN[prefix]();
+}
+
 function initResCalc(row) {
   const calc = row.querySelector('.res-calc');
   const [wide, tall] = calc.dataset.sizes.split(',').map(one => $(one));
+  SIZE_SHOWN[wide.id.slice(0, -'width'.length)] = sync;
   const kind = calc.dataset.kind;
   const readout = calc.querySelector('.res-out');
   const chips = Array.from(calc.querySelectorAll('.res-chip'));
@@ -963,8 +978,11 @@ function initResCalc(row) {
 
   function show() {
     const pair = currentPair();
-    readout.textContent = `${pair.w} × ${pair.h} · `
-      + (pair.w * pair.h / MEGAPIXEL).toFixed(2) + ' MP';
+    /* The two boxes above already say the pixels, so this says only what they add up to —
+       the number the marked chip was picked by. */
+    readout.textContent = kind === 'side'
+      ? `${Math.min(pair.w, pair.h)}p`
+      : `${(pair.w * pair.h / MEGAPIXEL).toFixed(2)} MP`;
     for (const one of chips) one.classList.toggle('on', near(one));
   }
 
@@ -976,7 +994,9 @@ function initResCalc(row) {
     show();
   }
 
-  function open() {
+  /* Boxes that disagree with a preset are still a size: the pair re-marks the chips to what
+     they hold rather than keeping the mark of the chip they were filled from. */
+  function sync() {
     const w = parseInt(wide.value, 10);
     const h = parseInt(tall.value, 10);
     if (w > 0 && h > 0) {
@@ -984,6 +1004,10 @@ function initResCalc(row) {
                 stop: kind === 'side' ? Math.min(w, h) : w * h / MEGAPIXEL };
     }
     show();
+  }
+
+  function open() {
+    sync();
     calc.classList.add('open');
   }
 
@@ -993,7 +1017,10 @@ function initResCalc(row) {
   row.addEventListener('keydown', e => {
     if (e.key === 'Escape') e.target.blur();
   });
-  for (const one of [wide, tall]) one.addEventListener('focusin', open);
+  for (const one of [wide, tall]) {
+    one.addEventListener('focusin', open);
+    one.addEventListener('input', sync);
+  }
   for (const one of chips) {
     one.addEventListener('mousedown', e => e.preventDefault());
     one.addEventListener('click', () => {
@@ -1005,11 +1032,11 @@ function initResCalc(row) {
   }
 }
 
-document.querySelectorAll('.swap-row').forEach(initResCalc);
-
-function bindDropzone(dzId, inputId, onFile) {
+function bindDropzone(dzId, inputId, onFile, pick = 'a picture') {
   const dz = $(dzId);
   const input = $(inputId);
+  const tiles = dz.querySelector('.dz-tiles');
+  if (tiles) addTile(tiles, pick);
   dz.addEventListener('click', () => input.click());
   input.addEventListener('change', e => onFile(e.target.files));
   dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('over'); });

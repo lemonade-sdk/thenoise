@@ -13,6 +13,7 @@ from thenoise import multigpu
 from thenoise.inference import inference, inference_lock
 from thenoise.mesh.options import field_schema
 from thenoise.store.recipes import Recipe, wire_options
+from thenoise.utils.optimizations import KVCACHE
 from thenoise.utils.device import release_device_memory
 
 logger = logging.getLogger(__name__)
@@ -195,8 +196,13 @@ class Runtime:
                     ", ".join(map(str, spec.devices)), plan)
         self._spreads = multigpu.apply(model, spec, plan)
         if any(plan.get(role) == "split" for role in dit_roles):
-            # Cache buffers belong to the primary device, not each split block's device.
-            model.CAPABILITIES = {**model.CAPABILITIES, "kv_cache": False}
+            # Cache buffers belong to the primary device, not each split block's
+            # device: the instance simply stops shipping the optimization, which
+            # answers auto runs, refusals and ``/health`` all at once.
+            prefs = dict(model.DEFAULT_PREFS)
+            prefs["optimizations"] = tuple(
+                one for one in prefs.get("optimizations", ()) if one != KVCACHE)
+            model.DEFAULT_PREFS = prefs
 
     def reload(self) -> None:
         """Rebuild the loaded model from its checkpoints, which clears an unfit state."""
@@ -357,7 +363,9 @@ class Runtime:
                         "upscale": self._model.upscale_capability(),
                         "ref_methods": list(self._model.REF_METHODS),
                         "optimizations_supported":
-                            list(self._model.optimizations_supported())}
+                            list(self._model.optimizations_supported()),
+                        "optimizations_default":
+                            list(self._model.default_prefs["optimizations"])}
 
         if self._model.MEDIUM == "mesh":
             capabilities["mesh_fields"] = field_schema(self._model.MESH_FIELDS,

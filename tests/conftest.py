@@ -1423,6 +1423,7 @@ def fake_model_cls():
             "CAPABILITIES": {},
             "upscale_capability": lambda self: False,
             "REF_METHODS": (),
+            "default_prefs": {"optimizations": DEFAULT_OPTIMIZATIONS},
             "optimizations_supported": lambda self: DEFAULT_OPTIMIZATIONS,
             "resolve_optimizations": lambda self, requested: (
                 tuple(requested) if requested is not None

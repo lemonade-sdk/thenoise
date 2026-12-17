@@ -29,8 +29,8 @@ Strix Halo, and both have int8-convrot checkpoints.
 | Default settings | 1024×1024, 4 steps, guidance 1.0 |
 
 > **KV cache note:** the reference-latent KV cache needs a special "KV"
-> checkpoint for Flux.2 Klein to be valid. Without it, editing still works
-> (without `--kv-cache`).
+> checkpoint for Flux.2 Klein to be valid. Without it, editing still works:
+> the run's permitted `kv_cache` finds nothing valid to freeze and stays off.
 
 ## Variants
 

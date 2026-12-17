@@ -67,6 +67,18 @@ def test_parse_lora_spec(spec, expected):
     assert model._parse_lora_spec(spec) == expected
 
 
+def test_a_spec_named_like_a_component_says_what_is_wrong():
+    # A role word in front of a LoRA is the request's grammar leaking into the spec. It used to
+    # come out as `could not convert string to float: ' style'`, naming neither the spec nor the
+    # format the caller should have used.
+    model = object.__new__(StubModel)
+    model.lora_dir = "/tmp/loras"
+    with pytest.raises(ValueError) as bad:
+        model._parse_lora_spec("dit_low: style")
+    message = str(bad.value)
+    assert "dit_low: style" in message and "file:weight" in message
+
+
 @pytest.mark.parametrize(
     "filename,ok",
     [

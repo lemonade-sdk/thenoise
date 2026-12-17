@@ -35,6 +35,7 @@ from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.lora_names import QKV, Alias
 from thenoise.utils.math import round_up
+from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE
 from thenoise.vae import load_flux2_vae
 
 logger = logging.getLogger(__name__)
@@ -49,12 +50,12 @@ class FluxKleinModel(PixelModel):
         "steps": 4,
         "guidance_scale": 1.0,
         "sampler": "euler",
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE),
     }
 
     # Reference-latent editing, and nothing else: Flux.2's Qwen3 text encoder has no
-    # vision tower, so there is no way to read a reference without encoding it. The KV
-    # cache is valid only with ``ref_method="index_timestep_zero"``.
-    CAPABILITIES = {**PixelModel.CAPABILITIES, "kv_cache": True,
+    # vision tower, so there is no way to read a reference without encoding it.
+    CAPABILITIES = {**PixelModel.CAPABILITIES,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
     REF_METHODS = LATENT_REF_METHODS
     # Per-reference t-axis offset.
@@ -208,9 +209,10 @@ class FluxKleinModel(PixelModel):
         if un_txt_ids is not None:
             self.dit.pe_embedder.store("txt_uncond", un_txt_ids, dtype=self.dtype)
 
+        # The timestep-zero conditioning is what makes the reference rows cacheable;
+        # an ``index`` run has nothing step-invariant to freeze.
         self.start_kv_caches(
-            params,
-            has_reference=self._ref_tokens is not None,
+            cacheable=self._ref_tokens is not None and self._zero_cond_t,
             has_uncond=params.guidance_scale > 1.0 and self._un_txt is not None,
         )
 

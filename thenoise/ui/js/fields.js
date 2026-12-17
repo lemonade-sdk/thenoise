@@ -1,20 +1,3 @@
-/* One description per request field: how its input is built, what a value must satisfy, what
-   a finished run calls it, and where the pane puts it (`group`, and `tier: 'fine'` for the
-   tail of that group). A pane names its fields in `PANES`; the page holds one mount per
-   category, and this file fills it — so a knob is written down once, in one place, and the
-   form collects, checks, echoes and restores exactly what its pane names.
-
-   A `note` (the prose under a label), a `placeholder` or an `options` list that is an object
-   answers per pane, keyed by the pane's prefix with `default` as the fallback. `blank` is
-   what a menu's first choice says when choosing nothing has a name of its own, `info` how
-   a value is written in a finished run's record, and `onlyWith` what a model must be able
-   to do for the field to mean anything. A `menu` pairs a word with a ratio: the choices are
-   the loaded model's own value scaled by each ratio, so the words are this file's and the
-   numbers are `/health`'s.
-*/
-
-/* The sentences a value can fail. A field's `hint` is the other answer: what it will do if
-   nobody types anything. */
 const WHOLE = {whole: true, min: 1, must: 'be a positive whole number'};
 const COUNT = {whole: true, min: 0, must: 'be a whole number of 0 or more'};
 const REAL = {min: 0, must: 'be a number of 0 or more'};
@@ -25,127 +8,148 @@ const GRID = {grid: true, must: 'be numbers separated by commas, 1 down to 0'};
 const DEFAULT_HINT = 'leave empty for the model default';
 
 const FIELDS = {
-  prompt: {label: 'Prompt', group: 'prompt', kind: 'text', cls: 'prompt',
-           placeholder: {'': 'Describe the image…', edit_: 'Describe the edit…',
-                         video_: 'Describe the video…'}},
-  negative_prompt: {label: 'Negative prompt', group: 'prompt', tier: 'fine',
-                    kind: 'text', cls: 'prompt', placeholder: ''},
-  lora_specs: {label: 'LoRA specs', group: 'prompt', kind: 'lora', cls: 'prompt',
-               note: 'type to autocomplete', rows: 2,
-               placeholder: 'e.g. style:0.8, one per line',
+  prompt: {label: 'Prompt', group: 'prompt', tab: {mesh: null, default: 'main'},
+           kind: 'text', cls: 'prompt',
+           placeholder: {image: 'Describe the image…', video: 'Describe the video…'}},
+  negative_prompt: {label: 'Negative prompt', group: 'prompt',
+                    tab: {mesh: null, default: 'main'}, kind: 'text', cls: 'prompt',
+                    fold: 'Add a negative prompt'},
+  /* A seed belongs with the words it replays, not with the size of the picture: the pair is
+     what makes a run repeatable. */
+  seed: {label: 'Seed', group: 'prompt', tab: {default: 'main'}, kind: 'int', check: COUNT,
+         placeholder: 'random', hint: 'empty runs a fresh one each time'},
+  lora_specs: {label: 'LoRA', group: 'lora', tab: {default: 'main'}, kind: 'lora',
+               /* A result that ran with no LoRAs has none to show: without this the field keeps
+                  whatever was in it, because a fill that finds no value writes nothing at all —
+                  which is right for a knob and wrong for the row of chips, where the absence is
+                  the answer. */
+               restore: (el, meta) => {
+                 const specs = meta.lora_specs;
+                 el.value = specs == null ? '' : formatLoraInput(specs, loraRoles);
+               },
+               cls: 'prompt', placeholder: 'name — e.g. style 0.8, Enter to add',
+               refuse: (value) => loraRefusals(value, loraRoles),
                info: (v) => formatLora(v)},
-  seed: {label: 'Seed', group: 'prompt', tier: 'fine', kind: 'int', check: COUNT,
-         placeholder: 'random', hint: 'leave empty for random'},
 
-  width: {label: 'Width', group: 'canvas', kind: 'int', check: WHOLE, swap: true,
-          readout: 'final_res'},
-  height: {label: 'Height', group: 'canvas', kind: 'int', check: WHOLE},
+  duration: {label: 'Duration', group: 'length', tab: {image: null, mesh: null, default: 'main'},
+             kind: 'real', check: ABOVE, step: 0.5, note: 'seconds',
+             info: (v) => Number(v).toFixed(2) + ' s'},
 
-  duration: {label: 'Duration', group: 'length', kind: 'real', check: ABOVE, step: 0.5,
-             note: 'seconds', info: (v) => Number(v).toFixed(2) + ' s'},
-  frames: {label: 'Frames', group: 'length', tier: 'fine', kind: 'int', check: WHOLE,
-           metaKey: 'frame_count', resolved: true},
-  fps: {label: 'FPS', group: 'length', tier: 'fine', kind: 'int', check: WHOLE,
-        resolved: true},
+  width: {label: 'Width', group: 'canvas', tab: {mesh: null, default: 'main'}, kind: 'int',
+          check: WHOLE, swap: true},
+  height: {label: 'Height', group: 'canvas', tab: {mesh: null, default: 'main'}, kind: 'int',
+           check: WHOLE},
 
-  steps: {label: 'Steps', group: 'sampling', kind: 'int', check: WHOLE},
-  guidance_scale: {label: 'Guidance', group: 'sampling', kind: 'real', check: REAL,
-                   step: 0.1},
-  sampler: {label: 'Sampler', group: 'sampling', tier: 'fine', kind: 'select'},
-  optimizations: {label: 'Optimizations', group: 'sampling', tier: 'fine',
-                  kind: 'words', hint: 'leave empty for the model defaults'},
-  flow_shift: {label: 'Flow shift', group: 'sampling', tier: 'fine', kind: 'real',
-               check: ABOVE, step: 'any', resolved: true},
-  sigmas: {label: 'Sigmas', group: 'sampling', tier: 'fine', kind: 'grid', check: GRID,
-           hint: 'leave empty for the model ladder',
-           rivals: ['flow_shift'], quarrel: 'what ladder to walk', resolved: true},
+  output_format: {label: 'Format', group: 'output', tab: {default: 'main'}, kind: 'select',
+                  seg: true, blank: false,
+                  options: {image: ['png', 'webp', 'avif'], video: ['mp4', 'webm', 'mkv'],
+                            mesh: ['glb', 'obj', 'stl']}},
+  scale: {label: 'Export scale', group: 'output', tab: {mesh: 'main'}, kind: 'real',
+          step: 0.1, placeholder: '1'},
 
-  upscale: {label: 'Upscale', group: 'upscale', kind: 'tri', restore: fillUpscale,
-            info: (v) => formatUpscale(v)},
-  refine_steps: {label: 'Refine steps', group: 'upscale', tier: 'fine', kind: 'int',
-                 check: COUNT, step: 1, hint: 'leave empty for the model recipe',
-                 onlyWith: 'latent pass', resolved: true},
-  refine_denoise: {label: 'Refine strength', group: 'upscale', tier: 'fine', kind: 'real',
-                   check: TAU, step: 0.05, hint: 'leave empty for the model recipe',
-                   onlyWith: 'latent pass', resolved: true},
-  refine_sigmas: {label: 'Refine ladder', group: 'upscale', tier: 'fine', kind: 'grid',
-                  check: GRID, hint: 'leave empty for the model recipe', wide: true,
-                  onlyWith: 'latent pass', rivals: ['refine_steps', 'refine_denoise'],
-                  quarrel: 'how the cleaning runs', resolved: true},
-  pixel_upscaler: {label: 'Pixel upscaler', group: 'upscale', kind: 'select', wide: true,
-                   blank: 'none', restore: fillPixelUpscaler},
-
-  ref_method: {label: 'Reference method', group: 'reference', tier: 'fine', kind: 'select'},
-  kv_cache: {label: 'KV cache', group: 'reference', tier: 'fine', kind: 'tri', wide: true},
-
-  latents: {label: 'Detail level', group: 'shape', kind: 'int', check: WHOLE,
-            modelOnly: true, control: 'select',
+  latents: {label: 'Detail level', group: 'shape', tab: {mesh: 'main'}, kind: 'int',
+            check: WHOLE, modelOnly: true, control: 'select',
             menu: [['lean', 0.5], ['standard', 1], ['detailed', 2]]},
-  octree_resolution: {label: 'Voxel resolution', group: 'surface', kind: 'int',
-                      check: WHOLE, modelOnly: true, control: 'select',
+
+  /* A slide is drawn to a ceiling, not to what the widest net can swallow. The number box stays
+     free and the server judges the ask; a value over the ceiling parks the knob at the end.
+     Mesh is the case that trusts it -- its knobs arrive from `capabilities.mesh_fields` and those
+     bounds win, so this is only ever the guess printed when a server says nothing. */
+  steps: {label: 'Steps', group: 'render', tab: {default: 'sampling'}, kind: 'int',
+          check: WHOLE, slide: {max: 80}},
+  guidance_scale: {label: 'Guidance', group: 'render', tab: {default: 'sampling'},
+                   kind: 'real', check: REAL, step: 0.1, slide: {max: 20}},
+  sampler: {label: 'Sampler', group: 'sampler', tab: {default: 'sampling'}, kind: 'select'},
+  flow_shift: {label: 'Flow shift', group: 'sampler', tab: {default: 'sampling'},
+               kind: 'real', check: ABOVE, step: 'any', resolved: true},
+  sigmas: {label: 'Sigmas', group: 'sampler', tab: {default: 'sampling'}, kind: 'grid',
+           check: GRID, wide: true, hint: 'leave empty for the model ladder',
+           rivals: ['flow_shift'], quarrel: 'what ladder to walk', resolved: true},
+  frames: {label: 'Frames', group: 'frames',
+              tab: {image: null, mesh: null, default: 'sampling'}, kind: 'int',
+           check: WHOLE, metaKey: 'frame_count', resolved: true},
+  fps: {label: 'FPS', group: 'frames',
+              tab: {image: null, mesh: null, default: 'sampling'}, kind: 'int',
+        check: WHOLE, resolved: true},
+
+  ref_method: {label: 'Reference method', group: 'reference',
+              tab: {mesh: null, default: 'sampling'},
+               kind: 'select'},
+  optimizations: {label: 'Tuning', group: 'optimizations',
+                 tab: {default: 'optimizations'}, kind: 'words',
+                 hint: 'leave on the model unless you know a name pays here'},
+
+  octree_resolution: {label: 'Voxel resolution', group: 'surface', tab: {mesh: 'cutting'},
+                      kind: 'int', check: WHOLE, modelOnly: true, control: 'select',
                       menu: [['draft', 0.25], ['coarse', 0.5], ['standard', 1],
                              ['ultra', 2]]},
-  bounds: {label: 'Bounding volume', group: 'surface', tier: 'fine', kind: 'real',
+  bounds: {label: 'Bounding volume', group: 'surface', tab: {mesh: 'cutting'}, kind: 'real',
            modelOnly: true, control: 'select',
            menu: [['tight', 0.9], ['standard', 1], ['roomy', 1.2], ['wide', 1.5]]},
-  mc_level: {label: 'Surface offset', group: 'surface', tier: 'fine', kind: 'real',
+  mc_level: {label: 'Surface offset', group: 'surface', tab: {mesh: 'cutting'}, kind: 'real',
              modelOnly: true, control: 'select',
              info: (v) => v > 0 && v < 1 && Number.isInteger(1 / v) ? `1/${1 / v}` : v,
-             menu: [['sharp', 0.5], ['standard', 1], ['fatten', 2],
-                    ['extra fatten', 4]]},
+             menu: [['sharp', 0.5], ['standard', 1], ['fatten', 2], ['extra fatten', 4]]},
 
-  output_format: {label: 'Output', group: 'output', kind: 'select',
-                  options: {video_: ['mp4', 'webm', 'mkv'], mesh_: ['glb', 'obj', 'stl'],
-                            default: ['png', 'webp', 'avif']}},
-  scale: {label: 'Export scale', group: 'output', tier: 'fine', kind: 'real'},
-};
-
-/* What each form asks, in the order its sidebar asks it: one category's fields together,
-   so a category is laid out as one block. */
-const PANES = {
-  '': ['prompt', 'negative_prompt', 'lora_specs', 'seed', 'width', 'height', 'steps',
-       'guidance_scale', 'sampler', 'optimizations', 'flow_shift', 'sigmas', 'upscale',
-       'refine_steps', 'refine_denoise', 'refine_sigmas', 'pixel_upscaler',
-       'output_format'],
-  'edit_': ['ref_method', 'kv_cache', 'prompt', 'negative_prompt', 'lora_specs', 'seed',
-            'width', 'height', 'steps', 'guidance_scale', 'sampler', 'optimizations',
-            'flow_shift', 'sigmas', 'upscale', 'refine_steps', 'refine_denoise',
-            'refine_sigmas', 'pixel_upscaler', 'output_format'],
-  'video_': ['prompt', 'negative_prompt', 'lora_specs', 'seed', 'width', 'height',
-             'duration', 'frames', 'fps', 'steps', 'guidance_scale', 'sampler',
-             'optimizations', 'flow_shift', 'sigmas', 'upscale', 'refine_steps',
-             'refine_denoise', 'refine_sigmas', 'output_format'],
-  'mesh_': ['lora_specs', 'seed', 'latents', 'steps', 'guidance_scale', 'sampler',
-            'flow_shift', 'sigmas', 'octree_resolution', 'bounds', 'mc_level',
-            'output_format', 'scale'],
+  /* The post-decode chain: out of the rails, because it is asked of a finished picture. */
+  upscale: {group: 'upscale', tab: null, kind: 'tri', restore: fillUpscale,
+            info: (v) => formatUpscale(v)},
+  refine_steps: {group: 'upscale', tab: null, kind: 'int', check: COUNT, step: 1,
+                 resolved: true},
+  refine_denoise: {group: 'upscale', tab: null, kind: 'real', check: TAU, step: 0.05,
+                   resolved: true},
+  refine_sigmas: {group: 'upscale', tab: null, kind: 'grid', check: GRID, resolved: true},
+  pixel_upscaler: {group: 'upscale', tab: null, kind: 'select', restore: fillPixelUpscaler},
 };
 
 /* What a field of each kind is asked with. A field's `kind` is how its value is read, which
    is not always the control: a shape's menus hold numbers the loaded model filled. */
 const CONTROL = {text: 'textarea', int: 'number', real: 'number', grid: 'text',
-                 words: 'text', select: 'select', tri: 'tri', lora: 'lora'};
+                 words: 'words', select: 'select', tri: 'tri', lora: 'lora'};
 const FULL_WIDTH = ['textarea', 'tri', 'lora'];
 
-/* Labels for the names only a finished run uses: what the server resolved is not always
-   what the request called it. */
+/* What `scrollHeight` leaves out of a textarea's own box: its two borders. */
+const TEXTAREA_EDGES = 2;
+
+/* A control that is half a decision — a name, a number, a menu — so two of them make a row.
+   Sliders, tracks of cells, a swap pair and anything folded want the column to themselves. */
+const HALF = ['text', 'number', 'select'];
+
+function halfWidth(field) {
+  return HALF.includes(controlOf(field)) && !field.slide && !field.seg && !field.swap
+    && !field.fold && !field.wide;
+}
+
 const RECORD_LABELS = {mode: 'Mode', frame_count: 'Frames', references: 'References',
                        picture: 'Reference image'};
+
+const PANES = {};
+
+/* Only fields: a dropzone is filled from its file and a knob set from the server, so their
+   names do not belong where the field readers look for inputs. */
+function buildPanes() {
+  for (const flow of Object.values(FLOWS)) {
+    PANES[flow.prefix] = Object.keys(FIELDS).filter((name) => tabOf(name, flow.prefix) !== null
+      && !flow.slots.includes(name) && !flow.knobs.includes(name));
+  }
+}
 
 function fieldLabel(name) {
   return (FIELDS[name] || {}).label || RECORD_LABELS[name] || name;
 }
 
-/* ---------- building the form ---------- */
-
-/* Every builder returns markup flush to the left and indented within itself; a mount point
-   puts it where the page asked for the category. */
 const pad = (html, at) => html.split('\n').map(line => (line ? at + line : line)).join('\n');
 
-function forPane(spec, prefix) {
-  if (spec === undefined || spec === null) return spec;
-  if (typeof spec !== 'object' || Array.isArray(spec)) return spec;
-  return prefix in spec ? spec[prefix] : spec.default;
+/* A field's answer per medium; null is the medium not asking at all. */
+function forMedium(spec, medium) {
+  if (spec === undefined || spec === null || typeof spec !== 'object'
+      || Array.isArray(spec)) return spec;
+  return medium in spec ? spec[medium] : spec.default ?? null;
 }
+
+const forField = (spec, prefix) => forMedium(spec, mediumOf(prefix));
+
+const tabOf = (name, prefix) => forField(FIELDS[name].tab, prefix);
 
 function controlOf(field) {
   return field.control || CONTROL[field.kind];
@@ -155,41 +159,149 @@ function inputHtml(prefix, name) {
   const field = FIELDS[name];
   const id = prefix + name;
   const control = controlOf(field);
-  const asked = forPane(field.placeholder, prefix)
+  const asked = forField(field.placeholder, prefix)
     ?? (control === 'select' || control === 'tri' ? null : 'auto');
-  const attrs = ` id="${id}"` + (asked ? ` placeholder="${asked}"` : '');
+  const attrs = ` id="${id}"` + (asked ? ` placeholder="${asked}"` : '')
+    + (field.fold ? ` aria-labelledby="${id}_fold_word"` : '');
   const menu = (choices) => `<select${attrs}>
   ${choices.map(([one, shown]) => `<option value="${one}">${shown}</option>`).join('\n  ')}
 </select>`;
   if (control === 'tri') {
-    return menu([['', 'auto'], ['true', 'enabled'], ['false', 'disabled']]);
+    const choices = [['', 'auto'], ['true', 'on'], ['false', 'off']];
+    return field.seg ? segHtml(attrs, `${id}_label`, choices) : menu(choices);
   }
   if (control === 'select') {
-    return menu([['', field.blank || 'auto']]
-      .concat((forPane(field.options, prefix) || []).map(one => [one, one])));
+    const lead = field.blank === false ? [] : [['', field.blank || 'auto']];
+    const choices = lead.concat((forField(field.options, prefix) || []).map(one => [one, one]));
+    return field.seg ? segHtml(attrs, `${id}_label`, choices) : menu(choices);
   }
   if (control === 'text') return `<input type="text"${attrs} autocomplete="off">`;
+  if (control === 'words') {
+    /* The names arrive with the model, so `fillOptimizations` builds the switches and the
+       quick row above them stands ready. The text box is the setting of record and the
+       switches only mirror and amend it, so collecting, filling and refusing this setting
+       follows the same path as every other. */
+    return `<span class="opt-panel">
+  <input type="text"${attrs} class="hidden" tabindex="-1" aria-hidden="true" autocomplete="off">
+  <span class="opt-quick" role="group" aria-label="Quick answers">
+    <button class="btn ctrl" type="button" data-opt="default">Default</button>
+    <button class="btn ctrl" type="button" data-opt="exact">Exact</button>
+    <button class="btn ctrl" type="button" data-opt="fast">Fast</button>
+  </span>
+  <span class="opt-toggles" id="${id}_toggles" role="group" aria-labelledby="${id}_label">
+  </span>
+</span>`;
+  }
   if (control === 'textarea' || control === 'lora') {
     return `<textarea${attrs}${field.rows ? ` rows="${field.rows}"` : ''}></textarea>`;
   }
   const bound = field.check || {};
-  return `<input type="number"${attrs}`
+  const number = `<input type="number"${field.slide ? ' class="slide-box"' : ''}${attrs}`
     + (bound.min === undefined ? '' : ` min="${bound.min}"`)
     + (bound.max === undefined ? '' : ` max="${bound.max}"`)
-    + (field.step === undefined ? '' : ` step="${field.step}"`)
-    + '>';
+    + (field.step === undefined ? '' : ` step="${field.step}"`) + '>';
+  if (!field.slide) return number;
+  /* A drag for the amount most people set by feel. The number keeps the field's id, so
+     everything that reads, fills or refuses a setting still reads one input. The declared
+     ends are only what the track shows before a model answers; `syncSlide` replaces them
+     with the range the loaded model publishes. */
+  const ends = slideEdges(name);
+  return `<div class="slide">
+  <span class="slide-track">
+    <input type="range" class="slide-range" id="${id}_range" data-field="${name}"
+      min="${ends.min}" max="${ends.max}"${ends.step === undefined ? '' : ` step="${ends.step}"`}
+      value="${ends.min}" aria-hidden="true" tabindex="-1">
+    <span class="slide-marks"><span>${ends.min}</span><span>${ends.max}</span></span>
+  </span>
+  ${number}
+</div>`;
 }
+
+/* What the track spans: the loaded model's accepted range where it publishes one, the
+   declaration's ends where it does not. */
+function slideEdges(name) {
+  const field = FIELDS[name];
+  const served = MODEL_EDGES[name] || {};
+  const shown = (value) => (value === undefined ? '' : String(value));
+  return {min: served.min ?? field.slide.min ?? 0, max: served.max ?? field.slide.max,
+          step: served.step ?? field.step};
+}
+
+/* A choice of two or three has no room to be a menu you open in order to compare it. The
+   select stays the setting of record and the cells only ever write to it, so collecting,
+   filling and refusing a value never learns that this one has buttons. */
+function segHtml(attrs, labelled, choices) {
+  return `<span class="seg" role="radiogroup" aria-labelledby="${labelled}">
+  <select${attrs} class="hidden" tabindex="-1" aria-hidden="true">
+    ${choices.map(([one, shown]) => `<option value="${one}">${shown}</option>`).join('\n    ')}
+  </select>
+  ${choices.map(([one, shown]) => `<button class="seg-cell ctrl" type="button" role="radio"
+    tabindex="-1" aria-checked="false" data-value="${one}">${shown}</button>`).join('\n  ')}
+</span>`;
+}
+
+/* ---------- behind a bar ----------
+   A fold keeps the part of a request most runs leave alone off the form. Closed, its bar
+   prints what is inside, so nothing the page holds goes unnoticed. A folded field is still
+   asked and still sent; the bar hides room, not intent. */
+const FOLDS = {};
+
+function foldHtml(id, words, body) {
+  FOLDS[id] = words;
+  /* A bar that renames itself on opening takes the field's label over; one that keeps its
+     word is a heading, and the field underneath still says what it wants. */
+  const renames = words.open && words.open !== words.closed;
+  const named = `<span class="fold-word" id="${id}_fold_word">${words.closed}</span>
+    <span class="fold-used" id="${id}_fold_used"></span>`;
+  const bar = `  <button class="fold-bar" id="${id}_fold_bar" aria-expanded="false"
+    aria-controls="${id}_fold_body">${named}${icon('plus')}</button>`;
+  return `<div class="fold${renames ? ' renames' : ''}" id="${id}_fold">
+${bar}
+  <div class="fold-body hidden" id="${id}_fold_body">
+${pad(body, '  ')}
+  </div>
+</div>`;
+}
+
+const folded = (id) => !$(`${id}_fold_body`) || $(`${id}_fold_body`).classList.contains('hidden');
+
+function setFold(id, open) {
+  if (!FOLDS[id]) return;
+  $(`${id}_fold_body`).classList.toggle('hidden', !open);
+  $(`${id}_fold`).classList.toggle('open', open);
+  $(`${id}_fold_bar`).setAttribute('aria-expanded', String(open));
+  $(`${id}_fold_word`).textContent = (open && FOLDS[id].open) || FOLDS[id].closed;
+  foldNote(id);
+  if (FOLDS[id].changed) FOLDS[id].changed();
+}
+
+const openFold = (id) => { if (folded(id)) setFold(id, true); };
+
+function foldNote(id) {
+  const note = $(`${id}_fold_used`);
+  if (note) note.textContent = folded(id) && FOLDS[id].used ? FOLDS[id].used() : '';
+}
+
+const ellipsis = (words) => (words.length > 28 ? `${words.slice(0, 28).trimEnd()}\u2026` : words);
 
 function fieldHtml(prefix, name) {
   const field = FIELDS[name];
   const id = prefix + name;
-  const note = forPane(field.note, prefix);
-  return `<div class="field${field.kind === 'lora' ? ' lora-field' : ''}" id="${id}_field">
-  <label class="label" for="${id}">${field.label}${
+  const note = forField(field.note, prefix);
+  const box = `<div class="field${field.kind === 'lora' ? ' lora-field' : ''}" id="${id}_field">
+  <label class="label" id="${id}_label" for="${id}">${field.label}${
     note ? ` <span class="hint">${note}</span>` : ''}</label>
   ${inputHtml(prefix, name)}${field.kind === 'lora'
-    ? `\n  <div class="lora-ac" id="${prefix}lora_ac"></div>` : ''}
+    ? `\n  <div class="lora-chips" id="${prefix}lora_chips"></div>
+  <input type="text" class="lora-add ctrl" id="${prefix}lora_add" placeholder=""
+    autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list">
+  <div class="lora-suggest" id="${prefix}lora_suggest" role="listbox"></div>
+` : ''}
 </div>`;
+  return field.fold
+    ? foldHtml(id, {closed: field.fold, open: field.label,
+                    used: () => ellipsis(($(id) ? $(id).value : '').trim())}, box)
+    : box;
 }
 
 function rowHtml(blocks) {
@@ -201,18 +313,18 @@ ${pad(blocks.join('\n'), '  ')}
 const ASPECTS = ['1:1', '4:3', '3:2', '16:10', '16:9', '21:9'];
 
 const SIZES = {
-  default: {kind: 'area', label: 'Megapixels', unit: '', aspect: '1:1', start: 1,
-            stops: [0.75, 1, 2, 4, 8, 16, 20]},
-  video_: {kind: 'side', label: 'Short side', unit: 'p', aspect: '16:9', start: 480,
-           stops: [240, 360, 480, 720, 768, 1080, 1440]},
+  image: {kind: 'area', label: 'Megapixels', unit: '', aspect: '1:1', start: 1,
+          stops: [0.75, 1, 2, 4, 8, 16, 20]},
+  video: {kind: 'side', label: 'Short side', unit: 'p', aspect: '16:9', start: 480,
+          stops: [240, 360, 480, 720, 768, 1080, 1440]},
 };
 
-/* The calculator of a size pair: it writes the two fields it names, and nothing else. */
+/* The size chips are the bar of cells the Format field uses; only what they set differs. */
 const chip = (attribute, label) =>
-  `      <button class="res-chip ctrl" ${attribute}>${label}</button>`;
+  `      <button class="res-chip" ${attribute}>${label}</button>`;
 
 function calcHtml(prefix, first, second) {
-  const sizes = forPane(SIZES, prefix);
+  const sizes = forMedium(SIZES, mediumOf(prefix));
   return `<div class="res-calc" data-sizes="${prefix}${first},${prefix}${second}"
   data-kind="${sizes.kind}" data-aspect="${sizes.aspect}" data-start="${sizes.start}">
   <div class="res-set">
@@ -237,18 +349,16 @@ function swapHtml(prefix, first, second) {
   <div class="field swap-field">
     <span class="label" aria-hidden="true">&nbsp;</span>
     <button class="swap ctrl" id="${prefix}swap" title="Swap width and height"
-      aria-label="Swap width and height">&#8646;</button>
+      aria-label="Swap width and height">${icon('arrow-left-right')}</button>
   </div>
   ${pad(fieldHtml(prefix, second), '  ')}
   ${pad(calcHtml(prefix, first, second), '  ')}
 </div>`;
 }
 
-/* Two knobs to a line where both fit on one; the ones that need the width of the sidebar
-   take it, as does the arrow that trades the two sizes. */
-function fieldsHtml(prefix, names, group, tier = 'core') {
-  const members = names.filter(name => FIELDS[name].group === group
-    && (FIELDS[name].tier === 'fine') === (tier === 'fine'));
+/* Two fields to a row where one asks for it, a readout row when one owns it. */
+function fieldsHtml(prefix, names, belongs) {
+  const members = names.filter(belongs);
   const blocks = [];
   let pair = [];
   const flush = () => {
@@ -256,70 +366,28 @@ function fieldsHtml(prefix, names, group, tier = 'core') {
     pair = [];
   };
   for (let i = 0; i < members.length; i += 1) {
-    const name = members[i];
-    const field = FIELDS[name];
+    const field = FIELDS[members[i]];
     if (field.swap && members[i + 1]) {
       flush();
-      blocks.push(swapHtml(prefix, name, members[i + 1]));
+      blocks.push(swapHtml(prefix, members[i], members[i + 1]));
       i += 1;
       continue;
     }
-    if (field.wide || FULL_WIDTH.includes(controlOf(field))) {
+    if (!halfWidth(field)) {
       flush();
-      blocks.push(fieldHtml(prefix, name));
+      blocks.push(fieldHtml(prefix, members[i]));
       continue;
     }
-    pair.push(fieldHtml(prefix, name));
+    pair.push(fieldHtml(prefix, members[i]));
     if (pair.length === 2) flush();
   }
   flush();
-  const readout = members.map(name => FIELDS[name].readout).find(one => one);
-  if (readout) {
-    blocks.push(`<div class="range">
-  <span class="final-res" id="${prefix}${readout}"></span>
-</div>`);
-  }
   return blocks.join('\n');
 }
 
-/* A category's tail: the knobs that are not the obvious ask, folded under a summary that
-   names them, sharing its open state with the same category on every other pane. */
-function tailHtml(prefix, names, group) {
-  const fine = fieldsHtml(prefix, names, group, 'fine');
-  if (!fine) return '';
-  const held = names.filter(name => FIELDS[name].group === group
-    && FIELDS[name].tier === 'fine').map(name => FIELDS[name].label.toLowerCase());
-  return `<details class="collapse" data-pref="thenoise-fine-${group}">
-  <summary class="label">Advanced <span class="hint">${held.join(' \u00b7 ')}</span>
-    <span class="collapse-note" id="${prefix}${group}_note"></span></summary>
-  <div class="group">
-${pad(fine, '    ')}
-  </div>
-</details>`;
-}
-
-/* The page says where each category goes; the fields arrive here. An id the rest of the
-   code looks up — `#upscale_field`, `#video_final_res` — is a field's, so this runs before
-   anything reads one. */
-function mountFields() {
-  for (const box of document.querySelectorAll('[data-fields], [data-tail]')) {
-    const prefix = box.closest('[data-pane]').dataset.pane;
-    const names = PANES[prefix];
-    if (!names) throw new Error(`the table names no pane ${prefix || 'the still'}`);
-    const html = (box.dataset.fields
-      ? fieldsHtml(prefix, names, box.dataset.fields) : '')
-      + (box.dataset.tail ? tailHtml(prefix, names, box.dataset.tail) : '');
-    box.innerHTML = html ? `\n${html}\n` : '';
-  }
-}
-
-mountFields();
-
 /* ---------- reading it back ---------- */
 
-/* The values a pane's fields hold, keyed as the wire names them. An empty field is absent
-   rather than null: the model answers what nobody asked about. A control asks nothing when
-   the loaded model took it away (disabled) or has no use for it at all (its field hidden). */
+/* A control asks nothing when the loaded model took it away, or has no use for it at all. */
 function asking(prefix, name) {
   const el = $(prefix + name);
   return !el.disabled
@@ -348,15 +416,13 @@ function fieldValues(prefix, names) {
       const words = parseWords(value);
       if (words) body[name] = words;
     } else if (field.kind === 'lora') {
-      const specs = parseLora(value);
+      const specs = parseLora(value, loraRoles);
       if (specs) body[name] = specs;
     }
   }
   return body;
 }
 
-/* A ladder typed out; an empty box is no ladder asked. The server decides what a legal one
-   looks like — this only splits the words. */
 function parseGrid(value) {
   const parts = value.split(',').map(part => part.trim()).filter(part => part !== '');
   return parts.length ? parts.map(Number) : null;
@@ -379,14 +445,12 @@ function declareModelField(prefix, name, served) {
   const input = $(prefix + name);
   if (!input) return;
   const field = FIELDS[name];
-  if (field.menu) {
-    fillMenu(input, field, served || {});
-    return;
-  }
-  for (const key of ['min', 'max', 'step']) {
+  if (field.menu) fillMenu(input, field, served || {});
+  else for (const key of ['min', 'max', 'step']) {
     if (!served || served[key] === undefined) input.removeAttribute(key);
     else input[key] = served[key];
   }
+  if (field.slide) syncSlide(input);
 }
 
 function fillMenu(input, field, served, chosen = input.value) {
@@ -416,14 +480,16 @@ function keepOption(steps, value) {
   return steps;
 }
 
-/* Every field's own sentence, in the pane's order, through the pane's own channel for
-   saying it. */
 function checkFields(prefix, names, fail) {
   for (const name of names) {
     const field = FIELDS[name];
     const el = $(prefix + name);
     if (!asking(prefix, name) || el.value === '') continue;
     const edges = MODEL_EDGES[name];
+    if (field.refuse) {
+      const refused = field.refuse(el.value);
+      if (refused.length) return fail(refused[0]);
+    }
     if (field.check && offside(field.check, el.value)) {
       return fail(fieldLabel(name).toLowerCase() + ' must ' + field.check.must
                   + ' (' + (field.hint || DEFAULT_HINT) + ')');
@@ -451,8 +517,6 @@ function offside(bound, value) {
     || (bound.max !== undefined && number > bound.max);
 }
 
-/* A pair that answers one question twice, as the form left them. The server refuses these
-   too; saying it here saves a job. */
 function checkRivals(prefix, names, fail) {
   for (const name of names) {
     if (!asking(prefix, name) || $(prefix + name).value === '') continue;
@@ -471,8 +535,6 @@ function checkPane(prefix, names, fail) {
   return checkFields(prefix, names, fail) && checkRivals(prefix, names, fail);
 }
 
-/* How a pane refuses: its own timer, not a dialog that stops the page. Returns false so a
-   submit handler can hand the answer straight back. */
 function paneFail(timerId, textId) {
   return (message) => {
     setTimer(timerId, textId, 'error', 'error: ' + message);
@@ -480,7 +542,6 @@ function paneFail(timerId, textId) {
   };
 }
 
-/* The rows a finished run's record offers, in the order the form would have asked them. */
 function fieldRows(meta, names) {
   const rows = [];
   for (const name of names) {
@@ -492,14 +553,9 @@ function fieldRows(meta, names) {
   return rows;
 }
 
-/* What a pane shows of itself once the loaded model has had its say: a tail admits in its
-   summary what it holds when folded, and anything with nothing left in it goes — a fold whose
-   knobs the model all took away, a pair whose two knobs both went, and a whole category whose
-   rule and fields would otherwise stand over an empty box.
-
-   Hiding is the `.hidden` class, never the `hidden` attribute: the stylesheet displays
-   `.group`, `.collapse` and `.row` as flex, which beats the attribute's browser rule. */
-const SHOWN = '.field, .range, .check';
+/* Hiding is the `.hidden` class, never the `hidden` attribute: the stylesheet sets `.row` and
+   `.tab-panel` to flex, which outranks the attribute's browser rule. */
+const SHOWN = '.field, .range, .check, .swap-row, .res-calc';
 
 function shown(box) {
   const controls = Array.from(box.querySelectorAll(SHOWN));
@@ -508,29 +564,42 @@ function shown(box) {
 
 function tuck(box, away) {
   box.classList.toggle('hidden', away);
-  const rule = box.previousElementSibling;
-  if (rule?.classList.contains('divider')) rule.classList.toggle('hidden', away);
+}
+
+/* A capability applies by name, to every flow that asks that field. */
+function eachField(name, fn) {
+  for (const [prefix, names] of Object.entries(PANES)) {
+    if (names.includes(name)) fn($(prefix + name));
+  }
 }
 
 function refreshForm() {
-  for (const [prefix, names] of Object.entries(PANES)) {
-    for (const group of new Set(names.map(name => FIELDS[name].group))) {
-      const note = $(prefix + group + '_note');
-      if (!note) continue;
-      note.textContent = names.filter(name => FIELDS[name].group === group
-          && FIELDS[name].tier === 'fine'
-          && asking(prefix, name) && $(prefix + name).value !== '')
-        .map(name => fieldLabel(name).toLowerCase()).join(' · ');
+  for (const id of Object.keys(FOLDS)) foldNote(id);
+  /* The chips are a view over lora_specs, so whoever wrote that field — a recipe's defaults, a
+     run's metadata, a selected result — has the row redrawn by the same call that repaints the
+     rest of the form. */
+  for (const prefix of Object.keys(PANES)) {
+    if (typeof renderLoraChips === 'function' && $(prefix + 'lora_chips')) renderLoraChips(prefix);
+  }
+  for (const box of document.querySelectorAll('.slide-box')) syncSlide(box);
+  /* A written prompt is read as one thing rather than scrolled inside its first lines, so each
+     box is sized to its text up to the height CSS allows. Measuring needs the height released
+     first, which costs a reflow, so a box whose text has not moved is left alone. */
+  for (const box of document.querySelectorAll('textarea')) {
+    if (box.dataset.grown === box.value) continue;
+    box.dataset.grown = box.value;
+    box.style.height = 'auto';
+    box.style.height = `${box.scrollHeight + TEXTAREA_EDGES}px`;
+  }
+  paintRanges();
+  syncSegs();
+  /* The optimization switches are a view over their box, redrawn like the LoRA chips are. */
+  if (typeof syncOptimizations === 'function') syncOptimizations();
+  for (const prefix of Object.keys(PANES)) {
+    for (const pair of document.querySelectorAll(`[data-pane="${prefix}"] .row`)) {
+      tuck(pair, !shown(pair));
     }
-  }
-  for (const pair of document.querySelectorAll('[data-pane] .row')) {
-    pair.classList.toggle('hidden', !shown(pair));
-  }
-  for (const fold of document.querySelectorAll('[data-pane] details.collapse')) {
-    tuck(fold, !shown(fold));
-  }
-  for (const box of document.querySelectorAll('[data-fields], [data-tail]')) {
-    tuck(box, !shown(box));
+    refreshTabs(prefix);   /* panel visibility belongs to the strip */
   }
 }
 
@@ -549,7 +618,7 @@ function fillFields(prefix, names, meta, from = 'run') {
     }
     else if (value != null) {
       if (field.menu) fillMenu(el, field, MODEL_EDGES[name] || {}, value);
-      el.value = field.kind === 'lora' ? formatLoraInput(value)
+      el.value = field.kind === 'lora' ? formatLoraInput(value, loraRoles)
                : field.kind === 'tri' ? (value ? 'true' : 'false')
                : value;
     }
@@ -557,15 +626,6 @@ function fillFields(prefix, names, meta, from = 'run') {
   refreshForm();
 }
 
-function formatLoraInput(specs) {
-  if (Array.isArray(specs)) return specs.join('\n');
-  /* By-role specs: one per line, each naming its component. */
-  return Object.entries(specs || {}).flatMap(
-    ([role, named]) => named.map(one => role + ': ' + one)).join('\n');
-}
-
-/* The upscale select answers for a pass list: a run that carried a latent pass is `true`.
-   A bare boolean is a PNG from before the list, where true could only have meant that one. */
 function fillUpscale(el, meta) {
   const upscale = meta.upscale;
   if (upscale == null) return;
@@ -574,11 +634,114 @@ function fillUpscale(el, meta) {
     ? 'true' : 'false';
 }
 
-/* A pixel pass names the model that delivered it. */
 function fillPixelUpscaler(el, meta) {
   const pixel = ((meta.upscale || {}).passes || []).find(pass => pass.domain === 'pixel');
   if (pixel) el.value = pixel.name;
 }
 
-/* A tail's summary follows what its fields hold, however they changed hands. */
-document.addEventListener('input', refreshForm);
+/* ------------------------------------------------------------------ the two mirrors
+   A slide's track and a segment's cells copy from the input that holds the setting, never
+   the other way round, so there is still one value to collect and one to refuse. */
+
+function bindSliders() {
+  document.addEventListener('input', (e) => {
+    const hit = e.target;
+    if (!hit.classList) return;
+    if (!hit.classList.contains('slide-range')) {
+      if (hit.classList.contains('slide-box')) syncSlide(hit);
+      return;
+    }
+    const box = $(hit.id.slice(0, -'_range'.length));
+    if (box && box.value !== hit.value) {
+      box.value = hit.value;
+      /* The event a typed digit fires, so the size readouts and the refusal notice cannot
+         tell a dragged knob from a written one. */
+      box.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+  });
+  document.addEventListener('click', (e) => {
+    const cell = e.target.closest?.('.seg-cell');
+    if (cell) pickSeg(cell);
+  });
+  document.addEventListener('keydown', (e) => {
+    const cell = e.target.closest?.('.seg-cell');
+    if (!cell || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    const cells = [...cell.parentElement.querySelectorAll('.seg-cell')];
+    const next = cells[(cells.indexOf(cell) + (e.key === 'ArrowRight' ? 1 : cells.length - 1))
+      % cells.length];
+    e.preventDefault();
+    next.focus();
+    /* A radio strip moves by choosing, which is what an arrow means between two answers. */
+    pickSeg(next);
+  });
+}
+
+/* The track is redrawn from the model's accepted range on every refresh, marks included.
+   A number outside it parks the handle at the nearest end and stays in the box, which is
+   where the run is refused for it. */
+function syncSlide(box) {
+  const track = $(`${box.id}_range`);
+  if (!track) return;
+  const ends = slideEdges(track.dataset.field);
+  if (Number(track.min) !== Number(ends.min)) track.min = ends.min;
+  if (Number(track.max) !== Number(ends.max)) track.max = ends.max;
+  const marks = track.parentElement.querySelector('.slide-marks');
+  if (marks) {
+    const words = [String(ends.min), String(ends.max)];
+    if (marks.firstElementChild.textContent !== words[0]) marks.firstElementChild.textContent = words[0];
+    if (marks.lastElementChild.textContent !== words[1]) marks.lastElementChild.textContent = words[1];
+  }
+  const value = Number(box.value);
+  const asked = box.value !== '' && Number.isFinite(value);
+  track.parentElement.classList.toggle('inert', !asked);
+  /* Nothing asked of the model has no position of its own, so the knob comes back to the near
+     end of the rail instead of staying on the number that was erased. */
+  track.value = asked ? String(value) : track.min;
+  paintRange(track);
+}
+
+/* How far along the knob sits, as a fraction: the wrapper draws the accent from it, so every
+   range gets told, including the ones outside the rails. */
+function paintRange(track) {
+  const min = Number(track.min || 0);
+  const max = Number(track.max || 100);
+  const part = max > min ? (Number(track.value) - min) / (max - min) : 0;
+  track.parentElement.style.setProperty('--f', String(Math.min(1, Math.max(0, part))));
+}
+
+function paintRanges() {
+  for (const track of document.querySelectorAll('input[type=range]')) paintRange(track);
+}
+
+function pickSeg(cell) {
+  const seg = cell.parentElement;
+  const box = seg.querySelector('select, input');
+  if (!box || box.disabled) return;
+  const next = cell.dataset.value;
+  if (box.value !== next) {
+    box.value = next;
+    box.dispatchEvent(new Event('change', {bubbles: true}));
+  }
+  syncSegs();
+}
+
+function syncSegs() {
+  for (const seg of document.querySelectorAll('.seg')) {
+    const box = seg.querySelector('select, input');
+    for (const cell of seg.querySelectorAll('.seg-cell')) {
+      const on = cell.dataset.value === box.value;
+      cell.classList.toggle('on', on);
+      cell.setAttribute('aria-checked', String(on));
+      cell.tabIndex = on ? 0 : -1;
+      cell.disabled = box.disabled;
+    }
+  }
+}
+
+/* The track is skipped here on purpose: the form copies every box onto its track, and a
+   drag that had not yet reached the box would be undone by that copy before its own handler
+   ran. The event the handler raises on the box refreshes the form a moment later. */
+document.addEventListener('input', (e) => {
+  if (!e.target.classList || !e.target.classList.contains('slide-range')) refreshForm();
+});
+bindSliders();

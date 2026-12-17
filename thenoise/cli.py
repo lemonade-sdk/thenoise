@@ -203,12 +203,6 @@ def _add_generation_args(p: argparse.ArgumentParser, out_default: str = "out.png
                    help="LoRA to apply (format: 'style:0.8' or 'sub/style', "
                         ".safetensors auto-appended, repeatable)")
     _add_latent_pass_args(p)
-    p.add_argument("--kv-cache", dest="kv_cache", action="store_true",
-                   help="reuse step-invariant K/V during denoising (T2I opt-in; "
-                        "automatic for compatible edits)")
-    p.add_argument("--no-kv-cache", dest="kv_cache", action="store_false",
-                   help="disable KV caching (overrides automatic editing defaults)")
-    p.set_defaults(kv_cache=None)
     p.add_argument("--ref-method",
                    choices=["index", "index_timestep_zero", "vision"],
                    default=None,

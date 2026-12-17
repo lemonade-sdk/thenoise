@@ -127,12 +127,13 @@ def test_health_reports_the_loaded_model():
                "refine": {"steps": 1, "denoise": 0.1}}]
     runtime._model = type("M", (), {
         "MEDIUM": "image",
-        "CAPABILITIES": {"image": {"t2i": True, "i2i": True}, "kv_cache": True,
+        "CAPABILITIES": {"image": {"t2i": True, "i2i": True},
                          "video": None},
         # The pass is asked of the adapter, not read off the class: it can be a component
         # this runtime did or did not load.
         "upscale_capability": lambda self: {"default": False, "passes": passes},
         "REF_METHODS": ("index", "index_timestep_zero", "vision"),
+        "default_prefs": {"optimizations": DEFAULT_OPTIMIZATIONS},
         "optimizations_supported": lambda self: DEFAULT_OPTIMIZATIONS,
         "pixel_channels": 4,
     })()
@@ -140,16 +141,18 @@ def test_health_reports_the_loaded_model():
 
     assert res["models"] == ["fake"]
     assert res["medium"] == "image"
-    # The UI gates Edit, the KV cache and transparent output on these, and an image model
+    # The UI gates Edit and transparent output on these, and an image model
     # answers the video group null rather than leaving the key out. ``ref_methods`` says
     # what a reference would be used for, so a client can ask for one it can have. Shape
     # fields are reported only by a model that has them.
     assert res["capabilities"] == {"image": {"t2i": True, "i2i": True},
-                                   "kv_cache": True, "video": None,
+                                   "video": None,
                                    "upscale": {"default": False, "passes": passes},
                                    "ref_methods": ["index", "index_timestep_zero",
                                                    "vision"],
                                    "optimizations_supported":
+                                       list(DEFAULT_OPTIMIZATIONS),
+                                   "optimizations_default":
                                        list(DEFAULT_OPTIMIZATIONS)}
     # Every solver this build has, whichever model is loaded.
     assert res["samplers"] == sorted(SAMPLERS)
@@ -165,7 +168,8 @@ def test_health_names_the_shape_fields_the_loaded_model_accepts():
                               "CAPABILITIES": {"mesh": {"i2d": True}},
                               "MESH_FIELDS": accepted_fields,
                               "default_prefs": {"scale": 1.0, "octree_resolution": 384,
-                                                "bounds": 1.01},
+                                                "bounds": 1.01,
+                                                "optimizations": DEFAULT_OPTIMIZATIONS},
                               "upscale_capability": lambda self: False,
                               "REF_METHODS": (),
                               "optimizations_supported": lambda self: DEFAULT_OPTIMIZATIONS})()
