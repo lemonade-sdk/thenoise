@@ -2,28 +2,26 @@
 """Fit the C2S spatial power-law spectrum on one of this engine's models.
 
 Encodes a corpus of images through the model's own VAE, lifts them into the
-frame the coarse transition resamples (``c2s_fit_frame`` — the frame
-``prepare_latent`` hands the walk, latent values only), regresses radial DCT
-power on log frequency (paper Sec. B.1), and prints the ``Spectrum`` that the
-model's ``c2s_support`` should state. Pool ring samples across sizes: frequency
-is measured in whole cycles per grid, so a 512x512 and a 1536x1532 image
-contribute to one law.
+frame the coarse transition resamples (``c2s_fit_frame``), regresses radial DCT
+power on log frequency (paper Sec. B.1), and prints the ``Spectrum`` the
+model's ``c2s_support`` should state. Pool ring samples across sizes and
+corpora: frequency is measured in whole cycles per grid, so a 512x512 and a
+1536x1532 image contribute to one law.
 
-The model is named exactly as ``generate`` names it — ``--recipe`` or explicit
-checkpoint flags — and is loaded whole (text encoder included) because the VAE
-and frame come from it. Images only: video spectra need a video corpus and a
-temporal law, which is video-wave work.
+The DiT and text encoder are never loaded — the spectrum is a property of the
+VAE's latents and the model's frame transform, so only ``--vae`` is needed.
+The fit corpus should be the model's own generations (or the same VAE family's)
+plus real photos; the paper's preset measured a foreign latent frame and only
+``beta`` transferred from it.
 
 Usage:
-    scripts/c2s_fit_spectrum.py DIR [DIR ...] --recipe NAME
+    scripts/c2s_fit_spectrum.py DIR [DIR ...] --model NAME --vae PATH
         [--max-images 400] [--max-pixels 2300000] [--seed 0]
-
-    The generate-side flags ``--dit/--vae/--text-encoder/--store-dir/
-    --recipe-dir/--device`` work as they do there.
 """
 from __future__ import annotations
 
 import argparse
+import importlib
 import math
 import random
 import sys
@@ -42,6 +40,24 @@ from thenoise.utils import c2s
 
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif"}
 
+#: Which adapter class and VAE loader each name uses. Keep in sync with the
+#: ``self.vae = load_*`` line of each model's ``__init__``.
+MODELS = {
+    "flux_klein": ("thenoise.models.flux_klein", "FluxKleinModel", "load_flux2_vae"),
+    "flux3": ("thenoise.models.flux3", "Flux3Model", "load_flux2_vae"),
+    "fibo2": ("thenoise.models.fibo2", "Fibo2Model", "load_flux2_vae"),
+    "moss_image": ("thenoise.models.moss_image", "MossImageModel", "load_flux2_vae"),
+    "ideogram46": ("thenoise.models.ideogram46", "Ideogram46Model", "load_flux2_vae"),
+    "anima": ("thenoise.models.anima", "AnimaModel", "load_qwen_vae"),
+    "krea2": ("thenoise.models.krea2", "Krea2Model", "load_qwen_vae"),
+    "qwen_image": ("thenoise.models.qwen_image", "QwenImageModel", "load_qwen_vae"),
+    "qwen_image21": ("thenoise.models.qwen_image21", "QwenImage21Model",
+                     "load_wan22_vae"),
+    "zimage": ("thenoise.models.zimage", "ZImageModel", "load_flux_vae"),
+    "ming_image": ("thenoise.models.ming_image", "MingImageModel", "load_ming_vae"),
+    "h3_image": ("thenoise.models.h3_image", "H3ImageModel", "load_h3_image_vae"),
+}
+
 
 def collect(paths: list[str], limit: int, seed: int) -> list[Path]:
     files = [p for root in paths for p in Path(root).rglob("*")
@@ -52,7 +68,7 @@ def collect(paths: list[str], limit: int, seed: int) -> list[Path]:
     return files[:limit]
 
 
-def load_pixels(path: Path, max_pixels: int, snap) -> torch.Tensor | None:
+def load_pixels(path: Path, max_pixels: int, multiple: int) -> torch.Tensor | None:
     ImageFile.LOAD_TRUNCATED_IMAGES = True
     with Image.open(path) as im:
         im = im.convert("RGB")
@@ -62,7 +78,8 @@ def load_pixels(path: Path, max_pixels: int, snap) -> torch.Tensor | None:
         if w * h > max_pixels:
             scale = math.sqrt(max_pixels / (w * h))
             w, h = int(w * scale), int(h * scale)
-        w, h = snap(w, h)
+        w -= w % multiple
+        h -= h % multiple
         if w < 32 or h < 32:
             return None
         im = im.resize((w, h), Image.LANCZOS)
@@ -72,11 +89,10 @@ def load_pixels(path: Path, max_pixels: int, snap) -> torch.Tensor | None:
 
 def ring_samples(latent: torch.Tensor) -> list[tuple[float, float]]:
     """Log-frequency rings of mean DCT power for one frame latent."""
-    x = latent - latent.mean(dim=(-2, -1), keepdim=True)
-    if x.dim() != 4:
-        raise SystemExit(f"c2s_fit_frame returned a {x.dim()}D tensor; the frame "
-                         "must be a [B, C, H, W] field — override the hook with "
-                         "the grid view the transition resamples")
+    # Float32: ROCm cuFFT refuses non-power-of-two half-precision transforms,
+    # and a power-law fit wants the mantissa anyway.
+    x = latent.float()
+    x = x - x.mean(dim=(-2, -1), keepdim=True)
     _, _, h, w = x.shape
     spec = torch.fft.fft2(x[0], norm="ortho")
     power = (spec.real**2 + spec.imag**2).mean(dim=0)
@@ -123,12 +139,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="+", help="image files or directories")
-    ap.add_argument("--dit", default="", metavar="PATH")
-    ap.add_argument("--vae", default="", metavar="PATH")
-    ap.add_argument("--text-encoder", default="", metavar="PATH")
-    ap.add_argument("--recipe", default="", metavar="NAME")
-    ap.add_argument("--recipe-dir", action="append", default=[], metavar="DIR")
-    ap.add_argument("--store-dir", default="", metavar="PATH")
+    ap.add_argument("--model", required=True, choices=sorted(MODELS))
+    ap.add_argument("--vae", required=True, metavar="PATH")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--max-images", type=int, default=400)
     ap.add_argument("--max-pixels", type=int, default=2_300_000,
@@ -137,39 +149,38 @@ def main() -> None:
     ap.add_argument("--preview-steps", type=int, default=12)
     ap.add_argument("--preview-align", type=int, default=2)
     args = ap.parse_args()
-    if not (args.dit or args.recipe):
-        raise SystemExit("needs --dit, or --recipe with a name")
 
-    from thenoise.runtime import Runtime, Settings
-    from thenoise.store.manager import model_of
+    module_name, cls_name, loader_name = MODELS[args.model]
+    fit_frame = getattr(importlib.import_module(module_name), cls_name).c2s_fit_frame
 
-    paths, recipe = model_of(args)
-    runtime = Runtime(Settings(device=args.device, recipe_dir=tuple(args.recipe_dir),
-                               store_dir=args.store_dir))
-    runtime.load(paths, recipe)
-    model = runtime.model
-    print(f"model: {model.name}")
-
-    stride = int(getattr(model.vae, "spatial_compression", 8))
-
-    def snap(w: int, h: int) -> tuple[int, int]:
-        if hasattr(model, "resolve_size"):
-            return model.resolve_size(w, h)
-        m = 2 * stride
-        return w - w % m, h - h % m
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    vae = getattr(importlib.import_module("thenoise.vae"), loader_name)(
+        args.vae, device=device)
+    if not hasattr(vae, "encode_pixels_to_latents"):
+        raise SystemExit(
+            f"{args.model}'s VAE ({type(vae).__name__}) is decode-only — the "
+            "engine never encodes pixels for it. Fit needs an encoder-side "
+            "route (e.g. diffusers AutoencoderKL from the same file with the "
+            "class's shift/scale factors applied).")
+    stride = int(getattr(vae, "spatial_compression", 8))
+    print(f"model: {args.model} ({loader_name}, stride {stride})")
 
     pooled: list[tuple[float, float]] = []
     largest: tuple[int, int] = (0, 0)
     used = skipped = 0
     for path in collect(args.paths, args.max_images, args.seed):
-        pixels = load_pixels(path, args.max_pixels, snap)
+        pixels = load_pixels(path, args.max_pixels, 2 * stride)
         if pixels is None:
             skipped += 1
             continue
         with torch.no_grad():
-            frame = model.c2s_fit_frame(
-                model.vae.encode_pixels_to_latents(
-                    pixels.unsqueeze(0).to(model.device)))
+            frame = fit_frame(None, vae.encode_pixels_to_latents(
+                pixels.unsqueeze(0).to(device)))
+        if frame.dim() == 5:
+            frame = frame.squeeze(2)   # an image through the video codec
+        if frame.dim() != 4:
+            raise SystemExit(f"c2s_fit_frame produced {frame.dim()}D; the fit "
+                             "frame must be a [B, C, H, W] field")
         if frame.shape[-2] * frame.shape[-1] > largest[0] * largest[1]:
             largest = (frame.shape[-2], frame.shape[-1])
         pooled.extend(ring_samples(frame))
@@ -178,8 +189,7 @@ def main() -> None:
             print(f"  {used} images encoded...", file=sys.stderr)
     if not pooled:
         raise SystemExit("every image was skipped; lower --max-pixels or check inputs")
-    print(f"encoded {used} images ({skipped} skipped) in the "
-          f"{model.name} fit frame")
+    print(f"encoded {used} images ({skipped} skipped) in the {args.model} fit frame")
     a, beta = report_fit(pooled, "pooled fit")
     print(f"proposed: Spectrum(A_sp={a:.2f}, beta_sp={beta:.3f})")
     if largest[0] >= 32:
