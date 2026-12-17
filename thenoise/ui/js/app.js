@@ -636,8 +636,26 @@ function shelfName(name) {
   return name.split(/[-_ ]+/).filter(word => !SHELF_NOISE.test(word)).join('-');
 }
 
+function shelfFacts(index) {
+  /* What this server can actually do, in its own numbers, before anyone asks. The count of
+     recipes and of what is already in store come from the same answer the shelf is built from;
+     the media are the ones a job can run. Nothing here is a claim the page cannot check. */
+  const models = ((index || {}).models) || [];
+  if (!models.length) return '';
+  const store = models.filter(one => one.downloaded).length;
+  const media = [...new Set(models.map(one => one.medium))];
+  return [`<span>${models.length} recipes</span>`,
+          `<span>${store} in store</span>`,
+          `<span>${media.join(' \u00b7 ')}</span>`].join('');
+}
+
 async function renderShelf() {
   const index = await fetchJSON('/models');
+  const facts = $('start_facts');
+  if (facts) {
+    facts.innerHTML = shelfFacts(index);
+    facts.classList.toggle('hidden', !facts.innerHTML);
+  }
   const picks = [];
   for (const one of START_SHELF) {
     const entry = shelfPick(((index || {}).models) || [], one.family);
@@ -666,6 +684,7 @@ function initIntents() {
   $('start').innerHTML = `<img class="start-logo" src="static/logo.png"
     alt="TheNoise" title="TheNoise">
     <div class="start-ask">What do you want to make?</div>
+    <div class="start-facts hidden" id="start_facts"></div>
     <div class="start-cards">${START_CARDS.map((one) => `<button class="start-card ctrl ask-${
       one.intent || one.view}"${one.intent ? ` data-intent="${one.intent}"` : ` data-view="${one.view}"`} ${
       one.title ? `title="${one.title}"` : ''}>

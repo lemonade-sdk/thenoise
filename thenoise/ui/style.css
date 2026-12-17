@@ -67,6 +67,7 @@ button, input, select, textarea {
   --bg: #0b0e14;
   --panel: #12161f;
   --panel-2: #161b26;
+  --glass-edge: rgb(255 255 255 / .3);
   --input: #1a1f2a;
   --border: #262c3a;
   --border-strong: #3a4152;
@@ -121,6 +122,7 @@ body.light {
   --bg: #f5f6f8;
   --panel: #ffffff;
   --panel-2: #eef1f5;
+  --glass-edge: rgb(0 0 0 / .06);
   --input: #f4f6f9;
   --border: #d5dae3;
   --border-strong: #bcc4d1;
@@ -179,7 +181,8 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  font-size: 14px;
+  /* rem, so the root's correction is the one number deciding how big words are. */
+  font-size: .82rem;
 }
 
 :root {
@@ -491,7 +494,7 @@ body {
 /* The page that asks what to make is the one that introduces the app, so the mark is largest
    there — the rail behind it is covered by this screen anyway. */
 .start-logo {
-  height: 4.75rem;
+  height: 6.5rem;
   margin-bottom: -.15rem;
   user-select: none;
 }
@@ -630,8 +633,8 @@ body {
 }
 
 .start-ask {
-  font-size: 1.25rem;
-  font-weight: 600;
+  font-size: 1.6rem;
+  font-weight: 700;
   color: var(--text);
 }
 
@@ -647,7 +650,7 @@ body {
   grid-template-areas:
     "image video shape"
     "image upscale map";
-  width: min(38rem, 100%);
+  width: min(46rem, 100%);
 }
 
 
@@ -668,7 +671,9 @@ body {
   background: var(--panel);
   backdrop-filter: blur(2px) saturate(1.6) brightness(1.04);
   -webkit-backdrop-filter: blur(2px) saturate(1.6) brightness(1.04);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg) 45%, transparent);
+  /* Light from above leaves one bright line on a sheet's top edge; on a white panel in a bright
+     theme the same cue is the faintest dark line there is. Per theme, in --glass-edge. */
+  box-shadow: inset 0 1px 0 var(--glass-edge);
   border: none;
   border-radius: 0;
   box-shadow: inset 0 0 0 1px var(--bg);
@@ -706,6 +711,16 @@ body {
   justify-content: center;
 }
 
+.start-facts {
+  display: flex;
+  gap: 1.4rem;
+  margin-top: -.9rem;
+  font-family: var(--mono);
+  font-size: .74rem;
+  letter-spacing: .04em;
+  color: var(--faint);
+}
+
 /* The models this app is good at, under the asks: the mark and the recipe's real name. It is a
    load control, so it is drawn at the size of one — a strip of tiny grey logos reads as a sponsor
    wall nobody clicks. The mark is a mask rather than an image, so the one asset takes the page's
@@ -737,7 +752,7 @@ body {
 
 .start-model-name {
   position: relative;
-  font-size: .95rem;
+  font-size: 1.05rem;
   font-weight: 650;
   color: var(--text);
   white-space: nowrap;
@@ -765,8 +780,8 @@ body {
 }
 
 .start-mark {
-  width: 2.1rem;
-  height: 2.1rem;
+  width: 2.35rem;
+  height: 2.35rem;
   background: currentColor;
   /* The image itself is named inline, next to the file it points at: a relative URL carried
      through a custom property resolves against a base nobody declared, and came out doubled. */
