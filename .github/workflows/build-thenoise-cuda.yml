@@ -44,6 +44,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  build-wheel:
+    # The shared release builds its own wheel and calls us with create_release=false.
+    if: |
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ci/cuda-')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+    uses: ./.github/workflows/build-thenoise-wheel.yml
+    permissions:
+      contents: read
+
   build-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -226,9 +235,10 @@ jobs:
           if-no-files-found: warn
 
   publish-release:
-    needs: [build-linux, build-windows, qualify-nvidia]
+    needs: [build-linux, build-windows, qualify-nvidia, build-wheel]
     if: |
       always() &&
+      needs.build-wheel.result == 'success' &&
       needs.build-linux.result == 'success' &&
       needs.build-windows.result == 'success' &&
       (needs.qualify-nvidia.result == 'success' || needs.qualify-nvidia.result == 'skipped') &&
@@ -246,6 +256,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: thenoise-cuda-win-x64
+          path: ./cuda-release
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: thenoise-wheel
           path: ./cuda-release
 
       - name: Check the two platforms agree
@@ -297,6 +312,7 @@ jobs:
           QUALIFIED: ${{ needs.qualify-nvidia.result }}
         run: |
           set -euo pipefail
+          test -f "cuda-release/thenoise-$VERSION-py3-none-any.whl"
           (cd cuda-release && sha256sum -c -- *.sha256)
           {
             echo "**TheNoise**: $VERSION"
@@ -317,6 +333,8 @@ jobs:
             echo 'An NVIDIA driver is required. Linux: run `./bin/thenoise` after'
             echo 'extraction. Windows: run `thenoise.bat`.'
             echo 'For split archives, concatenate numbered parts before extracting.'
+            echo
+            echo 'The Python wheel contains TheNoise and its assets only. Provide a compatible PyTorch and GPU environment separately. Portable runtime patches and GPU qualification apply to the bundles only.'
           } > notes.md
 
           prerelease=true
