@@ -57,7 +57,8 @@ const mediumOf = (prefix) => MEDIUM_OF[prefix];
 /* Only the artwork differs per medium. The mesh viewer binds its canvas by a fixed name. */
 const STAGE_VIEW = {
   image: (p) => `<img id="${p}media" alt="">`,
-  video: (p) => `<video id="${p}media" controls playsinline></video>`,
+  video: (p) => `<video id="${p}media" controls playsinline></video>
+  <p class="media-note hidden" id="${p}media_note"></p>`,
   mesh: (p) => `<div class="stage-file stage-mesh" id="${p}out">
   <canvas id="mesh_view" class="mesh-view" tabindex="0" aria-label="The shape. Drag or use
     the arrow keys to turn it, plus and minus to zoom, zero to frame it again."></canvas>

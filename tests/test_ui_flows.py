@@ -478,6 +478,16 @@ def test_the_upscale_card_offers_the_nets_that_are_installed():
         report["refine_state"]["refine_nets"])
 
 
+def test_a_container_the_browser_cannot_play_says_so_and_still_gives_the_file():
+    """The lossless master is a file to take away, not a failure of the run, and a player that
+    stays black with no word on it reads as a broken generation either way."""
+    refused = _run("video", "--clip", "mkv")["clip"]["clip_note"]
+    assert refused["shown"], refused
+    assert "Matroska" in refused["words"] and "Download" in refused["words"], refused
+    worded = _run("video", "--clip", "mp4")["clip"]["worded"]
+    assert worded == {"mp4": "", "webm": "", "mkv": "A browser cannot play Matroska"}, worded
+
+
 def test_the_two_ends_of_a_clip_share_a_row():
     """Where a clip starts and where it ends is one decision asked twice, so the two slots belong
     side by side; two rows down the form push everything under them out of sight."""

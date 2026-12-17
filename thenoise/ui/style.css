@@ -1904,6 +1904,17 @@ body.rgba_out .art img {
 
 /* What a slot asks is the accent of the form: putting a picture in is the decision rather than a
    detail to fill in, and the row of tiles under it stays plain until something arrives. */
+/* The words that stand in for a player the browser has no codec for. They take the stage's own
+   room, because what they replace was the stage. */
+.media-note {
+  margin: 0;
+  padding: 3rem 1.5rem;
+  color: var(--dim);
+  font-size: .9rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
 .slot-label {
   color: var(--accent);
 }

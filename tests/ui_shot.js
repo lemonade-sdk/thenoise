@@ -32,6 +32,10 @@ const SCENES = {
   /* Where the accent ends against where the thumb is drawn, at several values. The accent is a
      gradient over the element and the thumb travels inside it, so only pixels say whether the
      two agree. */
+  /* What the stage says about a container a browser will not open, and the way out under it. */
+  clip: async (page, P) => {
+    await page.evaluate((one) => window.showClip(one, 'about:blank', {output_format: 'mkv'}), P);
+  },
   slide: async (page, P) => {
     await page.click(`#${P}tab_sampling`);
     const rows = [];

@@ -160,7 +160,7 @@ process.on('unhandledRejection', (reason) => {
 
 /* One eval: separate calls share no lexical scope, the page's scripts do. The tail hands over
    what a later eval could not see, so the app itself exports nothing. */
-const HARNESS = '\nObject.assign(window, {FLOWS, FIELDS, PANES, applyModelState, showView, slotFiles, slotClear});\n';
+const HARNESS = '\nObject.assign(window, {FLOWS, FIELDS, PANES, applyModelState, showView, slotFiles, slotClear, showClip, clipWords});';
 listening = true;
 try {
   window.eval(scripts.map((one) => `\n/* ${one} */\n`
@@ -261,6 +261,10 @@ function state() {
        it and the accent painted from it. A pick that moves one and not the other is the bug. */
     /* The size popup's own knob: it is written rather than dragged when a picture is re-picked. */
     slot_pair: [...doc.querySelectorAll('.slot-pair > .field')].map(one => one.id),
+    clip_note: (() => {
+      const note = $(`${window.FLOWS[MEDIUM].prefix}media_note`);
+      return note ? {shown: !note.classList.contains('hidden'), words: note.textContent} : null;
+    })(),
     ref_method: (() => {
       const one = $('ref_method');
       return one ? {value: one.value, options: [...one.options].map(o => o.value),
@@ -532,6 +536,18 @@ function state() {
       window.applySettings('', {[what]: Number.isNaN(Number(to)) ? to : Number(to)});
     }
     report.applied = state();
+  }
+  if (args.includes('--clip')) {
+    /* What the stage says about a container the browser will not open. */
+    const asked = args[args.indexOf('--clip') + 1];
+    /* Only the refused container goes on stage: a playable one would start the media element,
+       which jsdom does not implement and which says nothing about these words. */
+    if (window.clipWords({output_format: asked})) {
+      window.showClip(window.FLOWS[MEDIUM].prefix, 'about:blank', {output_format: asked});
+    }
+    report.clip = {...state(),
+                   worded: Object.fromEntries(['mp4', 'webm', 'mkv']
+                     .map(one => [one, window.clipWords({output_format: one})]))};
   }
   if (args.includes('--clear')) {
     for (const what of args[args.indexOf('--clear') + 1].split(',')) {
