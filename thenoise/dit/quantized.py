@@ -29,9 +29,13 @@ from comfy_kitchen.tensor import (
 )
 
 try:  # comfy_kitchen >= the shared-activation INT8 op; older builds keep per-layer GEMMs
-    from comfy_kitchen.tensor import int8_linear_multi, int8_linear_multi_operands
+    from comfy_kitchen.tensor import (
+        int8_linear_multi,
+        int8_linear_multi_fuses,
+        int8_linear_multi_operands,
+    )
 except ImportError:  # pragma: no cover - depends on the installed comfy_kitchen
-    int8_linear_multi = int8_linear_multi_operands = None
+    int8_linear_multi = int8_linear_multi_fuses = int8_linear_multi_operands = None
 
 from thenoise.utils.device import int_mm_supported
 from thenoise.utils.layout import LAYOUT_PENALTY, has_padded_store, weight_padded
@@ -462,14 +466,21 @@ def shared_int8_linear(
     ``swiglu``, ``silu(gate(x)) * up(x)`` for ``(gate, up)`` layers, or for one layer
     whose rows are ``[gate; up]``. Either is bitwise what the layers give one at a time
     (for ``swiglu``, followed by inductor's fused silu-mul), from one activation
-    quantization and, on gfx1151, one GEMM launch with the SwiGLU product formed in
-    its epilogue: no ``[tokens, 2 * hidden]`` intermediate and no separate pass over it.
+    quantization and one GEMM launch with the SwiGLU product formed in its epilogue: no
+    ``[tokens, 2 * hidden]`` intermediate and no separate pass over it.
 
     None where that does not hold, and the caller runs its layers as before: a layer
     that is not plain row-major INT8, or keeps a bias, a calibrated input scale or a
     runtime LoRA branch (which adds to its own output before the activation); layers
     disagreeing on width or ConvRot settings; a device other than ROCm; a
     comfy_kitchen without the op. A baked LoRA lives in the weights and needs nothing.
+
+    Also None where comfy_kitchen's multi-weight kernel would not take the shape (gfx1151
+    only, from 1024 rows: ``int8_linear_multi_fuses``). The op still answers there, by
+    per-weight GEMMs and, for SwiGLU, an eager FP32 epilogue inside the op, where the
+    caller's graph fuses that epilogue into one kernel: on Z-Image's 512-token text
+    refiner that cost 7% of the block on gfx1151, and on any other GPU it would be every
+    call.
     """
     if int8_linear_multi is None or torch.version.hip is None or x.device.type != "cuda":
         return None
@@ -482,7 +493,8 @@ def shared_int8_linear(
                 or layer._lora_branch is not None):
             return None
         weights.append(weight)
-    if int8_linear_multi_operands(weights) is None:
+    if (int8_linear_multi_operands(weights) is None
+            or not int8_linear_multi_fuses(x, weights, swiglu=swiglu)):
         return None
     return int8_linear_multi(x, weights, swiglu=swiglu)
 

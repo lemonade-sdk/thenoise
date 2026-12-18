@@ -1,9 +1,10 @@
 """shared_int8_linear: INT8 layers that read one activation, quantized once.
 
-On ROCm the result must be bitwise what the layers give one at a time (for SwiGLU, followed
-by the FP32 silu-mul with one rounding that inductor fuses); wherever that would not hold —
-a runtime LoRA, a bias, a non-INT8 weight, mixed ConvRot settings, another device — it
-answers None and the caller runs its layers as before.
+Where comfy_kitchen's multi-weight kernel takes the shape (gfx1151, from 1024 rows) the result
+must be bitwise what the layers give one at a time (for SwiGLU, followed by the FP32 silu-mul
+with one rounding that inductor fuses); wherever that would not hold or not pay — a runtime
+LoRA, a bias, a non-INT8 weight, mixed ConvRot settings, another device, a shape the kernel
+does not take — it answers None and the caller runs its layers as before.
 """
 from __future__ import annotations
 
@@ -20,6 +21,18 @@ rocm_only = pytest.mark.skipif(
     not (torch.cuda.is_available() and torch.version.hip is not None
          and quantized.int8_linear_multi is not None),
     reason="a ROCm device and a comfy_kitchen with int8_linear_multi")
+
+
+def _multi_kernel_device() -> bool:
+    if not (torch.cuda.is_available() and torch.version.hip is not None
+            and quantized.int8_linear_multi is not None):
+        return False
+    return torch.cuda.get_device_properties(0).gcnArchName.split(":")[0] == "gfx1151"
+
+
+#: Where comfy_kitchen's multi-weight kernel runs, the only place the layers share.
+fused_only = pytest.mark.skipif(not _multi_kernel_device(),
+                                reason="comfy_kitchen's multi-weight INT8 kernel (gfx1151)")
 
 
 def _layer(n, k, seed, *, convrot=True, bias=False, device="cuda", quantize=True):
@@ -44,9 +57,9 @@ def _silu_mul(gate, up):
     return (F.silu(gate.float()) * up.float()).to(gate.dtype)
 
 
-@rocm_only
+@fused_only
 @torch.inference_mode()
-@pytest.mark.parametrize(("m", "convrot"), [(4096, True), (1030, False), (300, True)])
+@pytest.mark.parametrize(("m", "convrot"), [(4096, True), (1030, False)])
 def test_projections_are_bitwise_the_layers_one_at_a_time(m, convrot):
     k = 1024
     layers = tuple(_layer(1024, k, 10 + i, convrot=convrot) for i in range(3))
@@ -56,9 +69,9 @@ def test_projections_are_bitwise_the_layers_one_at_a_time(m, convrot):
     assert torch.equal(out, torch.cat([layer(x) for layer in layers], dim=-1))
 
 
-@rocm_only
+@fused_only
 @torch.inference_mode()
-@pytest.mark.parametrize("m", [4096, 300])
+@pytest.mark.parametrize("m", [4096, 1030])
 def test_swiglu_pair_and_fused_gate_up_layer(m):
     k, n = 1024, 1536
     gate, up = _layer(n, k, 1), _layer(n, k, 2)
@@ -71,6 +84,35 @@ def test_swiglu_pair_and_fused_gate_up_layer(m):
 
 
 @rocm_only
+@torch.inference_mode()
+@pytest.mark.parametrize("swiglu", [False, True])
+def test_a_shape_the_multi_weight_kernel_does_not_take_declines(swiglu):
+    """Short text streams: the op would compose per-weight GEMMs and, for SwiGLU, an eager
+    FP32 epilogue, which costs more than the caller's own fused graph; so the caller runs
+    its layers. Off gfx1151 every shape declines."""
+    k = 1024
+    layers = (_layer(512, k, 90), _layer(512, k, 91))
+    assert shared_int8_linear(_act(300, k), layers, swiglu=swiglu) is None
+    assert shared_int8_linear(_act(1000, k), (_layer(2048, k, 92), _layer(2048, k, 93)),
+                              swiglu=swiglu) is None
+
+
+@rocm_only
+@torch.inference_mode()
+def test_it_declines_whatever_the_kitchen_would_not_fuse(monkeypatch):
+    layers = (_layer(1024, 1024, 94), _layer(1024, 1024, 95))
+    asked = []
+
+    def never(x, weights, *, swiglu=False):
+        asked.append((tuple(x.shape), len(weights), swiglu))
+        return False
+
+    monkeypatch.setattr(quantized, "int8_linear_multi_fuses", never)
+    assert shared_int8_linear(_act(4096, 1024), layers, swiglu=True) is None
+    assert asked == [((1, 4096, 1024), 2, True)]
+
+
+@fused_only
 @torch.inference_mode()
 def test_autocast_matches_the_layers_under_autocast():
     k = 1024
@@ -101,7 +143,7 @@ def test_krea_gqa_split_and_runtime_lora_fallback():
     assert torch.equal(fused, attn(x, share=True))
 
 
-@rocm_only
+@fused_only
 @torch.inference_mode()
 def test_a_runtime_lora_declines_and_clearing_it_restores():
     k, n = 1024, 512
@@ -142,7 +184,7 @@ def test_a_cpu_activation_declines_without_a_gpu():
     assert shared_int8_linear(_act(8, 256, device="cpu"), layers) is None
 
 
-@rocm_only
+@fused_only
 @torch.inference_mode()
 def test_it_compiles_into_the_caller_graph(monkeypatch):
     import torch._dynamo as dynamo
