@@ -161,8 +161,11 @@ def _strip_rows(
     for a in range(0, size, step):
         b = min(size, a + step)
         lo, hi = max(0, a - halo), min(size, b + halo)
-        top = int(lo == 0) if edge_padded else halo
-        bottom = int(hi == size) if edge_padded else halo
+        # A strip whose halo reaches the edge row has its context and wants no pad: padded
+        # anyway it makes a row more than ``dst`` holds, which a kernel writing in place
+        # refuses.
+        top = int(a == 0) if edge_padded else halo
+        bottom = int(b == size) if edge_padded else halo
         dst = None if hold or out is None else out.narrow(-2, scale * a, scale * (b - a))
         rows = fn(x.narrow(-2, lo, hi - lo), top, bottom, dst)
         if rows is dst:
@@ -248,17 +251,34 @@ def pointwise(conv: torch.nn.Conv2d, x: torch.Tensor) -> torch.Tensor:
 def _conv_weight(weight: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
     """The 5D form of a 3x3 weight when the kitchen conv is to take it, else as it is.
 
-    ROCm and channels-last only; that kernel reads NHWC, so a 5D weight doubles as the
+    ROCm and an NHWC image only; that kernel reads NHWC, so a 5D weight doubles as the
     answer to "is the kitchen conv in charge here". Its CUDA twin accumulates in FP16 behind
     a knob this engine does not expose, so there cuDNN keeps the conv, and FP32 with it.
+
+    The image's rows may sit apart: a block halving its channels in place leaves the rest of
+    its level a row-strided stream (:func:`interleaved_view`), and the kernel never reads
+    ``x`` itself, only the packed strip the fused pad writes from it. Sent to MIOpen instead,
+    such a level's 3x3s ran 1.8x-2.5x slower on gfx1151 counting the transposes back into
+    the stream, through an FP16-accumulating Winograd. An output the kernel's 8-channel tile
+    does not divide (a ``conv_out``'s RGB) it declines into torch's 3D conv, which is slower
+    than MIOpen's 2D one, so that weight stays 4D.
     """
     if (
         x.dtype is torch.float16
         and torch.version.hip is not None
-        and x.is_contiguous(memory_format=torch.channels_last)
+        and _nhwc(x)
+        and weight.shape[0] % 8 == 0
     ):
         return weight.unsqueeze(2).contiguous(memory_format=torch.channels_last_3d)
     return weight
+
+
+def _nhwc(x: torch.Tensor) -> bool:
+    """Whether ``x`` is ``[N, C, H, W]`` laid out NHWC, its rows at any pitch."""
+    return x.is_contiguous(memory_format=torch.channels_last) or (
+        x.dim() == 4 and x.stride(1) == 1 and x.stride(3) == x.shape[1]
+        and x.stride(2) >= x.shape[3] * x.shape[1]
+    )
 
 
 def _padded_conv(

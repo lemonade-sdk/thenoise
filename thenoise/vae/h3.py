@@ -750,6 +750,18 @@ def tiled_canvas(z: torch.Tensor, decode: Callable[[torch.Tensor], torch.Tensor]
     y_at, y_len, y_blend = split_tiles(height, tile_size, blend, cell_px)
     x_at, x_len, x_blend = split_tiles(width, tile_size, blend, cell_px)
 
+    def decode_row(row: torch.Tensor) -> Iterator[torch.Tensor]:
+        # Equal-width tiles have independent attention. Bound decoder activations
+        # to one 1024px row even on larger canvases, then blend in raster order.
+        group = 5 if z.is_cuda and torch.version.hip is not None and z.shape[0] == 1 else 1
+        for start in range(0, len(x_at), group):
+            tiles = [row[..., x // cell_px:(x + x_len[j]) // cell_px]
+                     for j, x in enumerate(x_at[start:start + group], start)]
+            if len(tiles) == 1:
+                yield decode(tiles[0])
+            else:
+                yield from decode(torch.cat(tiles)).split(1)
+
     canvas: Optional[torch.Tensor] = None
     strip: Optional[torch.Tensor] = None
     out_y = 0
@@ -759,8 +771,7 @@ def tiled_canvas(z: torch.Tensor, decode: Callable[[torch.Tensor], torch.Tensor]
         left_tail = None
         out_x = 0
         tile_height = 0
-        for j, x in enumerate(x_at):
-            tile = decode(row[..., x // cell_px:x // cell_px + x_len[j] // cell_px])
+        for j, (x, tile) in enumerate(zip(x_at, decode_row(row))):
             if i > 0:
                 tile = blend_tiles(strip[..., :, x:x + x_len[j]], tile, y_blend[i - 1], dim=-2)
             if j > 0:

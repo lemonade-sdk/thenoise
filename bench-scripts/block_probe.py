@@ -2370,8 +2370,8 @@ def main() -> None:
     if args.device == "cuda":
         from thenoise.utils.device_patches import apply_device_patches
         apply_device_patches(args.device)
-        # A model load is what resolves the attention kernel in the engine, and a trace
-        # cannot ask for itself: without this the camera compiles the exact path and
+        # A model load is what resolves the attention kernels in the engine, and a trace
+        # cannot ask for itself: without this the camera compiles the SDPA path and
         # reports it as shipped.
         attention_mod.resolve_attention_kernels(args.device)
 

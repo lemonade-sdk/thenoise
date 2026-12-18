@@ -188,35 +188,42 @@ def seed_of(key: str) -> int:
     return zlib.crc32(key.encode()) & 0x7FFF_FFFF
 
 
-def relay_loaded_stores(blk: nn.Module) -> str:
+def relay_loaded_stores(blk: nn.Module, relay: bool = True, pad: bool = False) -> str:
     """Put ``blk``'s projections in the store a load would leave them in, and say how many.
 
-    ``weight_relayed`` is the loader's own predicate and its own copy, so the width bound,
-    the backend the penalty was measured on, and the rule that a quantized weight is
-    someone else's tensor are not restated here.
+    ``weight_relayed`` and ``weight_padded`` are the loader's own predicates and its own
+    copies, so the width bounds, the backend the penalty was measured on, and the rule that a
+    quantized weight is someone else's tensor are not restated here.
     """
-    from thenoise.utils.layout import weight_relayed
+    from thenoise.utils.layout import weight_padded, weight_relayed
 
-    moved = total = 0
+    moved = widened = total = 0
     for mod in blk.modules():
         weight = getattr(mod, "weight", None)
         if not isinstance(weight, nn.Parameter) or weight.dim() != 2:
             continue
         total += 1
         detached = weight.detach()
-        stored = weight_relayed(detached)
+        stored = weight_relayed(detached) if relay else detached
+        moved += stored is not detached
+        if pad:
+            relayed = stored
+            stored = weight_padded(stored)
+            widened += stored is not relayed
         if stored is not detached:
             weight.data = stored
-            moved += 1
-    return f"relayed {moved}/{total}" if moved else ""
+    notes = [f"relayed {moved}/{total}" if moved else "",
+             f"padded {widened}/{total}" if widened else ""]
+    return ", ".join(n for n in notes if n)
 
 
-def new_block(ctx: Ctx, name: str, cls, *args, relay_stores: bool, **kwargs):
+def new_block(ctx: Ctx, name: str, cls, *args, relay_stores: bool, pad_stores: bool = False,
+              **kwargs):
     """Seeded random weights, on device, compute dtype, eval — as a loaded block is.
 
-    ``relay_stores`` is the model's own answer, its adapter module's ``RELAY_STORES``, so a
-    block is measured in the store its checkpoint lands in rather than the one a
-    constructor gives it.
+    ``relay_stores`` and ``pad_stores`` are the model's own answers, its adapter module's
+    ``RELAY_STORES`` and ``PAD_STORES``, so a block is measured in the store its checkpoint
+    lands in rather than the one a constructor gives it.
 
     ``--weights int8`` swaps those weights for INT8 + ConvRot ones on the way out, so
     no fixture has to know a format exists: each one captures ``blk`` in its ``run``
@@ -229,8 +236,8 @@ def new_block(ctx: Ctx, name: str, cls, *args, relay_stores: bool, **kwargs):
     blk.requires_grad_(False)
     if ctx.weights != "bf16":
         ctx.quant_note = to_int8_convrot(blk)
-    elif relay_stores:
-        ctx.relay_note = relay_loaded_stores(blk)
+    elif relay_stores or pad_stores:
+        ctx.relay_note = relay_loaded_stores(blk, relay=relay_stores, pad=pad_stores)
     return blk
 
 
@@ -385,7 +392,7 @@ def qwen_image21_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
         QwenImage21TransformerBlock,
         modulation_rows,
     )
-    from thenoise.dit.qwen_image21.utils import RELAY_STORES
+    from thenoise.dit.qwen_image21.utils import PAD_STORES, RELAY_STORES
     from thenoise.utils.positions import broadcast_positions, grid_from_axes
 
     name = "qwen_image21/block"
@@ -398,7 +405,7 @@ def qwen_image21_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
     read = scenario == "read"
 
     blk = new_block(ctx, name, QwenImage21TransformerBlock, dim, heads, head_dim,
-                    mlp_ratio=3, relay_stores=RELAY_STORES)
+                    mlp_ratio=3, relay_stores=RELAY_STORES, pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
 
     # Positions as build_sequence lays them out: text first, then one centred grid
@@ -461,6 +468,7 @@ def qwen_image21_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
 def qwen_image_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
     """Qwen-Image dual-stream block: joint attention over [text, target, refs]."""
     from thenoise.dit.qwen_image.models import (
+        PAD_STORES,
         QwenImageTransformerBlock,
         build_txt_positions,
         build_video_positions,
@@ -478,7 +486,7 @@ def qwen_image_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
     read = scenario == "read"
 
     blk = new_block(ctx, name, QwenImageTransformerBlock, dim=dim, heads=heads,
-                    attention_head_dim=head_dim, eps=1e-5, relay_stores=False)
+                    attention_head_dim=head_dim, eps=1e-5, relay_stores=False, pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
 
     # Target and reference positions are stored apart, which is what lets ``read``
@@ -571,7 +579,7 @@ def _flux2_mod(groups: int, dim: int, ctx: Ctx, tokens: int = 0, refs: int = 0,
 
 def _flux2_double(ctx: Ctx, tokens: int, scenario: str, params, model: str) -> Case:
     from thenoise.dit.flux2.models import DoubleStreamBlock
-    from thenoise.dit.flux2.utils import RELAY_STORES
+    from thenoise.dit.flux2.utils import PAD_STORES, RELAY_STORES
     from thenoise.utils.dynamo import mark_token_axis
 
     name = f"{model}/double"
@@ -585,7 +593,7 @@ def _flux2_double(ctx: Ctx, tokens: int, scenario: str, params, model: str) -> C
     read = scenario == "read"
 
     blk = new_block(ctx, name, DoubleStreamBlock, dim, heads,
-                    mlp_ratio=params.mlp_ratio, relay_stores=RELAY_STORES)
+                    mlp_ratio=params.mlp_ratio, relay_stores=RELAY_STORES, pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
     pe_x, pe_ctx = _flux2_pe(ctx, params, side, nref, read)
 
@@ -620,7 +628,7 @@ def _flux2_double(ctx: Ctx, tokens: int, scenario: str, params, model: str) -> C
 
 def _flux2_single(ctx: Ctx, tokens: int, scenario: str, params, model: str) -> Case:
     from thenoise.dit.flux2.models import SingleStreamBlock
-    from thenoise.dit.flux2.utils import RELAY_STORES
+    from thenoise.dit.flux2.utils import PAD_STORES, RELAY_STORES
     from thenoise.utils.dynamo import mark_token_axis
 
     name = f"{model}/single"
@@ -634,7 +642,7 @@ def _flux2_single(ctx: Ctx, tokens: int, scenario: str, params, model: str) -> C
     read = scenario == "read"
 
     blk = new_block(ctx, name, SingleStreamBlock, dim, heads,
-                    mlp_ratio=params.mlp_ratio, relay_stores=RELAY_STORES)
+                    mlp_ratio=params.mlp_ratio, relay_stores=RELAY_STORES, pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
     pe_x, pe_ctx = _flux2_pe(ctx, params, side, nref, read)
     pe = torch.cat([pe_ctx, pe_x], dim=1)          # the single stream runs on [txt, img]
@@ -669,7 +677,7 @@ def krea2_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
     import torch.nn.functional as F
     from thenoise.dit.krea2.mmdit import SingleStreamBlock
     from thenoise.dit.krea2.sampling import prepare
-    from thenoise.dit.krea2.utils import single_mmdit_large_wide as cfg
+    from thenoise.dit.krea2.utils import PAD_STORES, single_mmdit_large_wide as cfg
     from thenoise.utils.attention import AttentionParams
 
     name = "krea2/block"
@@ -680,7 +688,7 @@ def krea2_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
     txt = ctx.txt
 
     blk = new_block(ctx, name, SingleStreamBlock, features, heads, cfg.multiplier,
-                    cfg.bias, cfg.kvheads, relay_stores=False)
+                    cfg.bias, cfg.kvheads, relay_stores=False, pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
 
     # Positions and key-padding mask from ``prepare`` (image tokens first), then the
@@ -716,14 +724,14 @@ def krea2_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
 def krea2_text_fusion(ctx: Ctx, tokens: int, scenario: str) -> Case:
     """Krea 2's text-fusion block: the layerwise ones run unmasked, the refiners masked."""
     from thenoise.dit.krea2.mmdit import TextFusionBlock
-    from thenoise.dit.krea2.utils import single_mmdit_large_wide as cfg
+    from thenoise.dit.krea2.utils import PAD_STORES, single_mmdit_large_wide as cfg
     from thenoise.utils.attention import AttentionParams
 
     name = "krea2/text_fusion"
     heads, features = cfg.txtheads, cfg.txtdim
     head_dim = features // heads
     blk = new_block(ctx, name, TextFusionBlock, features, heads, cfg.multiplier,
-                    cfg.bias, cfg.txtkvheads, relay_stores=False)
+                    cfg.bias, cfg.txtkvheads, relay_stores=False, pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
     x = randn(ctx, 1, ctx.txt, features)
     if scenario == "nomask":
@@ -746,7 +754,7 @@ def krea2_text_fusion(ctx: Ctx, tokens: int, scenario: str) -> Case:
 def anima_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
     """Anima (Cosmos-Predict2) block: self-attn + cross-attn + MLP, AdaLN-LoRA, 3D rope."""
     from thenoise.dit.anima.models import Block
-    from thenoise.dit.anima.utils import RELAY_STORES
+    from thenoise.dit.anima.utils import PAD_STORES, RELAY_STORES
     from thenoise.utils.attention import AttentionParams
     from thenoise.utils.rope import split_half_rope_3d
 
@@ -758,7 +766,7 @@ def anima_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
 
     blk = new_block(ctx, name, Block, x_dim=x_dim, context_dim=context_dim,
                     num_heads=heads, mlp_ratio=4.0, use_adaln_lora=True,
-                    adaln_lora_dim=256, relay_stores=RELAY_STORES)
+                    adaln_lora_dim=256, relay_stores=RELAY_STORES, pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
 
     x = randn(ctx, 1, 1, side, side, x_dim)        # B, T, H, W, D with T = 1 for images
@@ -801,6 +809,7 @@ def _zimage_ids(ctx: Ctx, sizes: list[int], start: int) -> torch.Tensor:
 
 def _zimage_case(ctx: Ctx, tokens: int, block: str, modulation: bool) -> Case:
     from thenoise.dit.lumina.models import LuminaTransformerBlock as ZImageTransformerBlock
+    from thenoise.dit.zimage.utils import PAD_STORES
 
     name = f"zimage/{block}"
     dim, heads, head_dim = 3840, 30, 128           # the config zimage/utils.py pins
@@ -809,7 +818,7 @@ def _zimage_case(ctx: Ctx, tokens: int, block: str, modulation: bool) -> Case:
     tokens = side * side
 
     blk = new_block(ctx, name, ZImageTransformerBlock, 0, dim, heads, heads, 1e-5,
-                    modulation=modulation, relay_stores=False)
+                    modulation=modulation, relay_stores=False, pad_stores=PAD_STORES)
     seed_inputs(name, block, tokens)
 
     # Each stream pads to a multiple of 32; a batch of one needs no key-padding mask
@@ -898,7 +907,7 @@ def _flux3_case(ctx: Ctx, mode: str, tokens: int, scenario: str) -> Case:
         ladder.
     """
     from thenoise.dit.flux3.models import Block, Flux3Params, ModOut, Span
-    from thenoise.dit.flux3.utils import RELAY_STORES
+    from thenoise.dit.flux3.utils import PAD_STORES, RELAY_STORES
     from thenoise.utils.dynamo import mark_token_axis
 
     params = Flux3Params()
@@ -917,7 +926,7 @@ def _flux3_case(ctx: Ctx, mode: str, tokens: int, scenario: str) -> Case:
     seq = sum(length for _, length in segments)
 
     blk = new_block(ctx, name, Block, dim, heads,
-                    mlp_ratio=params.mlp_ratio, relay_stores=RELAY_STORES)
+                    mlp_ratio=params.mlp_ratio, relay_stores=RELAY_STORES, pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
     x = randn(ctx, 1, seq, dim)
     pe = _flux3_pe(ctx, params, mode, side, nref)
@@ -973,6 +982,7 @@ def _moss_pe(ctx: Ctx, side: int, txt: int):
 def moss_image_joint(ctx: Ctx, tokens: int, scenario: str) -> Case:
     """The MOSS-Image joint block: prompt and image tokens in one attention."""
     from thenoise.dit.moss_image.models import Block, MossImageParams
+    from thenoise.dit.moss_image.utils import PAD_STORES
     from thenoise.utils.dynamo import mark_token_axis
 
     params = MossImageParams()
@@ -982,7 +992,8 @@ def moss_image_joint(ctx: Ctx, tokens: int, scenario: str) -> Case:
     tokens = side * side
     seq = tokens + ctx.txt
 
-    blk = new_block(ctx, name, Block, dim, params.ffn_dim, heads, relay_stores=False)
+    blk = new_block(ctx, name, Block, dim, params.ffn_dim, heads, relay_stores=False,
+                    pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
     x = randn(ctx, 1, seq, dim)
     # The rows are computed once per step from the timestep and shared by all blocks.
@@ -1001,12 +1012,14 @@ def moss_image_joint(ctx: Ctx, tokens: int, scenario: str) -> Case:
 def moss_image_text_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
     """A MOSS-Image front-end block: the prompt alone, once per run rather than per step."""
     from thenoise.dit.moss_image.models import MossImageParams, TextBlock
+    from thenoise.dit.moss_image.utils import PAD_STORES
 
     params = MossImageParams()
     name = "moss_image/text_block"
     heads, dim = params.num_heads, params.dim
 
-    blk = new_block(ctx, name, TextBlock, dim, params.ffn_dim, heads, relay_stores=False)
+    blk = new_block(ctx, name, TextBlock, dim, params.ffn_dim, heads, relay_stores=False,
+                    pad_stores=PAD_STORES)
     seed_inputs(name, scenario, ctx.txt)
     x = randn(ctx, 1, ctx.txt, dim)
     _, pe = _moss_pe(ctx, 1, ctx.txt)              # its own positions, no image tokens
@@ -1046,7 +1059,7 @@ def _fibo2_case(ctx: Ctx, tokens: int, scenario: str, role: str) -> Case:
     makes them cacheable.
     """
     from thenoise.dit.fibo2.models import Block, Fibo2Params, gist_count
-    from thenoise.dit.fibo2.utils import RELAY_STORES
+    from thenoise.dit.fibo2.utils import PAD_STORES, RELAY_STORES
     from thenoise.utils.dynamo import mark_token_axis
 
     params = Fibo2Params()
@@ -1060,7 +1073,8 @@ def _fibo2_case(ctx: Ctx, tokens: int, scenario: str, role: str) -> Case:
     read = scenario == "read"
 
     blk = new_block(ctx, name, Block, params,
-                    params.cap_dim if injection else None, relay_stores=RELAY_STORES)
+                    params.cap_dim if injection else None, relay_stores=RELAY_STORES,
+                    pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
 
     num_gist = gist_count(ctx.txt, params.max_gist_tokens)
@@ -1151,13 +1165,14 @@ def fibo2_noise_refiner(ctx: Ctx, tokens: int, scenario: str) -> Case:
 def fibo2_perceiver(ctx: Ctx, tokens: int, scenario: str) -> Case:
     """One Perceiver layer, twice per CFG branch: the gist queries reading the prompt."""
     from thenoise.dit.fibo2.models import Fibo2Params, PerceiverLayer, gist_count
-    from thenoise.dit.fibo2.utils import RELAY_STORES
+    from thenoise.dit.fibo2.utils import PAD_STORES, RELAY_STORES
 
     params = Fibo2Params()
     name = "fibo2/perceiver"
     heads, dim, head_dim = params.num_heads, params.dim, params.head_dim
 
-    blk = new_block(ctx, name, PerceiverLayer, params, relay_stores=RELAY_STORES)
+    blk = new_block(ctx, name, PerceiverLayer, params, relay_stores=RELAY_STORES,
+                    pad_stores=PAD_STORES)
     seed_inputs(name, scenario, ctx.txt)
     num_gist = gist_count(ctx.txt, params.max_gist_tokens)
     x = randn(ctx, 1, num_gist, dim)
@@ -1188,7 +1203,7 @@ def ideogram46_joint(ctx: Ctx, tokens: int, scenario: str) -> Case:
         TransformerBlock,
         interleaved_mrope,
     )
-    from thenoise.dit.ideogram46.utils import RELAY_STORES
+    from thenoise.dit.ideogram46.utils import PAD_STORES, RELAY_STORES
     from thenoise.utils.dynamo import mark_token_axis
     from thenoise.utils.positions import broadcast_positions, grid_positions
 
@@ -1204,7 +1219,7 @@ def ideogram46_joint(ctx: Ctx, tokens: int, scenario: str) -> Case:
     seq = sum(length for _, length in segments)
 
     blk = new_block(ctx, name, TransformerBlock, dim, params.mlp_dim, heads,
-                    params.adaln_dim, relay_stores=RELAY_STORES)
+                    params.adaln_dim, relay_stores=RELAY_STORES, pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
     x = randn(ctx, 1, seq, dim)
 
@@ -1253,7 +1268,7 @@ def h3_image_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
     """
     from thenoise.dit.h3.layout import Layout
     from thenoise.dit.h3.trunk import DiTBlock, _spans
-    from thenoise.dit.h3.checkpoint import RELAY_STORES
+    from thenoise.dit.h3.checkpoint import PAD_STORES, RELAY_STORES
     from thenoise.utils.rope import split_half_rope_axes
 
     params = h3_params()
@@ -1264,7 +1279,8 @@ def h3_image_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
     layout = Layout.image(ctx.txt, cells, cells, ((cells, cells),) * refs)
     n = layout.video_span[1] if read else layout.seq_len
 
-    blk = new_block(ctx, name, DiTBlock, params, ctx.dtype, relay_stores=RELAY_STORES)
+    blk = new_block(ctx, name, DiTBlock, params, ctx.dtype, relay_stores=RELAY_STORES,
+                    pad_stores=PAD_STORES)
     seed_inputs(name, scenario, tokens)
     x = randn(ctx, 1, n, params.hidden_size)
     t_emb = randn(ctx, 2, params.adaln_dim)     # the step's t, and the refs' pinned one
@@ -1300,11 +1316,12 @@ def h3_image_block(ctx: Ctx, tokens: int, scenario: str) -> Case:
 def h3_image_refiner(ctx: Ctx, tokens: int, scenario: str) -> Case:
     """H3-Image's prompt stream: two unmodulated, unrotated blocks over the text."""
     from thenoise.dit.h3.trunk import RefinerBlock
-    from thenoise.dit.h3.checkpoint import RELAY_STORES
+    from thenoise.dit.h3.checkpoint import PAD_STORES, RELAY_STORES
 
     params = h3_params()
     name = "h3_image/refiner"
-    blk = new_block(ctx, name, RefinerBlock, params, relay_stores=RELAY_STORES)
+    blk = new_block(ctx, name, RefinerBlock, params, relay_stores=RELAY_STORES,
+                    pad_stores=PAD_STORES)
     seed_inputs(name, scenario, ctx.txt)
     x = randn(ctx, 1, ctx.txt, params.hidden_size)
 
@@ -1332,7 +1349,7 @@ WAN_FRAMES = 21             # a 5-second Wan clip: 81 frames at 16 fps over the 
 
 def _wan_case(ctx: Ctx, tokens: int, role: str, geometry: dict, token_temb: bool) -> Case:
     """One Wan 2.2 block over a video token stream, self-attention plus cross-attention."""
-    from thenoise.dit.wan_video.checkpoint import RELAY_STORES
+    from thenoise.dit.wan_video.checkpoint import PAD_STORES, RELAY_STORES
     from thenoise.dit.wan_video.model import Wan22Params, WanNativeBlock
     from thenoise.utils.dynamo import mark_token_axis
     from thenoise.utils.positions import grid_positions
@@ -1345,7 +1362,8 @@ def _wan_case(ctx: Ctx, tokens: int, role: str, geometry: dict, token_temb: bool
     n = frames * side * side
     txt = ctx.txt
 
-    blk = new_block(ctx, name, WanNativeBlock, params, relay_stores=RELAY_STORES)
+    blk = new_block(ctx, name, WanNativeBlock, params, relay_stores=RELAY_STORES,
+                    pad_stores=PAD_STORES)
     # The table a checkpoint fills, which the class leaves empty.
     nn.init.normal_(blk.scale_shift_table, std=0.02)
     # ``WanNativeDiT.apply_precision`` keeps the norms and the modulation table in fp32
@@ -1449,7 +1467,7 @@ def _ltx_case(ctx: Ctx, tokens: int, role: str, token_timestep: bool) -> Case:
     ``dim`` per AdaLN slot, one row for the batch except where noted. Phases come from
     ``AVRope``, which is where the model gets them, in fp32 beside bf16 activations.
     """
-    from thenoise.dit.ltx_video.checkpoint import RELAY_STORES
+    from thenoise.dit.ltx_video.checkpoint import PAD_STORES, RELAY_STORES
     from thenoise.dit.ltx_video.rope import AVRope
     from thenoise.dit.ltx_video.transformer import (AUDIO_HEAD_DIM, VIDEO_HEAD_DIM,
                                                     _AVBlock)
@@ -1469,7 +1487,7 @@ def _ltx_case(ctx: Ctx, tokens: int, role: str, token_timestep: bool) -> Case:
 
     blk = new_block(ctx, name, _AVBlock, vdim, adim, vheads, aheads, VIDEO_HEAD_DIM,
                     AUDIO_HEAD_DIM, vctx, actx, True, True, True, True, True, True,
-                    relay_stores=("dit" in RELAY_STORES))
+                    relay_stores=("dit" in RELAY_STORES), pad_stores=("dit" in PAD_STORES))
     seed_inputs(name, "plain", n)
 
     v = randn(ctx, 1, n, vdim)
@@ -1548,13 +1566,13 @@ H3D_PICTURE = 1370
 def _hunyuan3d21_case(ctx: Ctx, tokens: int, moe: bool, skip: bool) -> Case:
     """One shape block over latent tokens, led by the timestep token the model prepends."""
     from thenoise.dit.hunyuan3d21 import Hunyuan3D21ShapeParams
-    from thenoise.dit.hunyuan3d21.models import ShapeBlock
+    from thenoise.dit.hunyuan3d21.models import PAD_STORES, ShapeBlock
     from thenoise.utils.dynamo import mark_token_axis
 
     params = Hunyuan3D21ShapeParams(moe_layers=H3D_MOE_LAYERS if moe else 0, **H3D)
     role = "block_moe" if moe else ("block_skip" if skip else "block")
     blk = new_block(ctx, f"hunyuan3d21/{role}", ShapeBlock, params,
-                    moe=moe, skip=skip, relay_stores=False)
+                    moe=moe, skip=skip, relay_stores=False, pad_stores=PAD_STORES)
     seq = tokens + 1
     seed_inputs(f"hunyuan3d21/{role}", "plain", seq)
 
@@ -1822,7 +1840,7 @@ def main() -> None:
     # The snapshot policy, pinned so no drift in the engine's default list can move
     # these numbers: quantized attention on, nothing else.
     set_run((INT8_ATTENTION,))
-    resolve_attention_kernels(args.device)
+    resolve_attention_kernels(args.device)      # what a model load resolves, before any trace
     results, failed, last_tokens, case = [], 0, None, None
     stored: set[str] = set()             # fixtures whose bf16 rows carry a relayed store
     started = time.perf_counter()

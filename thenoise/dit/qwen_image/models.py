@@ -411,6 +411,9 @@ def create_model(num_layers: int) -> QwenImageTransformer2DModel:
     )
 
 
+PAD_STORES = True
+
+
 def load_qwen_image_dit(
     checkpoint: Union[str, Header],
     device: str,
@@ -426,7 +429,8 @@ def load_qwen_image_dit(
     header.require(QWEN_IMAGE_FAMILY_SIGNATURE)
     num_layers = header.block_count("transformer_blocks.")
     logger.info("Qwen-Image DiT: %d layers", num_layers)
-    return build_dit(lambda: create_model(num_layers), header, device=device, dtype=dtype)
+    return build_dit(lambda: create_model(num_layers), header, device=device, dtype=dtype,
+                     pad_stores=PAD_STORES)
 
 
 __all__ = ["QwenImageTransformer2DModel", "load_qwen_image_dit", "create_model", "build_video_positions", "build_txt_positions"]

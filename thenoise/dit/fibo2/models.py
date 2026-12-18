@@ -29,7 +29,7 @@ from torch import Tensor, nn
 from thenoise.dit.kvcache import KVBuffers, KVCache, cache_mode
 from thenoise.dit.lumina.models import Attention as RotatedAttention
 from thenoise.dit.lumina.models import FinalLayer, TimestepEmbedder
-from thenoise.dit.quantized import QuantizedLinear
+from thenoise.dit.quantized import QuantizedLinear, shared_int8_linear
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.attention import attention
 from thenoise.utils.positions import grid_from_axes, grid_positions
@@ -167,7 +167,12 @@ class FeedForward(nn.Module):
             self.w3 = QuantizedLinear(dim, hidden_dim, bias=False)
         self.w2 = QuantizedLinear(hidden_dim, dim, bias=False)
 
-    def forward(self, x: Tensor) -> Tensor:
+    def forward(self, x: Tensor, *, share: bool = False) -> Tensor:
+        if share:
+            layers = (self.w13,) if self.fused else (self.w1, self.w3)
+            hidden = shared_int8_linear(x, layers, swiglu=True)
+            if hidden is not None:
+                return self.w2(hidden)
         if self.fused:
             gate, up = self.w13(x).chunk(2, dim=-1)
         else:
@@ -230,7 +235,7 @@ class Block(nn.Module):
             x = x + self.cross_attn_norm2(y) * self.cross_attn_gate.tanh()
 
         y = self.feed_forward(
-            scale_tokens(self.ffn_norm1(x), (1.0 + scale_ffn).unsqueeze(1), span)
+            scale_tokens(self.ffn_norm1(x), (1.0 + scale_ffn).unsqueeze(1), span), share=True
         )
         return x + scale_tokens(self.ffn_norm2(y), gate_ffn.tanh().unsqueeze(1), span)
 

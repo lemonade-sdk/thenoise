@@ -21,7 +21,7 @@ from comfy_kitchen.tensor.fp8 import TensorCoreFP8Layout
 from comfy_kitchen.tensor.w4a8_int8 import AsymW4A8Int8Layout
 
 from thenoise.utils.checkpoint import CHECKPOINT_MARKER_KEYS
-from thenoise.utils.layout import weight_relayed
+from thenoise.utils.layout import weight_padded, weight_relayed
 from thenoise.utils.safetensors import (
     Header,
     Signature,
@@ -218,6 +218,7 @@ def load_module_state(
     what: str = "checkpoint",
     allow_missing: tuple[str, ...] = (),
     relay_stores: bool = False,
+    pad_stores: bool = False,
 ) -> None:
     """Load ``state_dict`` into ``model``, or name the keys that did not line up.
 
@@ -227,11 +228,16 @@ def load_module_state(
 
     ``relay_stores`` asks :func:`~thenoise.utils.layout.weight_relayed` of each tensor as
     it is assigned, so the file's own store is released as it is transposed instead of held
-    beside it. Which models ask is theirs to know; nothing here weighs a width.
+    beside it. ``pad_stores`` asks :func:`~thenoise.utils.layout.weight_padded` of what the
+    relay left row-major. Which models ask is theirs to know; nothing here weighs a width.
     """
-    if relay_stores:
+    if relay_stores or pad_stores:
         for key, tensor in state_dict.items():
-            state_dict[key] = weight_relayed(tensor)
+            if relay_stores:
+                tensor = weight_relayed(tensor)
+            if pad_stores:
+                tensor = weight_padded(tensor)
+            state_dict[key] = tensor
     info = model.load_state_dict(state_dict, strict=False, assign=True)
     missing = [k for k in info.missing_keys
                if not any(allowed in k for allowed in allow_missing)]
@@ -328,6 +334,7 @@ def load_selected_state(
     model: torch.nn.Module, sources: Sequence[tuple[str, Mapping[str, str]]], *,
     dtype: Optional[torch.dtype], device: Union[str, torch.device], what: str,
     relay_stores: bool = False,
+    pad_stores: bool = False,
 ) -> None:
     """Fill one module from ``(file, {raw key: module key})`` pairs, reading only those keys.
 
@@ -381,7 +388,7 @@ def load_selected_state(
                   for k, v in weights.items()}
         weights.clear()  # the relay copies; the file's store must not ride along
         load_module_state(model, loaded, ", ".join(used), what=what,
-                          relay_stores=relay_stores)
+                          relay_stores=relay_stores, pad_stores=pad_stores)
     leftover = [key for key, p in model.named_parameters() if p.is_meta]
     leftover += [key for key, b in model.named_buffers() if b.is_meta]
     if leftover:
@@ -407,6 +414,7 @@ def _load_into(
     strip_wrappers: bool = False,
     allow_missing: tuple[str, ...] = (),
     relay_stores: bool = False,
+    pad_stores: bool = False,
 ) -> torch.nn.Module:
     """Read one safetensors file into a module built on meta.
 
@@ -459,7 +467,7 @@ def _load_into(
         if dtype is not None:
             sd = {k: v.to(dtype=dtype) for k, v in sd.items()}
         load_module_state(model, sd, header.path, what=what, allow_missing=allow_missing,
-                          relay_stores=relay_stores)
+                          relay_stores=relay_stores, pad_stores=pad_stores)
         logger.info("Loaded %s from %s", what, header.path)
 
     # Raw checkpoint key per layer, and the file to read it back from: a LoRA undo
@@ -483,6 +491,7 @@ def load_dit(
     value_map: Optional[Callable[[str, torch.Tensor], tuple[str, torch.Tensor]]] = None,
     state_map: Optional[Callable[[dict], dict]] = None,
     relay_stores: bool = False,
+    pad_stores: bool = False,
 ) -> torch.nn.Module:
     """Load a DiT checkpoint into ``model`` (constructed on meta)."""
     return _load_into(
@@ -498,6 +507,7 @@ def load_dit(
         strip_wrappers=True,
         allow_missing=expected_missing,
         relay_stores=relay_stores,
+        pad_stores=pad_stores,
     )
 
 

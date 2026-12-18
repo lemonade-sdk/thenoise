@@ -161,12 +161,16 @@ class Hunyuan3D21ShapeDiT(nn.Module):
         return self.final_layer(x)
 
 
+PAD_STORES = True
+
+
 def load_hunyuan3d21_shape_dit(checkpoint: Union[str, Header],
                              params: Hunyuan3D21ShapeParams,
                              device, dtype: torch.dtype) -> Hunyuan3D21ShapeDiT:
     """Build on meta from the header's geometry, then load the ``model.`` subtree."""
     model = build_dit(lambda: Hunyuan3D21ShapeDiT(params), checkpoint, device=device, dtype=None,
-                      state_map=take_prefix(DIT_PREFIX), key_map=shape_key_map)
+                      state_map=take_prefix(DIT_PREFIX), key_map=shape_key_map,
+                      pad_stores=PAD_STORES)
     return model.to(dtype=dtype)
 
 

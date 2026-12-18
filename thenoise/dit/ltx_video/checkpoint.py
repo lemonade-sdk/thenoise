@@ -31,6 +31,7 @@ _MOD_WITH_PROMPT = 9
 #: The components whose weights land in the relayed store: the transformer runs every step,
 #: the codecs and vocoder run once per clip.
 RELAY_STORES = ("dit",)
+PAD_STORES = ("dit",)
 
 
 def detect_params(checkpoint) -> LTXParams:
@@ -319,7 +320,8 @@ def load_original_components(
         load_selected_state(
             module, [(str(path), selected) for path, selected in claims[name].items()],
             dtype=dtype, device=target,
-            what=f"LTX {name}", relay_stores=(name in RELAY_STORES))
+            what=f"LTX {name}", relay_stores=(name in RELAY_STORES),
+            pad_stores=(name in PAD_STORES))
         module.eval()
         if name == "vae":
             from thenoise.vae.ltx_video import use_fused_decode

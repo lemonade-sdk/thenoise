@@ -14,7 +14,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from thenoise.dit.h3.layout import MODALITIES, PATCH_SIZE, Layout
 from thenoise.dit.kvcache import KVBuffers, attend
-from thenoise.dit.quantized import QuantizedLinear
+from thenoise.dit.quantized import QuantizedLinear, shared_int8_linear
 from thenoise.utils.fp32_linear import Fp32Linear
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.rms_norm import RMSNorm
@@ -141,9 +141,12 @@ class MLP(nn.Module):
         self.fc1 = QuantizedLinear(hidden, ffn * 2, bias=False)
         self.fc2 = QuantizedLinear(ffn, hidden, bias=False)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        gate, up = self.fc1(x).chunk(2, dim=-1)
-        return self.fc2(F.silu(gate) * up)
+    def forward(self, x: torch.Tensor, *, share: bool = False) -> torch.Tensor:
+        hidden = shared_int8_linear(x, (self.fc1,), swiglu=True) if share else None
+        if hidden is None:
+            gate, up = self.fc1(x).chunk(2, dim=-1)
+            hidden = F.silu(gate) * up
+        return self.fc2(hidden)
 
 
 class AdalnProj(nn.Module):
@@ -208,7 +211,7 @@ class DiTBlock(nn.Module):
         h = _modulate(x, spans, self.norm1, attn=True)
         x = _gate(x, spans, self.attn(h, rope, bufs, sol), attn=True)
         h = _modulate(x, spans, self.norm2, attn=False)
-        return _gate(x, spans, self.mlp(h), attn=False)
+        return _gate(x, spans, self.mlp(h, share=True), attn=False)
 
 
 class RefinerBlock(nn.Module):

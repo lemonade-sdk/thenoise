@@ -92,6 +92,8 @@ def _value_map(key: str, tensor: torch.Tensor) -> tuple[str, torch.Tensor]:
 
 
 RELAY_STORES = True
+#: Measured per block on gfx1151 (see ``thenoise.utils.layout.PAD_MIN_PITCH_BYTES``).
+PAD_STORES = True
 
 
 def load_qwen_image21_dit(
@@ -109,6 +111,7 @@ def load_qwen_image21_dit(
         key_map=_key_map,
         value_map=_value_map,
         relay_stores=RELAY_STORES,
+        pad_stores=PAD_STORES,
     )
 
 
@@ -116,5 +119,6 @@ __all__ = [
     "QWEN_IMAGE21_SIGNATURE",
     "detect_params",
     "load_qwen_image21_dit",
+    "PAD_STORES",
     "RELAY_STORES",
 ]

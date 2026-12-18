@@ -507,6 +507,17 @@ def test_patchify_exact():
     assert torch.equal(unpatchify(patchify(x, 2), 2), x)
 
 
+@pytest.mark.skipif(not torch.cuda.is_available() or torch.version.hip is None, reason="ROCm")
+def test_first_causal_tap_matches_padded_video_with_and_without_history():
+    conv = _CausalConv3D(3, 4, 3, stride=(1, 2, 2), padding=1).cuda().half()
+    x = torch.randn(2, 3, 3, 17, 25, device="cuda", dtype=torch.float16)
+    full = conv(x)
+    for t in range(3):
+        history = x[:, :, :t] if t else None
+        actual = conv(x[:, :, t:t + 1], cache_x=history)
+        torch.testing.assert_close(actual, full[:, :, t:t + 1])
+
+
 def test_causal_conv_cache_equivalent_to_whole_video():
     conv = _CausalConv3D(3, 4, 3, padding=1).eval()
     x = torch.randn(1, 3, 5, 4, 4)

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
 from thenoise.dit.kvcache import attend
-from thenoise.dit.quantized import QuantizedLinear
+from thenoise.dit.quantized import QuantizedLinear, shared_int8_linear
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.attention import AttentionParams, attention
 from thenoise.utils.qk_norm import QKNorm
@@ -104,7 +104,11 @@ class FeedForward(nn.Module):
         self.w3 = QuantizedLinear(dim, hidden_dim, bias=False)
 
     def forward(self, x):
-        return self.w2(F.silu(self.w1(x)) * self.w3(x))
+        # INT8 on ROCm: one quantization of x for both projections, silu-mul in the GEMM.
+        hidden = shared_int8_linear(x, (self.w1, self.w3), swiglu=True)
+        if hidden is None:
+            hidden = F.silu(self.w1(x)) * self.w3(x)
+        return self.w2(hidden)
 
 
 class LuminaTransformerBlock(nn.Module):

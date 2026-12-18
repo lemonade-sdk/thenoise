@@ -27,6 +27,7 @@ from thenoise.utils.safetensors import (
 )
 
 logger = logging.getLogger(__name__)
+PAD_STORES = True
 
 #: ``rope.bands`` is a derived constant the exports carry; the tables are built here.
 _DROP_KEYS = ("rope.",)
@@ -104,6 +105,7 @@ def load_moss_image_dit(
         dtype=dtype,
         key_map=qk_norm_key_map,
         drop_keys=_DROP_KEYS,
+        pad_stores=PAD_STORES,
     )
 
 

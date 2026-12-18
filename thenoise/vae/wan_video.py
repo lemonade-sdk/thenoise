@@ -128,6 +128,13 @@ class _CausalConv3D(nn.Conv3d):
         if cache_x is not None and pad[4]:
             x = torch.cat((cache_x.to(x.device), x), dim=2)
             pad[4] -= cache_x.shape[2]
+        # A single causal frame has no history. Only the final temporal tap
+        # sees data. Keep BF16 on its original MIOpen reduction order.
+        if (torch.version.hip is not None and x.is_cuda and x.dtype == torch.float16
+                and x.size(2) == 1
+                and pad[4] == self.kernel_size[0] - 1 and self.kernel_size[0] > 1):
+            return F.conv3d(x, self.weight[:, :, -1:], self.bias, self.stride,
+                            (0, pad[2], pad[0]), self.dilation, self.groups)
         return F.conv3d(F.pad(x, pad), self.weight, self.bias, self.stride,
                         (0, 0, 0), self.dilation, self.groups)
 

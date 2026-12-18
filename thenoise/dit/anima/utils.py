@@ -22,6 +22,7 @@ ANIMA_SIGNATURE = Signature("Anima DiT",
 
 
 RELAY_STORES = True
+PAD_STORES = True
 
 
 def load_anima_model(
@@ -72,4 +73,5 @@ def load_anima_model(
         key_map=qk_norm_key_map,
         expected_missing=("seq", "dim_spatial_range", "dim_temporal_range", "inv_freq"),
         relay_stores=RELAY_STORES,
+        pad_stores=PAD_STORES,
     )

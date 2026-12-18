@@ -12,7 +12,7 @@ from conftest import h3_bracketed, write_safetensors
 from thenoise.vae import AutoencoderKLH3Image, load_h3_image_vae
 from thenoise.vae.h3 import (
     ENCODE_SEED, LATENTS_MEAN, LATENTS_STD, TILE_BLEND, TILE_SIZE, CausalConv3d,
-    blend_tiles, split_tiles,
+    blend_tiles, split_tiles, tiled_canvas,
 )
 
 def _tiny_vae() -> AutoencoderKLH3Image:
@@ -97,6 +97,22 @@ def test_decode_reads_the_register_suffix_back_out(tiny_vae):
 def test_dtype_and_device_follow_the_weights(tiny_vae):
     assert tiny_vae.dtype == tiny_vae.decoder.x_embedder.weight.dtype
     assert tiny_vae.device == tiny_vae.decoder.x_embedder.weight.device
+
+
+@pytest.mark.skipif(not torch.cuda.is_available() or torch.version.hip is None, reason="ROCm")
+def test_decoder_batches_tiles_without_mixing_rows_or_seams():
+    z = torch.arange(29 * 89, dtype=torch.float32).reshape(1, 1, 29, 89)
+    batches = []
+
+    def decode(tile):
+        batches.append(tile.size(0))
+        return tile - tile[..., :1, :1]
+
+    expected = tiled_canvas(z, decode, 1, 16, 4)
+    batches.clear()
+    actual = tiled_canvas(z.cuda(), decode, 1, 16, 4)
+    assert max(batches) == 5 and min(batches) < 5
+    torch.testing.assert_close(actual.cpu(), expected)
 
 
 def test_split_tiles_lands_on_the_frame_edge():

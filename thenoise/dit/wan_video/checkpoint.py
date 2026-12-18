@@ -18,6 +18,7 @@ from thenoise.utils.wan_weights import wan_dit_key
 logger = logging.getLogger(__name__)
 
 RELAY_STORES = True
+PAD_STORES = True
 
 
 def load_wan_native_transformer(
@@ -47,5 +48,6 @@ def load_wan_native_transformer(
         dtype=dtype or (QUANTIZED_COMPUTE_DTYPE if quantized else None),
         key_map=wan_dit_key,
         relay_stores=RELAY_STORES,
+        pad_stores=PAD_STORES,
     )
     return model.apply_precision().eval()

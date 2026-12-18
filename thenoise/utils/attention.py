@@ -177,6 +177,7 @@ def eager_attention(
     v: Optional[torch.Tensor] = None,
     attn_params: Optional[AttentionParams] = None,
     drop_rate: float = 0.0,
+    out: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """SDPA launched by the eager dispatcher rather than inside the compiled region.
 
@@ -192,7 +193,7 @@ def eager_attention(
     could state as a rule, since one shared call site regressed one trunk and improved
     another. One mechanism everywhere beats a fleet of carve-outs, so the break stays.
     """
-    return attention(qkv_or_q, k=k, v=v, attn_params=attn_params, drop_rate=drop_rate)
+    return attention(qkv_or_q, k=k, v=v, attn_params=attn_params, drop_rate=drop_rate, out=out)
 
 # Below sm_80 the memory-efficient SDPA kernel does not take bf16 and the math kernel
 # materializes the full score matrix, so long bf16 sequences run in fp16 there.
@@ -244,6 +245,15 @@ def _memory_efficient_dtype(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
     return (*half, torch.bfloat16)
 
 
+#: Head widths comfy_kitchen's exact BF16 kernel (gfx11 WMMA) takes, each with the fewest
+#: keys from which it is the faster path. Measured on gfx1151 with L-major operands, so no
+#: copy is charged to SDPA. A 256-wide head runs at ~28 TF/s against ~14 for SDPA and ~21
+#: for the INT8 kernel below, and quantizes nothing. A 128-wide head runs 1.1x-1.2x
+#: SDPA's speed from 2k to 32k tokens, but a workgroup's fixed cost dominates a short key
+#: set: 0.5x at 77 keys, 0.9x at 512 keys beside 32k queries, parity at 1024. Strided
+#: operands are read in place: at Qwen-Image 2.1's shape (32 heads, 4352 tokens, the
+#: value a transpose of its projection) it takes 9.7 ms to SDPA's 14.8 with its copy.
+BF16_KERNEL_HEAD_DIMS = ((128, 1024), (256, 1))
 #: Above this head width SDPA is off its fast path at every length, so a wider head
 #: is quantized whatever the call.
 SDPA_CLIFF_HEAD_DIM = 128
@@ -263,6 +273,23 @@ INT8_MIN_WORK = 1 << 24
 WIDE_MAX_QUERIES = 4608
 
 _int8_kernels: dict[int, Optional[Callable]] = {}
+_bf16_kernels: dict[int, Optional[Callable]] = {}
+#: Whether the resolved BF16 kernel writes into a caller's buffer (``out=``); a
+#: comfy_kitchen that predates it answers False and its result is copied instead.
+_bf16_kernel_out: dict[int, bool] = {}
+
+
+def _device_index(device: Union[str, torch.device]) -> Optional[int]:
+    """The CUDA ordinal ``device`` names, the current one for a bare ``cuda``; else None."""
+    if not isinstance(device, torch.device):    # a model may hold it as a string
+        device = torch.device(device)
+    if device.type != "cuda":
+        return None
+    if device.index is not None:
+        return device.index
+    if torch.cuda.is_available():
+        return torch.cuda.current_device()
+    return None
 
 
 def int8_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
@@ -273,15 +300,8 @@ def int8_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
     is the only moment a probe is safe. Compiling past an answer nobody wrote takes the
     exact path and keeps it, since nothing here can invalidate the graph that chose it.
     """
-    if not isinstance(device, torch.device):    # a model may hold it as a string
-        device = torch.device(device)
-    if device.type != "cuda":
-        return None
-    if device.index is not None:
-        index = device.index
-    elif torch.cuda.is_available():
-        index = torch.cuda.current_device()
-    else:
+    index = _device_index(device)
+    if index is None:
         return None
     if index in _int8_kernels:
         return _int8_kernels[index]
@@ -297,6 +317,37 @@ def int8_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
     return resolved
 
 
+def bf16_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
+    """comfy_kitchen's exact BF16 attention on ``device``, ``None`` when it has none.
+
+    Resolved and cached exactly like :func:`int8_attention_for`. A comfy_kitchen that
+    predates the kernel answers ``None``, and every head keeps the path it had.
+    """
+    index = _device_index(device)
+    if index is None:
+        return None
+    if index in _bf16_kernels:
+        return _bf16_kernels[index]
+    if torch.compiler.is_compiling():
+        return None
+    try:
+        from comfy_kitchen import bf16_attention as kernel, bf16_attention_is_available
+        resolved = (kernel if bf16_attention_is_available(torch.device("cuda", index))
+                    else None)
+    except ImportError:
+        resolved = None
+    takes_out = False
+    if resolved is not None:
+        import inspect
+        try:
+            takes_out = "out" in inspect.signature(resolved).parameters
+        except (TypeError, ValueError):
+            pass
+    _bf16_kernel_out[index] = takes_out
+    _bf16_kernels[index] = resolved
+    return resolved
+
+
 def resolve_attention_kernels(device: Union[str, torch.device]) -> None:
     """Answer every per-device kernel question a block will ask, while nothing traces.
 
@@ -305,6 +356,18 @@ def resolve_attention_kernels(device: Union[str, torch.device]) -> None:
     """
     int8_attention_for(device)
     wide_head_attention_for(device)
+    bf16_attention_for(device)
+
+
+def bf16_attention_kernel(q: torch.Tensor, k: torch.Tensor) -> Optional[Callable]:
+    """The exact BF16 kernel for these operands: see :data:`BF16_KERNEL_HEAD_DIMS`."""
+    if q.dtype is not torch.bfloat16:
+        return None
+    # Compared rather than looked up: traced with dynamic shapes, the sizes are symbolic.
+    if not any(q.shape[-1] == width and k.shape[-2] >= keys
+               for width, keys in BF16_KERNEL_HEAD_DIMS):
+        return None
+    return bf16_attention_for(q.device)
 
 
 def int8_attention_kernel(device: Union[str, torch.device], head_dim: int,
@@ -330,6 +393,7 @@ def attention(
     v: Optional[torch.Tensor] = None,
     attn_params: Optional[AttentionParams] = None,
     drop_rate: float = 0.0,
+    out: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """Compute scaled dot-product attention over a batch of sequences.
 
@@ -348,6 +412,11 @@ def attention(
     heads into the batch with ``as_strided`` cannot consume it, because Inductor
     re-derives the folded stride from that uncropped buffer and reads past the crop,
     silently in a compiled block.
+
+    ``out``, a ``[B, L, H*D]`` tensor in q's dtype (typically a token slice of a longer
+    sequence's output), receives the result and is returned. The exact BF16 kernel writes
+    it directly, so attention run segment by segment needs no concatenation afterwards;
+    every other path copies its result in.
 
     Returns:
         Attention output tensor [B, L, H*D].
@@ -374,41 +443,54 @@ def attention(
 
     q, k, v = _one_dtype(q, k, v)
     mask = attn_params.attention_mask
-    kernel = None
+    kernel = exact = None
+    # Neither kernel below takes a mask or dropout: SDPA keeps those calls. The quantized
+    # one would read a mask at quantized precision, and has no port of dropout.
     if mask is None and not drop_rate:
-        # The quantized kernel takes neither: a mask it would read at quantized
-        # precision, and no port of dropout.
-        kernel = int8_attention_kernel(q.device, q.shape[-1],
-                                       q.shape[-2] * k.shape[-2])
-        if wide_head_attention_serves(q, k, v) and (
-                kernel is None or q.shape[-2] <= WIDE_MAX_QUERIES):
-            # Reads strides and answers token-major, so the copies below are never
-            # made for it; it is also the exact fallback where no kernel exists.
-            return wide_head_attention(q, k, v)
+        # The exact BF16 kernel reads GQA and strided operands in place, so it is asked
+        # before the head expansion and the layout copies, both of which it would only pay
+        # for. Its answer is a view of a token-major buffer, which makes the fold below free.
+        exact = bf16_attention_kernel(q, k)
+        if exact is None:
+            kernel = int8_attention_kernel(q.device, q.shape[-1],
+                                           q.shape[-2] * k.shape[-2])
+            if wide_head_attention_serves(q, k, v) and (
+                    kernel is None or q.shape[-2] <= WIDE_MAX_QUERIES):
+                # Reads strides and answers token-major, so the copies below are never
+                # made for it; it is also the exact fallback where no kernel exists.
+                x = wide_head_attention(q, k, v)
+                return x if out is None else out.copy_(x)
 
-    # GQA: expand k/v to q's head count. ``enable_gqa`` is the same answer and no
-    # cheaper: with a mask it reaches no fused kernel at all, only MATH.
-    enable_gqa = q.shape[1] != k.shape[1]
-
-    if enable_gqa:
-        g = q.shape[1] // k.shape[1]
-        k = k.repeat_interleave(g, dim=1)
-        v = v.repeat_interleave(g, dim=1)
-
-    q, k, v = uniform_layout(q, k, v)
-
-    if kernel is not None:
-        x = kernel(q, k, v)
+    if exact is not None:
+        if (out is not None and out.dtype == q.dtype
+                and _bf16_kernel_out.get(_device_index(q.device))):
+            exact(q, k, v, out=out.view(q.shape[0], q.shape[2], q.shape[1], q.shape[3]))
+            return out
+        x = exact(q, k, v)
     else:
-        q, k, v, out_dtype = _memory_efficient_dtype(q, k, v)
-        if out_dtype is not None:
-            mask = _fp16_mask(mask)
-        x = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=drop_rate)
-        if out_dtype is not None:
-            x = x.to(out_dtype)
+        # GQA: expand k/v to q's head count. ``enable_gqa`` is the same answer and no
+        # cheaper: with a mask it reaches no fused kernel at all, only MATH.
+        if q.shape[1] != k.shape[1]:
+            g = q.shape[1] // k.shape[1]
+            k = k.repeat_interleave(g, dim=1)
+            v = v.repeat_interleave(g, dim=1)
+
+        q, k, v = uniform_layout(q, k, v)
+
+        if kernel is not None:
+            x = kernel(q, k, v)
+        else:
+            q, k, v, out_dtype = _memory_efficient_dtype(q, k, v)
+            if out_dtype is not None:
+                mask = _fp16_mask(mask)
+            x = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=drop_rate)
+            if out_dtype is not None:
+                x = x.to(out_dtype)
 
     # Token-major output, heads concatenated per token.
     x = x.transpose(1, 2)  # [B, L, H, D]
     x = x.reshape(x.shape[0], x.shape[1], -1)  # [B, L, H*D]
 
+    if out is not None:
+        return out.copy_(x)
     return x
