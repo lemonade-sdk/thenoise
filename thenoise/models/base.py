@@ -453,7 +453,8 @@ class DiffusionModel(LoRASupport, ABC):
 
     # ------------------------------------------------------- LoRA-able components
     #: Names this model can answer beyond the ones it permits: a request may
-    #: permit them, an unset run does not take them.
+    #: permit them, an unset run does not take them. The next rung belongs to
+    #: hardware: a name the maintainer validates moves into ``DEFAULT_PREFS``.
     EXTRA_OPTIMIZATIONS: Tuple[str, ...] = ()
 
     def optimizations_offered(self) -> Tuple[str, ...]:

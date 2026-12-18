@@ -70,10 +70,6 @@ class QwenImage21Conditioning(Conditioning):
 class QwenImage21Model(PixelModel):
     name = "qwen_image21"
 
-    #: Coarse early steps are on offer: fitted on this engine's qwen 2.1 latents
-    #: (the wan-lineage codec gives this family its own, steeper spectrum).
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
-
     DEFAULT_PREFS = {
         **PixelModel.DEFAULT_PREFS,
         "steps": 8,
@@ -81,7 +77,7 @@ class QwenImage21Model(PixelModel):
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
         "sigmas": [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568],
-        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE, COARSE_PHASE),
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,

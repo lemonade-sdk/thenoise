@@ -32,7 +32,7 @@ from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.c2s import C2SSupport, Spectrum
 from thenoise.utils.lora_names import stacked
 from thenoise.utils.math import round_up
-from thenoise.utils.optimizations import COARSE_PHASE
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
 from thenoise.vae import load_flux2_vae
 
 logger = logging.getLogger(__name__)
@@ -41,15 +41,13 @@ logger = logging.getLogger(__name__)
 class MossImageModel(PixelModel):
     name = "moss_image"
 
-    #: Coarse early steps are on offer: fitted on this engine's moss latents.
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
-
     DEFAULT_PREFS = {
         **PixelModel.DEFAULT_PREFS,
         "steps": 25,
         "guidance_scale": 3.0,
         "ref_method": VISION_REF_METHOD,
         "flow_shift": FLOW_SHIFT,
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, COARSE_PHASE),
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,

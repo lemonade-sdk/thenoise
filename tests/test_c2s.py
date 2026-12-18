@@ -561,8 +561,10 @@ class TestWiredModels:
             support = object.__new__(cls).c2s_support()
             assert (support.spectrum.A_sp, support.spectrum.beta_sp) == (a, beta)
             assert support.name == name
-            assert COARSE_PHASE in cls.EXTRA_OPTIMIZATIONS
-            assert COARSE_PHASE not in cls.DEFAULT_PREFS.get("optimizations", ())
+            permitted = tuple(cls.DEFAULT_PREFS.get("optimizations", ()))
+            assert COARSE_PHASE in permitted + cls.EXTRA_OPTIMIZATIONS
+            # klein is still awaiting its validation; the others ship by default
+            assert (COARSE_PHASE in permitted) is (cls is not FluxKleinModel)
 
     def test_klein_view_roundtrips_and_rebuilds_the_rope_table(self):
         from types import SimpleNamespace
