@@ -52,10 +52,6 @@ logger = logging.getLogger(__name__)
 class Fibo2Model(PixelModel):
     name = "fibo2"
 
-    #: Coarse early steps are on offer: the codec's fitted spectrum, awaiting
-    #: validation on hardware.
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
-
     # Edit Turbo's recipe. Dev is the non-distilled parent of the same architecture
     # and wants ``--steps 50 --guidance-scale 5``; nothing in either file says which
     # it is, so the few-step one is the default and the flag is the escape hatch.
@@ -66,7 +62,7 @@ class Fibo2Model(PixelModel):
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
         "flow_shift": FIBO_SHIFT,
-        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE, COARSE_PHASE),
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,
