@@ -118,6 +118,15 @@ class H3ImageDiT(H3DiT):
                        head_dim=self.params.head_dim, sigma=sigma,
                        sample_sigmas=sample_sigmas, window=STILL_WINDOW,
                        order_refresh=STILL_ORDER_REFRESH)
+        if kv is not None and mode == "fill":
+            # The sparse kernel never writes the run's K/V buffers — only the
+            # dense ``attend`` does — so a step that must fill the cache takes
+            # the dense path even when the sigma window opens. The first fill
+            # lands above the window anyway; after a coarse-to-fine jump the
+            # landing step can land inside it, and marking never-written
+            # buffers filled hands the next step uninitialized keys (the
+            # 16MP-edit black image).
+            sol = None
         for i, block in enumerate(self.blocks):
             # Buffers take the stream's dtype: ``attend`` copies k/v into them, and a
             # narrower buffer would hand attention a key narrower than the query.
