@@ -212,8 +212,9 @@ class H3ImageModel(PixelModel):
         # The walk tensor is the canonical latent — the DiT patches it itself —
         # so the identity fit frame is exact; coarse grids stay divisible by
         # the DiT's patch.
+        # PATCH_SIZE is the (t, h, w) patch; coarse grids divide spatially.
         return C2SSupport(Spectrum(A_sp=127.16, beta_sp=1.987), name="h3_image",
-                          spatial_align=PATCH_SIZE)
+                          spatial_align=PATCH_SIZE[1])
 
     def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
         """Rebuild the branch layouts and rope tables for ``grid``.
