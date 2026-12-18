@@ -137,8 +137,11 @@ function slotBody(prefix, flow) {
   for (const id of flow.slots) {
     if (!slotFilled(prefix, id)) continue;
     const files = slotFiles(prefix, id);
-    const field = MEDIA[id].field;
-    body[field] = files.length === 1 ? files[0].b64 : files.map(one => one.b64);
+    const slot = MEDIA[id];
+    // A `many` slot's field is a list on the wire even for one file --
+    // `references` accepts nothing else; `image` decodes a one-list the same
+    // as a bare string. A single-value slot (`image`, `end_image`) is bare.
+    body[slot.field] = slot.many ? files.map(one => one.b64) : files[0].b64;
   }
   return body;
 }
