@@ -243,3 +243,30 @@ class TestWanMoves:
                                 spatial_align=support.spatial_align)
         assert len(set(full)) > 1
         assert head == full[:10]
+
+    def test_a_two_expert_turbo_plan_lands_at_the_handoff(self):
+        # The 14B turbo recipe: four steps at shift 5, sigma 0.875 boundary —
+        # two steps per expert. Without a forced landing the first span ends
+        # coarse and the low-noise expert inherits an off-grid walk.
+        sigmas = [1.0, 0.9375, 0.8333, 0.625, 0.0]
+        target = (8, 88, 160)
+        support = c2s.C2SSupport(c2s.Spectrum(A_sp=423.09, beta_sp=2.359),
+                                 name="wan_video")
+        span0 = sigmas[:3]
+        bare = c2s.coarse_grids(span0, target, support.spectrum, support.delta,
+                                spatial_align=support.spatial_align)
+        assert bare[-1] != target          # the hole this guards
+        transition = c2s.C2STransition(span0, target, support, seed=1,
+                                       land_at_end=True)
+        assert transition.grids == [bare[0], target]
+        x = torch.randn(1, 4, *target)
+        x = transition.open(x)
+        assert tuple(x.shape[-3:]) == transition.grids[0]
+        x, _, jumped = transition.enter(
+            x, Step(t=torch.tensor(span0[1]),
+                    delta=torch.tensor(span0[1] - span0[2])), 1)
+        assert jumped and tuple(x.shape[-3:]) == target
+        # A single span never needs the forcing: the descent lands by itself.
+        whole = c2s.C2STransition(sigmas, target, support, seed=1,
+                                  land_at_end=True)
+        assert whole.grids[-1] == target

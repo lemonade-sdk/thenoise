@@ -666,10 +666,16 @@ class C2STransition:
                  use_timestep_alignment: bool = True,
                  view: Optional[C2SView] = None,
                  on_grid: Optional[Callable[[tuple[int, ...], torch.Tensor],
-                                            None]] = None):
+                                            None]] = None,
+                 land_at_end: bool = False):
         self.grids = coarse_grids(sigmas, target, support.spectrum, support.delta,
                                   min_spatial_scale=support.min_spatial_scale,
                                   spatial_align=support.spatial_align)
+        if land_at_end and self.grids:
+            # A plan built on a truncated ladder has no sigma->0 step to pull
+            # it home: force the landing so the walk is back on its canvas
+            # when the ladder does end (an expert hand-off, a split schedule).
+            self.grids[-1] = tuple(target)
         self.seed = seed
         self.use_timestep_alignment = use_timestep_alignment
         self.view = view

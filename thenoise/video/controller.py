@@ -215,10 +215,10 @@ class VideoPipelineController:
                                       resident=(last.stage,), pixels=pixels)
             else:
                 latents = model.init_latents(params)
-                # The plan is prefix-stable, so the first span can host the whole
-                # coarse phase and land at full grid before any expert
-                # hand-off: it is built from that span's own steps, later
-                # spans run dense.
+                # The plan covers the first span's steps only: with two
+                # experts it is forced to land at the hand-off, so the
+                # low-noise one never sees a coarse latent. A single span is
+                # the whole descent and lands by itself.
                 transition = None
                 if COARSE_PHASE in allowed():
                     support = model.c2s_support()
@@ -232,7 +232,8 @@ class VideoPipelineController:
                                   else tuple(latents.shape[-3:]))
                         transition = c2s.C2STransition(
                             schedule_sigmas(segments[0].steps), target, support,
-                            params.seed, view=view, on_grid=model.on_c2s_grid)
+                            params.seed, view=view, on_grid=model.on_c2s_grid,
+                            land_at_end=len(segments) > 1)
                 for index, segment in enumerate(segments):
                     def prepare(segment=segment):
                         nonlocal x, cond
