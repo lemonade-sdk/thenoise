@@ -603,7 +603,10 @@ class H3VideoModel(VideoModel):
         held: List[torch.Tensor] = []
 
         def to_canvas(x: torch.Tensor, grid: tuple[int, ...]) -> torch.Tensor:
-            video, audio = streams.split(x)
+            # ``grid`` is the grid ``x`` stands on, which the coarse phase
+            # makes smaller than the run's own; the sound's rows never change.
+            video, audio = _Streams(video=(*streams.video[:1], *grid),
+                                    audio=streams.audio).split(x)
             held[:] = [audio]
             return video
 

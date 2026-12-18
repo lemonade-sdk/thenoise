@@ -6,6 +6,7 @@ import torch
 from thenoise.dit.h3.layout import Keyframe, Reference
 from thenoise.models import h3_video as hv
 from thenoise.models.h3_video import H3VideoModel, _Streams
+from thenoise.samplers import Step
 from thenoise.utils import c2s
 
 SUPPORT = H3VideoModel.c2s_support(None)
@@ -157,3 +158,28 @@ class TestH3VideoMoves:
         # Step 0 downsamples the noise field; the audio rows are that same
         # field's audio, so they are exactly what they were.
         assert torch.equal(sound, audio)
+
+    def test_a_whole_plan_walks_the_pack(self):
+        # open moves once; every later move goes through enter, which hands
+        # to_canvas the grid the walk stands on — not the run's.
+        streams_full = _streams(h=24, w=32)
+        video = torch.randn(1, 4, 4, 24, 32)
+        audio = torch.randn(1, 2, 2, 5)
+        flat = streams_full.join(video, audio)
+        model = self._model([], [])
+        model._streams = lambda params: streams_full
+        sigmas = [1.0 - i / 8 for i in range(9)]
+        transition = c2s.C2STransition(sigmas, (4, 24, 32), SUPPORT, seed=3,
+                                       view=model.c2s_view(None),
+                                       on_grid=model.on_c2s_grid)
+        assert transition.grids[0] != (4, 24, 32)
+        x = transition.open(flat)
+        for i, g in enumerate(transition.grids):
+            x, _, _ = transition.enter(
+                x, Step(t=torch.tensor(sigmas[i]),
+                        delta=torch.tensor(sigmas[i] - sigmas[i + 1])), i)
+            assert x.shape == (1, 4 * g[0] * g[1] * g[2]
+                               + streams_full.audio_rows), f"grid {g}"
+        assert model._streams_.video == (4, 4, 24, 32)   # landed on the canvas
+        _, sound = streams_full.split(x)
+        assert torch.equal(sound, audio)                 # the sound never moved
