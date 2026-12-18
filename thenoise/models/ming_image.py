@@ -22,8 +22,10 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
+from thenoise.utils.c2s import C2SSupport, C2SView, Spectrum
 from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
+from thenoise.utils.optimizations import COARSE_PHASE
 from thenoise.utils.safetensors import Header
 from thenoise.vae import load_ming_vae
 
@@ -55,6 +57,10 @@ class MingImageModel(PixelModel):
         "guidance_scale": 1.0,
         "sampler": "euler",
     }
+
+    #: Coarse early steps are on offer: fitted on this codec's latents,
+    #: awaiting validation on hardware.
+    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     LATENT_UPSCALE = UpscalerSpec("vae-round-trip", scale=2)
 
@@ -140,19 +146,39 @@ class MingImageModel(PixelModel):
     ) -> torch.Tensor:
         # The DiT expects an F (frame) axis: [B, C, H, W] -> [B, C, 1, H, W].
         latents = latents.unsqueeze(2)
-        # Per-branch RoPE: each branch's positions depend on its own caption length.
-        self.dit.prepare_rope(
-            [latents[0]], [cond.cond[0]], _branch(getattr(cond, "cond_extra", None))
-        )
+        self._cond0 = cond.cond[0]
+        self._branch = _branch(getattr(cond, "cond_extra", None))
         if cond.null is not None:
-            self.dit.prepare_rope(
-                [latents[0]],
-                [cond.null[0]],
-                _branch(getattr(cond, "null_extra", None)),
-                key="_neg",
-                clear=False,
-            )
+            self._null0 = cond.null[0]
+            self._null_branch = _branch(getattr(cond, "null_extra", None))
+        else:
+            self._null0 = self._null_branch = None
+        self.on_c2s_grid((latents.shape[-2], latents.shape[-1]), latents)
         return latents
+
+    def c2s_support(self) -> C2SSupport:
+        # Fitted with scripts/c2s_fit_spectrum.py; the walk is the canonical
+        # latent plus a singleton F axis, so the identity fit frame is exact.
+        # The DiT patchifies the canvas itself; coarse grids stay divisible.
+        return C2SSupport(Spectrum(A_sp=142.63, beta_sp=1.426),
+                          name="ming_image", spatial_align=self.dit.patch_size)
+
+    def c2s_view(self, params: SamplingParams) -> C2SView:
+        """The walk carries a singleton frame axis the spectral ops would
+        mistake for the temporal one: the canvas is the 4D canonical latent.
+        """
+        sc = self.vae.spatial_compression
+        return C2SView((params.height // sc, params.width // sc),
+                       lambda x, grid: x.squeeze(2),
+                       lambda canvas: canvas.unsqueeze(2))
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        # Per-branch RoPE follows the grid: each branch's positions depend on
+        # its own caption length, and the negative table keeps its own key.
+        self.dit.prepare_rope([x[0]], [self._cond0], self._branch)
+        if self._null0 is not None:
+            self.dit.prepare_rope([x[0]], [self._null0], self._null_branch,
+                                  key="_neg", clear=False)
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         dev = torch.device(self.device)

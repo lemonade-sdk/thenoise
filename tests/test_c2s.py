@@ -701,6 +701,38 @@ class TestWiredModels:
         assert built[0][1].latents == (1, 16, 24)
         assert built[0][1].seq_len > 4          # text, target and ref spans coexist
 
+    def test_ming_image_view_and_rope_follow_the_grid(self):
+        from types import SimpleNamespace
+        from thenoise.models.ming_image import MingImageModel
+        from thenoise.utils.optimizations import COARSE_PHASE
+        model = object.__new__(MingImageModel)
+        model.dtype = torch.float32
+        model.vae = SimpleNamespace(spatial_compression=8)
+        rope = []
+        model.dit = SimpleNamespace(
+            patch_size=2,
+            prepare_rope=lambda xs, cs, br, key=None, clear=True: rope.append(
+                (key, tuple(xs[0].shape), clear)))
+        support = model.c2s_support()
+        assert (support.spectrum.A_sp, support.spectrum.beta_sp) == (142.63, 1.426)
+        assert support.spatial_align == 2
+        assert COARSE_PHASE in MingImageModel.EXTRA_OPTIMIZATIONS
+        assert COARSE_PHASE not in tuple(
+            MingImageModel.DEFAULT_PREFS.get("optimizations", ()))
+        view = model.c2s_view(SimpleNamespace(height=64, width=128))
+        assert view.target == (8, 16)
+        walk = torch.randn(1, 16, 1, 8, 16)
+        assert view.to_canvas(walk, (8, 16)).shape == (1, 16, 8, 16)
+        assert view.to_frame(torch.randn(1, 16, 8, 16)).shape == (1, 16, 1, 8, 16)
+        model._cond0 = torch.zeros(4, 8)
+        model._branch = None
+        model._null0 = torch.zeros(2, 8)
+        model._null_branch = None
+        model.on_c2s_grid((8, 16), walk)
+        assert [key for key, _, _ in rope] == [None, "_neg"]
+        assert rope[0][1] == (16, 1, 8, 16)
+        assert rope[0][2] is True and rope[1][2] is False
+
     def test_anima_and_krea2_share_the_qwen_spectrum(self):
         # One codec, one fit, one number — the corpus is identical by design.
         # spatial_align comes from each DiT's patch, not a literal.
