@@ -1653,6 +1653,60 @@ def measure(run, ctx: Ctx) -> Timing:
                   [round(g, 4) for g in groups], peak, compile_s)
 
 
+#: The attention servers a case can reach, keyed by the profiler name of the op each one
+#: dispatches (a prefix, so ``_out`` and ``_masked`` variants count with their kernel).
+#: First match wins, which is what puts SDPA's math fallback apart from its fused kernels.
+ATTENTION_SERVERS = (("comfy_kitchen::bf16_attention", "bf16"),
+                     ("comfy_kitchen::int8_attention", "int8"),
+                     ("comfy_kitchen::sol_attn", "sol"),
+                     ("thenoise::wide_head_attention", "triton"),
+                     ("aten::_scaled_dot_product_attention_math", "math"),
+                     ("aten::_scaled_dot_product_", "sdpa"))
+# A Python custom op called from a compiled graph leaves no CPU event, only its kernel;
+# so the wide-head op is also counted by its Triton kernel, when its op went unseen.
+ATTENTION_KERNELS = (("_attention_kernel", "triton"),)
+
+
+def attention_census(run) -> str:
+    """The attention kernels one call of ``run`` executed, e.g. ``bf16x2 sdpa``.
+
+    The dispatch picks a server per call, from the shape, the run's permissions and the
+    hardware, and a compiled block hides that choice from Python, so a label written
+    from the fixture would be a guess. This asks the profiler which ops ran. It is one
+    extra call after the timing and is never part of it.
+    """
+    from torch.profiler import ProfilerActivity, profile
+
+    gpu = torch.cuda.is_available()
+    sync = torch.cuda.synchronize if gpu else (lambda: None)
+    activities = [ProfilerActivity.CPU] + ([ProfilerActivity.CUDA] if gpu else [])
+    saved = os.dup(2)                      # Kineto logs every start and stop on stderr
+    try:
+        quiet = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(quiet, 2)
+        os.close(quiet)
+        with torch.no_grad(), profile(activities=activities) as prof:
+            run()
+            sync()
+    finally:
+        os.dup2(saved, 2)
+        os.close(saved)
+    counts = dict.fromkeys(server for _, server in ATTENTION_SERVERS)
+    launched = dict.fromkeys((server for _, server in ATTENTION_KERNELS), 0)
+    for event in prof.key_averages():
+        server = next((s for prefix, s in ATTENTION_SERVERS if event.key.startswith(prefix)),
+                      None)
+        if server:
+            counts[server] = (counts[server] or 0) + event.count
+        kernel = event.key.removesuffix(".kd")
+        server = next((s for name, s in ATTENTION_KERNELS if kernel == name), None)
+        if server:
+            launched[server] += event.count
+    for server, n in launched.items():
+        counts[server] = counts[server] or n or None
+    return " ".join(s if n == 1 else f"{s}x{n}" for s, n in counts.items() if n) or "none"
+
+
 def watchlist(results: list[dict], cov_warn: float = 1.0, decay_pct: float = 25.0,
               int8_gain: float = 2.0, show: int = 5) -> None:
     """Rows worth a second look inside *this* snapshot, printed as they are found.
@@ -1848,7 +1902,7 @@ def main() -> None:
         if t != last_tokens:
             print(f"\n=== {t} image tokens ===")
             print(f"  {'block/scenario weights':34s} {'seq':>7s} {'ms':>8s} "
-                  f"{'±%':>5s} {'TFLOPS':>7s} {'GiB':>6s} {'comp':>6s}")
+                  f"{'±%':>5s} {'TFLOPS':>7s} {'GiB':>6s} {'comp':>6s}  attention ran")
             last_tokens = t
         label = f"{f.model}/{f.block}/{scenario}"
         key = f"{label}/{weights}@{t}"
@@ -1861,10 +1915,12 @@ def main() -> None:
             ctx.weights, ctx.quant_note, ctx.relay_note = weights, "", ""  # new_block reads these
             case = f.build(ctx, t, scenario)
             tim = measure(case.run, ctx)
+            served = attention_census(case.run)
             tflops = case.flops / (tim.ms / 1000) / 1e12
             print(f" {case.seq:7d} {tim.ms:8.2f} {tim.cov_pct:5.1f} {tflops:7.1f} "
-                  f"{tim.peak_gib:6.2f} {tim.compile_s:6.1f}", flush=True)
+                  f"{tim.peak_gib:6.2f} {tim.compile_s:6.1f}  {served}", flush=True)
             entry.update({"status": "ok", "seq": case.seq, "ms": round(tim.ms, 4),
+                          "attention": served,
                           "cov_pct": round(tim.cov_pct, 3), "groups": tim.groups,
                           "compile_s": round(tim.compile_s, 2),
                           "tflop": round(case.flops / 1e12, 4),

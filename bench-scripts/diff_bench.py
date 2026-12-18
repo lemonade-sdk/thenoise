@@ -145,14 +145,22 @@ def main() -> None:
         if abs(dgib) > args.gib:
             memory.append((dgib, key, ra, rb))
 
+    def served(ra: dict, rb: dict) -> str:
+        """The attention kernels each side ran, once if they agree; older snapshots: '?'."""
+        sa, sb = ra.get("attention"), rb.get("attention")
+        if not (sa or sb):
+            return ""
+        return sa if sa == sb else f"{sa or '?'} -> {sb or '?'}"
+
     def line(delta: float, noise: float, key: str, ra: dict, rb: dict, mark: str = "") -> None:
         print(f"  {key:44s} {ra.get('dtype') or '':>4s} {ra['ms']:9.2f} {rb['ms']:9.2f} "
               f"{delta:+8.1f} {noise:5.1f} "
-              f"{ra['peak_gib']:5.2f} -> {rb['peak_gib']:<5.2f} {mark}".rstrip())
+              f"{ra['peak_gib']:5.2f} -> {rb['peak_gib']:<5.2f} {mark:1s} "
+              f"{served(ra, rb)}".rstrip())
 
     def header() -> None:
         print(f"  {'case':44s} {'dt':>4s} {'before':>9s} {'after':>9s} {'Δ%':>8s} "
-              f"{'floor':>5s} {'GiB':>14s}")
+              f"{'floor':>5s} {'GiB':>14s}   attention ran")
 
     if args.all:
         print(f"\nevery compared case ({len(moved) + len(quiet)}), [*] clears "
