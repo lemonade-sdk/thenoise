@@ -471,6 +471,18 @@ def fetch(components: Mapping[str, Component], root: Path, *,
     resolved = {role: resolve(component, root) for role, component in components.items()}
     unseen = [role for role, one in resolved.items() if one is None]
     if unseen:
+        for role in unseen:
+            component = components[role]
+            if component.local:
+                continue
+            try:
+                hf_hub_download(component.repo_id, component.path, cache_dir=str(root),
+                                tqdm_class=_bar(on_progress, component, show=show))
+            except Exception as problem:
+                raise _refusal(problem, component) from problem
+            resolved[role] = resolve(component, root)
+        unseen = [role for role, one in resolved.items() if one is None]
+    if unseen:
         raise FetchError(f"{', '.join(role_label(role) for role in unseen)}: fetched, and "
                          f"still not in the store", "not-found")
     return {role: str(one) for role, one in resolved.items()}
