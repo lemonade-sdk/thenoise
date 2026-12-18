@@ -735,7 +735,7 @@ class TestWiredModels:
     def test_fibo2_references_ride_the_coarse_grid(self):
         # Image and references share 0-based spatial axes: a coarse target
         # with full-extent references coordinate-matches the source's
-        # top-left region, and the edit copies it (the reported artifact).
+        # top-left region, and the edit copies it.
         from types import SimpleNamespace
         from thenoise.dit.fibo2.models import gist_count
         from thenoise.models.fibo2 import Fibo2Model
@@ -980,9 +980,9 @@ class TestGridRefs:
     def test_resample_does_not_alias(self):
         # Content above the target grid's Nyquist must be discarded, not
         # folded into it: a box filter leaves it as spurious low-frequency
-        # ghosts — the qi21 8MP double-exposure — while the coefficient-
-        # discarding DCT crop drops it outright. The crop's mild ringing off
-        # hard edges (Gibbs) is accepted; aliased copies are not.
+        # ghosts, while the coefficient-discarding DCT crop drops it outright.
+        # The crop's mild ringing off hard edges (Gibbs) is accepted; aliased
+        # copies are not.
         j = torch.arange(64, dtype=torch.float32) + 0.5  # DCT-II basis phase
         x = torch.cos(math.pi * 32 * j / 64).expand(1, 1, 64, 64)
         crop = c2s.spectral_downsample(x, (22, 22))

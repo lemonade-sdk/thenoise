@@ -327,12 +327,11 @@ def _changed(x: torch.Tensor, target: tuple[int, ...]) -> list[tuple[int, int]]:
 def _keep_amplitude(src: torch.Tensor, out: torch.Tensor) -> torch.Tensor:
     """Affinely rescale a resample so its per-slice mean and std match the source's.
 
-    A DCT crop/pad preserves coefficients, so clean content rides the area
-    ratio while noise variance stays put; a native VAE encode keeps ~unit
-    statistics at any resolution. Resampled conditioning latents therefore
-    renormalize per trailing slice (any leading channel/frame axis keeps its
-    own) — mean too, so a constant slice (a solid backdrop) survives exactly
-    where a bare std ratio would zero it.
+    A DCT crop/pad preserves coefficients: clean content rides the area
+    ratio while noise variance stays put, whereas a native VAE encode is
+    ~unit-statistics at any resolution. Renormalize per trailing slice (each
+    leading channel/frame axis keeps its own); match the mean too, or a
+    constant slice — a solid backdrop — is zeroed by a bare std ratio.
     """
     s = src.float()
     o = out.float()
@@ -372,24 +371,24 @@ def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
               grid: Sequence[int], *, align: int = 1) -> list:
     """Conditioning references resampled to the scale of ``grid``.
 
-    Reference streams share the target's spatial axes starting at 0, and
-    training always saw them over one extent: a target walking half the
-    coordinates with full-extent references means every token
-    coordinate-matches a corner of the source — edits copy it, or their
-    conditioning smears off-register and textures smooth. Resampling always
-    derives from the originals, so the landing step hands back the untouched
-    latents and reads as a run that never left full resolution. ``align``
-    keeps reference dims divisible by the patch a trunk patchifies them by.
-    A run without references (``None``) passes through as one.
+    Coordinate-bound reference streams share the target's spatial axes from 0
+    and training always saw them over one extent: a target walking half the
+    coordinates with full-extent references coordinate-matches every token to
+    a corner of the source. Resampling therefore always derives from the
+    originals, so the landing step hands back the untouched latents and reads
+    as a run that never left full resolution. ``align`` keeps reference dims
+    divisible by the patch a trunk patchifies them by. A run without
+    references (``None``) passes through as one.
 
-    The resample is the DCT crop, renormalized to the source's per-slice mean
-    and std (see :func:`_keep_amplitude`): geometry follows the grid, amplitude
-    stays native. The crop is coefficient-discard — a sharp cutoff — so it
-    cannot alias; the sharp edges that survive it ring mildly (Gibbs). A box
-    filter instead leaves above-Nyquist content folded into the coarse grid as
-    spurious low-frequency ghosts, which content-addressed reference readers
-    paint verbatim (the qi21 8MP double-exposure) — ringing is the lesser evil
-    for conditioning latents; only a preview wants the box.
+    The resample is the DCT crop — a sharp, coefficient-discarding cutoff
+    that cannot alias — renormalized to native amplitude via
+    :func:`_keep_amplitude`. A box filter was rejected: it leaves
+    above-Nyquist content folded into the coarse grid as low-frequency
+    ghosts, which content-addressed readers paint verbatim; the crop's mild
+    Gibbs ringing is the lesser evil for conditioning latents.
+
+    Only coordinate-bound models belong here: see
+    :attr:`C2SSupport.coarse_with_refs` for the others.
     """
     if not refs:
         return refs

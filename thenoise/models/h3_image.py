@@ -212,25 +212,25 @@ class H3ImageModel(PixelModel):
     def c2s_support(self) -> C2SSupport:
         # Fitted on this codec's broad corpus (scripts/c2s_fit_spectrum.py).
         # The walk tensor is the canonical latent — the DiT patches it itself —
-        # so the identity fit frame is exact; coarse grids stay divisible by
-        # the DiT's patch.
-        # PATCH_SIZE is the (t, h, w) patch; coarse grids divide spatially.
-        # References are content-addressed: the short-edge sizing band
-        # (1024–2048 px) decouples them from the canvas, so training never
-        # paired a small canvas with a proportionally small reference, and
-        # every resampled coarse-phase reference reads out-of-distribution —
-        # the model recomposes from the prompt instead of editing. Edits run
-        # dense; text-to-image keeps the coarse phase.
+        # so the identity fit frame is exact; coarse grids divide spatially
+        # by the (t, h, w) patch.
+        # The short-edge sizing band (1024–2048 px) decouples references from
+        # the canvas: they are content-addressed, so edits stay dense.
         return C2SSupport(Spectrum(A_sp=127.16, beta_sp=1.987), name="h3_image",
                           spatial_align=PATCH_SIZE[1], coarse_with_refs=False)
 
     def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
         """Rebuild the branch layouts, rope tables and references for ``grid``.
 
-        The target's spans and coordinates sit inside both, and the reference
-        planes share the target's spatial axes: they ride the grid or the
-        conditioning reads off-register and textures smooth. Refilling the K/V
-        buffers re-anchors the cached reference keys to the new table.
+        The target's spans and coordinates sit inside both, so a jump
+        invalidates them together; keeping one on the old grid is what reads
+        off-register. Refilling the K/V buffers re-anchors the cached
+        reference keys to the new table.
+
+        Reached on the text-to-image ladder, where ``_c2s_refs`` is empty:
+        editing keeps its references content-addressed and runs dense (see
+        :attr:`C2SSupport.coarse_with_refs`), so the resample below is the
+        path a coordinate-bound reference would take.
         """
         self._refs = [pad_to_patch(r, PATCH_SIZE)[0]
                       for r in grid_refs(self._c2s_refs, self._c2s_full_grid,

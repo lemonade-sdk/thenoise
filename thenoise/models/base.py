@@ -451,12 +451,11 @@ class DiffusionModel(LoRASupport, ABC):
         """Forget this run's cached K/V so the next forward refills them.
 
         A coarse-to-fine jump rewrites the whole sequence: the buffers are
-        sized for the old grid and their frozen slice would be read as stale
-        tokens (or trip the capacity check when the grid grows). Refilling
-        costs no extra forward — the step landing on the new grid recomputes
-        every token's K/V anyway, and only the reuse waits for the stage's
-        second step. The frozen slice's values are grid-independent, so this
-        is bookkeeping, not information loss.
+        sized for the old grid, and a frozen slice that includes resampled
+        references holds values from the old one. Refilling costs no extra
+        forward — the step landing on the new grid recomputes every token's
+        K/V anyway, and only the reuse waits for the stage's second step.
+        Models with a cached slice call this from ``on_c2s_grid``.
         """
         for cache in (self._kv_caches or {}).values():
             cache.clear()
