@@ -29,7 +29,6 @@ from thenoise.dit.wan_video.model import (
     detect_params,
 )
 from thenoise.dit.wan_video.sampling import get_sigmas
-from thenoise.dit.wan_video.sparse import window_sigmas
 from thenoise.errors import ModelReloadNeeded
 from thenoise.models import resolve
 from thenoise.models.base import Conditioning, DiffusionModel
@@ -1307,7 +1306,6 @@ def test_both_experts_share_one_routing_window():
 
     assert [len(s.steps) for s in (high, low)] == [2, 2]
     assert model._clip_sigmas == pytest.approx(get_sigmas(4, shift=shift))
-    assert window_sigmas(model._clip_sigmas) == pytest.approx((0.95, 0.0))
 
 
 def test_the_16ch_video_codec_is_the_qwen_image_codec_in_3d():
@@ -1581,3 +1579,32 @@ def test_a_four_step_distilled_run_hands_each_expert_half_the_schedule():
                                                    flow_shift=shift))
         spans = model.segments(None, steps, guidance_scale=1.0)
         assert [len(s.steps) for s in spans] == split, shift
+
+
+class TestCoarsePhasePolicy:
+    """The 16-channel releases default to the coarse phase; 5B keeps it an offer."""
+
+    @staticmethod
+    def _model(z_dim):
+        from types import SimpleNamespace
+        from thenoise.models.wan_video import Wan22Model
+        m = Wan22Model.__new__(Wan22Model)
+        m.vae = SimpleNamespace(z_dim=z_dim)
+        m.variant = SimpleNamespace(prefs={})
+        m.checkpoint_prefs = {}
+        return m
+
+    def test_14b_lineage_runs_the_phase_by_default(self):
+        from thenoise.utils.optimizations import COARSE_PHASE
+        assert COARSE_PHASE in self._model(16).default_prefs["optimizations"]
+
+    def test_5b_keeps_it_offered_but_off(self):
+        from thenoise.utils.optimizations import COARSE_PHASE
+        five = self._model(48)
+        assert COARSE_PHASE not in five.default_prefs["optimizations"]
+        assert COARSE_PHASE in five.optimizations_offered()
+
+    def test_spectra_differ_by_codec(self):
+        import thenoise.models.wan_video as wv
+        assert (self._model(16).c2s_support().spectrum
+                != self._model(48).c2s_support().spectrum)

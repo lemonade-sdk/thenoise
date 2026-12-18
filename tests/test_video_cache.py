@@ -122,3 +122,15 @@ def test_the_cache_lives_and_dies_with_the_controller(video, tmp_path, monkeypat
         VideoPipelineController(video).render(
             spec, Cancellation(), lambda *_: None, tmp_path / "clip.webm")
     assert video.calls["encode_prompt"] == 2
+
+
+def test_optimizations_rekey_the_sampling_slot(render, video):
+    # With the seed pinned the second run reuses the sampled latent (a
+    # rerun for a declined pass costs no denoise). A different permission
+    # set -- quantized, sparse and coarse all change what the spans
+    # compute -- must not inherit that latent, so it re-denoises.
+    render(prompt="a fox", seed=7)
+    render(prompt="a fox", seed=7)
+    assert video.calls["denoise_step"] == STEPS
+    render(prompt="a fox", seed=7, optimizations=[])
+    assert video.calls["denoise_step"] == 2 * STEPS

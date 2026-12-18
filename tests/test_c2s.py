@@ -419,7 +419,7 @@ class TestFitSpectrum:
 class TestRunGlue:
     """C2S answers the ``optimizations`` seam: plan, open, enter."""
 
-    SIGMAS = [1.0, 0.5, 0.0]
+    SIGMAS = [1.0, 0.5, 0.25, 0.0]
     SUPPORT = c2s.C2SSupport(IMAGE, delta=0.01, name="glue")
 
     def _transition(self):
@@ -448,7 +448,7 @@ class TestRunGlue:
 
     def test_plan_open_and_enter(self):
         t = self._transition()
-        assert [tuple(g) for g in t.grids] == [(4, 4), (8, 8)]
+        assert [tuple(g) for g in t.grids] == [(4, 4), (8, 8), (8, 8)]
         g = torch.Generator().manual_seed(0)
         x = torch.randn(1, 1, 8, 8, generator=g)
         coarse = t.open(x)
@@ -503,7 +503,7 @@ class TestRunGlue:
 class TestC2SView:
     """A token-frame model walks ``[B, N, C]``; a view bridges the grid."""
 
-    SIGMAS = [1.0, 0.5, 0.0]
+    SIGMAS = [1.0, 0.5, 0.25, 0.0]
     SUPPORT = c2s.C2SSupport(IMAGE, delta=0.01, name="view")
 
     @staticmethod
@@ -936,6 +936,13 @@ class TestGridRefs:
         out = c2s.grid_refs(refs, (32, 32), (16, 16))
         assert [tuple(r.shape) for r in out] == [(1, 4, 16, 16), (1, 4, 16, 8)]
 
+    def test_5d_reference_keeps_its_frame_axis(self):
+        frames = [self._natural(1, 4, 64, 48, seed=s) for s in (1, 2)]
+        src = torch.stack(frames, dim=2)   # (1, 4, 2, 64, 48)
+        out = c2s.grid_refs([src], (64, 48), (32, 24))[0]
+        assert out.shape == (1, 4, 2, 32, 24)
+        assert not torch.equal(out[:, :, 0], out[:, :, 1])  # both frames moved
+
     def test_landing_returns_the_original_objects(self):
         refs = [self._natural(1, 4, 16, 16)]
         assert c2s.grid_refs(refs, (16, 16), (16, 16))[0] is refs[0]
@@ -1025,3 +1032,92 @@ class TestDevice:
         for (wt, wh, ww) in windows[:3]:
             out = comfy_kitchen.na3d(q, q, q, kernel_size=[wt, wh, ww])
             assert out.shape == q.shape and torch.isfinite(out).all()
+
+
+class TestViewWholePlans:
+    """Whole-plan walks on the image models that bridge the walk to a canvas.
+
+    ``enter`` hands ``to_canvas`` the grid the walk stands on, not the run's;
+    h3_video once priced a coarse walk against the full-grid shape. The
+    image-side bridges must not regress that way either.
+    """
+
+    def _bridge_models(self):
+        from types import SimpleNamespace
+        from thenoise.models.anima import AnimaModel
+        from thenoise.models.krea2 import Krea2Model
+        from thenoise.models.ming_image import MingImageModel
+
+        anima = object.__new__(AnimaModel)
+        anima.vae = SimpleNamespace(spatial_compression=8)
+        anima.dit = SimpleNamespace(patch_spatial=2)
+        krea2 = object.__new__(Krea2Model)
+        krea2.vae = SimpleNamespace(spatial_compression=8)
+        krea2.dit = SimpleNamespace(config=SimpleNamespace(patch=2))
+        ming = object.__new__(MingImageModel)
+        ming.vae = SimpleNamespace(spatial_compression=8)
+        ming.dit = SimpleNamespace(patch_size=2)
+        return [anima, krea2, ming]
+
+    def test_every_plan_grid_reaches_the_frame(self):
+        from types import SimpleNamespace
+        for model in self._bridge_models():
+            params = SimpleNamespace(height=128 * 8, width=128 * 8)
+            view = model.c2s_view(params)
+            support = model.c2s_support()
+            sigmas = [1.0 - i / 10 for i in range(11)]
+            transition = c2s.C2STransition(sigmas, view.target, support, seed=7,
+                                           view=view)
+            grids = transition.grids
+            assert len(set(grids)) > 1, type(model).__name__
+            tokens = view.target[0] * view.target[1]
+            if type(model).__name__ == "Krea2Model":
+                x = torch.randn(1, tokens // 4, 16 * 4)
+            else:
+                x = torch.randn(1, 16, 1, view.target[0], view.target[1])
+            x = transition.open(x)
+            for i, g in enumerate(grids):
+                x, _, _ = transition.enter(
+                    x, Step(t=torch.tensor(sigmas[i]),
+                            delta=torch.tensor(sigmas[i] - sigmas[i + 1])), i)
+                assert tuple(view.to_canvas(x, g).shape[-2:]) == g, (
+                    type(model).__name__, g)
+            assert tuple(view.to_canvas(x, grids[-1]).shape[-2:]) == view.target
+
+
+class TestLandingDebt:
+    TARGET = (44, 60)
+    SUPPORT = c2s.C2SSupport(c2s.Spectrum(A_sp=123.43, beta_sp=1.969),
+                             name="test")
+
+    def _plan(self, sigmas, **kw):
+        return c2s.C2STransition(sigmas, self.TARGET, self.SUPPORT, seed=1, **kw)
+
+    def test_two_step_schedule_refuses_the_plan(self):
+        # One full step after a landing under-resolves the injected noise
+        # into a frozen overlay; two steps cannot afford a landing at all.
+        plan = self._plan([1.0, 0.923, 0.0])
+        assert all(g == self.TARGET for g in plan.grids)
+
+    def test_three_step_schedule_lands_with_two_full_steps(self):
+        plan = self._plan([1.0, 0.923, 0.8, 0.0])
+        assert plan.grids[-2] == self.TARGET
+        assert plan.grids[0] != self.TARGET   # the coarse step survives
+
+    def test_longer_plans_are_untouched(self):
+        # The rule only binds ladders that would land too late; every plan
+        # that lands early -- all validated ones -- passes through unchanged.
+        sigmas = [1.0 - i / 8 for i in range(9)]
+        bare = c2s.coarse_grids(sigmas, self.TARGET, self.SUPPORT.spectrum,
+                                self.SUPPORT.delta,
+                                min_spatial_scale=self.SUPPORT.min_spatial_scale,
+                                spatial_align=self.SUPPORT.spatial_align)
+        assert self._plan(sigmas).grids == bare
+
+    def test_truncated_span_answers_to_its_continuation(self):
+        # A hand-off span lands at the boundary; the steps that repair the
+        # injection belong to the receiving span and are all full-grid.
+        sigmas = [1.0, 0.9375, 0.8333]
+        plan = self._plan(sigmas, land_at_end=True)
+        assert plan.grids[-1] == self.TARGET
+        assert any(g != self.TARGET for g in plan.grids[:-1])

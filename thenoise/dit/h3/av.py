@@ -64,6 +64,7 @@ class H3AVDiT(H3DiT):
         seed: int = 0,
         sample_sigmas: Optional[torch.Tensor] = None,
         rope: str = "cond",
+        dense: bool = False,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """One forward pass, both velocities out.
 
@@ -121,9 +122,12 @@ class H3AVDiT(H3DiT):
         mark_token_axis(cos, sin, dim=-2)
         # One answer for the whole step, read outside the compiled blocks: a sigma read
         # inside them would be a guard, and every block would recompile every step.
-        sol = sol_plan(layout=layout, tokens=h.shape[1], dtype=h.dtype, device=device,
-                       head_dim=self.params.head_dim, sigma=sigma,
-                       sample_sigmas=sample_sigmas)
+        # A coarse-grid step stays dense: two approximations must not meet on the
+        # compositional steps, and the coarse grid is cheap either way.
+        sol = None if dense else sol_plan(
+            layout=layout, tokens=h.shape[1], dtype=h.dtype, device=device,
+            head_dim=self.params.head_dim, sigma=sigma,
+            sample_sigmas=sample_sigmas)
         for block in self.blocks:
             h = block(h, _spans(rows, block.adaln_proj(t_emb)), (cos, sin), None, sol)
 

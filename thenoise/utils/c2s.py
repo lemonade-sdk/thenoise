@@ -378,7 +378,8 @@ def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
     originals, so the landing step hands back the untouched latents and reads
     as a run that never left full resolution. ``align`` keeps reference dims
     divisible by the patch a trunk patchifies them by. A run without
-    references (``None``) passes through as one.
+    references (``None``) passes through as one; a five-dimensional reference
+    resamples spatially with its frame axis locked.
 
     The resample is the DCT crop — a sharp, coefficient-discarding cutoff
     that cannot alias — renormalized to native amplitude via
@@ -405,9 +406,12 @@ def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
 
     out = []
     for r in refs:
-        resampled = spectral_downsample(
-            r, (scaled(r.shape[-2], h, h0), scaled(r.shape[-1], w, w0)))
-        out.append(_keep_amplitude(r, resampled))
+        target = (scaled(r.shape[-2], h, h0), scaled(r.shape[-1], w, w0))
+        if r.dim() == 5:
+            target = (r.shape[2],) + target   # frame axis locked; the crop
+            # sees only the trailing two
+        out.append(_keep_amplitude(
+            r, spectral_downsample(r, target)))
     return out
 
 
@@ -662,10 +666,21 @@ class C2STransition:
                  use_timestep_alignment: bool = True,
                  view: Optional[C2SView] = None,
                  on_grid: Optional[Callable[[tuple[int, ...], torch.Tensor],
-                                            None]] = None):
+                                            None]] = None,
+                 land_at_end: bool = False):
         self.grids = coarse_grids(sigmas, target, support.spectrum, support.delta,
                                   min_spatial_scale=support.min_spatial_scale,
                                   spatial_align=support.spatial_align)
+        if land_at_end and self.grids:
+            # A plan built on a truncated ladder has no sigma->0 step to pull
+            # it home: force the landing so the walk is back on its canvas
+            # when the ladder does end (an expert hand-off, a split schedule).
+            self.grids[-1] = tuple(target)
+        elif self.grids:
+            # A landing needs two full-grid steps to resolve the noise it
+            # injects; fewer leave it frozen as an overlay on the output.
+            for i in range(max(0, len(self.grids) - 2), len(self.grids)):
+                self.grids[i] = tuple(target)
         self.seed = seed
         self.use_timestep_alignment = use_timestep_alignment
         self.view = view

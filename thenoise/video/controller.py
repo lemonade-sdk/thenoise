@@ -24,7 +24,7 @@ from tqdm import tqdm
 from thenoise.inference import inference
 from thenoise.jobs import Cancellation, stepping
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
-from thenoise.samplers import check_sampler, run_schedule, walk
+from thenoise.samplers import check_sampler, run_schedule, schedule_sigmas, walk
 from thenoise.stages import Stages
 from thenoise.upscale import run_pass
 from thenoise.utils.image_tensor import load_image, pil_to_pixels, pixels_to_pil
@@ -32,6 +32,8 @@ from thenoise.utils.media import ReferenceMedia, read_reference
 from thenoise.utils.lora_roles import check_lora_roles
 from thenoise.utils.pipeline_cache import (PipelineCache, content_digest,
                                        file_digest)
+from thenoise.utils import c2s
+from thenoise.utils.optimizations import COARSE_PHASE, allowed
 from thenoise.video.container import encode_video
 from thenoise.video.spec import ResolvedVideo, VideoSpec
 
@@ -97,12 +99,16 @@ class VideoPipelineController:
         later from invalidating the spans: ``store`` clears every slot after the one it
         writes, and the reference encode is upstream of here.
 
-        ``params`` is the whole of what a span consumes besides its conditioning, and the
-        LoRAs travel with the role they were asked for, because a span switches them per
-        expert. The ladder travels beside ``params`` rather than inside it — a grid is the
-        run's business, not an adapter's — so two ladders of one count cannot share a slot.
+        ``params`` is the whole of what a span consumes besides its conditioning,
+        and the LoRAs travel with the role they were asked for, because a span
+        switches them per expert. The optimization set travels beside them:
+        quantized attention, block-sparse routing and the coarse phase all change
+        what a span computes, so two permission sets cannot share a slot. The
+        ladder travels beside ``params`` rather than inside it — a grid is the
+        run's business, not an adapter's — so two ladders of one count cannot
+        share a slot.
         """
-        return ("sampling", prompt_key, params, spec.sigmas,
+        return ("sampling", prompt_key, params, spec.sigmas, spec.optimizations,
                 tuple(sorted((role, tuple(specs))
                              for role, specs in spec.lora_specs.items())))
 
@@ -194,9 +200,8 @@ class VideoPipelineController:
             cond = None
             done = 0
 
-            segments = model.segments(
-                params, run_schedule(model, params, spec.sigmas), spec.guidance_scale
-            )
+            schedule = run_schedule(model, params, spec.sigmas)
+            segments = model.segments(params, schedule, spec.guidance_scale)
             # One clock over the spans and whatever cleaning the passes run, so a clip
             # whose recipe is two spans still reports one schedule to completion.
             total_steps = sum(len(segment.steps) for segment in segments) + sum(
@@ -214,7 +219,26 @@ class VideoPipelineController:
                                       resident=(last.stage,), pixels=pixels)
             else:
                 latents = model.init_latents(params)
-                for segment in segments:
+                # The plan covers the first span's steps only: with two
+                # experts it is forced to land at the hand-off, so the
+                # low-noise one never sees a coarse latent. A single span is
+                # the whole descent and lands by itself.
+                transition = None
+                if COARSE_PHASE in allowed():
+                    support = model.c2s_support()
+                    if support is None:
+                        logger.warning("coarse_phase permitted but model '%s' has no "
+                                       "fitted coarse schedule; running dense",
+                                       getattr(model, "name", model))
+                    elif support.coarse_with_refs or not (ref[0] or ref[1]):
+                        view = model.c2s_view(params)
+                        target = (view.target if view is not None
+                                  else tuple(latents.shape[-3:]))
+                        transition = c2s.C2STransition(
+                            schedule_sigmas(segments[0].steps), target, support,
+                            params.seed, view=view, on_grid=model.on_c2s_grid,
+                            land_at_end=len(segments) > 1)
+                for index, segment in enumerate(segments):
                     def prepare(segment=segment):
                         nonlocal x, cond
                         cond = self._open_span(spec, segment, cond_raw)
@@ -228,11 +252,16 @@ class VideoPipelineController:
                                 latents, cond, params, ref=ref[0] or None,
                                 ref_method=model.pref("ref_method"), **pinned,
                             )
+                            if transition is not None:
+                                # after prepare: the move callback rebuilds the
+                                # packing it finds already standing.
+                                x = transition.open(x)
 
                     x = stages.run(
                         lambda: self._denoise(
                             x, segment, cond, params, token,
                             progress, done, total_steps,
+                            transition if index == 0 else None,
                         ),
                         resident=(segment.stage,),
                         pixels=pixels,
@@ -333,10 +362,11 @@ class VideoPipelineController:
         return self.model.fuse_text(cond)
 
     def _denoise(self, x, segment, cond, params, token: Cancellation, progress,
-                 done: int, total: int):
+                 done: int, total: int, transition=None):
         return walk(self.model, x, segment.steps, cond, segment.guidance_scale,
                    params.seed, sampler=params.sampler,
-                   step_callback=stepping(token, progress, "sampling", done, total))
+                   step_callback=stepping(token, progress, "sampling", done, total),
+                   transition=transition)
 
     def _mux(self, latents, spec: ResolvedVideo, params: VideoSamplingParams,
              token: Cancellation, progress, output: Path, audio=None) -> None:

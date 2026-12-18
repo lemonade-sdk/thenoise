@@ -221,7 +221,7 @@ class _Trunk:
         self.read = {}
 
     def __call__(self, video, audio, sigma, audio_sigma, context, layout, keyframes,
-                 *, audio_conditions, tags, seed, sample_sigmas, rope):
+                 *, audio_conditions, tags, seed, sample_sigmas, rope, dense=False):
         self.read = {"audio": audio, "sigma": sigma, "audio_sigma": audio_sigma}
         return torch.ones_like(video), torch.full_like(audio, 0.5)
 

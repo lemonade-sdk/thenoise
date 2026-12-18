@@ -21,7 +21,11 @@ from thenoise.utils.sol_attention import BLOCK, SolAttention, route
 TAU = 1.3
 TOPK = 0.10
 TOKEN_AUG = 0
-WINDOW = (0.2, 1.0)
+#: Wide enough that the coarse phase's landing onto the full grid routes even
+#  in the shortest turbo schedules, whose timestep alignment retimes the
+#  landing upward. Step 0 needs nothing from this number: the window's top is
+#  read below the ladder top, and step 0 is the ladder top.
+WINDOW = (0.1, 1.0)
 ORDER_REFRESH = 2
 
 

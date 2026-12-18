@@ -17,6 +17,7 @@ import torch
 from PIL import Image
 from types import SimpleNamespace
 
+from thenoise.utils.optimizations import INT8_ATTENTION, SPARSE_ATTENTION
 from conftest import header_of, write_key_checkpoint
 from test_dit_h3_av import _av_params, av_state
 from test_vae_h3_audio import (TINY as AUDIO_GEOMETRY, _fill as fill_audio,
@@ -205,7 +206,8 @@ def test_the_lossy_offer_is_about_this_checkpoint_and_this_box(monkeypatch):
     canvas = _canvas()
     canvas.device, canvas.dtype = "cuda:0", torch.bfloat16
     canvas.params = SimpleNamespace(head_dim=128)
-    assert canvas.optimizations_supported() == ()
+    supported = canvas.optimizations_supported()
+    assert INT8_ATTENTION not in supported and SPARSE_ATTENTION not in supported
     assert asked["ask"] == ("cuda:0", torch.bfloat16, 128)
 
 

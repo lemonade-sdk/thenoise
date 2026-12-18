@@ -18,7 +18,7 @@ import thenoise.utils.sol_attention as sol
 import thenoise.models.wan_video as wan_adapter_module
 from thenoise.dit.wan_video.model import (Wan22Params, WanNativeAttention, WanNativeBlock,
                                           WanNativeDiT)
-from thenoise.dit.wan_video.sparse import (TOKEN_AUG, TOPK, TAU, WINDOW, ORDER_REFRESH,
+from thenoise.dit.wan_video.sparse import (TOKEN_AUG, TOPK, TAU, ORDER_REFRESH,
                                            wan_plan, wan_sinks, window_sigmas)
 from thenoise.utils.optimizations import SPARSE_ATTENTION, set_run
 from thenoise.utils.sol_attention import (BLOCK, MIN_TOKENS, SolAttention,
@@ -110,10 +110,8 @@ def test_the_earliest_steps_stay_dense(monkeypatch):
 
 
 def test_the_window_is_placed_by_the_runs_own_ladder():
-    """The adapter supplies the schedule; the percents stay this module's to own."""
-    assert window_sigmas((1.0, 0.5, 0.0)) == (0.8, 0.0)
+    """A percent lands on the given ladder, not a fixed sigma."""
     assert window_sigmas((1.0, 0.5, 0.0), window=(0.3, 1.0)) == (0.7, 0.0)
-    assert WINDOW == (0.2, 1.0)
 
 
 def test_the_first_frame_is_the_only_sink():
@@ -265,7 +263,8 @@ def test_the_adapter_counts_the_tokens_the_trunk_will_see(monkeypatch):
     assert seen["tokens"] == 8
     assert seen["tokens_per_frame"] == 4
     assert seen["sigma"] == 0.5
-    assert seen["window"] == (0.8, 0.0)
+    # Read on the clip ladder the test handed the adapter, not the span it walks.
+    assert seen["window"] == window_sigmas(_Ladder._clip_sigmas)
     assert seen["head_dim"] == 128
 
 

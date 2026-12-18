@@ -23,7 +23,12 @@ from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
 from thenoise.models.pixel_base import expect_latent_width
 from thenoise.models.video_base import Segment, VideoModel
 from thenoise.samplers import Step, schedule_sigmas, sigma_steps
-from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION
+from thenoise.utils.c2s import C2SSupport, Spectrum, grid_refs
+from thenoise.utils.optimizations import (
+    COARSE_PHASE,
+    DEFAULT_OPTIMIZATIONS,
+    SPARSE_ATTENTION,
+)
 from thenoise.text_encoders.wan_video import load_wan_text_encoder
 from thenoise.utils.image_tensor import cover_crop
 from thenoise.utils.safetensors import Header
@@ -142,13 +147,27 @@ class Wan22Model(VideoModel):
     """
 
     name = "wan22"
+    #: The codec, until __init__ loads it; the variant check in default_prefs
+    #: can answer before then.
+    vae: Any = None
     CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {**VideoModel.CAPABILITIES["video"], "t2v": True}}
 
     LATENT_UPSCALE = None
     DEFAULT_PREFS = {**VideoModel.DEFAULT_PREFS,
                      "ref_method": "index_timestep_zero",
-                     "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION)}
+                     "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION,
+                                       COARSE_PHASE)}
+
+    #: The 5B release encodes through a codec nobody has measured; the coarse
+    #: phase stays an offer there, stripped from its defaults where the
+    #: variant prefs are merged.
+    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
+
+    def optimizations_offered(self):
+        # The 16-channel releases answer for the phase through DEFAULT_PREFS,
+        # which the family EXTRA would otherwise duplicate.
+        return tuple(dict.fromkeys(super().optimizations_offered()))
 
     def sparse_routing_blocked(self):
         return routing_unavailable(self.device, self.dtype, self.params.head_dim)
@@ -229,8 +248,16 @@ class Wan22Model(VideoModel):
     # ------------------------------------------------------------ preferences
     @property
     def default_prefs(self) -> dict[str, Any]:
-        """The class defaults under this variant's, a checkpoint marker still last."""
-        return {**self.DEFAULT_PREFS, **self.variant.prefs, **self.checkpoint_prefs}
+        """The class defaults under this variant's, a checkpoint marker still last.
+
+        The 48-channel (5B) codec strips the coarse phase from the defaults:
+        its law is borrowed, not fitted, so it stays an offer only.
+        """
+        prefs = {**self.DEFAULT_PREFS, **self.variant.prefs, **self.checkpoint_prefs}
+        if getattr(self.vae, "z_dim", None) == 48:
+            prefs["optimizations"] = tuple(
+                one for one in prefs["optimizations"] if one != COARSE_PHASE)
+        return prefs
 
     def resolve_size(self, width: int, height: int) -> tuple[int, int]:
         """Rounded down onto the 32 pixels a latent cell covers after patching."""
@@ -325,12 +352,17 @@ class Wan22Model(VideoModel):
 
     def prepare_latent(self, latents, cond, params, ref=None, ref_method="index"):
         """Seed the clip with the reference, however this variant takes one."""
+        self._c2s_full_grid = tuple(latents.shape[-3:])
+        self._c2s_coarse = False
         if not ref:
             # A run that died mid-schedule would otherwise condition the next clip.
             self._clip = None
+            self._c2s_clip = None
             return latents
         if ref_method == "concat_channels":
-            return self._concat_reference(latents, ref[0])
+            latents = self._concat_reference(latents, ref[0])
+            self._c2s_clip = self._clip
+            return latents
         if ref_method != "index_timestep_zero":
             raise ValueError(
                 "Wan 2.2 I2V conditions its first frame at timestep zero; it has no"
@@ -352,6 +384,7 @@ class Wan22Model(VideoModel):
         patch_mask = patch_mask[:, 0, ::patch_t, ::patch_h, ::patch_w].flatten(1)
         self._clip = ClipReference(first_frame=condition.to(self.dit.dtype),
                                    timestep_mask=patch_mask)
+        self._c2s_clip = self._clip
         return latents
 
     def _concat_reference(self, latents, reference):
@@ -365,6 +398,54 @@ class Wan22Model(VideoModel):
                 f"for a clip latent of {tuple(latents.shape)}")
         self._clip = ClipReference(channels=reference.to(self.dit.dtype))
         return latents
+
+    def c2s_support(self) -> C2SSupport:
+        # The two releases encode through different codecs, and the spectrum
+        # is the codec's law, not the transformer's.
+        #
+        # 16-channel (Wan 2.1-lineage, 1.3B/14B): fitted with
+        # scripts/c2s_fit_spectrum.py --model wan_video.
+        #
+        # 48-channel (5B): the qwen_image21 fit borrowed outright -- its
+        # nearest measured analogue; it has no fit of its own.
+        #
+        # Both: the frame axis is locked; the reference conditioning is
+        # coordinate-bound to the clip, so it rides the canvas. Sparse
+        # attention stands down on coarse grids: the coarse latent is already
+        # that step's approximation.
+        if self.vae.z_dim == 48:
+            spectrum = Spectrum(A_sp=423.09, beta_sp=2.359)
+        else:
+            spectrum = Spectrum(A_sp=451.27, beta_sp=2.177)
+        return C2SSupport(spectrum, name="wan_video")
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rescale the run's reference conditioning to ``grid``.
+
+        Rebuilt from the prepared originals, so the landing hands back the
+        untouched tensors. The trunk reads geometry and rope from the latent
+        shape every step; only the pinned condition shares the canvas, and
+        its per-token timestep mask follows the grid's patch layout.
+        """
+        self._c2s_coarse = tuple(grid) != tuple(self._c2s_full_grid)
+        src = self._c2s_clip
+        if src is None:
+            return
+        t, h, w = grid
+        full = self._c2s_full_grid[-2:]
+        first_frame = (None if src.first_frame is None else
+                       grid_refs([src.first_frame], full, (h, w))[0])
+        channels = (None if src.channels is None else
+                    grid_refs([src.channels], full, (h, w))[0])
+        mask = src.timestep_mask
+        if mask is not None:
+            pt, ph, pw = self.dit.params.patch_size
+            ones = torch.ones((1, 1, t, h, w), device=mask.device,
+                              dtype=mask.dtype)
+            ones[:, :, 0] = 0.0
+            mask = ones[:, 0, ::pt, ::ph, ::pw].flatten(1)
+        self._clip = ClipReference(first_frame=first_frame,
+                                   timestep_mask=mask, channels=channels)
 
     def finalize_latent(self, latents, params):
         """Hand the conditioned frame back: it never took a denoising step.
@@ -385,6 +466,12 @@ class Wan22Model(VideoModel):
     #: The whole clip's ladder, which the routing window is read on. A percent is a
     #: fraction of the descent, and a two-expert run walks one descent in two spans.
     _clip_sigmas: Tuple[float, ...] = ()
+
+    #: Coarse-to-fine state: the grid the run prepared at, the condition as it
+    #: was prepared (moves rebuild from it), and whether the walk is off grid.
+    _c2s_full_grid: Tuple[int, int, int] = (0, 0, 0)
+    _c2s_clip: "ClipReference | None" = None
+    _c2s_coarse: bool = False
 
     def segments(self, params, schedule, guidance_scale) -> list[Segment]:
         """The two halves of the sigma range, one expert each.
@@ -436,12 +523,13 @@ class Wan22Model(VideoModel):
         else:
             timestep = clip.timestep_mask * timestep
         sigma = float(t)
-        vel = self._velocity(module, x, timestep, cond.cond,
-                             self._sol(module, x, sigma))
+        # A coarse-grid step takes dense attention: the coarse latent is
+        # already this step's approximation.
+        sol = None if self._c2s_coarse else self._sol(module, x, sigma)
+        vel = self._velocity(module, x, timestep, cond.cond, sol)
         if cond.null is None:
             return vel
-        uncond = self._velocity(module, x, timestep, cond.null,
-                                self._sol(module, x, sigma))
+        uncond = self._velocity(module, x, timestep, cond.null, sol)
         return uncond + guidance_scale * (vel - uncond)
 
     def _sol(self, module, x: torch.Tensor,
