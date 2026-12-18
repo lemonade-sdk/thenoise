@@ -340,7 +340,7 @@ def _keep_amplitude(src: torch.Tensor, out: torch.Tensor) -> torch.Tensor:
     ratio = s.std(dim=dims, keepdim=True) / o.std(dim=dims, keepdim=True).clamp_min(1e-6)
     ratio = ratio.nan_to_num(1.0)
     return ((o - o.mean(dim=dims, keepdim=True)) * ratio
-            + s.mean(dim=dims, keepdim=True)).to(out.dtype)
+            + s.mean(dim=dims, keepdim=True)).to(src.dtype)
 
 
 def spectral_downsample(x: torch.Tensor, target: tuple[int, ...]) -> torch.Tensor:

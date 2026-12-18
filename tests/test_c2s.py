@@ -969,6 +969,12 @@ class TestGridRefs:
             out.float().flatten(2), pooled.flatten(2), dim=-1)
         assert (corr > 0.999).all()
 
+    def test_dtype_follows_the_reference(self):
+        # Trunks feed their projection layers straight from the ref list; a
+        # resample that silently promotes bf16 to fp32 crashes them.
+        ref = self._natural(1, 3, 32, 32).to(torch.bfloat16)
+        assert c2s.grid_refs([ref], (32, 32), (16, 16))[0].dtype == torch.bfloat16
+
     def test_pool_does_not_ring_off_edges(self):
         # A DCT crop undershoots before and overshoots after a hard edge
         # (Gibbs); a soft-attention reference reader paints those ripples
