@@ -586,12 +586,12 @@ class H3VideoModel(VideoModel):
 
     # ------------------------------------------------------------ coarse phase
     def c2s_support(self) -> C2SSupport:
-        # Provisional: the image-codec fit, pending scripts/c2s_fit_spectrum.py
+        # Fitted on a 100-clip corpus with scripts/c2s_fit_spectrum.py
         # --model h3_video. The frame axis is locked: the temporal spectrum is
         # near-white and the sound has no coarse form. Pinned keyframes ride
         # the canvas, disjoint conditions stay native, and sparse attention
         # stands down on coarse grids.
-        return C2SSupport(Spectrum(A_sp=127.16, beta_sp=1.987), name="h3_video",
+        return C2SSupport(Spectrum(A_sp=123.43, beta_sp=1.969), name="h3_video",
                           spatial_align=PATCH_SIZE[1])
 
     def c2s_view(self, params: VideoSamplingParams) -> C2SView:
