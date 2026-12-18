@@ -419,7 +419,7 @@ class TestFitSpectrum:
 class TestRunGlue:
     """C2S answers the ``optimizations`` seam: plan, open, enter."""
 
-    SIGMAS = [1.0, 0.5, 0.0]
+    SIGMAS = [1.0, 0.5, 0.25, 0.0]
     SUPPORT = c2s.C2SSupport(IMAGE, delta=0.01, name="glue")
 
     def _transition(self):
@@ -448,7 +448,7 @@ class TestRunGlue:
 
     def test_plan_open_and_enter(self):
         t = self._transition()
-        assert [tuple(g) for g in t.grids] == [(4, 4), (8, 8)]
+        assert [tuple(g) for g in t.grids] == [(4, 4), (8, 8), (8, 8)]
         g = torch.Generator().manual_seed(0)
         x = torch.randn(1, 1, 8, 8, generator=g)
         coarse = t.open(x)
@@ -503,7 +503,7 @@ class TestRunGlue:
 class TestC2SView:
     """A token-frame model walks ``[B, N, C]``; a view bridges the grid."""
 
-    SIGMAS = [1.0, 0.5, 0.0]
+    SIGMAS = [1.0, 0.5, 0.25, 0.0]
     SUPPORT = c2s.C2SSupport(IMAGE, delta=0.01, name="view")
 
     @staticmethod
@@ -1083,3 +1083,41 @@ class TestViewWholePlans:
                 assert tuple(view.to_canvas(x, g).shape[-2:]) == g, (
                     type(model).__name__, g)
             assert tuple(view.to_canvas(x, grids[-1]).shape[-2:]) == view.target
+
+
+class TestLandingDebt:
+    TARGET = (44, 60)
+    SUPPORT = c2s.C2SSupport(c2s.Spectrum(A_sp=123.43, beta_sp=1.969),
+                             name="test")
+
+    def _plan(self, sigmas, **kw):
+        return c2s.C2STransition(sigmas, self.TARGET, self.SUPPORT, seed=1, **kw)
+
+    def test_two_step_schedule_refuses_the_plan(self):
+        # One full step after a landing under-resolves the injected noise
+        # into a frozen overlay; two steps cannot afford a landing at all.
+        plan = self._plan([1.0, 0.923, 0.0])
+        assert all(g == self.TARGET for g in plan.grids)
+
+    def test_three_step_schedule_lands_with_two_full_steps(self):
+        plan = self._plan([1.0, 0.923, 0.8, 0.0])
+        assert plan.grids[-2] == self.TARGET
+        assert plan.grids[0] != self.TARGET   # the coarse step survives
+
+    def test_longer_plans_are_untouched(self):
+        # The rule only binds ladders that would land too late; every plan
+        # that lands early -- all validated ones -- passes through unchanged.
+        sigmas = [1.0 - i / 8 for i in range(9)]
+        bare = c2s.coarse_grids(sigmas, self.TARGET, self.SUPPORT.spectrum,
+                                self.SUPPORT.delta,
+                                min_spatial_scale=self.SUPPORT.min_spatial_scale,
+                                spatial_align=self.SUPPORT.spatial_align)
+        assert self._plan(sigmas).grids == bare
+
+    def test_truncated_span_answers_to_its_continuation(self):
+        # A hand-off span lands at the boundary; the steps that repair the
+        # injection belong to the receiving span and are all full-grid.
+        sigmas = [1.0, 0.9375, 0.8333]
+        plan = self._plan(sigmas, land_at_end=True)
+        assert plan.grids[-1] == self.TARGET
+        assert any(g != self.TARGET for g in plan.grids[:-1])

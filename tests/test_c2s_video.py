@@ -144,7 +144,7 @@ class TestH3VideoMoves:
         model = self._model([], [])
         model._streams = lambda params: streams_full
         view = model.c2s_view(None)
-        transition = c2s.C2STransition([1.0, 0.5, 0.0], (4, 12, 16), SUPPORT,
+        transition = c2s.C2STransition([1.0, 0.5, 0.25, 0.0], (4, 12, 16), SUPPORT,
                                        seed=11, view=view,
                                        on_grid=model.on_c2s_grid)
         coarse = transition.grids[0]

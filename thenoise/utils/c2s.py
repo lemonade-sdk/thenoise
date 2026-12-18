@@ -676,6 +676,11 @@ class C2STransition:
             # it home: force the landing so the walk is back on its canvas
             # when the ladder does end (an expert hand-off, a split schedule).
             self.grids[-1] = tuple(target)
+        elif self.grids:
+            # A landing needs two full-grid steps to resolve the noise it
+            # injects; fewer leave it frozen as an overlay on the output.
+            for i in range(max(0, len(self.grids) - 2), len(self.grids)):
+                self.grids[i] = tuple(target)
         self.seed = seed
         self.use_timestep_alignment = use_timestep_alignment
         self.view = view
