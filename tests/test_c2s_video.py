@@ -393,3 +393,13 @@ class TestLTXMoves:
                               _pack(model._clip.start.low))
         assert torch.count_nonzero(call["timestep"][:, :8]) == 0
         assert out.shape == x.shape
+
+    def test_a_small_canvas_refuses_the_plan(self):
+        # A canvas under the physical floor (16 cells per side -- ~512px at
+        # this codec) has no legal coarse grid, so the plan there is no plan
+        # and the run stays bit-identical to a dense one.
+        from thenoise.models.ltx_video import LTXVideo
+        sigmas = [1.0 - i / 8 for i in range(9)]
+        plan = c2s.C2STransition(sigmas, self.FULL,
+                                 LTXVideo.c2s_support(None), seed=1)
+        assert all(g == self.FULL for g in plan.grids)

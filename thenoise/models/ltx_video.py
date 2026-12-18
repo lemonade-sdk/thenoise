@@ -339,14 +339,15 @@ class LTXVideo(VideoModel):
         # it near-white); the pinned endpoints are canvas frames and ride the
         # moves, rebuilt from the prepared originals.
         #
-        # min_spatial_scale is raised off the family default: an unmeasured
-        # spectrum says nothing about how much the codec's first latent frame
-        # (one pixel frame under the causal encoder, so the plainest image of
-        # the clip and the most hurt by a resample) can carry across a move,
-        # and the distilled recipe has few steps to repair what overshoots.
-        # The fit retires this.
+        # The 16-cell floor is the model's own, not a measurement: its rope
+        # names physical coordinates (rank x the 32x codec), so a grid under
+        # ~512px per side is a smaller video than LTX was ever trained on,
+        # not this one drawn smaller. The first smokes faded in through layout
+        # collapse at 480x640 -- the one canvas where the feature also had
+        # nothing to win. The spectrum fit retires the borrowed preset; this
+        # floor stands regardless of what the fit says.
         return C2SSupport(Spectrum(A_sp=423.09, beta_sp=2.359),
-                          min_spatial_scale=0.7, name="ltx_video")
+                          min_spatial_cells=16, name="ltx_video")
 
     def c2s_view(self, params):
         """Bridge the pack: video tokens, then audio tokens, over the run's canvas.
