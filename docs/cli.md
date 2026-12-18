@@ -28,7 +28,7 @@ DiT checkpoint.
 | `--text-encoder` | — | — | Path to the text encoder checkpoint (`.safetensors`) |
 | `--lora-dir` | no | `<store>/thenoise/loras` | Directory containing LoRA `.safetensors` files |
 | `--device` | no | `cuda` | Inference device (ROCm aliases `cuda` → `hip`) |
-| `--optimizations` | `generate` / `edit` / `video` / `mesh` | the model's defaults | Comma-separated list of the lossy accelerations this run permits. `/health` lists what the loaded model answers |
+| `--optimizations` | `generate` / `edit` / `video` / `mesh` | the model's defaults | Comma-separated list of the lossy accelerations this run permits; see [Optimizations](#optimizations) |
 | `--devices` | no | — | `serve` / `generate` / `edit` / `video` / `mesh`: stack several GPUs for one model, e.g. `cuda:0,cuda:1`; see [Several GPUs](#several-gpus-for-one-model) |
 | `--place` | no | — | With `--devices`: where each component goes, e.g. `dit=split,text_encoder=cuda:1` |
 
@@ -37,6 +37,41 @@ model, and named by flag if it is missing.
 
 `<store>` in these pages is the directory `--store-dir` names, or `$HF_HUB_CACHE` when no
 `--store-dir` is given.
+
+## Optimizations
+
+`--optimizations` is a permission, not a switch: a run lists the lossy
+accelerations it permits, and the engine takes one only where the model ships
+it, the hardware answers for it, and the step says it pays. Omitting the flag
+permits the model's own defaults; `none` computes everything exactly.
+
+| Name | What it trades |
+|---|---|
+| `int8_attention` | attention in INT8 on the heads where SDPA serves it badly |
+| `sparse_attention` | block-sparse attention: every query scores the blocks it is likely to answer, per the family's own recipe, under a floor that densifies small or awkward grids |
+| `kv_cache` | attention K/V computed once and reused while it is step-invariant, refilled where it drifts |
+| `coarse_phase` | the early, high-noise steps run on a smaller grid, and the walk resamples up as the schedule descends |
+
+The coarse phase plans itself from two things the model carries: a spectrum
+fitted on its own codec (how much high-frequency energy a resample throws
+away) and the run's schedule. A step's plan holds as long as the denoising
+still ahead covers the error the resample introduced — which is most expensive
+at high sigma and shrinks from there — so the first steps run small, the last
+steps are native, and the picture is finished at the resolution asked for.
+The plan follows from the schedule alone; the noise a move adds back is drawn
+from the run's seed, so a coarse run reproduces like a dense one. It composes
+with pixel-upscaling and with conditioning: an image model builds its
+reference tokens at their own resolution throughout, and a video model's
+pinned frames travel with the walk, re-scaled from the encoded originals at
+every move.
+
+`int8_attention` is the default everywhere it serves, and the models validated
+with `sparse_attention` or `kv_cache` carry those as defaults too. The coarse
+phase is default on for the image models fitted and validated for it, and
+offered — but off, pending validation — on the video models:
+`--optimizations int8_attention,coarse_phase`. `/health`'s
+`optimizations_supported` and `optimizations_default` answer for the model
+actually loaded, and a name a model does not ship is simply never taken.
 
 ## Recipes: named checkpoints
 
