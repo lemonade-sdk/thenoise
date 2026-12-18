@@ -227,6 +227,9 @@ class QwenImage21Model(PixelModel):
             self._seqs["uncond"] = self.dit.build_sequence(
                 latents, cond.null, self._c2s_refs, getattr(cond, "null_slots", None),
                 name="seq_uncond", dtype=self.dtype)
+        # The rebuilt sequence is a new total length: the K/V buffers were sized
+        # for the old grid, so drop them and let this step refill.
+        self.refill_kv_caches()
 
     def denoise_step(
         self,

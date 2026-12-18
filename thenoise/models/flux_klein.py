@@ -249,6 +249,7 @@ class FluxKleinModel(PixelModel):
                                          dtype=self.dtype))
             self._img_ids = ids
             self.dit.pe_embedder.store("img", ids, dtype=self.dtype)
+            self.refill_kv_caches()
 
         return C2SView(target, to_canvas, to_frame, on_grid)
 

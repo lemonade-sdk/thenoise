@@ -574,6 +574,8 @@ class TestWiredModels:
         stored = {}
         model.dit = SimpleNamespace(pe_embedder=SimpleNamespace(
             store=lambda name, ids, dtype=None: stored.__setitem__(name, ids)))
+        cleared = []
+        model._kv_caches = {"cond": SimpleNamespace(clear=lambda: cleared.append(True))}
         view = model.c2s_view(SimpleNamespace(height=64, width=128))
         assert view.target == (4, 8)
         tokens = torch.randn(1, 32, 128)
@@ -583,6 +585,7 @@ class TestWiredModels:
         view.on_grid((2, 4))
         assert stored["img"].shape == (1, 8, 4)
         assert model._img_ids is stored["img"]
+        assert cleared == [True]   # an edit run's cached K/V follows the grid
 
     def test_moss_rebuilds_branch_tables_on_jump(self):
         from types import SimpleNamespace
@@ -611,6 +614,8 @@ class TestWiredModels:
         model.dtype = torch.float32
         model._grid = (8, 8)
         model._c2s_refs = None
+        cleared = []
+        model._kv_caches = {"cond": SimpleNamespace(clear=lambda: cleared.append("cond"))}
         built = []
 
         def build_sequence(x, text, refs, slots, name, dtype):
@@ -622,8 +627,27 @@ class TestWiredModels:
         model._fit_grid(torch.empty(1, 1, 4, 6), cond)
         assert built == [("seq", (4, 6)), ("seq_uncond", (4, 6))]
         assert model._seqs == {"cond": "seq:seq", "uncond": "seq:seq_uncond"}
+        assert cleared == ["cond"]   # the old-grid K/V buffers are dropped on the jump
         model._fit_grid(torch.empty(1, 1, 4, 6), cond)
-        assert len(built) == 2
+        assert len(built) == 2 and cleared == ["cond"]
+
+    def test_kv_cache_refills_after_a_grid_jump(self):
+        # The mechanism the crash hinged on: capacity is pinned at fill, the
+        # jump clears, and the refill re-allocates at the grown length.
+        from thenoise.dit.kvcache import KVCache
+        kv = KVCache("test", "prefix")
+        bufs = kv.allocate(("block", 0), (1, 2, 20, 4), torch.float32,
+                           torch.device("cpu"))
+        bufs.write(torch.randn(1, 2, 20, 4), torch.randn(1, 2, 20, 4))
+        kv.set_filled()
+        with pytest.raises(RuntimeError):
+            kv.get(("block", 0), 40)          # the coarse run's expansion: too big
+        kv.clear()
+        assert not kv.filled                  # next forward takes the fill mode
+        grown = kv.allocate(("block", 0), (1, 2, 40, 4), torch.float32,
+                            torch.device("cpu"))
+        grown.write(torch.randn(1, 2, 40, 4), torch.randn(1, 2, 40, 4))
+        assert kv.get(("block", 0), 40).capacity == 40
 
 
 @cuda_only

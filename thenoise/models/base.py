@@ -433,6 +433,20 @@ class DiffusionModel(LoRASupport, ABC):
         """The cache of one conditioning branch (``cond`` / ``uncond``), else ``None``."""
         return None if self._kv_caches is None else self._kv_caches.get(branch)
 
+    def refill_kv_caches(self) -> None:
+        """Forget this run's cached K/V so the next forward refills them.
+
+        A coarse-to-fine jump rewrites the whole sequence: the buffers are
+        sized for the old grid and their frozen slice would be read as stale
+        tokens (or trip the capacity check when the grid grows). Refilling
+        costs no extra forward — the step landing on the new grid recomputes
+        every token's K/V anyway, and only the reuse waits for the stage's
+        second step. The frozen slice's values are grid-independent, so this
+        is bookkeeping, not information loss.
+        """
+        for cache in (self._kv_caches or {}).values():
+            cache.clear()
+
     def end_kv_caches(self) -> None:
         """Drop the run's caches. Call in ``finalize_latent``, before the decode."""
         self._kv_caches = None
