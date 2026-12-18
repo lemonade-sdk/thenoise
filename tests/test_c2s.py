@@ -691,6 +691,11 @@ class TestWiredModels:
         model.on_c2s_grid((8, 24), torch.zeros(1, 16, 8, 24))
         assert model._refs[0].shape == (1, 16, 8, 24)
         assert model._c2s_refs[0] is ref        # originals kept for the landing
+        # an unaligned reference resamples clean and pads after: the zero band
+        # is never in the spectrum that gets cropped
+        model._c2s_refs = [torch.randn(1, 16, 15, 24)]
+        model.on_c2s_grid((8, 24), torch.zeros(1, 16, 8, 24))
+        assert model._refs[0].shape == (1, 16, 8, 24)
 
     def test_ming_image_view_and_rope_follow_the_grid(self):
         from types import SimpleNamespace

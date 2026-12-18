@@ -191,10 +191,11 @@ class H3ImageModel(PixelModel):
         """
         dev = torch.device(self.device)
         x = latents.to(dev, self.dtype)
-        refs = [pad_to_patch(r.to(dev, self.dtype), PATCH_SIZE)[0] for r in _as_list(ref)]
 
-        self._refs = refs
-        self._c2s_refs = refs
+        # The patch pad is applied after any resampling: a zero-padded band
+        # is a hard edge, and a spectral crop smears it into the content.
+        self._c2s_refs = [r.to(dev, self.dtype) for r in _as_list(ref)]
+        self._refs = [pad_to_patch(r, PATCH_SIZE)[0] for r in self._c2s_refs]
         self._shift_ladder = False
         self._seed = params.seed
         self._cond_len = cond.cond.shape[1]
@@ -203,7 +204,7 @@ class H3ImageModel(PixelModel):
         self.on_c2s_grid((x.shape[-2], x.shape[-1]), x)
 
         self.start_kv_caches(
-            cacheable=bool(refs),
+            cacheable=bool(self._refs),
             has_uncond=params.guidance_scale > 1.0 and self._null_layout is not None,
         )
         return x
