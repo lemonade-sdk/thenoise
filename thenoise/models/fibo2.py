@@ -35,7 +35,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
-from thenoise.utils.c2s import C2SSupport
+from thenoise.utils.c2s import C2SSupport, spectral_downsample
 from thenoise.utils.image_tensor import cover_crop
 from thenoise.utils.lora_names import QKV, stacked
 from thenoise.utils.math import round_up
@@ -147,11 +147,13 @@ class Fibo2Model(PixelModel):
         dev = torch.device(self.device)
         x = latents.to(device=dev, dtype=self.dtype)
         self._refs = [r.to(device=dev, dtype=self.dtype) for r in ref or ()]
+        self._c2s_refs = self._refs
 
         self._c2s_contexts: Dict[str, torch.Tensor] = {
             "cond": cond.cond.to(device=dev, dtype=self.dtype)}
         if cond.null is not None:
             self._c2s_contexts["uncond"] = cond.null.to(device=dev, dtype=self.dtype)
+        self._c2s_full_grid = (x.shape[-2], x.shape[-1])
         self.on_c2s_grid((x.shape[-2], x.shape[-1]), x)
 
         self.start_kv_caches(
@@ -176,15 +178,37 @@ class Fibo2Model(PixelModel):
         self.dit.pe_embedder.store(branch, positions)
         return self.dit.gist_tokens(context)
 
+    def _grid_refs(self, grid: tuple[int, int]) -> list:
+        """The reference latents as they read at ``grid``.
+
+        Image and references share spatial axes starting at 0, and training
+        always saw them over the same extent: a target that walks half the
+        coordinates must see references over half the extent too, or every
+        token coordinate-matches the source's top-left region and the run
+        copies it. Resampling from the originals each move keeps the landing
+        step identical to a run that never left full resolution.
+        """
+        if not self._c2s_refs or tuple(grid) == self._c2s_full_grid:
+            return list(self._c2s_refs)
+        h0, w0 = self._c2s_full_grid
+        h, w = grid
+        return [spectral_downsample(
+            r, (max(1, round(r.shape[-2] * h / h0)),
+                max(1, round(r.shape[-1] * w / w0))),
+            preserve_amplitude=True)
+            for r in self._c2s_refs]
+
     def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
         """Rebuild both branches' rotary tables and gist for ``grid``.
 
         The ``[gist, image, references]`` rope table embeds the grid; a
         coarse-to-fine jump invalidates it. Rebuilt from the contexts and refs
-        prepare cached. The K/V buffers were sized against the old layout, so
-        the step landing on the new grid refills them.
+        prepare cached — the references rescaled with the grid. The K/V buffers
+        were sized against the old layout, so the step landing on the new grid
+        refills them.
         """
         height, width = grid
+        self._refs = self._grid_refs(grid)
         self.dit.pe_embedder.clear()
         self._branches: Dict[str, Tuple[torch.Tensor, torch.Tensor]] = {}
         for branch, context in self._c2s_contexts.items():
@@ -243,6 +267,7 @@ class Fibo2Model(PixelModel):
         self._branches = {}
         self._c2s_contexts = {}
         self._refs = []
+        self._c2s_refs = []
         return latents
 
     # ------------------------------------------------------------ editing

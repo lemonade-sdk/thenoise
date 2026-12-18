@@ -640,6 +640,8 @@ class TestWiredModels:
         model = object.__new__(Fibo2Model)
         ctx, neg = "cond-ctx", "neg"
         model._c2s_contexts = {"cond": ctx, "uncond": neg}
+        model._refs = model._c2s_refs = []
+        model._c2s_full_grid = (6, 4)
         calls = []
         model._prepare_branch = lambda branch, c, h, w: (
             calls.append((branch, c, h, w)) or f"table-{branch}")
@@ -703,6 +705,44 @@ class TestWiredModels:
         assert [key for key, _, _ in rope] == [None, "_neg"]
         assert rope[0][1] == (16, 1, 8, 16)
         assert rope[0][2] is True and rope[1][2] is False
+
+    def test_fibo2_references_ride_the_coarse_grid(self):
+        # Image and references share 0-based spatial axes: a coarse target
+        # with full-extent references coordinate-matches the source's
+        # top-left region, and the edit copies it (the reported artifact).
+        from types import SimpleNamespace
+        from thenoise.dit.fibo2.models import gist_count
+        from thenoise.models.fibo2 import Fibo2Model
+        model = object.__new__(Fibo2Model)
+        model.device = "cpu"
+        model.dtype = torch.float32
+        model.params = SimpleNamespace(max_gist_tokens=4)
+        gist = gist_count(3, 4)
+        stored = {}
+        refills = []
+        model.dit = SimpleNamespace(
+            pe_embedder=SimpleNamespace(
+                clear=lambda: None,
+                store=lambda name, pos, dtype=None: stored.__setitem__(name, pos)),
+            gist_tokens=lambda context: torch.zeros(2, 8),
+            blocks=[])
+        model.refill_kv_caches = lambda: refills.append(True)
+        model._c2s_contexts = {"cond": torch.zeros(1, 3, 8)}
+        ref = torch.randn(1, 4, 16, 16)
+        model._c2s_refs = [ref]
+        model._c2s_full_grid = (16, 16)
+        # a coarse park: the reference resamples to the grid ratio, and the
+        # table shrinks with it — gist 2 + 8*8 image + 8*8 ref tokens.
+        model.on_c2s_grid((8, 8), torch.zeros(1, 4, 8, 8))
+        assert model._refs[0].shape == (1, 4, 8, 8)
+        assert model._refs[0] is not ref          # resampled, originals intact
+        assert model._c2s_refs[0] is ref
+        assert stored["cond"].shape[1] == gist + 64 + 64
+        # landing: the originals again, byte-identical, as a run that never
+        # left full resolution.
+        model.on_c2s_grid((16, 16), torch.zeros(1, 4, 16, 16))
+        assert model._refs[0] is ref
+        assert stored["cond"].shape[1] == gist + 256 + 256
 
     def test_anima_and_krea2_share_the_qwen_spectrum(self):
         # One codec, one fit, one number — the corpus is identical by design.
