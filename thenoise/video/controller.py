@@ -198,25 +198,6 @@ class VideoPipelineController:
 
             schedule = run_schedule(model, params, spec.sigmas)
             segments = model.segments(params, schedule, spec.guidance_scale)
-            # The plan is indexed by the whole schedule: one walk per run, so
-            # multi-span models wait.
-            transition = None
-            if COARSE_PHASE in allowed():
-                support = model.c2s_support()
-                if support is None:
-                    logger.warning("coarse_phase permitted but model '%s' has no fitted "
-                                   "coarse schedule; running dense",
-                                   getattr(model, "name", model))
-                elif len(segments) > 1:
-                    logger.warning("coarse_phase permitted but '%s' splits its schedule "
-                                   "into %d spans; running dense",
-                                   getattr(model, "name", model), len(segments))
-                elif support.coarse_with_refs or not (ref[0] or ref[1]):
-                    view = model.c2s_view(params)
-                    transition = c2s.C2STransition(schedule_sigmas(schedule),
-                                                   view.target, support, params.seed,
-                                                   view=view,
-                                                   on_grid=model.on_c2s_grid)
             # One clock over the spans and whatever cleaning the passes run, so a clip
             # whose recipe is two spans still reports one schedule to completion.
             total_steps = sum(len(segment.steps) for segment in segments) + sum(
@@ -234,7 +215,25 @@ class VideoPipelineController:
                                       resident=(last.stage,), pixels=pixels)
             else:
                 latents = model.init_latents(params)
-                for segment in segments:
+                # The plan is prefix-stable, so the first span can host the whole
+                # coarse phase and land at full grid before any expert
+                # hand-off: it is built from that span's own steps, later
+                # spans run dense.
+                transition = None
+                if COARSE_PHASE in allowed():
+                    support = model.c2s_support()
+                    if support is None:
+                        logger.warning("coarse_phase permitted but model '%s' has no "
+                                       "fitted coarse schedule; running dense",
+                                       getattr(model, "name", model))
+                    elif support.coarse_with_refs or not (ref[0] or ref[1]):
+                        view = model.c2s_view(params)
+                        target = (view.target if view is not None
+                                  else tuple(latents.shape[-3:]))
+                        transition = c2s.C2STransition(
+                            schedule_sigmas(segments[0].steps), target, support,
+                            params.seed, view=view, on_grid=model.on_c2s_grid)
+                for index, segment in enumerate(segments):
                     def prepare(segment=segment):
                         nonlocal x, cond
                         cond = self._open_span(spec, segment, cond_raw)
@@ -256,7 +255,8 @@ class VideoPipelineController:
                     x = stages.run(
                         lambda: self._denoise(
                             x, segment, cond, params, token,
-                            progress, done, total_steps, transition,
+                            progress, done, total_steps,
+                            transition if index == 0 else None,
                         ),
                         resident=(segment.stage,),
                         pixels=pixels,

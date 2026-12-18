@@ -183,3 +183,63 @@ class TestH3VideoMoves:
         assert model._streams_.video == (4, 4, 24, 32)   # landed on the canvas
         _, sound = streams_full.split(x)
         assert torch.equal(sound, audio)                 # the sound never moved
+
+
+class TestWanMoves:
+    """Grid moves on the plain-5D walk: only the pinned condition is rebuilt."""
+
+    def _model(self, clip, full=(4, 12, 16)):
+        from thenoise.models.wan_video import Wan22Model
+        model = object.__new__(Wan22Model)
+        model.dtype = torch.float32
+        model.dit = SimpleNamespace(params=SimpleNamespace(patch_size=(1, 2, 2)))
+        model._clip = clip
+        model._c2s_clip = clip
+        model._c2s_full_grid = full
+        model._c2s_coarse = False
+        return model
+
+    def test_first_frame_rides_and_the_token_mask_follows(self):
+        from thenoise.models.wan_video import ClipReference
+        src = torch.randn(1, 4, 1, 12, 16)
+        model = self._model(ClipReference(first_frame=src,
+                                         timestep_mask=torch.ones(1, 4 * 6 * 8)))
+        model.on_c2s_grid((4, 6, 8), None)
+        assert model._c2s_coarse is True
+        assert model._clip.first_frame.shape == (1, 4, 1, 6, 8)
+        assert model._clip.timestep_mask.shape == (1, 4 * 3 * 4)
+        assert model._clip.timestep_mask[0, :12].eq(0).all()   # frame 0 pinned
+        assert model._clip.timestep_mask[0, 12:].eq(1).all()
+
+        model.on_c2s_grid((4, 12, 16), None)                   # landing
+        assert model._clip.first_frame is src
+        assert model._c2s_coarse is False
+
+    def test_channels_ride_whole(self):
+        from thenoise.models.wan_video import ClipReference
+        model = self._model(ClipReference(channels=torch.randn(1, 20, 4, 12, 16)))
+        src = model._clip.channels
+        model.on_c2s_grid((4, 10, 14), None)
+        assert model._clip.channels.shape == (1, 20, 4, 10, 14)
+        model.on_c2s_grid((4, 12, 16), None)
+        assert model._clip.channels is src
+
+    def test_a_run_without_a_reference_moves_untouched(self):
+        model = self._model(None)
+        model.on_c2s_grid((4, 6, 8), None)
+        assert model._clip is None
+        assert model._c2s_coarse is True
+
+    def test_a_first_span_plan_is_the_whole_plan_prefix(self):
+        # The controller hosts the coarse phase in the first expert's span;
+        # that only means the same thing if grids depend on no future sigma.
+        sigmas = [1.0 - i / 20 for i in range(21)]
+        support = SUPPORT
+        full = c2s.coarse_grids(sigmas, (4, 64, 64), support.spectrum,
+                                support.delta,
+                                spatial_align=support.spatial_align)
+        head = c2s.coarse_grids(sigmas[:11], (4, 64, 64), support.spectrum,
+                                support.delta,
+                                spatial_align=support.spatial_align)
+        assert len(set(full)) > 1
+        assert head == full[:10]
