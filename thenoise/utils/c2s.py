@@ -597,6 +597,13 @@ class C2SSupport:
     A spectrum fitted for another engine's VAE or token domain is not a
     measurement of this one; a model that reports one without a refit says so
     where the preset lives.
+
+    ``coarse_with_refs`` is False for models whose references are
+    content-addressed rather than coordinate-bound — their own sizing rule
+    decouples reference extent from the canvas, so training never paired a
+    small canvas with a proportionally small reference and no resampled
+    coarse-phase reference is in-distribution. Those models run edits dense;
+    text-to-image keeps the coarse phase.
     """
 
     spectrum: Spectrum
@@ -604,6 +611,7 @@ class C2SSupport:
     min_spatial_scale: float = 0.5
     spatial_align: int = 2
     name: str = ""
+    coarse_with_refs: bool = True
 
 
 @dataclass(frozen=True)

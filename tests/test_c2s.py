@@ -674,6 +674,8 @@ class TestWiredModels:
         assert (support.spectrum.A_sp, support.spectrum.beta_sp) == (127.16, 1.987)
         assert support.name == "h3_image"
         assert support.spatial_align == PATCH_SIZE[1]
+        # Content-addressed references: edits must stay off the coarse ladder.
+        assert support.coarse_with_refs is False
         built, cleared = [], []
         model.dit = SimpleNamespace(
             pe_embedder=SimpleNamespace(clear=lambda: cleared.append(True)),

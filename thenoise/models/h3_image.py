@@ -215,8 +215,14 @@ class H3ImageModel(PixelModel):
         # so the identity fit frame is exact; coarse grids stay divisible by
         # the DiT's patch.
         # PATCH_SIZE is the (t, h, w) patch; coarse grids divide spatially.
+        # References are content-addressed: the short-edge sizing band
+        # (1024–2048 px) decouples them from the canvas, so training never
+        # paired a small canvas with a proportionally small reference, and
+        # every resampled coarse-phase reference reads out-of-distribution —
+        # the model recomposes from the prompt instead of editing. Edits run
+        # dense; text-to-image keeps the coarse phase.
         return C2SSupport(Spectrum(A_sp=127.16, beta_sp=1.987), name="h3_image",
-                          spatial_align=PATCH_SIZE[1])
+                          spatial_align=PATCH_SIZE[1], coarse_with_refs=False)
 
     def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
         """Rebuild the branch layouts, rope tables and references for ``grid``.
