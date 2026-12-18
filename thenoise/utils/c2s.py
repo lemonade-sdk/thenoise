@@ -324,15 +324,36 @@ def _changed(x: torch.Tensor, target: tuple[int, ...]) -> list[tuple[int, int]]:
     return [(d, tgt) for d, tgt in zip(dims, target) if x.shape[d] != tgt]
 
 
-def spectral_downsample(x: torch.Tensor, target: tuple[int, ...], *,
-                        preserve_amplitude: bool = False) -> torch.Tensor:
+def _keep_amplitude(src: torch.Tensor, out: torch.Tensor) -> torch.Tensor:
+    """Affinely rescale a resample so its per-slice mean and std match the source's.
+
+    A DCT crop/pad preserves coefficients, so clean content rides the area
+    ratio while noise variance stays put; a native VAE encode keeps ~unit
+    statistics at any resolution. Resampled conditioning latents therefore
+    renormalize per trailing slice (any leading channel/frame axis keeps its
+    own) — mean too, so a constant slice (a solid backdrop) survives exactly
+    where a bare std ratio would zero it.
+    """
+    s = src.float()
+    o = out.float()
+    dims = (-2, -1)
+    ratio = s.std(dim=dims, keepdim=True) / o.std(dim=dims, keepdim=True).clamp_min(1e-6)
+    ratio = ratio.nan_to_num(1.0)
+    return ((o - o.mean(dim=dims, keepdim=True)) * ratio
+            + s.mean(dim=dims, keepdim=True)).to(out.dtype)
+
+
+def spectral_downsample(x: torch.Tensor, target: tuple[int, ...]) -> torch.Tensor:
     """Crop the DCT spectrum: keep the low band that survives the shrink.
 
     ``target`` addresses the trailing latent dims (``(T, H, W)`` for 5D, ``(H, W)``
     for 4D) and must not exceed the current size anywhere. Unchanged dims are
     never transformed, so a locked axis has zero cross-frame leakage.
-    ``preserve_amplitude`` scales by ``sqrt(n_new/n_old)`` — for clean conditioning
-    latents, not for the noise-carrying stream, whose variance is the point.
+
+    The crop shifts per-token variance on natural signals (~1.25x at half
+    scale), which suits the noise-carrying stream — it is re-noised every
+    step anyway. Clean conditioning must keep native amplitude; see
+    :func:`grid_refs`.
     """
     changed = _changed(x, target)
     if not changed:
@@ -344,10 +365,6 @@ def spectral_downsample(x: torch.Tensor, target: tuple[int, ...], *,
     for d, tgt in changed:
         spec = _crop(spec, d, tgt)
     out = _dct_nd(spec, dims, inverse=True)
-    if preserve_amplitude:
-        n_old = math.prod(x.shape[d] for d in dims)
-        n_new = math.prod(tgt for _, tgt in changed)
-        out = out * math.sqrt(n_new / max(1, n_old))
     return out.to(x.dtype)
 
 
@@ -364,6 +381,15 @@ def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
     latents and reads as a run that never left full resolution. ``align``
     keeps reference dims divisible by the patch a trunk patchifies them by.
     A run without references (``None``) passes through as one.
+
+    The resample renormalizes each reference to its own per-channel amplitude
+    at the full grid. A plain DCT crop shifts per-token variance (~1.25x at
+    half scale on a 1/f signal; amplitude-preserving scaling lands near 0.6x),
+    while a native VAE encode keeps unit-Gaussian statistics at any resolution
+    — the resolution-stability one ``A_sp`` per VAE assumes. Off-amplitude
+    references read as weak conditioning to a confidence-weighted reader (h3
+    composes from the prompt instead of the reference); with renormalization
+    the geometry follows the grid and the amplitude stays native.
     """
     if not refs:
         return refs
@@ -378,14 +404,16 @@ def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
             return max(align, round(v / align) * align)
         return max(1, round(v))
 
-    return [spectral_downsample(
-        r, (scaled(r.shape[-2], h, h0), scaled(r.shape[-1], w, w0)),
-        preserve_amplitude=True)
-        for r in refs]
+    out = []
+    for r in refs:
+        resampled = spectral_downsample(
+            r, (scaled(r.shape[-2], h, h0), scaled(r.shape[-1], w, w0)))
+        out.append(_keep_amplitude(r, resampled))
+    return out
 
 
 def spectral_upsample(x: torch.Tensor, target: tuple[int, ...]) -> torch.Tensor:
-    """Amplitude-preserving zero-pad of the DCT spectrum (previews, keyframes).
+    """Zero-pad of the DCT spectrum at native amplitude (previews, keyframes).
 
     Not for the noisy stream — that needs :func:`spectral_noise_expansion` so the
     added band is noise, not a hole.
@@ -399,10 +427,7 @@ def spectral_upsample(x: torch.Tensor, target: tuple[int, ...]) -> torch.Tensor:
     spec = _dct_nd(x.float(), dims)
     for d, tgt in changed:
         spec = _pad(spec, d, tgt)
-    n_old = math.prod(x.shape[d] for d in dims)
-    n_new = math.prod(tgt for _, tgt in changed)
-    return (_dct_nd(spec, dims, inverse=True)
-            * math.sqrt(n_new / max(1, n_old))).to(x.dtype)
+    return _keep_amplitude(x, _dct_nd(spec, dims, inverse=True))
 
 
 def spectral_noise_expansion(

@@ -218,30 +218,35 @@ def _bandlimited(b, c, coarse, fine, seed=0):
 
 
 class TestSpectralTransitions:
-    def test_down_up_roundtrip(self):
-        """Down then amplitude-up must return a bandlimited latent exactly.
+    def test_down_up_roundtrip_on_true_lowpass(self):
+        """Down then up must return a DCT-lowpass latent at native amplitude.
 
-        The amplitude flag matters: an orthonormal DCT reinterpreted on the
-        smaller grid scales a smooth signal's amplitude by sqrt(n_old/n_new) —
-        unit-variance-preservation (for noise) and amplitude-preservation (for
-        clean latents) are different transforms, not conventions.
+        The signal is low-pass by construction (:func:`spectral_upsample` of a
+        coarse field), so the crop keeps every coefficient; what the roundtrip
+        must recover is the content at the input's std — clean-latent
+        amplitude is the renormalization's job, not the crop's.
         """
-        x = _bandlimited(1, 2, (4, 6), (8, 12))
-        small = c2s.spectral_downsample(x, (4, 6), preserve_amplitude=True)
-        back = c2s.spectral_upsample(small, (8, 12))
-        assert back == pytest.approx(x, abs=1e-4)
+        small = torch.randn(1, 2, 4, 6, generator=torch.Generator().manual_seed(3))
+        x = c2s.spectral_upsample(small, (8, 12))
+        coarse = c2s.spectral_downsample(x, (4, 6))
+        back = c2s.spectral_upsample(coarse, (8, 12))
+        assert back.shape == x.shape
+        # Each resample keeps ITS OWN input's std; the crop rides the area
+        # ratio, so the roundtrip amplitude is the coarse latent's.
+        assert back.std().item() == pytest.approx(coarse.std().item(), rel=0.02)
+        corr = torch.nn.functional.cosine_similarity(
+            back.flatten()[None], x.flatten()[None])
+        assert corr.item() > 0.999
+
+    def test_upsample_preserves_constant_fields(self):
+        x = torch.full((1, 4, 16, 16), 6.0)
+        assert c2s.spectral_upsample(x, (32, 32)) == pytest.approx(6.0)
 
     def test_downsample_preserves_noise_variance(self):
         g = torch.Generator().manual_seed(1)
         x = torch.randn(8, 8, 32, 32, generator=g)
         small = c2s.spectral_downsample(x, (12, 12))
         assert small.var().item() == pytest.approx(1.0, rel=0.05)
-
-    def test_preserve_amplitude_scales_exactly(self):
-        x = torch.randn(1, 1, 16, 16)
-        a = c2s.spectral_downsample(x, (8, 8))
-        b = c2s.spectral_downsample(x, (8, 8), preserve_amplitude=True)
-        assert b == pytest.approx(a * math.sqrt((8 * 8) / (16 * 16)))
 
     def test_crop_scales_constant_fields_by_sqrt_area_ratio(self):
         # Coefficient-preserving crops keep coefficient values and swap bases,
@@ -913,6 +918,56 @@ class TestWiredModels:
                             torch.device("cpu"))
         grown.write(torch.randn(1, 2, 40, 4), torch.randn(1, 2, 40, 4))
         assert kv.get(("block", 0), 40).capacity == 40
+
+
+class TestGridRefs:
+    """References riding the coarse grid (edits across the image models)."""
+
+    @staticmethod
+    def _natural(b, c, h, w, seed=7):
+        gen = torch.Generator().manual_seed(seed)
+        x = torch.randn(b, c, h, w, generator=gen)
+        return torch.nn.functional.avg_pool2d(x, 3, stride=1, padding=1)
+
+    def test_resampled_to_half_grid(self):
+        refs = [self._natural(1, 4, 32, 32), self._natural(1, 4, 32, 16)]
+        out = c2s.grid_refs(refs, (32, 32), (16, 16))
+        assert [tuple(r.shape) for r in out] == [(1, 4, 16, 16), (1, 4, 16, 8)]
+
+    def test_landing_returns_the_original_objects(self):
+        refs = [self._natural(1, 4, 16, 16)]
+        assert c2s.grid_refs(refs, (16, 16), (16, 16))[0] is refs[0]
+
+    def test_none_passes_through(self):
+        assert c2s.grid_refs(None, (16, 16), (8, 8)) is None
+        assert c2s.grid_refs([], (16, 16), (8, 8)) == []
+
+    def test_align_to_the_patch(self):
+        # A trunk that patchifies references (h3) needs even ref dims.
+        refs = [self._natural(1, 4, 48, 48)]
+        for grid in [(21, 21), (22, 22), (43, 22)]:
+            out = c2s.grid_refs(refs, (48, 48), grid, align=2)[0]
+            assert out.shape[-2] % 2 == 0 and out.shape[-1] % 2 == 0
+            assert out.shape[-2] >= 2 and out.shape[-1] >= 2
+
+    def test_keeps_native_amplitude(self):
+        # A native VAE encode is calibrated near unit statistics at any
+        # resolution; a resampled reference must keep its per-channel
+        # amplitude, or a confidence-weighted reader treats it as weak
+        # conditioning and composes from the prompt instead.
+        ref = self._natural(1, 6, 64, 48)
+        out = c2s.grid_refs([ref], (64, 48), (32, 24))[0]
+        base = ref.float().std(dim=(-2, -1))
+        got = out.float().std(dim=(-2, -1))
+        assert torch.allclose(got, base, rtol=0.02)
+
+    def test_renormalization_keeps_content(self):
+        ref = self._natural(2, 3, 48, 48)
+        out = c2s.grid_refs([ref], (48, 48), (24, 24))[0]
+        coarse = c2s.spectral_downsample(ref.float(), (24, 24))
+        for o, c in zip(out.float().flatten(2), coarse.flatten(2)):
+            corr = torch.nn.functional.cosine_similarity(o, c)
+            assert (corr > 0.99).all()
 
 
 @cuda_only
