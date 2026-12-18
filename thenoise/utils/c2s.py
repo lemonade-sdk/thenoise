@@ -351,6 +351,29 @@ def spectral_downsample(x: torch.Tensor, target: tuple[int, ...], *,
     return out.to(x.dtype)
 
 
+def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
+              grid: Sequence[int]) -> list:
+    """Conditioning references resampled to the scale of ``grid``.
+
+    Reference streams share the target's spatial axes starting at 0, and
+    training always saw them over one extent: a target walking half the
+    coordinates with full-extent references means every token
+    coordinate-matches a corner of the source — edits copy it, or their
+    conditioning smears off-register and textures smooth. Resampling always
+    derives from the originals, so the landing step hands back the untouched
+    latents and reads as a run that never left full resolution.
+    """
+    if not refs or tuple(grid) == tuple(full_grid):
+        return list(refs)
+    h0, w0 = full_grid
+    h, w = grid
+    return [spectral_downsample(
+        r, (max(1, round(r.shape[-2] * h / h0)),
+            max(1, round(r.shape[-1] * w / w0))),
+        preserve_amplitude=True)
+        for r in refs]
+
+
 def spectral_upsample(x: torch.Tensor, target: tuple[int, ...]) -> torch.Tensor:
     """Amplitude-preserving zero-pad of the DCT spectrum (previews, keyframes).
 

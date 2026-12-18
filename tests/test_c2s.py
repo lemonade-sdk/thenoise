@@ -671,12 +671,22 @@ class TestWiredModels:
             prepare_rope=lambda layout, dtype, name="cond": built.append((name, layout)))
         model._cond_len = 4
         model._null_len = 2
-        model._ref_shapes = [(6, 8)]
+        model._c2s_refs = []
+        model._c2s_full_grid = (16, 24)
+        refills = []
+        model.refill_kv_caches = lambda: refills.append(True)
         model.on_c2s_grid((16, 24), torch.zeros(1, 16, 16, 24))
         assert [name for name, _ in built] == ["cond", "uncond"]
         assert cleared == [True]
+        assert refills == [True]                # cached ref keys re-anchor per move
         assert built[0][1].latents == (1, 16, 24)
-        assert built[0][1].seq_len > 4          # text, target and ref spans coexist
+        assert built[0][1].seq_len > 4          # text and target spans coexist
+        # references ride the grid: at half height the reference plane halves
+        ref = torch.randn(1, 16, 16, 24)
+        model._c2s_refs = [ref]
+        model.on_c2s_grid((8, 24), torch.zeros(1, 16, 8, 24))
+        assert model._refs[0].shape == (1, 16, 8, 24)
+        assert model._c2s_refs[0] is ref        # originals kept for the landing
 
     def test_ming_image_view_and_rope_follow_the_grid(self):
         from types import SimpleNamespace

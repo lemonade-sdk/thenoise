@@ -33,7 +33,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.samplers import Step, sigma_ladder
-from thenoise.utils.c2s import C2SSupport, Spectrum
+from thenoise.utils.c2s import C2SSupport, Spectrum, grid_refs
 from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS, KVCACHE, SPARSE_ATTENTION
 from thenoise.utils.sol_attention import routing_unavailable
 from thenoise.upscale import UpscalerSpec
@@ -194,11 +194,12 @@ class H3ImageModel(PixelModel):
         refs = [pad_to_patch(r.to(dev, self.dtype), PATCH_SIZE)[0] for r in _as_list(ref)]
 
         self._refs = refs
+        self._c2s_refs = refs
         self._shift_ladder = False
         self._seed = params.seed
         self._cond_len = cond.cond.shape[1]
         self._null_len = None if cond.null is None else cond.null.shape[1]
-        self._ref_shapes = [(r.shape[-2], r.shape[-1]) for r in refs]
+        self._c2s_full_grid = (x.shape[-2], x.shape[-1])
         self.on_c2s_grid((x.shape[-2], x.shape[-1]), x)
 
         self.start_kv_caches(
@@ -217,25 +218,32 @@ class H3ImageModel(PixelModel):
                           spatial_align=PATCH_SIZE[1])
 
     def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
-        """Rebuild the branch layouts and rope tables for ``grid``.
+        """Rebuild the branch layouts, rope tables and references for ``grid``.
 
         The target's spans and coordinates sit inside both, and the reference
-        K/V cached against those positions goes stale with them — the run loop
-        refills after every move.
+        planes share the target's spatial axes: they ride the grid or the
+        conditioning reads off-register and textures smooth. Refilling the K/V
+        buffers re-anchors the cached reference keys to the new table.
         """
+        self._refs = [pad_to_patch(r, PATCH_SIZE)[0]
+                      for r in grid_refs(self._c2s_refs, self._c2s_full_grid,
+                                         grid)]
+        ref_shapes = [(r.shape[-2], r.shape[-1]) for r in self._refs]
         self._layout = Layout.image(self._cond_len, grid[0], grid[1],
-                                    self._ref_shapes)
+                                    ref_shapes)
         self._null_layout = (
             None if self._null_len is None
-            else Layout.image(self._null_len, grid[0], grid[1], self._ref_shapes))
+            else Layout.image(self._null_len, grid[0], grid[1], ref_shapes))
         self.dit.pe_embedder.clear()
         self.dit.prepare_rope(self._layout, self.dtype)
         if self._null_layout is not None:
             self.dit.prepare_rope(self._null_layout, self.dtype, name="uncond")
+        self.refill_kv_caches()
 
     def finalize_latent(self, latents: torch.Tensor, params: SamplingParams) -> torch.Tensor:
         self.end_kv_caches()
         self.dit.pe_embedder.clear()
+        self._c2s_refs = []
         return latents
 
     def begin_sampling(self, schedule: List[Step]) -> None:
