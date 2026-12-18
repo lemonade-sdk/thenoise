@@ -32,6 +32,7 @@ from .h3 import (
 )
 from .wan22 import AutoencoderKLWan22, load_wan22_vae
 from .wan_video import AutoencoderKLWanVideo, load_wan_video_vae
+from .ltx_video import load_ltx_video_vae
 
 __all__ = [
     "AutoencoderKLQwenImage",
@@ -58,4 +59,5 @@ __all__ = [
     "load_wan22_vae",
     "AutoencoderKLWanVideo",
     "load_wan_video_vae",
+    "load_ltx_video_vae",
 ]

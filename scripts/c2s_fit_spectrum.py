@@ -61,8 +61,10 @@ MODELS = {
     "zimage": ("thenoise.models.zimage", "ZImageModel", "load_flux_vae"),
     "ming_image": ("thenoise.models.ming_image", "MingImageModel", "load_ming_vae"),
     "h3_image": ("thenoise.models.h3_image", "H3ImageModel", "load_h3_image_vae"),
-    "h3_video": ("thenoise.models.h3_video", "H3VideoModel", "load_h3_video_vae"),
+    "h3_video": ("thenoise.models.h3_video", "H3VideoModel",
+                 "load_h3_video_family_vae"),
     "wan_video": ("thenoise.models.wan_video", "Wan22Model", "load_wan_video_vae"),
+    "ltx_video": ("thenoise.models.ltx_video", "LTXVideo", "load_ltx_video_vae"),
 }
 
 
@@ -236,7 +238,8 @@ def main() -> None:
             "engine never encodes pixels for it. Fit needs an encoder-side "
             "route (e.g. diffusers AutoencoderKL from the same file with the "
             "class's shift/scale factors applied).")
-    stride = int(getattr(vae, "spatial_compression", 8))
+    stride = int(getattr(vae, "spatial_compression", 0)
+                 or getattr(vae, "spatial_compression_ratio", 8))
     rgba = int(getattr(vae, "input_channels", 3)) == 4
     print(f"model: {args.model} ({loader_name}, stride {stride}"
           + (", RGBA encoder" if rgba else "") + ")")
