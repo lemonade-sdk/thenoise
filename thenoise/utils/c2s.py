@@ -382,16 +382,14 @@ def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
     keeps reference dims divisible by the patch a trunk patchifies them by.
     A run without references (``None``) passes through as one.
 
-    The resample is a plain average pool, not the DCT crop the noise stream
-    uses: refs should look like a native encode of a downscaled image, and a
-    positive-kernel box filter is what a camera-side downscale is. The DCT
-    crop's negative lobes ring off strong subject edges (Gibbs), and a
-    soft-attention reference reader paints those ripples into the areas around
-    the subject — the coarse-edit textures h3 degraded over, worst on the
-    high-contrast portrait that exposed it. Average pooling also drops the
-    content amplitude, so the result is renormalized to the source's per-slice
-    mean and std (see :func:`_keep_amplitude`): geometry follows the grid,
-    amplitude stays native.
+    The resample is the DCT crop, renormalized to the source's per-slice mean
+    and std (see :func:`_keep_amplitude`): geometry follows the grid, amplitude
+    stays native. The crop is coefficient-discard — a sharp cutoff — so it
+    cannot alias; the sharp edges that survive it ring mildly (Gibbs). A box
+    filter instead leaves above-Nyquist content folded into the coarse grid as
+    spurious low-frequency ghosts, which content-addressed reference readers
+    paint verbatim (the qi21 8MP double-exposure) — ringing is the lesser evil
+    for conditioning latents; only a preview wants the box.
     """
     if not refs:
         return refs
@@ -408,10 +406,9 @@ def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
 
     out = []
     for r in refs:
-        target = (scaled(r.shape[-2], h, h0), scaled(r.shape[-1], w, w0))
-        flat = r.float().reshape(-1, 1, r.shape[-2], r.shape[-1])
-        pooled = torch.nn.functional.adaptive_avg_pool2d(flat, target)
-        out.append(_keep_amplitude(r, pooled.reshape(r.shape[:-2] + target)))
+        resampled = spectral_downsample(
+            r, (scaled(r.shape[-2], h, h0), scaled(r.shape[-1], w, w0)))
+        out.append(_keep_amplitude(r, resampled))
     return out
 
 

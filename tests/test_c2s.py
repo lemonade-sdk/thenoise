@@ -964,9 +964,9 @@ class TestGridRefs:
     def test_renormalization_keeps_content(self):
         ref = self._natural(2, 3, 48, 48)
         out = c2s.grid_refs([ref], (48, 48), (24, 24))[0]
-        pooled = torch.nn.functional.adaptive_avg_pool2d(ref.float(), (24, 24))
+        coarse = c2s.spectral_downsample(ref.float(), (24, 24))
         corr = torch.nn.functional.cosine_similarity(
-            out.float().flatten(2), pooled.flatten(2), dim=-1)
+            out.float().flatten(2), coarse.flatten(2), dim=-1)
         assert (corr > 0.999).all()
 
     def test_dtype_follows_the_reference(self):
@@ -975,17 +975,19 @@ class TestGridRefs:
         ref = self._natural(1, 3, 32, 32).to(torch.bfloat16)
         assert c2s.grid_refs([ref], (32, 32), (16, 16))[0].dtype == torch.bfloat16
 
-    def test_pool_does_not_ring_off_edges(self):
-        # A DCT crop undershoots before and overshoots after a hard edge
-        # (Gibbs); a soft-attention reference reader paints those ripples
-        # into the areas around the subject. A box filter cannot leave the
-        # source's value range.
-        x = torch.zeros(1, 1, 64, 64)
-        x[..., 32:] = 1.0
-        out = c2s.grid_refs([x], (64, 64), (16, 16))[0]
-        assert out.min() >= -1e-6 and out.max() <= 1.0 + 1e-6
-        edge = c2s.spectral_downsample(x, (16, 16))
-        assert edge.min() < -1e-3
+    def test_resample_does_not_alias(self):
+        # Content above the target grid's Nyquist must be discarded, not
+        # folded into it: a box filter leaves it as spurious low-frequency
+        # ghosts — the qi21 8MP double-exposure — while the coefficient-
+        # discarding DCT crop drops it outright. The crop's mild ringing off
+        # hard edges (Gibbs) is accepted; aliased copies are not.
+        j = torch.arange(64, dtype=torch.float32) + 0.5  # DCT-II basis phase
+        x = torch.cos(math.pi * 32 * j / 64).expand(1, 1, 64, 64)
+        crop = c2s.spectral_downsample(x, (22, 22))
+        pooled = torch.nn.functional.adaptive_avg_pool2d(x, (22, 22))
+        assert x.std() > 0.3
+        assert crop.std() < 0.01
+        assert pooled.std() > 0.05  # the ghost the crop prevents
 
 
 @cuda_only
