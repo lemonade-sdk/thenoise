@@ -446,12 +446,10 @@ class PipelineController:
                 logger.warning("coarse_phase permitted but model '%s' has no fitted "
                                "coarse schedule; running dense",
                                getattr(model, "name", model))
-            elif ref_latents is not None and not support.coarse_with_refs:
-                # Content-addressed references have no in-distribution coarse
-                # form (see C2SSupport): edits run dense, t2i keeps the phase.
-                logger.debug("coarse phase skipped over %d references for '%s'",
-                             len(ref_latents), getattr(model, "name", model))
-            else:
+            elif ref_latents is None or support.coarse_with_refs:
+                # A model whose references are content-addressed
+                # (coarse_with_refs=False, see C2SSupport) runs edits dense;
+                # text-to-image keeps the phase.
                 view = model.c2s_view(params)
                 target = (view.target if view is not None
                           else tuple(latents.shape[-2:]))
