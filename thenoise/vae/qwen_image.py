@@ -27,6 +27,7 @@ import torch.nn as nn
 import numpy as np
 
 from thenoise.utils.attention import single_head_attention
+from thenoise.utils.c2s import Spectrum
 from thenoise.utils.loader import load_codec
 from thenoise.utils.safetensors import Header, Signature
 from thenoise.vae.fused import image_elems, strip_apply, strip_down
@@ -793,6 +794,8 @@ QWEN_CODEC_SIGNATURE = Signature("Qwen-Image family codec", keys=(
     "post_quant_conv.weight",
     "decoder.conv_in.weight",
 ))
+
+QWEN_IMAGE_VAE_SPECTRUM = Spectrum(A_sp=154.24, beta_sp=2.114)
 
 
 def load_qwen_vae(

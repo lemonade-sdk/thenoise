@@ -18,11 +18,14 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
+from thenoise.utils.c2s import C2SSupport, C2SView
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.lora_names import Alias
 from thenoise.utils.math import round_up
+from thenoise.utils.optimizations import COARSE_PHASE
 from thenoise.utils.safetensors import Signature
 from thenoise.vae import load_qwen_vae
+from thenoise.vae.qwen_image import QWEN_IMAGE_VAE_SPECTRUM
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +50,10 @@ _DIFFUSERS_LAYERS = (
 
 class Krea2Model(PixelModel):
     name = "krea2"
+
+    #: Coarse early steps are on offer: fitted on the Qwen-Image codec anima
+    #: shares, awaiting validation on hardware.
+    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     #: The μ the distilled checkpoint was trained at, which is how the release states it;
     #: the wire's field is linear, so the declaration below is its exponential.
@@ -181,32 +188,71 @@ class Krea2Model(PixelModel):
         cond: Conditioning,
         params: SamplingParams,
     ) -> torch.Tensor:
-        """Patchify the canonical latent and build pos/mask for the DiT, ONCE.
+        """Patchify the canonical latent; pos and mask are built by on_c2s_grid.
 
-        The resulting tokens, positions and masks are stashed on the instance so the
-        per-step ``denoise_step`` stays a pure DiT forward. Safe under the lock.
+        The tokens are the walk tensor; positions and mask are grid-derived and
+        stashed for the per-step ``denoise_step``, a pure DiT forward. Safe
+        under the lock.
         """
         dev = torch.device(self.device)
         patch = self.dit.config.patch
-
-        self.dit.posemb.clear()
-
-        txt = cond.cond.to(device=dev, dtype=self.dtype)
-        txtmask = cond.cond_mask.to(device=dev)
-        img, pos, mask = prepare(latents, txt.shape[1], patch, txtmask)
-        self.dit.posemb.store("cond", pos, dtype=self.dtype)
-        self._txt, self._mask = txt, mask
-
+        self._patch = patch
+        self._txt = cond.cond.to(device=dev, dtype=self.dtype)
+        self._txtmask = cond.cond_mask.to(device=dev)
         if cond.null is not None:
-            untxt = cond.null.to(device=dev, dtype=self.dtype)
-            untxtmask = cond.null_mask.to(device=dev)
-            _, unpos, unmask = prepare(latents, untxt.shape[1], patch, untxtmask)
-            self.dit.posemb.store("uncond", unpos, dtype=self.dtype)
-            self._untxt, self._unmask = untxt, unmask
+            self._untxt = cond.null.to(device=dev, dtype=self.dtype)
+            self._untxtmask = cond.null_mask.to(device=dev)
         else:
-            self._untxt = self._unmask = None
-
+            self._untxt = self._untxtmask = None
+        img = rearrange(latents, "b c (h ph) (w pw) -> b (h w) (c ph pw)",
+                        ph=patch, pw=patch)
+        self.on_c2s_grid((latents.shape[-2], latents.shape[-1]), img)
         return img
+
+    def c2s_support(self) -> C2SSupport:
+        # The codec's spectrum, shared with anima; krea2 patchifies the same
+        # unscaled canonical stream, so the canvas is the identity fit frame.
+        # Coarse grids stay divisible by the patch the DiT unpatchifies by.
+        return C2SSupport(QWEN_IMAGE_VAE_SPECTRUM, name="krea2",
+                          spatial_align=self.dit.config.patch)
+
+    def c2s_view(self, params: SamplingParams) -> C2SView:
+        """The walk carries patchified tokens; the resampled field is the
+        canonical latent, so the bridge un-patchifies and re-patchifies.
+        """
+        comp = self.vae.spatial_compression
+        patch = self.dit.config.patch
+        target = (params.height // comp, params.width // comp)
+
+        def to_canvas(x, grid):
+            h, w = grid[0] // patch, grid[1] // patch
+            return rearrange(x, "b (h w) (c ph pw) -> b c (h ph) (w pw)",
+                             h=h, w=w, ph=patch, pw=patch)
+
+        def to_frame(canvas):
+            return rearrange(canvas, "b c (h ph) (w pw) -> b (h w) (c ph pw)",
+                             ph=patch, pw=patch)
+
+        return C2SView(target, to_canvas, to_frame)
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild the position/mask pair for ``grid``: image tokens lead the
+        sequence, so a jump changes both their count and the mask width. The
+        text mask is stashed; the image mask is all-valid, sized to the grid.
+        """
+        canvas = rearrange(x, "b (h w) (c ph pw) -> b c (h ph) (w pw)",
+                           h=grid[0] // self._patch, w=grid[1] // self._patch,
+                           ph=self._patch, pw=self._patch)
+        self.dit.posemb.clear()
+        _, pos, mask = prepare(canvas, self._txt.shape[1], self._patch,
+                               self._txtmask)
+        self.dit.posemb.store("cond", pos, dtype=self.dtype)
+        self._mask = mask
+        if self._untxt is not None:
+            _, unpos, unmask = prepare(canvas, self._untxt.shape[1],
+                                       self._patch, self._untxtmask)
+            self.dit.posemb.store("uncond", unpos, dtype=self.dtype)
+            self._unmask = unmask
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         patch = self.dit.config.patch
