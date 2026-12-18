@@ -8,9 +8,8 @@ B.1), and prints the ``Spectrum`` the model's ``c2s_support`` should state.
 Pool ring samples across sizes and corpora: frequency is measured in whole
 cycles per grid, so a 512x512 and a 1536x1532 image contribute to one law.
 
-A clip contributes one ring sample per latent frame: the coarse transition
-walks the spatial axes only, so the law it steers is the spatial one, and
-the temporal codec's own statistics enter through those frames.
+A clip contributes one ring sample per latent frame: the transition walks the
+spatial axes only, and the temporal codec speaks through those frames.
 
 The DiT and text encoder are never loaded — the spectrum is a property of the
 VAE's latents and the model's frame transform, so only ``--vae`` is needed.
@@ -118,9 +117,8 @@ def load_clip(path: Path, max_pixels: int, multiple: int, cap_frames: int,
               ratio: int, rng: random.Random) -> torch.Tensor | None:
     """A contiguous window of the clip as ``[1, 3, F, H, W]`` in ``[-1, 1]``.
 
-    A temporal codec needs a whole clip, and its statistics are the fit's,
-    so a window is cut at the codec's own length (``snap_window``) from a
-    random point rather than assembled across the file.
+    A temporal codec needs whole clips, so the window is contiguous, snapped
+    to ``1 mod ratio``, and cut from a random point.
     """
     import av
     try:

@@ -162,8 +162,7 @@ class H3VideoModel(VideoModel):
         "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION),
     }
 
-    #: Coarse early steps are on offer: the spectrum is the image codec's
-    #: until the video corpus fit lands, and the grid moves await hardware.
+    #: Coarse early steps are on offer: spectrum provisional, moves unvalidated.
     EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     CAPABILITIES = {**VideoModel.CAPABILITIES,
@@ -466,8 +465,8 @@ class H3VideoModel(VideoModel):
         self._keyframes = [one.to(dev, self.dtype) for one in [*video_rows, *ahead_video]]
         self._condition_audio = [one.to(dev, self.dtype)
                                  for one in [*sound_rows, *ahead_sound]]
-        # What a coarse-to-fine move rebuilds from: the reference originals,
-        # so every grid derives from them rather than from the last resample.
+        # A coarse-to-fine move rebuilds from these originals, never from a
+        # previous resample.
         self._c2s_refs = self._keyframes
         self._c2s_pinned_videos = len(video_rows)
         self._c2s_layout_args = (pinned, ahead, cond.cond.shape[1],
@@ -571,6 +570,7 @@ class H3VideoModel(VideoModel):
             context, layout, self._keyframes, audio_conditions=self._condition_audio,
             tags=tags, seed=self._seed,
             sample_sigmas=self._sample_sigmas, rope=rope,
+            dense=self._c2s_coarse,
         )
         if refining:
             return streams.join(video_velocity.float(), torch.zeros_like(carried))
@@ -586,21 +586,18 @@ class H3VideoModel(VideoModel):
 
     # ------------------------------------------------------------ coarse phase
     def c2s_support(self) -> C2SSupport:
-        # Provisional: the h3 image-codec fit, pending this codec's own clip
-        # fit (scripts/c2s_fit_spectrum.py --model h3_video).
-        # The frame axis never moves: the temporal spectrum is near-white, and
-        # the audio stream has no coarse form and passes through each move
-        # whole. Pinned keyframes are frames of the clip, so they ride the
-        # canvas; the disjoint conditions ahead of the timeline arrive at their
-        # own extent and stay native, as the packing already reads them.
+        # Provisional: the image-codec fit, pending scripts/c2s_fit_spectrum.py
+        # --model h3_video. The frame axis is locked: the temporal spectrum is
+        # near-white and the sound has no coarse form. Pinned keyframes ride
+        # the canvas, disjoint conditions stay native, and sparse attention
+        # stands down on coarse grids.
         return C2SSupport(Spectrum(A_sp=127.16, beta_sp=1.987), name="h3_video",
                           spatial_align=PATCH_SIZE[1])
 
     def c2s_view(self, params: VideoSamplingParams) -> C2SView:
-        """The video slice of the pack is the canvas; the audio waits aside.
+        """The video slice of the pack is the canvas; the sound waits aside.
 
-        The spectral ops run on the ``(T, H, W)`` field, and the walk carries
-        both streams as rows — only the picture has a coarse form.
+        Only the picture has a coarse form.
         """
         streams = self._streams(params)
         held: List[torch.Tensor] = []
@@ -618,13 +615,11 @@ class H3VideoModel(VideoModel):
     def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
         """Rebuild the packing, rope tables and pinned frames for ``grid``.
 
-        Pinned keyframes shrink with the canvas because they are the clip's
-        own frames; the disjoint conditions do not because they never shared
-        its axes. The packing reads the clip grid from its arguments and the
-        keyframe descriptors from the clip, so the condition latents and the
-        row counts are all that change.
+        Pinned keyframes are clip frames and shrink with the canvas; the
+        disjoint conditions never shared its axes and stay native.
         """
         t, h, w = grid
+        self._c2s_coarse = (t, h, w) != self._c2s_full_grid
         pinned, ahead, cond_len, null_len = self._c2s_layout_args
         moved = grid_refs(self._c2s_refs[:self._c2s_pinned_videos],
                           self._c2s_full_grid[1:], (h, w), align=PATCH_SIZE[1])
@@ -690,6 +685,7 @@ class H3VideoModel(VideoModel):
         self._condition_audio: List[torch.Tensor] = []
         self._c2s_refs: List[torch.Tensor] = []
         self._c2s_pinned_videos = 0
+        self._c2s_coarse = False
         self._c2s_layout_args: tuple = ((), (), 0, None)
         self._c2s_full_grid: tuple[int, int, int] = (0, 0, 0)
         self._layout: Optional[Layout] = None

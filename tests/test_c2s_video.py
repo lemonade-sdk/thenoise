@@ -65,6 +65,7 @@ class TestH3VideoMoves:
             pe_embedder=SimpleNamespace(clear=lambda: cleared.append("clear")),
             prepare_rope=lambda layout, dtype, name="cond": None)
         model._streams_ = _streams()
+        model._c2s_coarse = False
         model._c2s_refs = [*pinned_refs, *ahead_refs]
         model._c2s_pinned_videos = len(pinned_refs)
         model._c2s_layout_args = (
@@ -87,10 +88,40 @@ class TestH3VideoMoves:
         assert model._streams_.video == (4, 4, 6, 8)
         assert model._streams_.audio == (2, 2, 5)  # the sound never moves
         assert model._layout.latents == (4, 6, 8)
+        assert model._c2s_coarse is True
 
         model.on_c2s_grid((4, 12, 16), None)      # landing returns the original
         assert model._keyframes[0] is pinned
         assert model._streams_.video == (4, 4, 12, 16)
+        assert model._c2s_coarse is False
+
+    def test_coarse_steps_ask_the_trunk_for_dense_attention(self):
+        model = self._model([], [])
+        model.device = "cpu"
+        model._shift = 12.0
+        model._seed = 0
+        model._refining = None
+        model._sample_sigmas = None
+        model._condition_audio = []
+        seen: list = []
+
+        def trunk(video, audio, sigma, audio_sigma, context, layout, keyframes, **kw):
+            seen.append(kw.get("dense"))
+            return torch.zeros_like(video), torch.zeros_like(audio)
+
+        trunk.pe_embedder = SimpleNamespace(clear=lambda: None)
+        trunk.prepare_rope = lambda *a, **k: None
+        model.dit = trunk
+        model.on_c2s_grid((4, 6, 8), None)
+        flat = model._streams_.join(torch.randn(1, 4, 4, 6, 8),
+                                    torch.randn(1, 2, 2, 5))
+        model._velocity(flat, 0.9, torch.zeros(1, 7, 4), model._layout, None)
+        assert seen == [True]
+        model.on_c2s_grid((4, 12, 16), None)
+        flat = model._streams_.join(torch.randn(1, 4, 4, 12, 16),
+                                    torch.randn(1, 2, 2, 5))
+        model._velocity(flat, 0.4, torch.zeros(1, 7, 4), model._layout, None)
+        assert seen == [True, False]
 
     def test_pinned_keep_native_amplitude(self):
         # grid_refs owns that promise; this pins the wiring to the shared

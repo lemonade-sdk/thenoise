@@ -198,9 +198,8 @@ class VideoPipelineController:
 
             schedule = run_schedule(model, params, spec.sigmas)
             segments = model.segments(params, schedule, spec.guidance_scale)
-            # The coarse plan is indexed by the whole schedule, so it fits a
-            # run the controller walks once; a model that splits its spans
-            # (more than one transformer) keeps its plan for a later wiring.
+            # The plan is indexed by the whole schedule: one walk per run, so
+            # multi-span models wait.
             transition = None
             if COARSE_PHASE in allowed():
                 support = model.c2s_support()
@@ -250,8 +249,8 @@ class VideoPipelineController:
                                 ref_method=model.pref("ref_method"), **pinned,
                             )
                             if transition is not None:
-                                # After preparation: the grid-move callback finds
-                                # the packing it rebuilds already standing.
+                                # after prepare: the move callback rebuilds the
+                                # packing it finds already standing.
                                 x = transition.open(x)
 
                     x = stages.run(
