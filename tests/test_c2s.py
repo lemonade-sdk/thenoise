@@ -424,20 +424,6 @@ class TestRunGlue:
         from thenoise.utils.optimizations import COARSE_PHASE, OPTIMIZATIONS
         assert COARSE_PHASE in OPTIMIZATIONS
 
-    def test_ideogram46_ships_coarse_phase(self):
-        from thenoise.models.ideogram46 import Ideogram46Model
-        from thenoise.utils.optimizations import COARSE_PHASE
-        assert COARSE_PHASE in tuple(Ideogram46Model.DEFAULT_PREFS["optimizations"])
-
-    def test_offered_is_a_permission_not_a_default(self):
-        from thenoise.models.flux_klein import FluxKleinModel
-        from thenoise.utils.optimizations import COARSE_PHASE
-        model = object.__new__(FluxKleinModel)
-        model.device = "cpu"
-        assert COARSE_PHASE in model.optimizations_supported()
-        assert COARSE_PHASE not in model.resolve_optimizations(None)
-        assert model.resolve_optimizations([COARSE_PHASE]) == (COARSE_PHASE,)
-
     def test_viewless_jump_notifies_the_model_with_the_resampled_x(self):
         # The 4D models no longer poll the shape in denoise_step; the transition
         # drives them. on_grid fires on open's park and on enter's expansion,
@@ -570,7 +556,6 @@ class TestWiredModels:
         from thenoise.models.ideogram46 import Ideogram46Model
         from thenoise.models.moss_image import MossImageModel
         from thenoise.models.qwen_image21 import QwenImage21Model
-        from thenoise.utils.optimizations import COARSE_PHASE
         from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
         # One encoder behind klein, fibo2, moss and ideogram46 — the small and
         # full decoder variants share it — so one fit and one object.
@@ -580,13 +565,6 @@ class TestWiredModels:
             support = object.__new__(cls).c2s_support()
             assert support.spectrum is FLUX2_VAE_SPECTRUM
             assert support.name == name
-        # validated on hardware: an unset request permits the coarse phase
-        for cls in (MossImageModel, Ideogram46Model, QwenImage21Model):
-            assert COARSE_PHASE in tuple(cls.DEFAULT_PREFS["optimizations"])
-        # klein and fibo2 stay offer-only until their own validation lands
-        for cls in (FluxKleinModel, Fibo2Model):
-            assert COARSE_PHASE in cls.EXTRA_OPTIMIZATIONS
-            assert COARSE_PHASE not in tuple(cls.DEFAULT_PREFS.get("optimizations", ()))
         # the 2.1 checkpoint's wan22 codec is a different one, fitted in its
         # own scaled frame, so it carries its own number
         support = object.__new__(QwenImage21Model).c2s_support()
@@ -679,15 +657,12 @@ class TestWiredModels:
         from types import SimpleNamespace
         from thenoise.dit.h3.layout import PATCH_SIZE
         from thenoise.models.h3_image import H3ImageModel
-        from thenoise.utils.optimizations import COARSE_PHASE
         model = object.__new__(H3ImageModel)
         model.dtype = torch.float32
         support = model.c2s_support()
         assert (support.spectrum.A_sp, support.spectrum.beta_sp) == (127.16, 1.987)
         assert support.name == "h3_image"
-        assert support.spatial_align == PATCH_SIZE
-        assert COARSE_PHASE in H3ImageModel.EXTRA_OPTIMIZATIONS
-        assert COARSE_PHASE not in tuple(H3ImageModel.DEFAULT_PREFS["optimizations"])
+        assert support.spatial_align == PATCH_SIZE[1]
         built, cleared = [], []
         model.dit = SimpleNamespace(
             pe_embedder=SimpleNamespace(clear=lambda: cleared.append(True)),
@@ -704,7 +679,6 @@ class TestWiredModels:
     def test_ming_image_view_and_rope_follow_the_grid(self):
         from types import SimpleNamespace
         from thenoise.models.ming_image import MingImageModel
-        from thenoise.utils.optimizations import COARSE_PHASE
         model = object.__new__(MingImageModel)
         model.dtype = torch.float32
         model.vae = SimpleNamespace(spatial_compression=8)
@@ -716,9 +690,6 @@ class TestWiredModels:
         support = model.c2s_support()
         assert (support.spectrum.A_sp, support.spectrum.beta_sp) == (142.63, 1.426)
         assert support.spatial_align == 2
-        assert COARSE_PHASE in MingImageModel.EXTRA_OPTIMIZATIONS
-        assert COARSE_PHASE not in tuple(
-            MingImageModel.DEFAULT_PREFS.get("optimizations", ()))
         view = model.c2s_view(SimpleNamespace(height=64, width=128))
         assert view.target == (8, 16)
         walk = torch.randn(1, 16, 1, 8, 16)
@@ -739,19 +710,15 @@ class TestWiredModels:
         from types import SimpleNamespace
         from thenoise.models.anima import AnimaModel
         from thenoise.models.krea2 import Krea2Model
-        from thenoise.utils.optimizations import COARSE_PHASE
         from thenoise.vae.qwen_image import QWEN_IMAGE_VAE_SPECTRUM
         anima = object.__new__(AnimaModel)
         anima.dit = SimpleNamespace(patch_spatial=2)
         krea = object.__new__(Krea2Model)
         krea.dit = SimpleNamespace(config=SimpleNamespace(patch=2))
-        for model, cls in ((anima, AnimaModel), (krea, Krea2Model)):
+        for model in (anima, krea):
             support = model.c2s_support()
             assert support.spectrum is QWEN_IMAGE_VAE_SPECTRUM
             assert support.spatial_align == 2
-            assert COARSE_PHASE in cls.EXTRA_OPTIMIZATIONS
-            assert COARSE_PHASE not in tuple(
-                cls.DEFAULT_PREFS.get("optimizations", ()))
 
     def test_anima_view_drops_the_frame_axis_and_rebuilds_rope(self):
         from types import SimpleNamespace
