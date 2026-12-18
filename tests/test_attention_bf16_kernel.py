@@ -100,9 +100,11 @@ def test_a_load_resolves_both_kernels(monkeypatch):
 @pytest.mark.parametrize(("head_dim", "keys", "dtype", "taken"), [
     (256, 1, torch.bfloat16, True),
     (256, 4352, torch.bfloat16, True),
+    (128, 192, torch.bfloat16, True),       # the prompt attentions' short key sets
+    (128, 512, torch.bfloat16, True),
     (128, 1024, torch.bfloat16, True),
     (128, 8448, torch.bfloat16, True),
-    (128, 1023, torch.bfloat16, False),     # a short key set: SDPA is faster there
+    (128, 191, torch.bfloat16, False),      # shorter: SDPA can be faster there
     (128, 77, torch.bfloat16, False),
     (64, 4096, torch.bfloat16, False),
     (192, 4096, torch.bfloat16, False),
@@ -140,8 +142,9 @@ def _stub(monkeypatch):
         return token_major.transpose(1, 2)
 
     monkeypatch.setattr(attn, "bf16_attention_kernel", lambda q, k: kernel)
-    refused = lambda *a, **k: pytest.fail("INT8 attention took an exact call")  # noqa: E731
-    monkeypatch.setattr(attn, "int8_attention_kernel", lambda device, head_dim: refused)
+    # The operands, not the ranking (see the ranking tests below): no rival is on offer.
+    monkeypatch.setattr(attn, "int8_attention_kernel", lambda device, head_dim, work: None)
+    monkeypatch.setattr(attn, "wide_head_attention_serves", lambda q, k, v: False)
     return seen
 
 
@@ -193,7 +196,7 @@ def test_a_key_prefix_is_cropped_before_the_kernel(monkeypatch):
 def test_a_mask_or_dropout_keeps_sdpa(monkeypatch, why):
     monkeypatch.setattr(attn, "bf16_attention_kernel",
                         lambda q, k: pytest.fail("the exact kernel took a masked or dropped call"))
-    monkeypatch.setattr(attn, "int8_attention_kernel", lambda device, head_dim: None)
+    monkeypatch.setattr(attn, "int8_attention_kernel", lambda device, head_dim, work: None)
     q, k, v = (t.float() for t in _qkv(2))
     if why == "mask":
         mask = torch.ones(1, 1, 1, 8, dtype=torch.bool)
@@ -205,6 +208,70 @@ def test_a_mask_or_dropout_keeps_sdpa(monkeypatch, why):
         torch.manual_seed(3)
         expect = F.scaled_dot_product_attention(q, k, v, dropout_p=0.5)
     assert torch.allclose(out, expect.transpose(1, 2).reshape(1, 8, -1), atol=1e-6, rtol=1e-5)
+
+
+# ------------------------------------------------------------------------ the ranking
+
+def _taken(monkeypatch, head_dim, queries, keys, *, int8=True, wide=False, exact=True):
+    """Which server answers one unmasked call, each one a stub that records itself."""
+    took = []
+
+    def server(name):
+        def run(q, k, v, out=None):
+            took.append(name)
+            b, h, length, d = q.shape
+            return torch.zeros(b, length, h, d, dtype=q.dtype).transpose(1, 2)
+        return run
+
+    def wide_server(q, k, v):
+        took.append("triton")
+        return torch.zeros(q.shape[0], q.shape[2], q.shape[1] * q.shape[3], dtype=q.dtype)
+
+    monkeypatch.setattr(attn, "bf16_attention_kernel",
+                        lambda q, k: server("exact") if exact else None)
+    monkeypatch.setattr(attn, "int8_attention_for", lambda device: server("int8"))
+    if not int8:
+        monkeypatch.setattr(attn, "allowed", lambda: ())
+    monkeypatch.setattr(attn, "wide_head_attention_serves", lambda q, k, v: wide)
+    monkeypatch.setattr(attn, "wide_head_attention", wide_server)
+    q = torch.zeros(1, 2, queries, head_dim, dtype=torch.bfloat16)
+    k = v = torch.zeros(1, 2, keys, head_dim, dtype=torch.bfloat16)
+    attention([q, k, v])
+    return took
+
+
+BIG = 4608      # 4608 x 4608 is past INT8_MIN_WORK, so the 128-wide bounds quantize it
+
+
+@pytest.mark.parametrize(("head_dim", "queries", "int8", "wide"), [
+    (128, BIG, True, False),        # main's bounds would quantize it
+    (128, 1024, True, False),       # ...and leave this one to SDPA
+    (128, BIG, False, False),       # quantizing not permitted
+    (WIDE, 4096, True, True),       # the Triton server's rows
+    (WIDE, 8192, True, True),       # past WIDE_MAX_QUERIES: main quantizes
+    (WIDE, 8192, False, True),      # not permitted: the server at any length
+])
+def test_the_exact_kernel_takes_every_call_it_serves(monkeypatch, head_dim, queries, int8,
+                                                     wide):
+    """Measured never slower than INT8, the Triton server or SDPA: it is asked first, and
+    no other server runs, so a call the kernel takes never quantizes."""
+    assert _taken(monkeypatch, head_dim, queries, queries, int8=int8, wide=wide) == ["exact"]
+
+
+@pytest.mark.parametrize(("head_dim", "queries", "int8", "wide", "taken"), [
+    (128, BIG, True, False, "int8"),
+    (128, BIG, False, False, None),          # not permitted: SDPA, nothing recorded
+    (128, 1024, True, False, None),          # under INT8_MIN_WORK: SDPA
+    (WIDE, 4096, True, True, "triton"),
+    (WIDE, 8192, True, True, "int8"),
+    (WIDE, 8192, False, True, "triton"),
+])
+def test_without_the_exact_kernel_the_shipped_ranking_is_untouched(monkeypatch, head_dim,
+                                                                   queries, int8, wide, taken):
+    """Where the kernel does not serve (no comfy_kitchen kernel, not gfx11, a short key
+    set), main's bounds and permissions decide exactly as they did."""
+    took = _taken(monkeypatch, head_dim, queries, queries, int8=int8, wide=wide, exact=False)
+    assert took == ([taken] if taken else [])
 
 
 # ---------------------------------------------------------------------- on the hardware
@@ -344,7 +411,7 @@ def test_segments_are_written_into_one_buffer_by_the_kernel(monkeypatch):
     device, direct = _device_kernel_with_out(monkeypatch)
     heads, seq, split = 2, 300, 77
     g = torch.Generator(device=device).manual_seed(3)
-    # 256-wide heads: the kernel serves them at any key count (128-wide from 1024 keys).
+    # 256-wide heads: the kernel serves them at any key count (128-wide from 192 keys).
     q, k, v = (torch.randn(1, heads, seq, WIDE, generator=g, device=device).bfloat16()
                for _ in range(3))
     joint = torch.full((1, seq, heads * WIDE), float("nan"), device=device, dtype=torch.bfloat16)

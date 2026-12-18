@@ -246,14 +246,16 @@ def _memory_efficient_dtype(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
 
 
 #: Head widths comfy_kitchen's exact BF16 kernel (gfx11 WMMA) takes, each with the fewest
-#: keys from which it is the faster path. Measured on gfx1151 with L-major operands, so no
-#: copy is charged to SDPA. A 256-wide head runs at ~28 TF/s against ~14 for SDPA and ~21
-#: for the INT8 kernel below, and quantizes nothing. A 128-wide head runs 1.1x-1.2x
-#: SDPA's speed from 2k to 32k tokens, but a workgroup's fixed cost dominates a short key
-#: set: 0.5x at 77 keys, 0.9x at 512 keys beside 32k queries, parity at 1024. Strided
-#: operands are read in place: at Qwen-Image 2.1's shape (32 heads, 4352 tokens, the
-#: value a transpose of its projection) it takes 9.7 ms to SDPA's 14.8 with its copy.
-BF16_KERNEL_HEAD_DIMS = ((128, 1024), (256, 1))
+#: keys from which it is the faster path. Measured on gfx1151 through ``attention()`` itself
+#: at the calls the block fixtures make (their strides, GQA and KV-cache views, generation
+#: and editing, both weight formats), each rival paying its own copies: across 308 distinct
+#: calls the kernel was never slower than the path main's bounds pick there. A 128-wide head
+#: runs a median 21% under INT8 and 27% under SDPA, a 256-wide one 30% under INT8 and 32%
+#: under the Triton server, and it quantizes nothing. A short key set is where a workgroup's
+#: fixed cost shows: walked down from the prompt attentions' 512 keys, the 128-wide head
+#: stays ahead from 192 keys at every captured query count, and falls up to 30% behind SDPA
+#: at 16 to 128 keys beside a long query set.
+BF16_KERNEL_HEAD_DIMS = ((128, 192), (256, 1))
 #: Above this head width SDPA is off its fast path at every length, so a wider head
 #: is quantized whatever the call.
 SDPA_CLIFF_HEAD_DIM = 128
@@ -443,23 +445,24 @@ def attention(
 
     q, k, v = _one_dtype(q, k, v)
     mask = attn_params.attention_mask
-    kernel = exact = None
-    # Neither kernel below takes a mask or dropout: SDPA keeps those calls. The quantized
-    # one would read a mask at quantized precision, and has no port of dropout.
-    if mask is None and not drop_rate:
-        # The exact BF16 kernel reads GQA and strided operands in place, so it is asked
-        # before the head expansion and the layout copies, both of which it would only pay
-        # for. Its answer is a view of a token-major buffer, which makes the fold below free.
-        exact = bf16_attention_kernel(q, k)
-        if exact is None:
-            kernel = int8_attention_kernel(q.device, q.shape[-1],
-                                           q.shape[-2] * k.shape[-2])
-            if wide_head_attention_serves(q, k, v) and (
-                    kernel is None or q.shape[-2] <= WIDE_MAX_QUERIES):
-                # Reads strides and answers token-major, so the copies below are never
-                # made for it; it is also the exact fallback where no kernel exists.
-                x = wide_head_attention(q, k, v)
-                return x if out is None else out.copy_(x)
+    # None of the kernels below takes a mask or dropout: SDPA keeps those calls. The
+    # quantized one would read a mask at quantized precision, and has no port of dropout.
+    plain = mask is None and not drop_rate
+    # The exact BF16 kernel first, where it serves: it was never the slower path at the
+    # calls it takes (see BF16_KERNEL_HEAD_DIMS), so neither quantizing nor the Triton
+    # server is asked. It reads GQA and strided operands in place, so it is asked before
+    # the head expansion and the layout copies, both of which it would only pay for. Its
+    # answer is a view of a token-major buffer, which makes the fold below free.
+    exact = bf16_attention_kernel(q, k) if plain else None
+    kernel = None
+    if exact is None and plain:
+        kernel = int8_attention_kernel(q.device, q.shape[-1], q.shape[-2] * k.shape[-2])
+        if wide_head_attention_serves(q, k, v) and (
+                kernel is None or q.shape[-2] <= WIDE_MAX_QUERIES):
+            # Reads strides and answers token-major, so the copies below are never
+            # made for it; it is also the exact fallback where no kernel exists.
+            x = wide_head_attention(q, k, v)
+            return x if out is None else out.copy_(x)
 
     if exact is not None:
         if (out is not None and out.dtype == q.dtype
