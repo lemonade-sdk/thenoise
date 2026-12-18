@@ -78,12 +78,12 @@ class H3ImageModel(PixelModel):
         "guidance_scale": 1.0,
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
-        "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION, KVCACHE),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION, KVCACHE,
+                          COARSE_PHASE),
     }
 
-    #: Coarse early steps are on offer: fitted on this codec's latents, and
-    #: the 2048² canvas pays for it, but it awaits validation on hardware.
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
+    # Coarse early steps are validated on hardware for text-to-image; edits
+    # stay dense through c2s_support's coarse_with_refs=False.
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
