@@ -22,7 +22,7 @@ from thenoise.utils.c2s import C2SSupport, C2SView
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.lora_names import Alias
 from thenoise.utils.math import round_up
-from thenoise.utils.optimizations import COARSE_PHASE
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
 from thenoise.utils.safetensors import Signature
 from thenoise.vae import load_qwen_vae
 from thenoise.vae.qwen_image import QWEN_IMAGE_VAE_SPECTRUM
@@ -51,10 +51,6 @@ _DIFFUSERS_LAYERS = (
 class Krea2Model(PixelModel):
     name = "krea2"
 
-    #: Coarse early steps are on offer: fitted on the Qwen-Image codec anima
-    #: shares, awaiting validation on hardware.
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
-
     #: The μ the distilled checkpoint was trained at, which is how the release states it;
     #: the wire's field is linear, so the declaration below is its exponential.
     DEFAULT_MU = 1.15
@@ -66,6 +62,7 @@ class Krea2Model(PixelModel):
         "guidance_scale": 1.0,
         "ref_method": VISION_REF_METHOD,
         "flow_shift": math.exp(DEFAULT_MU),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, COARSE_PHASE),
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,

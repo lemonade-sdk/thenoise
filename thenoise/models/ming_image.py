@@ -25,7 +25,7 @@ from thenoise.upscale import UpscalerSpec
 from thenoise.utils.c2s import C2SSupport, C2SView, Spectrum
 from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
-from thenoise.utils.optimizations import COARSE_PHASE
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
 from thenoise.utils.safetensors import Header
 from thenoise.vae import load_ming_vae
 
@@ -56,11 +56,8 @@ class MingImageModel(PixelModel):
         "steps": 12,
         "guidance_scale": 1.0,
         "sampler": "euler",
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, COARSE_PHASE),
     }
-
-    #: Coarse early steps are on offer: fitted on this codec's latents,
-    #: awaiting validation on hardware.
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     LATENT_UPSCALE = UpscalerSpec("vae-round-trip", scale=2)
 

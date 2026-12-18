@@ -46,17 +46,13 @@ logger = logging.getLogger(__name__)
 class FluxKleinModel(PixelModel):
     name = "flux_klein"
 
-    #: Coarse early steps are on offer: fitted on this engine's klein latents,
-    #: awaiting the maintainer's validation before it joins the defaults.
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
-
     # Distilled defaults; base models: --steps 50 --guidance-scale 4.
     DEFAULT_PREFS = {
         **PixelModel.DEFAULT_PREFS,
         "steps": 4,
         "guidance_scale": 1.0,
         "sampler": "euler",
-        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE, COARSE_PHASE),
     }
 
     # Reference-latent editing, and nothing else: Flux.2's Qwen3 text encoder has no

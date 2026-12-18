@@ -17,7 +17,7 @@ from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.c2s import C2SSupport, C2SView
 from thenoise.utils.math import round_up
-from thenoise.utils.optimizations import COARSE_PHASE
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
 from thenoise.utils.text_encoder import load_qwen3_text_encoder, load_t5_tokenizer
 from thenoise.vae import load_qwen_vae
 from thenoise.vae.qwen_image import QWEN_IMAGE_VAE_SPECTRUM
@@ -28,16 +28,13 @@ logger = logging.getLogger(__name__)
 class AnimaModel(PixelModel):
     name = "anima"
 
-    #: Coarse early steps are on offer: fitted on the Qwen-Image codec krea2
-    #: shares, awaiting validation on hardware.
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
-
     # Defaults for the turbo version
     DEFAULT_PREFS = {
         **PixelModel.DEFAULT_PREFS,
         "steps": 8,
         "guidance_scale": 1,
         "flow_shift": 3.0,
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, COARSE_PHASE),
     }
 
     SIGNATURE = anima_utils.ANIMA_SIGNATURE
