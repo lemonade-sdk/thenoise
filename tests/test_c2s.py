@@ -675,6 +675,32 @@ class TestWiredModels:
                                    "uncond": (neg, "table-uncond")}
         assert pe_clears == [True] and kv_clears == [True]
 
+    def test_h3_image_states_its_own_fit_and_rebuilds_on_jump(self):
+        from types import SimpleNamespace
+        from thenoise.dit.h3.layout import PATCH_SIZE
+        from thenoise.models.h3_image import H3ImageModel
+        from thenoise.utils.optimizations import COARSE_PHASE
+        model = object.__new__(H3ImageModel)
+        model.dtype = torch.float32
+        support = model.c2s_support()
+        assert (support.spectrum.A_sp, support.spectrum.beta_sp) == (127.16, 1.987)
+        assert support.name == "h3_image"
+        assert support.spatial_align == PATCH_SIZE
+        assert COARSE_PHASE in H3ImageModel.EXTRA_OPTIMIZATIONS
+        assert COARSE_PHASE not in tuple(H3ImageModel.DEFAULT_PREFS["optimizations"])
+        built, cleared = [], []
+        model.dit = SimpleNamespace(
+            pe_embedder=SimpleNamespace(clear=lambda: cleared.append(True)),
+            prepare_rope=lambda layout, dtype, name="cond": built.append((name, layout)))
+        model._cond_len = 4
+        model._null_len = 2
+        model._ref_shapes = [(6, 8)]
+        model.on_c2s_grid((16, 24), torch.zeros(1, 16, 16, 24))
+        assert [name for name, _ in built] == ["cond", "uncond"]
+        assert cleared == [True]
+        assert built[0][1].latents == (1, 16, 24)
+        assert built[0][1].seq_len > 4          # text, target and ref spans coexist
+
     def test_anima_and_krea2_share_the_qwen_spectrum(self):
         # One codec, one fit, one number — the corpus is identical by design.
         # spatial_align comes from each DiT's patch, not a literal.

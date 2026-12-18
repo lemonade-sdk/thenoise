@@ -33,7 +33,8 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.samplers import Step, sigma_ladder
-from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE, SPARSE_ATTENTION
+from thenoise.utils.c2s import C2SSupport, Spectrum
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS, KVCACHE, SPARSE_ATTENTION
 from thenoise.utils.sol_attention import routing_unavailable
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing, resize_to_short_edge
@@ -79,6 +80,10 @@ class H3ImageModel(PixelModel):
         "ref_method": "index_timestep_zero",
         "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION, KVCACHE),
     }
+
+    #: Coarse early steps are on offer: fitted on this codec's latents, and
+    #: the 2048² canvas pays for it, but it awaits validation on hardware.
+    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
@@ -180,34 +185,52 @@ class H3ImageModel(PixelModel):
     ) -> torch.Tensor:
         """Stash the packed sequence this run steps through; the latent is unchanged.
 
-        The DiT patches the canonical latent itself, so what is built once per run is
-        the layout, the reference latents and the K/V caches.
+        The DiT patches the canonical latent itself, so what is built is the
+        layout, the reference latents and the K/V caches; the layouts and their
+        rope tables follow the grid through :meth:`on_c2s_grid`.
         """
         dev = torch.device(self.device)
         x = latents.to(dev, self.dtype)
         refs = [pad_to_patch(r.to(dev, self.dtype), PATCH_SIZE)[0] for r in _as_list(ref)]
 
-        lat_h, lat_w = x.shape[-2], x.shape[-1]
-        shapes = [(r.shape[-2], r.shape[-1]) for r in refs]
         self._refs = refs
         self._shift_ladder = False
         self._seed = params.seed
-        self._layout = Layout.image(cond.cond.shape[1], lat_h, lat_w, shapes)
-        self._null_layout = (
-            None if cond.null is None
-            else Layout.image(cond.null.shape[1], lat_h, lat_w, shapes)
-        )
-
-        self.dit.pe_embedder.clear()
-        self.dit.prepare_rope(self._layout, self.dtype)
-        if self._null_layout is not None:
-            self.dit.prepare_rope(self._null_layout, self.dtype, name="uncond")
+        self._cond_len = cond.cond.shape[1]
+        self._null_len = None if cond.null is None else cond.null.shape[1]
+        self._ref_shapes = [(r.shape[-2], r.shape[-1]) for r in refs]
+        self.on_c2s_grid((x.shape[-2], x.shape[-1]), x)
 
         self.start_kv_caches(
             cacheable=bool(refs),
             has_uncond=params.guidance_scale > 1.0 and self._null_layout is not None,
         )
         return x
+
+    def c2s_support(self) -> C2SSupport:
+        # Fitted on this codec's broad corpus (scripts/c2s_fit_spectrum.py).
+        # The walk tensor is the canonical latent — the DiT patches it itself —
+        # so the identity fit frame is exact; coarse grids stay divisible by
+        # the DiT's patch.
+        return C2SSupport(Spectrum(A_sp=127.16, beta_sp=1.987), name="h3_image",
+                          spatial_align=PATCH_SIZE)
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild the branch layouts and rope tables for ``grid``.
+
+        The target's spans and coordinates sit inside both, and the reference
+        K/V cached against those positions goes stale with them — the run loop
+        refills after every move.
+        """
+        self._layout = Layout.image(self._cond_len, grid[0], grid[1],
+                                    self._ref_shapes)
+        self._null_layout = (
+            None if self._null_len is None
+            else Layout.image(self._null_len, grid[0], grid[1], self._ref_shapes))
+        self.dit.pe_embedder.clear()
+        self.dit.prepare_rope(self._layout, self.dtype)
+        if self._null_layout is not None:
+            self.dit.prepare_rope(self._null_layout, self.dtype, name="uncond")
 
     def finalize_latent(self, latents: torch.Tensor, params: SamplingParams) -> torch.Tensor:
         self.end_kv_caches()
