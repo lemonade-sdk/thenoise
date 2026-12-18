@@ -456,35 +456,4 @@ def use_fused_decode(vae: LTXVideoVAE, device: torch.device) -> bool:
     return True
 
 
-def load_ltx_video_vae(vae_path, device, *, dtype: torch.dtype | None = None):
-    """The LTX video VAE alone, from its own file.
-
-    The runtime builds every component through ``load_original_components``,
-    which needs the transformer as primary; a route that only encodes — the
-    spectrum fit — must not pay for a trunk it will not run. This claims
-    exactly the ``vae`` part with the same key routing the runtime uses, so
-    the two cannot disagree about which tensors are the codec's.
-    """
-    from thenoise.dit.ltx_video.checkpoint import make_video_vae
-    from thenoise.dit.ltx_video.keys import component_for
-    from thenoise.utils.loader import load_selected_state, partition_keys
-    from thenoise.utils.safetensors import read_header
-
-    vae = make_video_vae()
-    header = read_header(str(vae_path))
-    expected = {"vae": {name: tuple(param.shape)
-                        for name, param in vae.state_dict().items()}}
-    picks, _ = partition_keys(
-        header, expected,
-        part_of=lambda raw: component_for(raw, named=("vae",)),
-        strict=frozenset({"vae"}))
-    if not picks["vae"]:
-        raise ValueError(f"{vae_path} carries no LTX video-VAE tensors")
-    load_selected_state(vae, [(str(vae_path), picks["vae"])],
-                        dtype=dtype or vae.compute_dtype, device=device,
-                        what="LTX video VAE")
-    return vae.to(device).eval().requires_grad_(False)
-
-
-__all__ = ["DECODE_DTYPE", "LTXVideoVAE", "load_ltx_video_vae",
-           "use_fused_decode"]
+__all__ = ["DECODE_DTYPE", "LTXVideoVAE", "use_fused_decode"]

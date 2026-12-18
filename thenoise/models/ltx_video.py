@@ -30,8 +30,6 @@ from thenoise.upscale import (UPSCALER_ROLE, LatentUpscaler, STRATEGIES, Refine,
                               Strategy, UpscalerSpec)
 from thenoise.text_encoders.ltx_video import PROMPT_CONTEXT, load_ltx_gemma
 from thenoise.utils.image_tensor import cover_crop
-from thenoise.utils.c2s import C2SSupport, C2SView, Spectrum, grid_refs
-from thenoise.utils.optimizations import COARSE_PHASE
 from thenoise.vae.ltx_audio import LATENT_TOKENS_PER_SECOND
 from thenoise.vae.ltx_video import TEMPORAL_COMPRESSION
 from thenoise.video.spec import ResolvedVideo, VideoSpec, frame_grid
@@ -158,8 +156,6 @@ class LTXVideo(VideoModel):
         "steps": 8, "guidance_scale": 1.0,
         "sampler": "euler", "ref_method": "index_timestep_zero",
     }
-    #: In the video family this is not the default yet: validated models only.
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     @classmethod
     def validate_paths(cls, checkpoints: dict[str, object]) -> None:
@@ -209,7 +205,6 @@ class LTXVideo(VideoModel):
         """Drop reference latents on normal completion and on every failure/cancel."""
         super().clear_video_state()
         self._clip = Clip()
-        self._c2s_grid = None
 
     def latent_pass(self):
         """The pass belongs to the release's spatial upscaler, and so is offered only when
@@ -317,80 +312,8 @@ class LTXVideo(VideoModel):
                 if frame.low.shape != (1, self.vae.latent_channels, 1, h, w):
                     raise ValueError("LTX condition-frame latent geometry mismatch")
                 latents[:, index * h * w:(index + 1) * h * w] = _pack(frame.low)
-        self._clip = self._c2s_clip = clip
-        self._c2s_full_grid = self._geometry(params)
-        self._c2s_grid = None
+        self._clip = clip
         return latents
-
-    # ------------------------------------------------------------- coarse phase
-    #: The grid the walk stands on while the plan has it off canvas; None at
-    #: the canvas the request named.
-    _c2s_grid: tuple[int, int, int] | None = None
-    _c2s_full_grid: tuple[int, int, int] = (0, 0, 0)
-    #: The pinned endpoints as prepared. Every move rebuilds ``_clip`` from
-    #: these; rebuilding from the last resample would compound the blur, and
-    #: landing must hand back the tensors the encode produced.
-    _c2s_clip: Clip = Clip()
-
-    def c2s_support(self) -> C2SSupport:
-        # Provisional: the wan family's fitted codec stands in, as the nearest
-        # measured one -- scripts/c2s_fit_spectrum.py --model ltx_video has not
-        # run. The frame axis is locked (the image family's video codec measures
-        # it near-white); the pinned endpoints are canvas frames and ride the
-        # moves, rebuilt from the prepared originals.
-        #
-        # The 16-cell floor is the model's own, not a measurement: its rope
-        # names physical coordinates (rank x the 32x codec), so a grid under
-        # ~512px per side is a smaller video than LTX was ever trained on,
-        # not this one drawn smaller. The first smokes faded in through layout
-        # collapse at 480x640 -- the one canvas where the feature also had
-        # nothing to win. The spectrum fit retires the borrowed preset; this
-        # floor stands regardless of what the fit says.
-        return C2SSupport(Spectrum(A_sp=423.09, beta_sp=2.359),
-                          min_spatial_cells=16, name="ltx_video")
-
-    def c2s_view(self, params):
-        """Bridge the pack: video tokens, then audio tokens, over the run's canvas.
-
-        The sound has no coarse form and waits out each move at full width.
-        """
-        held: list[torch.Tensor] = []
-
-        def to_canvas(x, grid):
-            t, h, w = grid
-            nv = t * h * w
-            held[:] = [x[:, nv:]]
-            return _unpack(x[:, :nv], t, h, w)
-
-        def to_frame(canvas):
-            return torch.cat((_pack(canvas), held[0]), dim=1)
-
-        return C2SView(self._geometry(params), to_canvas, to_frame)
-
-    def on_c2s_grid(self, grid, x) -> None:
-        """Put the walk's grid on record and rescale the pinned endpoints.
-
-        The trunk rewrites its per-token timesteps and its pin injections from
-        its geometry every step, so recording the grid is nearly all a move
-        needs. The pinned frames ride it rebuilt from the prepared originals,
-        and landing hands those back untouched.
-        """
-        grid = tuple(int(v) for v in grid)
-        self._c2s_grid = None if grid == self._c2s_full_grid else grid
-        src = self._c2s_clip
-        if self._c2s_grid is None:
-            self._clip = src
-            return
-        _, h, w = grid
-        full = self._c2s_full_grid
-
-        def ride(frame: Frame) -> Frame:
-            if frame.low is None:
-                return frame
-            return dataclasses.replace(
-                frame, low=grid_refs([frame.low], (full[1], full[2]), (h, w))[0])
-
-        self._clip = Clip(start=ride(src.start), end=ride(src.end))
 
     def schedule(self, params: VideoSamplingParams) -> list[Step]:
         """The published main ladder, resampled to the request's ``steps``.
@@ -458,7 +381,7 @@ class LTXVideo(VideoModel):
             raise RuntimeError("LTX denoise_step is outside a segment")
         params = self.step_params
         near = self._refining is None
-        lt, h, w = self._c2s_grid or self._geometry(params)
+        lt, h, w = self._geometry(params)
         nv = lt * h * w
         video = latents[:, :nv]
         audio = latents[:, nv:]

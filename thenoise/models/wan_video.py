@@ -381,12 +381,24 @@ class Wan22Model(VideoModel):
         return latents
 
     def c2s_support(self) -> C2SSupport:
-        # Provisional: the image-codec fit of this family (qi21), pending
-        # scripts/c2s_fit_spectrum.py --model wan_video. The frame axis is
-        # locked; the reference conditioning is coordinate-bound to the clip,
-        # so it rides the canvas. Sparse attention stands down on coarse
-        # grids: the coarse latent is already that step's approximation.
-        return C2SSupport(Spectrum(A_sp=423.09, beta_sp=2.359), name="wan_video")
+        # The two releases encode through different codecs, and the spectrum
+        # is the codec's law, not the transformer's.
+        #
+        # 48-channel (5B) codec: the qwen_image21 fit borrowed outright --
+        # its nearest measured analogue, and no fit of its own is planned.
+        #
+        # 16-channel (Wan 2.1-lineage) codec: provisionally the same qwen21
+        # numbers, pending scripts/c2s_fit_spectrum.py --model wan_video.
+        #
+        # Both: the frame axis is locked; the reference conditioning is
+        # coordinate-bound to the clip, so it rides the canvas. Sparse
+        # attention stands down on coarse grids: the coarse latent is already
+        # that step's approximation.
+        if self.vae.z_dim == 48:
+            spectrum = Spectrum(A_sp=423.09, beta_sp=2.359)
+        else:
+            spectrum = Spectrum(A_sp=423.09, beta_sp=2.359)
+        return C2SSupport(spectrum, name="wan_video")
 
     def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
         """Rescale the run's reference conditioning to ``grid``.

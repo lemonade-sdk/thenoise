@@ -134,7 +134,6 @@ def coarse_grids(
     delta: float,
     *,
     min_spatial_scale: float = 0.5,
-    min_spatial_cells: int = 0,
     min_temporal_scale: float = 1.0,
     spatial_align: int = 2,
     temporal_align: int = 1,
@@ -151,12 +150,6 @@ def coarse_grids(
     keeps audio in a separate tensor and its temporal spectrum is near-white)
     locks the frame axis. A spectral ``A_tm``/``beta_tm`` of zero locks it too.
 
-    ``min_spatial_cells`` is an absolute per-axis floor in latent cells, for
-    codecs whose rope names physical coordinates: a grid below the model's
-    smallest trained canvas is a different video to it, not the same one
-    drawn smaller. It acts by raising the scale floor — never by snapping
-    axes independently, which would shear the aspect away from the target.
-
     ``scales`` switches from the continuous scale to the coarsest candidate the
     current cutoff still fits (feature-caching stages, Sec. C.6); 1.0 is always
     a candidate.
@@ -166,9 +159,6 @@ def coarse_grids(
     temporal = len(target) == 3
     t_n, h_n, w_n = target if temporal else (1, *target)
 
-    if min_spatial_cells:
-        min_spatial_scale = max(min_spatial_scale,
-                                min_spatial_cells / min(h_n, w_n))
     min_h = max(spatial_align, int(math.ceil(h_n * min_spatial_scale)))
     min_w = max(spatial_align, int(math.ceil(w_n * min_spatial_scale)))
     min_t = _snap_dim(t_n, min_temporal_scale, temporal_align, 1) if temporal else 1
@@ -622,7 +612,6 @@ class C2SSupport:
     spectrum: Spectrum
     delta: float = 0.0003
     min_spatial_scale: float = 0.5
-    min_spatial_cells: int = 0
     spatial_align: int = 2
     name: str = ""
     coarse_with_refs: bool = True
@@ -681,7 +670,6 @@ class C2STransition:
                  land_at_end: bool = False):
         self.grids = coarse_grids(sigmas, target, support.spectrum, support.delta,
                                   min_spatial_scale=support.min_spatial_scale,
-                                  min_spatial_cells=support.min_spatial_cells,
                                   spatial_align=support.spatial_align)
         if land_at_end and self.grids:
             # A plan built on a truncated ladder has no sigma->0 step to pull

@@ -1083,32 +1083,3 @@ class TestViewWholePlans:
                 assert tuple(view.to_canvas(x, g).shape[-2:]) == g, (
                     type(model).__name__, g)
             assert tuple(view.to_canvas(x, grids[-1]).shape[-2:]) == view.target
-
-
-class TestMinSpatialCells:
-    SIGMAS = [1.0 - i / 8 for i in range(9)]
-
-    def _grids(self, target, **kw):
-        return c2s.coarse_grids(self.SIGMAS, target, c2s.Spectrum(A_sp=423.09,
-                                                                  beta_sp=2.359),
-                                3e-4, spatial_align=2, **kw)
-
-    def test_canvas_at_the_floor_refuses_the_plan(self):
-        # A grid below the floor is a different video to a physical-rope model;
-        # the honest plan for such a canvas is no plan.
-        grids = self._grids((5, 15, 20), min_spatial_cells=16)
-        assert all(g == (5, 15, 20) for g in grids)
-
-    def test_floor_binds_as_a_scale_not_a_snap(self):
-        # Snapping axes independently would shear: (24, 32) floored per axis
-        # gives 16x16, an aspect the walk never had.
-        grids = self._grids((5, 24, 32), min_spatial_cells=16)
-        assert grids[0] != (5, 24, 32)          # the feature is not pointless here
-        for g in grids:
-            assert min(g[1], g[2]) >= 16 or g == (5, 24, 32)
-            # ratio drifts no more than the align rounding of the finer axis
-            assert abs(g[1] / g[2] - 24 / 32) < 2 / g[2]
-
-    def test_zero_is_no_op(self):
-        assert (self._grids((24, 32), min_spatial_cells=0)
-                == self._grids((24, 32)))

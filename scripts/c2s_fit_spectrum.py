@@ -64,7 +64,6 @@ MODELS = {
     "h3_video": ("thenoise.models.h3_video", "H3VideoModel",
                  "load_h3_video_family_vae"),
     "wan_video": ("thenoise.models.wan_video", "Wan22Model", "load_wan_video_vae"),
-    "ltx_video": ("thenoise.models.ltx_video", "LTXVideo", "load_ltx_video_vae"),
 }
 
 
