@@ -31,12 +31,13 @@ from thenoise.models.base import Conditioning, Step
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.upscale import UpscalerSpec
-from thenoise.utils.c2s import C2SSupport, Spectrum
-from thenoise.utils.optimizations import COARSE_PHASE
+from thenoise.utils.c2s import C2SSupport
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
+from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
 
 logger = logging.getLogger(__name__)
 
@@ -55,17 +56,16 @@ MAX_REF_TOKENS = 20480
 class Ideogram46Model(PixelModel):
     name = "ideogram46"
 
-    #: The released preset: twelve steps of the turbo ladder, one DiT pass each.
+    #: The released preset: twelve steps of the turbo ladder, one DiT pass
+    #: each, coarse early steps included — fitted on the codec's broad corpus
+    #: and validated on hardware.
     DEFAULT_PREFS = {
         **PixelModel.DEFAULT_PREFS,
         "steps": 12,
         "guidance_scale": 1.0,
         "sampler": "euler",
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, COARSE_PHASE),
     }
-
-    #: Coarse early steps are on offer, not the default: the plan is fitted on
-    #: this engine's latents and pays by canvas size, but the request permits it.
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     CAPABILITIES = {
         **PixelModel.CAPABILITIES,
@@ -179,8 +179,10 @@ class Ideogram46Model(PixelModel):
         return from_dit(noise).to(self.dtype)
 
     def c2s_support(self) -> C2SSupport:
-        # Fitted on this engine's own latents (scripts/c2s_fit_spectrum.py)
-        return C2SSupport(Spectrum(A_sp=73.41, beta_sp=1.45), name="ideogram46")
+        # The same encoder klein, fibo2 and moss read; the shared broad-corpus
+        # fit covers it. Ideogram's own generations skew detailed, so its
+        # earlier narrow fit was more conservative than the codec requires.
+        return C2SSupport(FLUX2_VAE_SPECTRUM, name="ideogram46")
 
     def c2s_fit_frame(self, latents: torch.Tensor) -> torch.Tensor:
         return to_dit(latents)

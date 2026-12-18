@@ -29,11 +29,12 @@ from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import Refine, UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
-from thenoise.utils.c2s import C2SSupport, Spectrum
+from thenoise.utils.c2s import C2SSupport
 from thenoise.utils.lora_names import stacked
 from thenoise.utils.math import round_up
 from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
 from thenoise.vae import load_flux2_vae
+from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
 
 logger = logging.getLogger(__name__)
 
@@ -178,8 +179,9 @@ class MossImageModel(PixelModel):
         return self.dit.text_states(ctx, self.dit.pe_embedder[txt_name])
 
     def c2s_support(self) -> C2SSupport:
-        # Fitted with scripts/c2s_fit_spectrum.py (moss corpora, 400 images).
-        return C2SSupport(Spectrum(A_sp=66.00, beta_sp=1.450), name="moss_image")
+        # The same encoder klein, fibo2 and ideogram46 read; a re-measure on
+        # the broad corpus landed on the shared fit.
+        return C2SSupport(FLUX2_VAE_SPECTRUM, name="moss_image")
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         image_ts = get_schedule(params.steps, shift=self.ladder_shift(params))

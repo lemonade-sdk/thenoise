@@ -427,13 +427,12 @@ class TestRunGlue:
     def test_ideogram46_ships_coarse_phase(self):
         from thenoise.models.ideogram46 import Ideogram46Model
         from thenoise.utils.optimizations import COARSE_PHASE
-        assert COARSE_PHASE in Ideogram46Model.EXTRA_OPTIMIZATIONS
-        assert COARSE_PHASE not in Ideogram46Model.DEFAULT_PREFS["optimizations"]
+        assert COARSE_PHASE in tuple(Ideogram46Model.DEFAULT_PREFS["optimizations"])
 
     def test_offered_is_a_permission_not_a_default(self):
-        from thenoise.models.ideogram46 import Ideogram46Model
+        from thenoise.models.flux_klein import FluxKleinModel
         from thenoise.utils.optimizations import COARSE_PHASE
-        model = object.__new__(Ideogram46Model)
+        model = object.__new__(FluxKleinModel)
         model.device = "cpu"
         assert COARSE_PHASE in model.optimizations_supported()
         assert COARSE_PHASE not in model.resolve_optimizations(None)
@@ -504,8 +503,9 @@ class TestRunGlue:
 
     def test_ideogram46_states_the_fitted_spectrum(self):
         from thenoise.models.ideogram46 import Ideogram46Model
+        from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
         support = object.__new__(Ideogram46Model).c2s_support()
-        assert (support.spectrum.A_sp, support.spectrum.beta_sp) == (73.41, 1.45)
+        assert support.spectrum is FLUX2_VAE_SPECTRUM
         assert support.spatial_align == 2
 
 
@@ -567,28 +567,30 @@ class TestWiredModels:
     def test_stated_spectra_and_offer(self):
         from thenoise.models.fibo2 import Fibo2Model
         from thenoise.models.flux_klein import FluxKleinModel
+        from thenoise.models.ideogram46 import Ideogram46Model
         from thenoise.models.moss_image import MossImageModel
         from thenoise.models.qwen_image21 import QwenImage21Model
         from thenoise.utils.optimizations import COARSE_PHASE
         from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
-        specs = {
-            MossImageModel: (66.00, 1.450, "moss_image"),
-            QwenImage21Model: (423.09, 2.359, "qwen_image21"),
-        }
-        for cls, (a, beta, name) in specs.items():
-            support = object.__new__(cls).c2s_support()
-            assert (support.spectrum.A_sp, support.spectrum.beta_sp) == (a, beta)
-            assert support.name == name
-            # validated on hardware: an unset request permits the coarse phase
-            assert COARSE_PHASE in tuple(cls.DEFAULT_PREFS["optimizations"])
-        # klein and fibo read the flux2 stream unpacked: one spectrum, one home,
-        # and both offer-only until each one's own validation lands.
-        for cls, name in {FluxKleinModel: "flux_klein", Fibo2Model: "fibo2"}.items():
+        # One encoder behind klein, fibo2, moss and ideogram46 — the small and
+        # full decoder variants share it — so one fit and one object.
+        for cls, name in {FluxKleinModel: "flux_klein", Fibo2Model: "fibo2",
+                          MossImageModel: "moss_image",
+                          Ideogram46Model: "ideogram46"}.items():
             support = object.__new__(cls).c2s_support()
             assert support.spectrum is FLUX2_VAE_SPECTRUM
             assert support.name == name
+        # validated on hardware: an unset request permits the coarse phase
+        for cls in (MossImageModel, Ideogram46Model, QwenImage21Model):
+            assert COARSE_PHASE in tuple(cls.DEFAULT_PREFS["optimizations"])
+        # klein and fibo2 stay offer-only until their own validation lands
+        for cls in (FluxKleinModel, Fibo2Model):
             assert COARSE_PHASE in cls.EXTRA_OPTIMIZATIONS
             assert COARSE_PHASE not in tuple(cls.DEFAULT_PREFS.get("optimizations", ()))
+        # the 2.1 checkpoint's wan22 codec is a different one, fitted in its
+        # own scaled frame, so it carries its own number
+        support = object.__new__(QwenImage21Model).c2s_support()
+        assert (support.spectrum.A_sp, support.spectrum.beta_sp) == (423.09, 2.359)
 
     def test_klein_view_roundtrips_and_rebuilds_the_rope_table(self):
         from types import SimpleNamespace
@@ -672,6 +674,74 @@ class TestWiredModels:
         assert model._branches == {"cond": (ctx, "table-cond"),
                                    "uncond": (neg, "table-uncond")}
         assert pe_clears == [True] and kv_clears == [True]
+
+    def test_anima_and_krea2_share_the_qwen_spectrum(self):
+        # One codec, one fit, one number — the corpus is identical by design.
+        # spatial_align comes from each DiT's patch, not a literal.
+        from types import SimpleNamespace
+        from thenoise.models.anima import AnimaModel
+        from thenoise.models.krea2 import Krea2Model
+        from thenoise.utils.optimizations import COARSE_PHASE
+        from thenoise.vae.qwen_image import QWEN_IMAGE_VAE_SPECTRUM
+        anima = object.__new__(AnimaModel)
+        anima.dit = SimpleNamespace(patch_spatial=2)
+        krea = object.__new__(Krea2Model)
+        krea.dit = SimpleNamespace(config=SimpleNamespace(patch=2))
+        for model, cls in ((anima, AnimaModel), (krea, Krea2Model)):
+            support = model.c2s_support()
+            assert support.spectrum is QWEN_IMAGE_VAE_SPECTRUM
+            assert support.spatial_align == 2
+            assert COARSE_PHASE in cls.EXTRA_OPTIMIZATIONS
+            assert COARSE_PHASE not in tuple(
+                cls.DEFAULT_PREFS.get("optimizations", ()))
+
+    def test_anima_view_drops_the_frame_axis_and_rebuilds_rope(self):
+        from types import SimpleNamespace
+        from thenoise.models.anima import AnimaModel
+        model = object.__new__(AnimaModel)
+        model.dtype = torch.float32
+        model.vae = SimpleNamespace(spatial_compression=8)
+        stored, cleared = {}, []
+        model.dit = SimpleNamespace(
+            patch_spatial=2,
+            pos_embedder=SimpleNamespace(
+                clear=lambda: cleared.append(True),
+                store=lambda name, shape, device, dtype=None: stored.__setitem__(
+                    name, tuple(shape))))
+        view = model.c2s_view(SimpleNamespace(height=64, width=128))
+        assert view.target == (8, 16)
+        walk = torch.randn(1, 4, 1, 8, 16)
+        canvas = view.to_canvas(walk, (8, 16))
+        assert canvas.shape == (1, 4, 8, 16)          # the field the spectra run on
+        assert view.to_frame(canvas).shape == (1, 4, 1, 8, 16)
+        model.on_c2s_grid((8, 16), walk)
+        assert cleared == [True] and stored["emb"] == (1, 4, 1, 8, 16)
+
+    def test_krea2_view_roundtrips_and_rebuilds_pos_mask(self):
+        from types import SimpleNamespace
+        from thenoise.models.krea2 import Krea2Model
+        model = object.__new__(Krea2Model)
+        model.dtype = torch.float32
+        model.vae = SimpleNamespace(spatial_compression=8)
+        stored, cleared = {}, []
+        model.dit = SimpleNamespace(
+            config=SimpleNamespace(patch=2),
+            posemb=SimpleNamespace(clear=lambda: cleared.append(True),
+                                   store=lambda name, pos, dtype=None: stored.__setitem__(name, pos)))
+        model._patch = 2
+        model._txt = torch.zeros(1, 3, 8)
+        model._txtmask = torch.ones(1, 3, dtype=torch.bool)
+        model._untxt = model._untxtmask = None
+        x = torch.randn(1, 6, 16)                     # 2x3 tokens, 4ch * 2 * 2
+        view = model.c2s_view(SimpleNamespace(height=32, width=48))
+        assert view.target == (4, 6)
+        canvas = view.to_canvas(x, (4, 6))
+        assert canvas.shape == (1, 4, 4, 6)
+        assert torch.equal(view.to_frame(canvas), x)
+        model.on_c2s_grid((4, 6), x)
+        assert cleared == [True]
+        assert stored["cond"].shape[1] == 6 + 3       # image tokens lead, text trails
+        assert model._mask.shape[1] == 9              # mask widened with the image span
 
     def test_kv_cache_refills_after_a_grid_jump(self):
         # The mechanism the crash hinged on: capacity is pinned at fill, the

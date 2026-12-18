@@ -558,7 +558,7 @@ FLUX2_AE_SIGNATURE = Signature("Flux.2 AE", prefixes=("encoder.", "decoder.", "b
 #: The fitted C2S spatial spectrum of this codec's canonical latents — one per
 #: checkpoint, shared by every model that consumes this stream unpacked
 #: (measured with scripts/c2s_fit_spectrum.py).
-FLUX2_VAE_SPECTRUM = Spectrum(A_sp=34.30, beta_sp=1.461)
+FLUX2_VAE_SPECTRUM = Spectrum(A_sp=59.65, beta_sp=1.402)
 
 
 def load_flux2_vae(
