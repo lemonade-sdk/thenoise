@@ -33,11 +33,12 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
-from thenoise.utils.c2s import C2SSupport, C2SView, Spectrum
+from thenoise.utils.c2s import C2SSupport, C2SView
 from thenoise.utils.lora_names import QKV, Alias
 from thenoise.utils.math import round_up
 from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS, KVCACHE
 from thenoise.vae import load_flux2_vae
+from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
 
 logger = logging.getLogger(__name__)
 
@@ -224,9 +225,9 @@ class FluxKleinModel(PixelModel):
         return x
 
     def c2s_support(self) -> C2SSupport:
-        # Fitted with scripts/c2s_fit_spectrum.py (klein corpora, 47 images —
-        # refit against a larger pool before this ships default-on).
-        return C2SSupport(Spectrum(A_sp=34.30, beta_sp=1.461), name="flux_klein")
+        # The codec's own spectrum: klein reads the flux2 stream unpacked and
+        # unscaled. Refit of the thin corpus lands on FLUX2_VAE_SPECTRUM.
+        return C2SSupport(FLUX2_VAE_SPECTRUM, name="flux_klein")
 
     def c2s_view(self, params: SamplingParams) -> C2SView:
         """The walk carries ``[B, seq, 128]`` tokens, one per latent cell: the

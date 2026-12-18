@@ -35,11 +35,13 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
+from thenoise.utils.c2s import C2SSupport
 from thenoise.utils.image_tensor import cover_crop
 from thenoise.utils.lora_names import QKV, stacked
 from thenoise.utils.math import round_up
-from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS, KVCACHE
 from thenoise.vae import load_flux2_vae
+from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
 
 if TYPE_CHECKING:  # pragma: no cover - only for annotations
     from PIL import Image
@@ -49,6 +51,10 @@ logger = logging.getLogger(__name__)
 
 class Fibo2Model(PixelModel):
     name = "fibo2"
+
+    #: Coarse early steps are on offer: the codec's fitted spectrum, awaiting
+    #: validation on hardware.
+    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     # Edit Turbo's recipe. Dev is the non-distilled parent of the same architecture
     # and wants ``--steps 50 --guidance-scale 5``; nothing in either file says which
@@ -141,6 +147,7 @@ class Fibo2Model(PixelModel):
         dev = torch.device(self.device)
         x = latents.to(device=dev, dtype=self.dtype)
         height, width = x.shape[-2], x.shape[-1]
+        self._grid = (height, width)
         self._refs = [r.to(device=dev, dtype=self.dtype) for r in ref or ()]
 
         self.dit.pe_embedder.clear()
@@ -173,6 +180,28 @@ class Fibo2Model(PixelModel):
         self.dit.pe_embedder.store(branch, positions)
         return self.dit.gist_tokens(context)
 
+    def _fit_grid(self, latents: torch.Tensor) -> None:
+        """Rebuild both branch tables when a coarse-to-fine jump moved the grid.
+
+        The rotary tables embed the grid ``prepare`` saw; stashed ones would
+        misstate the token count and positions of the new one. The gist is
+        grid-independent but rides the same builder, and jumps are rare. The
+        K/V buffers were sized against the old layout, so they refill.
+        """
+        grid = tuple(int(s) for s in latents.shape[-2:])
+        if grid == self._grid:
+            return
+        self._grid = grid
+        for branch, (context, _) in list(self._branches.items()):
+            self._branches[branch] = (context, self._prepare_branch(
+                branch, context, *grid))
+        self.refill_kv_caches()
+
+    def c2s_support(self) -> C2SSupport:
+        # Fibo reads the flux2 stream unpacked and unscaled, like klein: the
+        # codec's one spectrum fits both.
+        return C2SSupport(FLUX2_VAE_SPECTRUM, name="fibo2")
+
     def schedule(self, params: SamplingParams) -> list[Step]:
         ts = get_sigmas(params.steps, torch.device(self.device),
                         self.ladder_shift(params))
@@ -194,6 +223,7 @@ class Fibo2Model(PixelModel):
         """
         dev = torch.device(self.device)
         t_full = torch.full((len(latents),), float(t), dtype=latents.dtype, device=dev)
+        self._fit_grid(latents)
         with torch.autocast(device_type=dev.type, dtype=self.dtype):
             pos = self._dit_forward(latents, t_full, "cond")
             if guidance_scale > 1.0 and "uncond" in self._branches:

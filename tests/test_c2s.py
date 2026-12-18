@@ -544,16 +544,16 @@ class TestC2SView:
 
 
 class TestWiredModels:
-    """The three fitted models: stated spectra, offered names, jump rebuilds."""
+    """The wired models: stated spectra, offered names, jump rebuilds."""
 
     def test_stated_spectra_and_offer(self):
-        from types import SimpleNamespace
+        from thenoise.models.fibo2 import Fibo2Model
         from thenoise.models.flux_klein import FluxKleinModel
         from thenoise.models.moss_image import MossImageModel
         from thenoise.models.qwen_image21 import QwenImage21Model
         from thenoise.utils.optimizations import COARSE_PHASE
+        from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
         specs = {
-            FluxKleinModel: (34.30, 1.461, "flux_klein"),
             MossImageModel: (66.00, 1.450, "moss_image"),
             QwenImage21Model: (423.09, 2.359, "qwen_image21"),
         }
@@ -561,10 +561,16 @@ class TestWiredModels:
             support = object.__new__(cls).c2s_support()
             assert (support.spectrum.A_sp, support.spectrum.beta_sp) == (a, beta)
             assert support.name == name
-            permitted = tuple(cls.DEFAULT_PREFS.get("optimizations", ()))
-            assert COARSE_PHASE in permitted + cls.EXTRA_OPTIMIZATIONS
-            # klein is still awaiting its validation; the others ship by default
-            assert (COARSE_PHASE in permitted) is (cls is not FluxKleinModel)
+            # validated on hardware: an unset request permits the coarse phase
+            assert COARSE_PHASE in tuple(cls.DEFAULT_PREFS["optimizations"])
+        # klein and fibo read the flux2 stream unpacked: one spectrum, one home,
+        # and both offer-only until each one's own validation lands.
+        for cls, name in {FluxKleinModel: "flux_klein", Fibo2Model: "fibo2"}.items():
+            support = object.__new__(cls).c2s_support()
+            assert support.spectrum is FLUX2_VAE_SPECTRUM
+            assert support.name == name
+            assert COARSE_PHASE in cls.EXTRA_OPTIMIZATIONS
+            assert COARSE_PHASE not in tuple(cls.DEFAULT_PREFS.get("optimizations", ()))
 
     def test_klein_view_roundtrips_and_rebuilds_the_rope_table(self):
         from types import SimpleNamespace
@@ -632,6 +638,26 @@ class TestWiredModels:
         assert cleared == ["cond"]   # the old-grid K/V buffers are dropped on the jump
         model._fit_grid(torch.empty(1, 1, 4, 6), cond)
         assert len(built) == 2 and cleared == ["cond"]
+
+    def test_fibo2_rebuilds_tables_and_refills_on_jump(self):
+        from types import SimpleNamespace
+        from thenoise.models.fibo2 import Fibo2Model
+        model = object.__new__(Fibo2Model)
+        model._grid = (8, 4)
+        ctx, gist = "cond-ctx", "old-gist"
+        model._branches = {"cond": (ctx, gist), "uncond": ("neg", "old-u")}
+        calls = []
+        model._prepare_branch = lambda branch, c, h, w: (
+            calls.append((branch, c, h, w)) or f"table-{branch}")
+        cleared = []
+        model._kv_caches = {"cond": SimpleNamespace(clear=lambda: cleared.append(True))}
+        model._fit_grid(torch.empty(1, 16, 6, 4))
+        assert calls == [("cond", ctx, 6, 4), ("uncond", "neg", 6, 4)]
+        assert model._branches == {"cond": (ctx, "table-cond"),
+                                   "uncond": ("neg", "table-uncond")}
+        assert cleared == [True]
+        model._fit_grid(torch.empty(1, 16, 6, 4))   # idempotent on a dense step
+        assert len(calls) == 2
 
     def test_kv_cache_refills_after_a_grid_jump(self):
         # The mechanism the crash hinged on: capacity is pinned at fill, the
