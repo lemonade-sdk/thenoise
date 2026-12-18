@@ -24,7 +24,7 @@ from tqdm import tqdm
 from thenoise.inference import inference
 from thenoise.jobs import Cancellation, stepping
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
-from thenoise.samplers import check_sampler, run_schedule, walk
+from thenoise.samplers import check_sampler, run_schedule, schedule_sigmas, walk
 from thenoise.stages import Stages
 from thenoise.upscale import run_pass
 from thenoise.utils.image_tensor import load_image, pil_to_pixels, pixels_to_pil
@@ -32,6 +32,8 @@ from thenoise.utils.media import ReferenceMedia, read_reference
 from thenoise.utils.lora_roles import check_lora_roles
 from thenoise.utils.pipeline_cache import (PipelineCache, content_digest,
                                        file_digest)
+from thenoise.utils import c2s
+from thenoise.utils.optimizations import COARSE_PHASE, allowed
 from thenoise.video.container import encode_video
 from thenoise.video.spec import ResolvedVideo, VideoSpec
 
@@ -194,9 +196,28 @@ class VideoPipelineController:
             cond = None
             done = 0
 
-            segments = model.segments(
-                params, run_schedule(model, params, spec.sigmas), spec.guidance_scale
-            )
+            schedule = run_schedule(model, params, spec.sigmas)
+            segments = model.segments(params, schedule, spec.guidance_scale)
+            # The coarse plan is indexed by the whole schedule, so it fits a
+            # run the controller walks once; a model that splits its spans
+            # (more than one transformer) keeps its plan for a later wiring.
+            transition = None
+            if COARSE_PHASE in allowed():
+                support = model.c2s_support()
+                if support is None:
+                    logger.warning("coarse_phase permitted but model '%s' has no fitted "
+                                   "coarse schedule; running dense",
+                                   getattr(model, "name", model))
+                elif len(segments) > 1:
+                    logger.warning("coarse_phase permitted but '%s' splits its schedule "
+                                   "into %d spans; running dense",
+                                   getattr(model, "name", model), len(segments))
+                elif support.coarse_with_refs or not (ref[0] or ref[1]):
+                    view = model.c2s_view(params)
+                    transition = c2s.C2STransition(schedule_sigmas(schedule),
+                                                   view.target, support, params.seed,
+                                                   view=view,
+                                                   on_grid=model.on_c2s_grid)
             # One clock over the spans and whatever cleaning the passes run, so a clip
             # whose recipe is two spans still reports one schedule to completion.
             total_steps = sum(len(segment.steps) for segment in segments) + sum(
@@ -228,11 +249,15 @@ class VideoPipelineController:
                                 latents, cond, params, ref=ref[0] or None,
                                 ref_method=model.pref("ref_method"), **pinned,
                             )
+                            if transition is not None:
+                                # After preparation: the grid-move callback finds
+                                # the packing it rebuilds already standing.
+                                x = transition.open(x)
 
                     x = stages.run(
                         lambda: self._denoise(
                             x, segment, cond, params, token,
-                            progress, done, total_steps,
+                            progress, done, total_steps, transition,
                         ),
                         resident=(segment.stage,),
                         pixels=pixels,
@@ -333,10 +358,11 @@ class VideoPipelineController:
         return self.model.fuse_text(cond)
 
     def _denoise(self, x, segment, cond, params, token: Cancellation, progress,
-                 done: int, total: int):
+                 done: int, total: int, transition=None):
         return walk(self.model, x, segment.steps, cond, segment.guidance_scale,
                    params.seed, sampler=params.sampler,
-                   step_callback=stepping(token, progress, "sampling", done, total))
+                   step_callback=stepping(token, progress, "sampling", done, total),
+                   transition=transition)
 
     def _mux(self, latents, spec: ResolvedVideo, params: VideoSamplingParams,
              token: Cancellation, progress, output: Path, audio=None) -> None:

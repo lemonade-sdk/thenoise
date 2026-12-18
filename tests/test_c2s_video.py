@@ -1,0 +1,128 @@
+"""Coarse-to-fine on the video side: plan shape, the pack bridge, h3_video's moves."""
+from types import SimpleNamespace
+
+import torch
+
+from thenoise.dit.h3.layout import Keyframe, Reference
+from thenoise.models import h3_video as hv
+from thenoise.models.h3_video import H3VideoModel, _Streams
+from thenoise.utils import c2s
+
+SUPPORT = H3VideoModel.c2s_support(None)
+
+
+def _streams(t=4, h=12, w=16, c=4, ca=2, audio_t=5):
+    return _Streams(video=(c, t, h, w), audio=(ca, 2, audio_t))
+
+
+class TestPlan:
+    def test_frame_axis_stays_locked(self):
+        sigmas = [1.0 - i / 12 for i in range(13)]
+        grids = c2s.coarse_grids(sigmas, (4, 84, 96), SUPPORT.spectrum,
+                                 SUPPORT.delta,
+                                 spatial_align=SUPPORT.spatial_align)
+        assert all(g[0] == 4 for g in grids)
+        assert all(g[1] % 2 == 0 and g[2] % 2 == 0 for g in grids)
+        assert grids[-1] == (4, 84, 96)
+        assert grids[0][1] < 84   # the point of the whole exercise
+        hs = [g[1] for g in grids]
+        assert hs == sorted(hs)   # grids never shrink
+
+
+class TestPackView:
+    def _view(self, streams):
+        model = object.__new__(H3VideoModel)
+        model._streams = lambda params: streams
+        return model.c2s_view(None)
+
+    def test_round_trip(self):
+        streams = _streams()
+        video = torch.randn(1, 4, 4, 12, 16)
+        audio = torch.randn(1, 2, 2, 5)
+        flat = streams.join(video, audio)
+        view = self._view(streams)
+        assert view.target == (4, 12, 16)
+        assert torch.equal(view.to_frame(view.to_canvas(flat, (4, 12, 16))), flat)
+
+    def test_audio_passes_through_a_move_untouched(self):
+        streams = _streams()
+        video = torch.randn(1, 4, 4, 12, 16)
+        audio = torch.randn(1, 2, 2, 5)
+        flat = streams.join(video, audio)
+        view = self._view(streams)
+        moved = view.to_frame(c2s.spectral_downsample(
+            view.to_canvas(flat, (4, 12, 16)), (4, 6, 8)))
+        _, moved_audio = _streams(t=4, h=6, w=8).split(moved)
+        assert torch.equal(moved_audio, audio)
+
+
+class TestH3VideoMoves:
+    def _model(self, pinned_refs, ahead_refs):
+        model = object.__new__(H3VideoModel)
+        model.dtype = torch.float32
+        cleared: list = []
+        model.dit = SimpleNamespace(
+            pe_embedder=SimpleNamespace(clear=lambda: cleared.append("clear")),
+            prepare_rope=lambda layout, dtype, name="cond": None)
+        model._streams_ = _streams()
+        model._c2s_refs = [*pinned_refs, *ahead_refs]
+        model._c2s_pinned_videos = len(pinned_refs)
+        model._c2s_layout_args = (
+            [Keyframe(frame=0)],
+            [Reference(kind="image", latent_t=1, latent_h=r.shape[-2],
+                       latent_w=r.shape[-1]) for r in ahead_refs],
+            7, None)
+        model._c2s_full_grid = (4, 12, 16)
+        return model
+
+    def test_pinned_ride_and_ahead_stay_native(self):
+        gen = torch.Generator().manual_seed(3)
+        pinned = torch.randn(1, 4, 1, 12, 16, generator=gen)
+        ahead = torch.randn(1, 4, 1, 12, 16, generator=gen)
+        model = self._model([pinned], [ahead])
+
+        model.on_c2s_grid((4, 6, 8), None)
+        assert model._keyframes[1] is ahead       # disjoint: native, untouched
+        assert model._keyframes[0].shape == (1, 4, 1, 6, 8)
+        assert model._streams_.video == (4, 4, 6, 8)
+        assert model._streams_.audio == (2, 2, 5)  # the sound never moves
+        assert model._layout.latents == (4, 6, 8)
+
+        model.on_c2s_grid((4, 12, 16), None)      # landing returns the original
+        assert model._keyframes[0] is pinned
+        assert model._streams_.video == (4, 4, 12, 16)
+
+    def test_pinned_keep_native_amplitude(self):
+        # grid_refs owns that promise; this pins the wiring to the shared
+        # helper rather than to a plain resize.
+        gen = torch.Generator().manual_seed(5)
+        src = torch.nn.functional.avg_pool2d(
+            torch.randn(1, 4, 12, 16, generator=gen), 3, stride=1, padding=1)
+        model = self._model([src], [])
+        model.on_c2s_grid((4, 6, 8), None)
+        base = src.float().std(dim=(-2, -1))
+        got = model._keyframes[0].float().std(dim=(-2, -1))
+        assert torch.allclose(got, base, rtol=0.02)
+
+    def test_transition_moves_the_pack_and_not_the_sound(self):
+        streams_full = _streams()
+        video = torch.randn(1, 4, 4, 12, 16)
+        audio = torch.randn(1, 2, 2, 5)
+        flat = streams_full.join(video, audio)
+        model = self._model([], [])
+        model._streams = lambda params: streams_full
+        view = model.c2s_view(None)
+        transition = c2s.C2STransition([1.0, 0.5, 0.0], (4, 12, 16), SUPPORT,
+                                       seed=11, view=view,
+                                       on_grid=model.on_c2s_grid)
+        coarse = transition.grids[0]
+        assert coarse != (4, 12, 16), "a target this small needs its own plan"
+        x = transition.open(flat)
+        coarse_streams = _Streams(video=(4, *coarse), audio=(2, 2, 5))
+        assert x.shape == (1, coarse_streams.video_rows
+                           + coarse_streams.audio_rows)
+        assert model._streams_.video == (4, *coarse)
+        _, sound = coarse_streams.split(x)
+        # Step 0 downsamples the noise field; the audio rows are that same
+        # field's audio, so they are exactly what they were.
+        assert torch.equal(sound, audio)

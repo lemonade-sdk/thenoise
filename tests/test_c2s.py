@@ -936,6 +936,13 @@ class TestGridRefs:
         out = c2s.grid_refs(refs, (32, 32), (16, 16))
         assert [tuple(r.shape) for r in out] == [(1, 4, 16, 16), (1, 4, 16, 8)]
 
+    def test_5d_reference_keeps_its_frame_axis(self):
+        frames = [self._natural(1, 4, 64, 48, seed=s) for s in (1, 2)]
+        src = torch.stack(frames, dim=2)   # (1, 4, 2, 64, 48)
+        out = c2s.grid_refs([src], (64, 48), (32, 24))[0]
+        assert out.shape == (1, 4, 2, 32, 24)
+        assert not torch.equal(out[:, :, 0], out[:, :, 1])  # both frames moved
+
     def test_landing_returns_the_original_objects(self):
         refs = [self._natural(1, 4, 16, 16)]
         assert c2s.grid_refs(refs, (16, 16), (16, 16))[0] is refs[0]

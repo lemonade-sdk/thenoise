@@ -27,7 +27,7 @@ from thenoise.dit.h3 import (
     load_h3_av_dit,
 )
 from thenoise.dit.h3 import sampling as h3_sampling
-from thenoise.dit.h3.layout import FRAME_RESCALE
+from thenoise.dit.h3.layout import FRAME_RESCALE, PATCH_SIZE
 from thenoise.dit.h3.encoder import (
     GuideMedia,
     VISION_FRAMES_PER_SECOND,
@@ -49,7 +49,12 @@ from thenoise.samplers import Step
 from thenoise.upscale import (UPSCALER_ROLE, STRATEGIES, LatentUpscaler, Refine,
                               Strategy, UpscalerSpec)
 from thenoise.upscale.h3_net import load_h3_latent_resizer
-from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION
+from thenoise.utils.c2s import C2SSupport, C2SView, Spectrum, grid_refs
+from thenoise.utils.optimizations import (
+    COARSE_PHASE,
+    DEFAULT_OPTIMIZATIONS,
+    SPARSE_ATTENTION,
+)
 from thenoise.utils.sol_attention import routing_unavailable
 from thenoise.utils.image_tensor import (
     ReferenceSizing, cover_crop, resize_to_short_edge)
@@ -156,6 +161,10 @@ class H3VideoModel(VideoModel):
         "sampler": "euler", "ref_method": "index_timestep_zero",
         "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION),
     }
+
+    #: Coarse early steps are on offer: the spectrum is the image codec's
+    #: until the video corpus fit lands, and the grid moves await hardware.
+    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
@@ -457,6 +466,13 @@ class H3VideoModel(VideoModel):
         self._keyframes = [one.to(dev, self.dtype) for one in [*video_rows, *ahead_video]]
         self._condition_audio = [one.to(dev, self.dtype)
                                  for one in [*sound_rows, *ahead_sound]]
+        # What a coarse-to-fine move rebuilds from: the reference originals,
+        # so every grid derives from them rather than from the last resample.
+        self._c2s_refs = self._keyframes
+        self._c2s_pinned_videos = len(video_rows)
+        self._c2s_layout_args = (pinned, ahead, cond.cond.shape[1],
+                                 None if cond.null is None else cond.null.shape[1])
+        self._c2s_full_grid = tuple(streams.video[1:])
         self._layout = Layout.av(cond.cond.shape[1], *streams.video[1:],
                                  audio_t=streams.audio[2], keyframes=pinned, refs=ahead)
         self._null_layout = (
@@ -568,6 +584,65 @@ class H3VideoModel(VideoModel):
         self.dit.pe_embedder.clear()
         return latents
 
+    # ------------------------------------------------------------ coarse phase
+    def c2s_support(self) -> C2SSupport:
+        # Provisional: the h3 image-codec fit, pending this codec's own clip
+        # fit (scripts/c2s_fit_spectrum.py --model h3_video).
+        # The frame axis never moves: the temporal spectrum is near-white, and
+        # the audio stream has no coarse form and passes through each move
+        # whole. Pinned keyframes are frames of the clip, so they ride the
+        # canvas; the disjoint conditions ahead of the timeline arrive at their
+        # own extent and stay native, as the packing already reads them.
+        return C2SSupport(Spectrum(A_sp=127.16, beta_sp=1.987), name="h3_video",
+                          spatial_align=PATCH_SIZE[1])
+
+    def c2s_view(self, params: VideoSamplingParams) -> C2SView:
+        """The video slice of the pack is the canvas; the audio waits aside.
+
+        The spectral ops run on the ``(T, H, W)`` field, and the walk carries
+        both streams as rows — only the picture has a coarse form.
+        """
+        streams = self._streams(params)
+        held: List[torch.Tensor] = []
+
+        def to_canvas(x: torch.Tensor, grid: tuple[int, ...]) -> torch.Tensor:
+            video, audio = streams.split(x)
+            held[:] = [audio]
+            return video
+
+        def to_frame(canvas: torch.Tensor) -> torch.Tensor:
+            return streams.join(canvas, held[0])
+
+        return C2SView(tuple(streams.video[1:]), to_canvas, to_frame)
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild the packing, rope tables and pinned frames for ``grid``.
+
+        Pinned keyframes shrink with the canvas because they are the clip's
+        own frames; the disjoint conditions do not because they never shared
+        its axes. The packing reads the clip grid from its arguments and the
+        keyframe descriptors from the clip, so the condition latents and the
+        row counts are all that change.
+        """
+        t, h, w = grid
+        pinned, ahead, cond_len, null_len = self._c2s_layout_args
+        moved = grid_refs(self._c2s_refs[:self._c2s_pinned_videos],
+                          self._c2s_full_grid[1:], (h, w), align=PATCH_SIZE[1])
+        self._keyframes = [*moved, *self._c2s_refs[self._c2s_pinned_videos:]]
+        self._streams_ = _Streams(video=(*self._streams_.video[:1], t, h, w),
+                                  audio=self._streams_.audio)
+        audio_t = self._streams_.audio[2]
+        self._layout = Layout.av(cond_len, t, h, w, audio_t=audio_t,
+                                 keyframes=pinned, refs=ahead)
+        self._null_layout = (
+            None if null_len is None
+            else Layout.av(null_len, t, h, w, audio_t=audio_t,
+                           keyframes=pinned, refs=ahead))
+        self.dit.pe_embedder.clear()
+        self.dit.prepare_rope(self._layout, self.dtype)
+        if self._null_layout is not None:
+            self.dit.prepare_rope(self._null_layout, self.dtype, name="uncond")
+
     # ------------------------------------------------------------ codec
     def decoded_pixels(self, spec: ResolvedVideo) -> int:
         """One clip walk's worth of pixels, which is not one frame's.
@@ -613,6 +688,10 @@ class H3VideoModel(VideoModel):
         self._conditions: Sequence[Condition] = ()
         self._keyframes: List[torch.Tensor] = []
         self._condition_audio: List[torch.Tensor] = []
+        self._c2s_refs: List[torch.Tensor] = []
+        self._c2s_pinned_videos = 0
+        self._c2s_layout_args: tuple = ((), (), 0, None)
+        self._c2s_full_grid: tuple[int, int, int] = (0, 0, 0)
         self._layout: Optional[Layout] = None
         self._null_layout: Optional[Layout] = None
         self._sample_sigmas = None
