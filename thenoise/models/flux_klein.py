@@ -231,8 +231,8 @@ class FluxKleinModel(PixelModel):
 
     def c2s_view(self, params: SamplingParams) -> C2SView:
         """The walk carries ``[B, seq, 128]`` tokens, one per latent cell: the
-        bridge reshapes them to the canvas the spectral ops cut, and every grid
-        move rebuilds the image rope table the stashed one would misstate.
+        bridge reshapes them to the canvas the spectral ops cut. The rope
+        table follows the grid in :meth:`on_c2s_grid`.
         """
         sc = self.vae.spatial_compression
         target = (params.height // sc, params.width // sc)
@@ -243,16 +243,16 @@ class FluxKleinModel(PixelModel):
         def to_frame(canvas: torch.Tensor):
             return canvas.flatten(2).transpose(1, 2)
 
-        def on_grid(grid):
-            # prc_img reads only shape and device for the ids, so a dummy of
-            # the new grid reproduces prepare's table exactly.
-            _, ids = prc_img(torch.zeros(1, 1, *grid, device=torch.device(self.device),
-                                         dtype=self.dtype))
-            self._img_ids = ids
-            self.dit.pe_embedder.store("img", ids, dtype=self.dtype)
-            self.refill_kv_caches()
+        return C2SView(target, to_canvas, to_frame)
 
-        return C2SView(target, to_canvas, to_frame, on_grid)
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        # prc_img reads only shape and device for the ids, so a dummy of
+        # the new grid reproduces prepare's table exactly.
+        _, ids = prc_img(torch.zeros(1, 1, *grid, device=torch.device(self.device),
+                                     dtype=self.dtype))
+        self._img_ids = ids
+        self.dit.pe_embedder.store("img", ids, dtype=self.dtype)
+        self.refill_kv_caches()
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         image_seq_len = (params.width // self.vae.spatial_compression) * (

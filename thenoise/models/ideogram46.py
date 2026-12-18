@@ -201,25 +201,33 @@ class Ideogram46Model(PixelModel):
         keeps its own table under its own name; the latent and the references cross
         into the DiT's frame on the way in. A coarse-to-sparse expansion changes the
         grid mid-run, and the tables are exactly what that invalidates:
-        :meth:`_fit_grid` rebuilds them from what this call caches.
+        :meth:`on_c2s_grid` rebuilds them from what this call caches.
         """
         dev = torch.device(self.device)
         refs = [to_dit(one.to(device=dev, dtype=self.dtype)) for one in ref or ()]
         self._warn_reference_budget(refs)
-        self._fit_grid(latents, cond, refs)
+        self._c2s_cond = cond
+        self._c2s_refs = refs
+        self.on_c2s_grid((latents.shape[-2], latents.shape[-1]), latents)
         return to_dit(latents.to(device=dev, dtype=self.dtype))
 
-    def _fit_grid(self, latents: torch.Tensor, cond: Conditioning,
-                  refs: Sequence[torch.Tensor]) -> None:
-        grid = (latents.shape[-2], latents.shape[-1])
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild both branches' sequences and rope tables for ``grid``.
+
+        The embedded prefix, every token's position and the rope table embed the
+        grid, so a coarse-to-fine jump invalidates exactly these. prepare calls
+        it once at the target grid; the transition calls it again on each jump,
+        before the step that reads the new tables. ``x`` is unused: this trunk
+        re-projects the live latent, and the cached sequence carries only
+        grid-derived structure.
+        """
+        cond = self._c2s_cond
         self.dit.pe_embedder.clear()
-        self._seq = self._branch(cond.cond, grid, refs, "joint")
+        self._seq = self._branch(cond.cond, grid, self._c2s_refs, "joint")
         self._un_seq = (
             None if cond.null is None
-            else self._branch(cond.null, grid, refs, "joint_uncond")
+            else self._branch(cond.null, grid, self._c2s_refs, "joint_uncond")
         )
-        self._seq_grid = grid
-        self._grid_inputs = (cond, refs)
 
     def _branch(
         self,
@@ -274,9 +282,6 @@ class Ideogram46Model(PixelModel):
         i: int,
     ) -> torch.Tensor:
         """One DiT forward (+ CFG), answering the velocity the Euler update integrates."""
-        if (latents.shape[-2], latents.shape[-1]) != self._seq_grid:
-            # A coarse-to-sparse expansion: positions and rope follow the grid.
-            self._fit_grid(latents, *self._grid_inputs)
         dev = torch.device(self.device)
         t_full = torch.full((len(latents),), float(t), dtype=latents.dtype, device=dev)
         with torch.autocast(device_type=dev.type, dtype=self.dtype):

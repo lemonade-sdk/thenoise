@@ -451,7 +451,8 @@ class PipelineController:
                 target = (view.target if view is not None
                           else tuple(latents.shape[-2:]))
                 transition = c2s.C2STransition(schedule_sigmas(schedule), target,
-                                               support, params.seed, view=view)
+                                               support, params.seed, view=view,
+                                               on_grid=model.on_c2s_grid)
         if ref_latents is not None:
             x = model.prepare_latent(
                 latents, cond, params, ref=ref_latents, ref_method=ref_method

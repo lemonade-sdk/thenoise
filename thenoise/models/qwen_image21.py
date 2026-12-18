@@ -175,19 +175,9 @@ class QwenImage21Model(PixelModel):
             refs = [self.pack_reference_latent(r, ref_method, ref_index=i + 1)[0]
                     for i, r in enumerate(ref)]
 
-        self._seqs = {
-            "cond": self.dit.build_sequence(
-                x, cond.cond, refs, getattr(cond, "cond_slots", None),
-                name="seq", dtype=self.dtype,
-            )
-        }
-        if cond.null is not None:
-            self._seqs["uncond"] = self.dit.build_sequence(
-                x, cond.null, refs, getattr(cond, "null_slots", None),
-                name="seq_uncond", dtype=self.dtype,
-            )
         self._c2s_refs = refs
-        self._grid = tuple(int(s) for s in x.shape[-2:])
+        self._c2s_cond = cond
+        self.on_c2s_grid(tuple(int(s) for s in x.shape[-2:]), x)
 
         self.start_kv_caches(
             cacheable=self._seqs["cond"].prefix is not None,  # text also caches in T2I
@@ -207,24 +197,24 @@ class QwenImage21Model(PixelModel):
         # Fitted with scripts/c2s_fit_spectrum.py (qi21 corpora, 270 images).
         return C2SSupport(Spectrum(A_sp=423.09, beta_sp=2.359), name="qwen_image21")
 
-    def _fit_grid(self, latents: torch.Tensor, cond: Conditioning) -> None:
-        """Rebuild both branches' causal sequences when a coarse jump moved the
-        grid — their rope tables embed the target tokens. Refs come from what
-        prepare stashed; text and slots from this step's conditioning.
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild both branches' causal sequences for ``grid``.
+
+        The rope table and segment layout embed the target grid; the trunk
+        re-projects the live latent every step, so only the grid-derived
+        structure is rebuilt here — from ``x`` (the resampled latent, read for
+        its shape) and the cond and refs prepare cached. The K/V buffers were
+        sized against the old sequence length, so they refill on the step that
+        lands on the new grid.
         """
-        grid = tuple(int(s) for s in latents.shape[-2:])
-        if grid == self._grid:
-            return
-        self._grid = grid
+        cond = self._c2s_cond
         self._seqs = {"cond": self.dit.build_sequence(
-            latents, cond.cond, self._c2s_refs, getattr(cond, "cond_slots", None),
+            x, cond.cond, self._c2s_refs, getattr(cond, "cond_slots", None),
             name="seq", dtype=self.dtype)}
         if cond.null is not None:
             self._seqs["uncond"] = self.dit.build_sequence(
-                latents, cond.null, self._c2s_refs, getattr(cond, "null_slots", None),
+                x, cond.null, self._c2s_refs, getattr(cond, "null_slots", None),
                 name="seq_uncond", dtype=self.dtype)
-        # The rebuilt sequence is a new total length: the K/V buffers were sized
-        # for the old grid, so drop them and let this step refill.
         self.refill_kv_caches()
 
     def denoise_step(
@@ -237,7 +227,6 @@ class QwenImage21Model(PixelModel):
     ) -> torch.Tensor:
         """One DiT forward (+ CFG) returning the velocity, in canonical latent form."""
         dev = torch.device(self.device)
-        self._fit_grid(latents, cond)
         t_full = torch.full((1,), float(t), dtype=latents.dtype, device=dev)
         with torch.autocast(device_type=dev.type, dtype=self.dtype):
             pos = self.dit(latents, t_full, self._seqs["cond"], self.kv_cache("cond"))
@@ -252,6 +241,7 @@ class QwenImage21Model(PixelModel):
         self.end_kv_caches()
         self._seqs = {}
         self._c2s_refs = None
+        self._c2s_cond = None
         return latents
 
     def resolve_size(self, width: int, height: int) -> tuple[int, int]:

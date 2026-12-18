@@ -146,17 +146,13 @@ class Fibo2Model(PixelModel):
         """
         dev = torch.device(self.device)
         x = latents.to(device=dev, dtype=self.dtype)
-        height, width = x.shape[-2], x.shape[-1]
-        self._grid = (height, width)
         self._refs = [r.to(device=dev, dtype=self.dtype) for r in ref or ()]
 
-        self.dit.pe_embedder.clear()
-        self._branches: Dict[str, Tuple[torch.Tensor, torch.Tensor]] = {}
-        context = cond.cond.to(device=dev, dtype=self.dtype)
-        self._branches["cond"] = (context, self._prepare_branch("cond", context, height, width))
+        self._c2s_contexts: Dict[str, torch.Tensor] = {
+            "cond": cond.cond.to(device=dev, dtype=self.dtype)}
         if cond.null is not None:
-            null = cond.null.to(device=dev, dtype=self.dtype)
-            self._branches["uncond"] = (null, self._prepare_branch("uncond", null, height, width))
+            self._c2s_contexts["uncond"] = cond.null.to(device=dev, dtype=self.dtype)
+        self.on_c2s_grid((x.shape[-2], x.shape[-1]), x)
 
         self.start_kv_caches(
             cacheable=bool(self._refs),
@@ -180,21 +176,20 @@ class Fibo2Model(PixelModel):
         self.dit.pe_embedder.store(branch, positions)
         return self.dit.gist_tokens(context)
 
-    def _fit_grid(self, latents: torch.Tensor) -> None:
-        """Rebuild both branch tables when a coarse-to-fine jump moved the grid.
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild both branches' rotary tables and gist for ``grid``.
 
-        The rotary tables embed the grid ``prepare`` saw; stashed ones would
-        misstate the token count and positions of the new one. The gist is
-        grid-independent but rides the same builder, and jumps are rare. The
-        K/V buffers were sized against the old layout, so they refill.
+        The ``[gist, image, references]`` rope table embeds the grid; a
+        coarse-to-fine jump invalidates it. Rebuilt from the contexts and refs
+        prepare cached. The K/V buffers were sized against the old layout, so
+        the step landing on the new grid refills them.
         """
-        grid = tuple(int(s) for s in latents.shape[-2:])
-        if grid == self._grid:
-            return
-        self._grid = grid
-        for branch, (context, _) in list(self._branches.items()):
+        height, width = grid
+        self.dit.pe_embedder.clear()
+        self._branches: Dict[str, Tuple[torch.Tensor, torch.Tensor]] = {}
+        for branch, context in self._c2s_contexts.items():
             self._branches[branch] = (context, self._prepare_branch(
-                branch, context, *grid))
+                branch, context, height, width))
         self.refill_kv_caches()
 
     def c2s_support(self) -> C2SSupport:
@@ -223,7 +218,6 @@ class Fibo2Model(PixelModel):
         """
         dev = torch.device(self.device)
         t_full = torch.full((len(latents),), float(t), dtype=latents.dtype, device=dev)
-        self._fit_grid(latents)
         with torch.autocast(device_type=dev.type, dtype=self.dtype):
             pos = self._dit_forward(latents, t_full, "cond")
             if guidance_scale > 1.0 and "uncond" in self._branches:
@@ -247,6 +241,7 @@ class Fibo2Model(PixelModel):
         """Drop the run's caches and per-branch state before anything decodes."""
         self.end_kv_caches()
         self._branches = {}
+        self._c2s_contexts = {}
         self._refs = []
         return latents
 

@@ -439,6 +439,23 @@ class TestRunGlue:
         assert COARSE_PHASE not in model.resolve_optimizations(None)
         assert model.resolve_optimizations([COARSE_PHASE]) == (COARSE_PHASE,)
 
+    def test_viewless_jump_notifies_the_model_with_the_resampled_x(self):
+        # The 4D models no longer poll the shape in denoise_step; the transition
+        # drives them. on_grid fires on open's park and on enter's expansion,
+        # with the grid and the field resampled onto it, and not on a held step.
+        seen: list[tuple[tuple[int, int], int]] = []
+        t = c2s.C2STransition(self.SIGMAS, (8, 8), self.SUPPORT, 7,
+                              on_grid=lambda grid, x: seen.append(
+                                  (tuple(grid), tuple(x.shape[-2:]))))
+        opened = t.open(torch.randn(1, 1, 8, 8))
+        assert seen == [((4, 4), (4, 4))]        # parked on the coarse grid
+        step = Step(t=torch.tensor(0.5), delta=torch.tensor(0.5))
+        out, _, jumped = t.enter(opened, step, 0)   # still on the coarse grid
+        assert not jumped and seen == [((4, 4), (4, 4))]
+        out, _, jumped = t.enter(opened, step, 1)   # expands to the target
+        assert jumped and seen == [((4, 4), (4, 4)), ((8, 8), (8, 8))]
+        assert tuple(out.shape[-2:]) == (8, 8)       # the x handed over is the new field
+
     def test_plan_open_and_enter(self):
         t = self._transition()
         assert [tuple(g) for g in t.grids] == [(4, 4), (8, 8)]
@@ -499,7 +516,7 @@ class TestC2SView:
     SUPPORT = c2s.C2SSupport(IMAGE, delta=0.01, name="view")
 
     @staticmethod
-    def _view(recorder):
+    def _view():
         def to_canvas(x, grid):
             assert x.dim() == 3 and x.shape[1] == grid[0] * grid[1]
             return x.permute(0, 2, 1).reshape(1, 2, *grid)
@@ -507,11 +524,12 @@ class TestC2SView:
         def to_frame(canvas):
             return canvas.flatten(2).transpose(1, 2)
 
-        return c2s.C2SView((8, 8), to_canvas, to_frame, recorder.append)
+        return c2s.C2SView((8, 8), to_canvas, to_frame)
 
     def _transition(self, recorder):
         return c2s.C2STransition(self.SIGMAS, (8, 8), self.SUPPORT, 7,
-                                 view=self._view(recorder))
+                                 view=self._view(),
+                                 on_grid=lambda grid, x: recorder.append(grid))
 
     def test_open_parks_tokens_on_the_coarse_grid(self):
         rec: list = []
@@ -520,8 +538,8 @@ class TestC2SView:
         opened = self._transition(rec).open(tokens)
         assert opened.shape == (1, 16, 2)
         assert rec == [(4, 4)]
-        canvas = self._view([]).to_canvas(tokens, (8, 8))
-        got = self._view([]).to_canvas(opened, (4, 4))
+        canvas = self._view().to_canvas(tokens, (8, 8))
+        got = self._view().to_canvas(opened, (4, 4))
         assert torch.equal(got, c2s.spectral_downsample(canvas, (4, 4)))
 
     def test_enter_expands_notifies_and_reframes(self):
@@ -590,7 +608,7 @@ class TestWiredModels:
         canvas = view.to_canvas(tokens, (4, 8))
         assert canvas.shape == (1, 128, 4, 8)
         assert torch.equal(view.to_frame(canvas), tokens)
-        view.on_grid((2, 4))
+        model.on_c2s_grid((2, 4), tokens)
         assert stored["img"].shape == (1, 8, 4)
         assert model._img_ids is stored["img"]
         assert cleared == [True]   # an edit run's cached K/V follows the grid
@@ -599,29 +617,29 @@ class TestWiredModels:
         from types import SimpleNamespace
         from thenoise.models.moss_image import MossImageModel
         model = object.__new__(MossImageModel)
-        model._grid = (8, 4)
         model._txt, model._un_txt = "ctx", "neg"
-        model._txt_states = {"cond": "old", "uncond": "old-u"}
         calls = []
         model._prepare_branch = lambda branch, ctx, h, w: (
             calls.append((branch, h, w)) or f"state-{branch}")
         cleared = []
         model.dit = SimpleNamespace(pe_embedder=SimpleNamespace(
             clear=lambda: cleared.append(True)))
-        model._fit_grid(torch.empty(1, 1, 6, 4))
+        model.on_c2s_grid((6, 4), torch.empty(1, 1, 6, 4))
         assert cleared == [True]
         assert calls == [("cond", 6, 4), ("uncond", 6, 4)]
         assert model._txt_states == {"cond": "state-cond", "uncond": "state-uncond"}
-        model._fit_grid(torch.empty(1, 1, 6, 4))   # idempotent on a dense step
-        assert len(calls) == 2
+        model._un_txt = None
+        model.on_c2s_grid((6, 4), torch.empty(1, 1, 6, 4))
+        assert model._txt_states == {"cond": "state-cond", "uncond": None}
 
     def test_qwen21_rebuilds_sequences_on_jump(self):
         from types import SimpleNamespace
         from thenoise.models.qwen_image21 import QwenImage21Model
         model = object.__new__(QwenImage21Model)
         model.dtype = torch.float32
-        model._grid = (8, 8)
         model._c2s_refs = None
+        model._c2s_cond = SimpleNamespace(cond="c", null="n",
+                                          cond_slots=None, null_slots=None)
         cleared = []
         model._kv_caches = {"cond": SimpleNamespace(clear=lambda: cleared.append("cond"))}
         built = []
@@ -631,33 +649,29 @@ class TestWiredModels:
             return f"seq:{name}"
 
         model.dit = SimpleNamespace(build_sequence=build_sequence)
-        cond = SimpleNamespace(cond="c", null="n", cond_slots=None, null_slots=None)
-        model._fit_grid(torch.empty(1, 1, 4, 6), cond)
+        model.on_c2s_grid((4, 6), torch.empty(1, 1, 4, 6))
         assert built == [("seq", (4, 6)), ("seq_uncond", (4, 6))]
         assert model._seqs == {"cond": "seq:seq", "uncond": "seq:seq_uncond"}
-        assert cleared == ["cond"]   # the old-grid K/V buffers are dropped on the jump
-        model._fit_grid(torch.empty(1, 1, 4, 6), cond)
-        assert len(built) == 2 and cleared == ["cond"]
+        assert cleared == ["cond"]   # the old-grid K/V buffers are dropped
 
     def test_fibo2_rebuilds_tables_and_refills_on_jump(self):
         from types import SimpleNamespace
         from thenoise.models.fibo2 import Fibo2Model
         model = object.__new__(Fibo2Model)
-        model._grid = (8, 4)
-        ctx, gist = "cond-ctx", "old-gist"
-        model._branches = {"cond": (ctx, gist), "uncond": ("neg", "old-u")}
+        ctx, neg = "cond-ctx", "neg"
+        model._c2s_contexts = {"cond": ctx, "uncond": neg}
         calls = []
         model._prepare_branch = lambda branch, c, h, w: (
             calls.append((branch, c, h, w)) or f"table-{branch}")
-        cleared = []
-        model._kv_caches = {"cond": SimpleNamespace(clear=lambda: cleared.append(True))}
-        model._fit_grid(torch.empty(1, 16, 6, 4))
-        assert calls == [("cond", ctx, 6, 4), ("uncond", "neg", 6, 4)]
+        pe_clears, kv_clears = [], []
+        model.dit = SimpleNamespace(pe_embedder=SimpleNamespace(
+            clear=lambda: pe_clears.append(True)))
+        model._kv_caches = {"cond": SimpleNamespace(clear=lambda: kv_clears.append(True))}
+        model.on_c2s_grid((6, 4), torch.empty(1, 16, 6, 4))
+        assert calls == [("cond", ctx, 6, 4), ("uncond", neg, 6, 4)]
         assert model._branches == {"cond": (ctx, "table-cond"),
-                                   "uncond": ("neg", "table-uncond")}
-        assert cleared == [True]
-        model._fit_grid(torch.empty(1, 16, 6, 4))   # idempotent on a dense step
-        assert len(calls) == 2
+                                   "uncond": (neg, "table-uncond")}
+        assert pe_clears == [True] and kv_clears == [True]
 
     def test_kv_cache_refills_after_a_grid_jump(self):
         # The mechanism the crash hinged on: capacity is pinned at fill, the

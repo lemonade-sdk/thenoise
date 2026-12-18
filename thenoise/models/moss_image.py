@@ -143,36 +143,28 @@ class MossImageModel(PixelModel):
         """
         dev = torch.device(self.device)
         x = latents.to(device=dev, dtype=self.dtype)
-        height, width = x.shape[-2], x.shape[-1]
 
         self._txt = cond.cond.to(device=dev, dtype=self.dtype)
         self._un_txt = None if cond.null is None else cond.null.to(device=dev, dtype=self.dtype)
+        self.on_c2s_grid((x.shape[-2], x.shape[-1]), x)
+        return x
 
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild both branches' rotary tables and refined text for ``grid``.
+
+        The rotary tables embed the grid; stashed ones would misstate the token
+        count and positions of a coarse-to-fine expansion. prepare calls this
+        once at the target grid; the transition calls it again on each jump.
+        """
+        height, width = grid
         self.dit.pe_embedder.clear()
         self._txt_states: Dict[str, Optional[torch.Tensor]] = {
             "cond": self._prepare_branch("cond", self._txt, height, width)
         }
         self._txt_states["uncond"] = (
-            None if self._un_txt is None else self._prepare_branch("uncond", self._un_txt, height, width)
+            None if self._un_txt is None else self._prepare_branch(
+                "uncond", self._un_txt, height, width)
         )
-        self._grid = (height, width)
-        return x
-
-    def _fit_grid(self, latents: torch.Tensor) -> None:
-        """Rebuild both branch tables when a coarse-to-fine jump moved the grid.
-
-        The rotary tables embed the target grid; the stashed ones would misstate
-        the token count and positions of the new one. Idempotent on a dense run.
-        """
-        grid = tuple(int(s) for s in latents.shape[-2:])
-        if grid == self._grid:
-            return
-        self._grid = grid
-        self.dit.pe_embedder.clear()
-        self._txt_states["cond"] = self._prepare_branch("cond", self._txt, *grid)
-        if self._txt_states.get("uncond") is not None:
-            self._txt_states["uncond"] = self._prepare_branch(
-                "uncond", self._un_txt, *grid)
 
     def _prepare_branch(self, branch: str, ctx: torch.Tensor, height: int, width: int) -> torch.Tensor:
         """One branch's tables and refined tokens, from its own prompt length.
@@ -209,7 +201,6 @@ class MossImageModel(PixelModel):
         what the shared sampler expects back.
         """
         dev = torch.device(self.device)
-        self._fit_grid(latents)
         t_full = torch.full((len(latents),), float(t), dtype=latents.dtype, device=dev)
         with torch.autocast(device_type=dev.type, dtype=self.dtype):
             pos = self._dit_forward(latents, t_full, "cond")

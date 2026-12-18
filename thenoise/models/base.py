@@ -331,7 +331,21 @@ class DiffusionModel(LoRASupport, ABC):
     def c2s_view(self, params: SamplingParams) -> Optional[C2SView]:
         """The bridge for a walk tensor that hides its grid — a token-packed
         frame gives ``C2SView``; ``None`` means the latent carries its grid in
-        its shape, which is the common case.
+        its shape, which is the common case. Grid-derived state is rebuilt in
+        :meth:`on_c2s_grid`, which fires whether or not there is a view.
+        """
+        return None
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """The coarse plan moved to ``grid``; ``x`` is the walk tensor resampled
+        onto it. Called before the step that consumes them.
+
+        A model whose ``prepare_latent`` stashed anything derived from the grid
+        — rope tables, token ids, K/V buffers sized to the old sequence —
+        rebuilds it here, from the state prepare cached and (for a trunk that
+        projects the latent into its sequence) ``x``. The base does nothing:
+        a model that recomputes per step, or never moves off the target grid,
+        has nothing to invalidate.
         """
         return None
 

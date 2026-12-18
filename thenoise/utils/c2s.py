@@ -555,17 +555,20 @@ class C2SView:
     Token-packed frames (``[B, N, C]``) hide their grid, so the transition
     cannot slice spectra out of the tensor the way it does for a ``[B, C, H, W]`
     latent. ``to_canvas`` lifts a frame tensor at ``grid`` to the
-    ``[B, C, *grid]`` field the spectral ops run on, ``to_frame`` gives it back
-    to the walk, and ``on_grid`` — optional — tells the model that the plan has
-    moved, so anything it built from the old grid (token ids, rope tables,
-    shape lists) gets rebuilt before the next step. ``target`` is the full
-    grid of the canvas view: the one the plan ends at and decode expects.
+    ``[B, C, *grid]`` field the spectral ops run on, and ``to_frame`` gives it
+    back to the walk. With no view the walk tensor already *is* that field.
+    ``target`` is the full grid of the canvas: the one the plan ends at and
+    decode expects.
+
+    Rebuilding anything the model derived from the grid is not this bridge's
+    job: the transition calls the model's ``on_grid`` callback whenever the
+    plan moves, view or none, so the notification does not depend on having a
+    canvas to cross.
     """
 
     target: tuple[int, ...]
     to_canvas: Callable[[torch.Tensor, tuple[int, ...]], torch.Tensor]
     to_frame: Callable[[torch.Tensor], torch.Tensor]
-    on_grid: Optional[Callable[[tuple[int, ...]], None]] = None
 
 
 class C2STransition:
@@ -579,6 +582,12 @@ class C2STransition:
     than the schedule's. ``jumped`` says when to flush any solver history —
     a previous denoise lives on the old grid.
 
+    ``on_grid(grid, x)``, when given, is called on every grid move — ``open``
+    and ``enter`` alike — with the plan's new grid and the walk tensor
+    resampled onto it, before the step that consumes them. A model that
+    stashed anything (rope tables, token ids, K/V buffers) built for the old
+    grid rebuilds it there; the callback fires whether or not there is a view.
+
     Expansion noise is drawn per transition from the run seed, so a coarse run
     reproduces like a dense one.
     """
@@ -586,28 +595,36 @@ class C2STransition:
     def __init__(self, sigmas: Sequence[float], target: tuple[int, ...],
                  support: C2SSupport, seed: int, *,
                  use_timestep_alignment: bool = True,
-                 view: Optional[C2SView] = None):
+                 view: Optional[C2SView] = None,
+                 on_grid: Optional[Callable[[tuple[int, ...], torch.Tensor],
+                                            None]] = None):
         self.grids = coarse_grids(sigmas, target, support.spectrum, support.delta,
                                   min_spatial_scale=support.min_spatial_scale,
                                   spatial_align=support.spatial_align)
         self.seed = seed
         self.use_timestep_alignment = use_timestep_alignment
         self.view = view
+        self.on_grid = on_grid
         self._current = tuple(target)
+
+    def _moved(self, target: tuple[int, ...], x: torch.Tensor) -> None:
+        self._current = target
+        if self.on_grid is not None:
+            self.on_grid(target, x)
 
     def open(self, x: torch.Tensor) -> torch.Tensor:
         target = self.grids[0]
         if self.view is None:
             if tuple(x.shape[-len(target):]) == target:
                 return x
-            return spectral_downsample(x, target)
-        if self._current == target:
-            return x
-        canvas = self.view.to_canvas(x, self._current)
-        self._current = target
-        if self.view.on_grid is not None:
-            self.view.on_grid(target)
-        return self.view.to_frame(spectral_downsample(canvas, target))
+            x = spectral_downsample(x, target)
+        else:
+            if self._current == target:
+                return x
+            x = self.view.to_frame(
+                spectral_downsample(self.view.to_canvas(x, self._current), target))
+        self._moved(target, x)
+        return x
 
     def enter(self, x: torch.Tensor, step: Step,
               i: int) -> tuple[torch.Tensor, Step, bool]:
@@ -629,11 +646,7 @@ class C2STransition:
             step = Step(t=torch.as_tensor(t_eff, dtype=dtype, device=device),
                         delta=torch.as_tensor(t_eff - (t - float(step.delta)),
                                               dtype=dtype, device=device))
-            self._current = target
-            if self.view is not None:
-                self.view.on_grid(target)
-                x = self.view.to_frame(x_new)
-            else:
-                x = x_new
+            x = x_new if self.view is None else self.view.to_frame(x_new)
+            self._moved(target, x)
         return x, step, jumped
 
