@@ -99,12 +99,16 @@ class VideoPipelineController:
         later from invalidating the spans: ``store`` clears every slot after the one it
         writes, and the reference encode is upstream of here.
 
-        ``params`` is the whole of what a span consumes besides its conditioning, and the
-        LoRAs travel with the role they were asked for, because a span switches them per
-        expert. The ladder travels beside ``params`` rather than inside it — a grid is the
-        run's business, not an adapter's — so two ladders of one count cannot share a slot.
+        ``params`` is the whole of what a span consumes besides its conditioning,
+        and the LoRAs travel with the role they were asked for, because a span
+        switches them per expert. The optimization set travels beside them:
+        quantized attention, block-sparse routing and the coarse phase all change
+        what a span computes, so two permission sets cannot share a slot. The
+        ladder travels beside ``params`` rather than inside it — a grid is the
+        run's business, not an adapter's — so two ladders of one count cannot
+        share a slot.
         """
-        return ("sampling", prompt_key, params, spec.sigmas,
+        return ("sampling", prompt_key, params, spec.sigmas, spec.optimizations,
                 tuple(sorted((role, tuple(specs))
                              for role, specs in spec.lora_specs.items())))
 
