@@ -382,14 +382,16 @@ def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
     keeps reference dims divisible by the patch a trunk patchifies them by.
     A run without references (``None``) passes through as one.
 
-    The resample renormalizes each reference to its own per-channel amplitude
-    at the full grid. A plain DCT crop shifts per-token variance (~1.25x at
-    half scale on a 1/f signal; amplitude-preserving scaling lands near 0.6x),
-    while a native VAE encode keeps unit-Gaussian statistics at any resolution
-    — the resolution-stability one ``A_sp`` per VAE assumes. Off-amplitude
-    references read as weak conditioning to a confidence-weighted reader (h3
-    composes from the prompt instead of the reference); with renormalization
-    the geometry follows the grid and the amplitude stays native.
+    The resample is a plain average pool, not the DCT crop the noise stream
+    uses: refs should look like a native encode of a downscaled image, and a
+    positive-kernel box filter is what a camera-side downscale is. The DCT
+    crop's negative lobes ring off strong subject edges (Gibbs), and a
+    soft-attention reference reader paints those ripples into the areas around
+    the subject — the coarse-edit textures h3 degraded over, worst on the
+    high-contrast portrait that exposed it. Average pooling also drops the
+    content amplitude, so the result is renormalized to the source's per-slice
+    mean and std (see :func:`_keep_amplitude`): geometry follows the grid,
+    amplitude stays native.
     """
     if not refs:
         return refs
@@ -406,9 +408,10 @@ def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
 
     out = []
     for r in refs:
-        resampled = spectral_downsample(
-            r, (scaled(r.shape[-2], h, h0), scaled(r.shape[-1], w, w0)))
-        out.append(_keep_amplitude(r, resampled))
+        target = (scaled(r.shape[-2], h, h0), scaled(r.shape[-1], w, w0))
+        flat = r.float().reshape(-1, 1, r.shape[-2], r.shape[-1])
+        pooled = torch.nn.functional.adaptive_avg_pool2d(flat, target)
+        out.append(_keep_amplitude(r, pooled.reshape(r.shape[:-2] + target)))
     return out
 
 

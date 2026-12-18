@@ -964,10 +964,22 @@ class TestGridRefs:
     def test_renormalization_keeps_content(self):
         ref = self._natural(2, 3, 48, 48)
         out = c2s.grid_refs([ref], (48, 48), (24, 24))[0]
-        coarse = c2s.spectral_downsample(ref.float(), (24, 24))
-        for o, c in zip(out.float().flatten(2), coarse.flatten(2)):
-            corr = torch.nn.functional.cosine_similarity(o, c)
-            assert (corr > 0.99).all()
+        pooled = torch.nn.functional.adaptive_avg_pool2d(ref.float(), (24, 24))
+        corr = torch.nn.functional.cosine_similarity(
+            out.float().flatten(2), pooled.flatten(2), dim=-1)
+        assert (corr > 0.999).all()
+
+    def test_pool_does_not_ring_off_edges(self):
+        # A DCT crop undershoots before and overshoots after a hard edge
+        # (Gibbs); a soft-attention reference reader paints those ripples
+        # into the areas around the subject. A box filter cannot leave the
+        # source's value range.
+        x = torch.zeros(1, 1, 64, 64)
+        x[..., 32:] = 1.0
+        out = c2s.grid_refs([x], (64, 64), (16, 16))[0]
+        assert out.min() >= -1e-6 and out.max() <= 1.0 + 1e-6
+        edge = c2s.spectral_downsample(x, (16, 16))
+        assert edge.min() < -1e-3
 
 
 @cuda_only
