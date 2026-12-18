@@ -147,16 +147,27 @@ class Wan22Model(VideoModel):
     """
 
     name = "wan22"
+    #: The codec, until __init__ loads it; the variant check in default_prefs
+    #: can answer before then.
+    vae: Any = None
     CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {**VideoModel.CAPABILITIES["video"], "t2v": True}}
 
     LATENT_UPSCALE = None
     DEFAULT_PREFS = {**VideoModel.DEFAULT_PREFS,
                      "ref_method": "index_timestep_zero",
-                     "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION)}
+                     "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION,
+                                       COARSE_PHASE)}
 
-    #: Coarse early steps are on offer: spectrum provisional, moves unvalidated.
+    #: The 5B release encodes through a codec nobody has measured; the coarse
+    #: phase stays an offer there, stripped from its defaults where the
+    #: variant prefs are merged.
     EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
+
+    def optimizations_offered(self):
+        # The 16-channel releases answer for the phase through DEFAULT_PREFS,
+        # which the family EXTRA would otherwise duplicate.
+        return tuple(dict.fromkeys(super().optimizations_offered()))
 
     def sparse_routing_blocked(self):
         return routing_unavailable(self.device, self.dtype, self.params.head_dim)
@@ -237,8 +248,16 @@ class Wan22Model(VideoModel):
     # ------------------------------------------------------------ preferences
     @property
     def default_prefs(self) -> dict[str, Any]:
-        """The class defaults under this variant's, a checkpoint marker still last."""
-        return {**self.DEFAULT_PREFS, **self.variant.prefs, **self.checkpoint_prefs}
+        """The class defaults under this variant's, a checkpoint marker still last.
+
+        The 48-channel (5B) codec strips the coarse phase from the defaults:
+        its law is borrowed, not fitted, so it stays an offer only.
+        """
+        prefs = {**self.DEFAULT_PREFS, **self.variant.prefs, **self.checkpoint_prefs}
+        if getattr(self.vae, "z_dim", None) == 48:
+            prefs["optimizations"] = tuple(
+                one for one in prefs["optimizations"] if one != COARSE_PHASE)
+        return prefs
 
     def resolve_size(self, width: int, height: int) -> tuple[int, int]:
         """Rounded down onto the 32 pixels a latent cell covers after patching."""
@@ -384,11 +403,11 @@ class Wan22Model(VideoModel):
         # The two releases encode through different codecs, and the spectrum
         # is the codec's law, not the transformer's.
         #
-        # 48-channel (5B) codec: the qwen_image21 fit borrowed outright --
-        # its nearest measured analogue, and no fit of its own is planned.
+        # 16-channel (Wan 2.1-lineage, 1.3B/14B): fitted with
+        # scripts/c2s_fit_spectrum.py --model wan_video.
         #
-        # 16-channel (Wan 2.1-lineage) codec: provisionally the same qwen21
-        # numbers, pending scripts/c2s_fit_spectrum.py --model wan_video.
+        # 48-channel (5B): the qwen_image21 fit borrowed outright -- its
+        # nearest measured analogue; it has no fit of its own.
         #
         # Both: the frame axis is locked; the reference conditioning is
         # coordinate-bound to the clip, so it rides the canvas. Sparse
@@ -397,7 +416,7 @@ class Wan22Model(VideoModel):
         if self.vae.z_dim == 48:
             spectrum = Spectrum(A_sp=423.09, beta_sp=2.359)
         else:
-            spectrum = Spectrum(A_sp=423.09, beta_sp=2.359)
+            spectrum = Spectrum(A_sp=451.27, beta_sp=2.177)
         return C2SSupport(spectrum, name="wan_video")
 
     def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:

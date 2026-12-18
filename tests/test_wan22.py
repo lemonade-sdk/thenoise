@@ -1581,3 +1581,32 @@ def test_a_four_step_distilled_run_hands_each_expert_half_the_schedule():
                                                    flow_shift=shift))
         spans = model.segments(None, steps, guidance_scale=1.0)
         assert [len(s.steps) for s in spans] == split, shift
+
+
+class TestCoarsePhasePolicy:
+    """The 16-channel releases default to the coarse phase; 5B keeps it an offer."""
+
+    @staticmethod
+    def _model(z_dim):
+        from types import SimpleNamespace
+        from thenoise.models.wan_video import Wan22Model
+        m = Wan22Model.__new__(Wan22Model)
+        m.vae = SimpleNamespace(z_dim=z_dim)
+        m.variant = SimpleNamespace(prefs={})
+        m.checkpoint_prefs = {}
+        return m
+
+    def test_14b_lineage_runs_the_phase_by_default(self):
+        from thenoise.utils.optimizations import COARSE_PHASE
+        assert COARSE_PHASE in self._model(16).default_prefs["optimizations"]
+
+    def test_5b_keeps_it_offered_but_off(self):
+        from thenoise.utils.optimizations import COARSE_PHASE
+        five = self._model(48)
+        assert COARSE_PHASE not in five.default_prefs["optimizations"]
+        assert COARSE_PHASE in five.optimizations_offered()
+
+    def test_spectra_differ_by_codec(self):
+        import thenoise.models.wan_video as wv
+        assert (self._model(16).c2s_support().spectrum
+                != self._model(48).c2s_support().spectrum)

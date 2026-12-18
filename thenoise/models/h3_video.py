@@ -159,11 +159,8 @@ class H3VideoModel(VideoModel):
         "width": 1344, "height": 768, "frames": 124, "fps": 24,
         "steps": 20, "guidance_scale": 1.0, "flow_shift": 12.0,
         "sampler": "euler", "ref_method": "index_timestep_zero",
-        "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION, COARSE_PHASE),
     }
-
-    #: Coarse early steps are on offer: spectrum provisional, moves unvalidated.
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
