@@ -22,6 +22,8 @@ from conftest import FakeHub, hub_error, hub_file, recipe_file
 DIT = "dit/main.safetensors"
 VAE = "vae/vae.safetensors"
 SIZES = {DIT: 3 * GB, VAE: GB // 2}
+#: The revision an earlier download of this repository wrote under, before it moved on.
+OLD = "f" * 40
 
 
 @pytest.fixture
@@ -107,6 +109,23 @@ def test_fetch_writes_only_what_the_store_has_not_got(components, store):
     assert Path(files["main"]).is_file()
     assert Path(files["main"]).is_relative_to(root.resolve())
     assert files["vae"] == str(hub_file(root, "org/repo", VAE))
+
+
+def test_files_shared_between_recipes_survive_the_repository_moving_on(tmp_path,
+                                                                       monkeypatch):
+    """Two recipes, one repository, a new commit between them. The fetch that
+    completes the second moves ``refs/main`` to the revision it downloaded from, and
+    the checkpoint shared with the first lives only in the snapshot of the revision
+    it arrived with — so the fetch must not report a file it never moved as absent."""
+    root = tmp_path / "hub"
+    shared = hub_file(root, "org/repo", DIT, revision=OLD)
+    fake = FakeHub(SIZES, missing=[VAE])
+    monkeypatch.setattr(hub_module, "hf_hub_download", fake)
+    files = fetch({"main": component_of("main", f"org/repo:{DIT}"),
+                   "vae": component_of("vae", f"org/repo:{VAE}")}, root, show=False)
+    assert files["main"] == str(shared)
+    assert Path(files["vae"]).is_file()
+    assert fake.asked(DIT) == []                   # here all along, so never asked
 
 
 def test_progress_counts_the_bytes_of_one_file_at_a_time(components, store):
