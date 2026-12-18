@@ -1032,3 +1032,54 @@ class TestDevice:
         for (wt, wh, ww) in windows[:3]:
             out = comfy_kitchen.na3d(q, q, q, kernel_size=[wt, wh, ww])
             assert out.shape == q.shape and torch.isfinite(out).all()
+
+
+class TestViewWholePlans:
+    """Whole-plan walks on the image models that bridge the walk to a canvas.
+
+    ``enter`` hands ``to_canvas`` the grid the walk stands on, not the run's;
+    h3_video once priced a coarse walk against the full-grid shape. The
+    image-side bridges must not regress that way either.
+    """
+
+    def _bridge_models(self):
+        from types import SimpleNamespace
+        from thenoise.models.anima import AnimaModel
+        from thenoise.models.krea2 import Krea2Model
+        from thenoise.models.ming_image import MingImageModel
+
+        anima = object.__new__(AnimaModel)
+        anima.vae = SimpleNamespace(spatial_compression=8)
+        anima.dit = SimpleNamespace(patch_spatial=2)
+        krea2 = object.__new__(Krea2Model)
+        krea2.vae = SimpleNamespace(spatial_compression=8)
+        krea2.dit = SimpleNamespace(config=SimpleNamespace(patch=2))
+        ming = object.__new__(MingImageModel)
+        ming.vae = SimpleNamespace(spatial_compression=8)
+        ming.dit = SimpleNamespace(patch_size=2)
+        return [anima, krea2, ming]
+
+    def test_every_plan_grid_reaches_the_frame(self):
+        from types import SimpleNamespace
+        for model in self._bridge_models():
+            params = SimpleNamespace(height=128 * 8, width=128 * 8)
+            view = model.c2s_view(params)
+            support = model.c2s_support()
+            sigmas = [1.0 - i / 10 for i in range(11)]
+            transition = c2s.C2STransition(sigmas, view.target, support, seed=7,
+                                           view=view)
+            grids = transition.grids
+            assert len(set(grids)) > 1, type(model).__name__
+            tokens = view.target[0] * view.target[1]
+            if type(model).__name__ == "Krea2Model":
+                x = torch.randn(1, tokens // 4, 16 * 4)
+            else:
+                x = torch.randn(1, 16, 1, view.target[0], view.target[1])
+            x = transition.open(x)
+            for i, g in enumerate(grids):
+                x, _, _ = transition.enter(
+                    x, Step(t=torch.tensor(sigmas[i]),
+                            delta=torch.tensor(sigmas[i] - sigmas[i + 1])), i)
+                assert tuple(view.to_canvas(x, g).shape[-2:]) == g, (
+                    type(model).__name__, g)
+            assert tuple(view.to_canvas(x, grids[-1]).shape[-2:]) == view.target
