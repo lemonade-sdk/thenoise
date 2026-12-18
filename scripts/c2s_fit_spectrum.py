@@ -186,6 +186,33 @@ def report_fit(samples: list[tuple[float, float]], label: str) -> tuple[float, f
     return a, beta
 
 
+def bootstrap(groups: list[list[tuple[float, float]]], draws: int,
+              seed: int) -> tuple[tuple[float, float], tuple[float, float]] | None:
+    """Percentile CIs on (A_sp, beta) by resampling whole sources with replacement.
+
+    The ring count is not the sample size: a clip's frames and an image's rings
+    share one content draw, so a single detailed source can tilt the pooled slope.
+    Resampling sources — not rings — is what measures that, and it is the number to
+    weigh before a fitted slope is allowed to change a shipped plan.
+    """
+    if len(groups) < 4:
+        return None
+    rng = random.Random(seed)
+    n = len(groups)
+    betas, amps = [], []
+    for _ in range(draws):
+        merged: list[tuple[float, float]] = []
+        for _ in range(n):
+            merged.extend(groups[rng.randrange(n)])
+        a, b = c2s._fit(merged)
+        betas.append(b)
+        amps.append(a)
+    betas.sort()
+    amps.sort()
+    lo, hi = int(0.025 * draws), int(0.975 * draws) - 1
+    return (amps[lo], amps[hi]), (betas[lo], betas[hi])
+
+
 def unique(items: list[tuple]) -> list[tuple]:
     out = []
     for item in items:
@@ -223,6 +250,8 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--preview-steps", type=int, default=12)
     ap.add_argument("--preview-align", type=int, default=2)
+    ap.add_argument("--bootstrap", type=int, default=1000,
+                    help="source-resample draws for a beta CI; 0 to skip")
     args = ap.parse_args()
 
     module_name, cls_name, loader_name = MODELS[args.model]
@@ -244,6 +273,7 @@ def main() -> None:
           + (", RGBA encoder" if rgba else "") + ")")
 
     pooled: list[tuple[float, float]] = []
+    per_source: dict[str, list[tuple[float, float]]] = {}
     largest: tuple[int, int] = (0, 0)
     used = skipped = clips_used = clips_skipped = frames_used = 0
     rng = random.Random(args.seed)
@@ -251,11 +281,13 @@ def main() -> None:
                 or getattr(vae, "temporal_compression_ratio", 4))
     images, clips = collect(args.paths, args.seed)
 
-    def observe(latent: torch.Tensor) -> None:
+    def observe(latent: torch.Tensor, source: str) -> None:
         nonlocal pooled, largest, frames_used
         if latent.shape[-2] * latent.shape[-1] > largest[0] * largest[1]:
             largest = (latent.shape[-2], latent.shape[-1])
-        pooled.extend(ring_samples(latent))
+        rings = ring_samples(latent)
+        pooled.extend(rings)
+        per_source.setdefault(source, []).extend(rings)
         frames_used += 1
 
     for path in images[:args.max_images]:
@@ -274,7 +306,7 @@ def main() -> None:
         if frame.dim() != 4:
             raise SystemExit(f"c2s_fit_frame produced {frame.dim()}D; the fit "
                              "frame must be a [B, C, H, W] field")
-        observe(frame)
+        observe(frame, str(path))
         used += 1
         if used % 25 == 0:
             print(f"  {used} images encoded...", file=sys.stderr)
@@ -295,7 +327,7 @@ def main() -> None:
         if clip.dim() != 5 or clip.shape[0] != 1:
             raise SystemExit("a clip must encode to [1, C, T, H, W]")
         for k in range(clip.shape[2]):
-            observe(clip[:, :, k])
+            observe(clip[:, :, k], str(path))
         clips_used += 1
         print(f"  clip {clips_used}: {clip.shape[2]} latent frames "
               f"({pixels.shape[2]} pixel)", file=sys.stderr)
@@ -310,6 +342,18 @@ def main() -> None:
               "pool a broader set before shipping this preset.")
     a, beta = report_fit(pooled, "pooled fit")
     print(f"proposed: Spectrum(A_sp={a:.2f}, beta_sp={beta:.3f})")
+    if args.bootstrap:
+        cis = bootstrap(list(per_source.values()), args.bootstrap, args.seed)
+        if cis is None:
+            print(f"bootstrap skipped: {len(per_source)} sources is too few to "
+                  "resample; a slope from few sources is a content verdict, "
+                  "not a codec one")
+        else:
+            (alo, ahi), (blo, bhi) = cis
+            print(f"bootstrap over {len(per_source)} sources "
+                  f"({args.bootstrap} draws): "
+                  f"A_sp 95% CI [{alo:.1f}, {ahi:.1f}], "
+                  f"beta 95% CI [{blo:.3f}, {bhi:.3f}]")
     if largest[0] >= 32:
         preview(a, beta, args.preview_steps, largest, args.preview_align)
 

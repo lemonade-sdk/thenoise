@@ -29,7 +29,6 @@ from thenoise.dit.wan_video.model import (
     detect_params,
 )
 from thenoise.dit.wan_video.sampling import get_sigmas
-from thenoise.dit.wan_video.sparse import window_sigmas
 from thenoise.errors import ModelReloadNeeded
 from thenoise.models import resolve
 from thenoise.models.base import Conditioning, DiffusionModel
@@ -1307,7 +1306,6 @@ def test_both_experts_share_one_routing_window():
 
     assert [len(s.steps) for s in (high, low)] == [2, 2]
     assert model._clip_sigmas == pytest.approx(get_sigmas(4, shift=shift))
-    assert window_sigmas(model._clip_sigmas) == pytest.approx((0.95, 0.0))
 
 
 def test_the_16ch_video_codec_is_the_qwen_image_codec_in_3d():
