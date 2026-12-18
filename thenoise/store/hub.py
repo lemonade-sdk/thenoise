@@ -7,12 +7,13 @@ that knows nothing of this layout, and ``models--org--repo/snapshots`` would put
 checkpoint where nobody could see or add to it. Two writers leave two shapes — ``hf
 download`` symlinks a snapshot into ``blobs/``, Lemonade's downloader writes plain files
 and keeps no ``blobs/`` — so nothing here may assume a blob name or a symlink, only a
-``stat`` on ``snapshots/<refs/main>/<path>``.
+``stat`` on the path inside any of the repository's ``snapshots/`` (see :func:`resolve`).
 """
 from __future__ import annotations
 
 import os
 import shutil
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -20,6 +21,7 @@ from typing import Callable, Mapping, Sequence
 from huggingface_hub import (constants, hf_hub_download, list_repo_files,
                            try_to_load_from_cache)
 from huggingface_hub import errors as hub_errors
+from huggingface_hub.file_download import repo_folder_name
 from tqdm import tqdm
 
 from .recipes import Component, role_label
@@ -212,8 +214,32 @@ def resolve(component: Component, root: Path) -> str | None:
         return str(path) if path.is_file() else None
     found = try_to_load_from_cache(component.repo_id, component.path,
                                    cache_dir=str(root))
-    # ``None`` is absent, ``_CACHED_NO_EXIST`` absent at the revision we would use.
-    return found if isinstance(found, str) else None
+    if isinstance(found, str):
+        return found
+    # Absent at the revision ``refs/main`` names is not absent from the store: a file
+    # downloaded before the repository moved on lives in an older snapshot.
+    return _newest_snapshot(root, component.repo_id, component.path)
+
+
+def _newest_snapshot(root: Path, repo: str, path: str) -> str | None:
+    """Where the snapshot of ``repo`` most recently written holds ``path``, if any
+    does. Disk only."""
+    folder = root / repo_folder_name(repo_id=repo, repo_type="model") / "snapshots"
+    inside = Path(*path.split("/"))
+    copies: list[tuple[float, str]] = []
+    try:
+        revisions = list(folder.iterdir())
+    except OSError:
+        return None
+    for revision in revisions:
+        one = revision / inside
+        try:
+            held = one.stat()
+        except OSError:  # absent here, or a blob pruned from under the symlink
+            continue
+        if stat.S_ISREG(held.st_mode):
+            copies.append((held.st_mtime, str(one)))
+    return max(copies)[1] if copies else None
 
 STATUS = {"no-entry": 400, "no-spec": 400, "bad-name": 400, "ambiguous": 400,
           "not-found": 404, "gated": 403, "empty-pool": 409, "read-only": 409,
@@ -444,6 +470,18 @@ def fetch(components: Mapping[str, Component], root: Path, *,
 
     resolved = {role: resolve(component, root) for role, component in components.items()}
     unseen = [role for role, one in resolved.items() if one is None]
+    if unseen:
+        for role in unseen:
+            component = components[role]
+            if component.local:
+                continue
+            try:
+                hf_hub_download(component.repo_id, component.path, cache_dir=str(root),
+                                tqdm_class=_bar(on_progress, component, show=show))
+            except Exception as problem:
+                raise _refusal(problem, component) from problem
+            resolved[role] = resolve(component, root)
+        unseen = [role for role, one in resolved.items() if one is None]
     if unseen:
         raise FetchError(f"{', '.join(role_label(role) for role in unseen)}: fetched, and "
                          f"still not in the store", "not-found")

@@ -33,7 +33,8 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.samplers import Step, sigma_ladder
-from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE, SPARSE_ATTENTION
+from thenoise.utils.c2s import C2SSupport, Spectrum, grid_refs
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS, KVCACHE, SPARSE_ATTENTION
 from thenoise.utils.sol_attention import routing_unavailable
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing, resize_to_short_edge
@@ -77,8 +78,12 @@ class H3ImageModel(PixelModel):
         "guidance_scale": 1.0,
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
-        "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION, KVCACHE),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, SPARSE_ATTENTION, KVCACHE,
+                          COARSE_PHASE),
     }
+
+    # Coarse early steps are validated on hardware for text-to-image; edits
+    # stay dense through c2s_support's coarse_with_refs=False.
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,
                     "image": {**PixelModel.CAPABILITIES["image"], "i2i": True}}
@@ -180,38 +185,72 @@ class H3ImageModel(PixelModel):
     ) -> torch.Tensor:
         """Stash the packed sequence this run steps through; the latent is unchanged.
 
-        The DiT patches the canonical latent itself, so what is built once per run is
-        the layout, the reference latents and the K/V caches.
+        The DiT patches the canonical latent itself, so what is built is the
+        layout, the reference latents and the K/V caches; the layouts and their
+        rope tables follow the grid through :meth:`on_c2s_grid`.
         """
         dev = torch.device(self.device)
         x = latents.to(dev, self.dtype)
-        refs = [pad_to_patch(r.to(dev, self.dtype), PATCH_SIZE)[0] for r in _as_list(ref)]
 
-        lat_h, lat_w = x.shape[-2], x.shape[-1]
-        shapes = [(r.shape[-2], r.shape[-1]) for r in refs]
-        self._refs = refs
+        # The patch pad is applied after any resampling: a zero-padded band
+        # is a hard edge, and a spectral crop smears it into the content.
+        self._c2s_refs = [r.to(dev, self.dtype) for r in _as_list(ref)]
+        self._refs = [pad_to_patch(r, PATCH_SIZE)[0] for r in self._c2s_refs]
         self._shift_ladder = False
         self._seed = params.seed
-        self._layout = Layout.image(cond.cond.shape[1], lat_h, lat_w, shapes)
-        self._null_layout = (
-            None if cond.null is None
-            else Layout.image(cond.null.shape[1], lat_h, lat_w, shapes)
-        )
-
-        self.dit.pe_embedder.clear()
-        self.dit.prepare_rope(self._layout, self.dtype)
-        if self._null_layout is not None:
-            self.dit.prepare_rope(self._null_layout, self.dtype, name="uncond")
+        self._cond_len = cond.cond.shape[1]
+        self._null_len = None if cond.null is None else cond.null.shape[1]
+        self._c2s_full_grid = (x.shape[-2], x.shape[-1])
+        self.on_c2s_grid((x.shape[-2], x.shape[-1]), x)
 
         self.start_kv_caches(
-            cacheable=bool(refs),
+            cacheable=bool(self._refs),
             has_uncond=params.guidance_scale > 1.0 and self._null_layout is not None,
         )
         return x
 
+    def c2s_support(self) -> C2SSupport:
+        # Fitted on this codec's broad corpus (scripts/c2s_fit_spectrum.py).
+        # The walk tensor is the canonical latent — the DiT patches it itself —
+        # so the identity fit frame is exact; coarse grids divide spatially
+        # by the (t, h, w) patch.
+        # The short-edge sizing band (1024–2048 px) decouples references from
+        # the canvas: they are content-addressed, so edits stay dense.
+        return C2SSupport(Spectrum(A_sp=127.16, beta_sp=1.987), name="h3_image",
+                          spatial_align=PATCH_SIZE[1], coarse_with_refs=False)
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild the branch layouts, rope tables and references for ``grid``.
+
+        The target's spans and coordinates sit inside both, so a jump
+        invalidates them together; keeping one on the old grid is what reads
+        off-register. Refilling the K/V buffers re-anchors the cached
+        reference keys to the new table.
+
+        Reached on the text-to-image ladder, where ``_c2s_refs`` is empty:
+        editing keeps its references content-addressed and runs dense (see
+        :attr:`C2SSupport.coarse_with_refs`), so the resample below is the
+        path a coordinate-bound reference would take.
+        """
+        self._refs = [pad_to_patch(r, PATCH_SIZE)[0]
+                      for r in grid_refs(self._c2s_refs, self._c2s_full_grid,
+                                         grid)]
+        ref_shapes = [(r.shape[-2], r.shape[-1]) for r in self._refs]
+        self._layout = Layout.image(self._cond_len, grid[0], grid[1],
+                                    ref_shapes)
+        self._null_layout = (
+            None if self._null_len is None
+            else Layout.image(self._null_len, grid[0], grid[1], ref_shapes))
+        self.dit.pe_embedder.clear()
+        self.dit.prepare_rope(self._layout, self.dtype)
+        if self._null_layout is not None:
+            self.dit.prepare_rope(self._null_layout, self.dtype, name="uncond")
+        self.refill_kv_caches()
+
     def finalize_latent(self, latents: torch.Tensor, params: SamplingParams) -> torch.Tensor:
         self.end_kv_caches()
         self.dit.pe_embedder.clear()
+        self._c2s_refs = []
         return latents
 
     def begin_sampling(self, schedule: List[Step]) -> None:

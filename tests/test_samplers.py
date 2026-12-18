@@ -223,3 +223,79 @@ def test_every_solver_waits_for_the_step_it_reported(name, monkeypatch):
         torch.randn(1, 4, 8, 8), _schedule(3), None, 1.0, 3)
 
     assert syncs == ["cpu"] * 3
+
+
+# ---------------------------------------------------------------- coarse plan
+
+
+class _RestatingTransition:
+    """Scripted solver contract: at the named steps, restate the step and jump."""
+
+    def __init__(self, jumps):  # {i: new_t}
+        self.jumps = jumps
+        self.seen = []
+
+    def enter(self, x, step, i):
+        self.seen.append(i)
+        if i not in self.jumps:
+            return x, step, False
+        t = self.jumps[i]
+        return (x, Step(t=step.t.new_tensor(t),
+                        delta=step.delta.new_tensor(t - (float(step.t) - float(step.delta)))),
+                True)
+
+
+def test_euler_walks_the_restarted_step(tmp_path):
+    model = _VelocityModel(velocity=1.0)
+    transition = _RestatingTransition({0: 0.75})
+    out = EulerSampler(model).sample(
+        torch.zeros(1, 1, 2, 2), _schedule(2), None, 1.0, 0,
+        transition=transition)
+    # step 0 restarts at t=0.75 (delta 0.25 to the 0.5 rung), step 1 is plain.
+    assert float(out[0, 0, 0, 0]) == pytest.approx(-0.75)
+    assert model.timesteps == pytest.approx([0.75, 0.5])
+    assert transition.seen == [0, 1]
+
+
+def test_unipc_flushes_history_on_a_jump(monkeypatch):
+    import thenoise.samplers.uni_pc as uni_pc_module
+
+    built = []
+    real = uni_pc_module.UniPCStepper
+
+    class Counting(real):
+        def __init__(self):
+            super().__init__()
+            built.append(self)
+
+    monkeypatch.setattr(uni_pc_module, "UniPCStepper", Counting)
+    model = _VelocityModel()
+    out = uni_pc_module.UniPCSampler(model).sample(
+        torch.randn(1, 1, 4, 4), _schedule(4), None, 1.0, 0,
+        transition=_RestatingTransition({2: 0.55}))
+    assert torch.isfinite(out).all()
+    assert len(built) == 2  # the run's stepper, plus the flush at the jump
+
+
+def test_er_sde_denoises_the_restart_at_its_new_timestep():
+    model = _VelocityModel()
+    out = ErSdeSampler(model).sample(
+        torch.randn(1, 1, 4, 4), _schedule(4), None, 1.0, 0,
+        transition=_RestatingTransition({2: 0.55}))
+    assert torch.isfinite(out).all()
+    assert model.timesteps[2] == pytest.approx(0.55, abs=1e-3)
+
+
+def test_every_solver_takes_the_transition_keyword():
+    # The keyword must exist on every registered solver, with or without jumps:
+    # a plan that never fires may not change a plain run.
+    for name in SAMPLERS:
+        x = torch.randn(1, 1, 4, 4)
+        model = _VelocityModel()
+        plain = create_sampler(name, model).sample(
+            x.clone(), _schedule(3), None, 1.0, 0)
+        model2 = _VelocityModel()
+        with_transition = create_sampler(name, model2).sample(
+            x.clone(), _schedule(3), None, 1.0, 0,
+            transition=_RestatingTransition({}))
+        assert torch.allclose(plain, with_transition), name

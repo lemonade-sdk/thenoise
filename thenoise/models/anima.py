@@ -15,9 +15,12 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
+from thenoise.utils.c2s import C2SSupport, C2SView
 from thenoise.utils.math import round_up
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
 from thenoise.utils.text_encoder import load_qwen3_text_encoder, load_t5_tokenizer
 from thenoise.vae import load_qwen_vae
+from thenoise.vae.qwen_image import QWEN_IMAGE_VAE_SPECTRUM
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +34,7 @@ class AnimaModel(PixelModel):
         "steps": 8,
         "guidance_scale": 1,
         "flow_shift": 3.0,
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, COARSE_PHASE),
     }
 
     SIGNATURE = anima_utils.ANIMA_SIGNATURE
@@ -130,11 +134,28 @@ class AnimaModel(PixelModel):
         params: SamplingParams,
     ) -> torch.Tensor:
         # The Anima DiT expects a frame axis: [B, C, H, W] -> [B, C, 1, H, W].
-        # RoPE depends only on (T, H, W), so compute it once for the whole run.
+        # RoPE depends only on (T, H, W), so it follows the grid in on_c2s_grid.
         latents = latents.unsqueeze(2)
-        self.dit.pos_embedder.clear()
-        self.dit.pos_embedder.store("emb", latents.shape, latents.device, dtype=self.dtype)
+        self.on_c2s_grid((latents.shape[-2], latents.shape[-1]), latents)
         return latents
+
+    def c2s_support(self) -> C2SSupport:
+        return C2SSupport(QWEN_IMAGE_VAE_SPECTRUM, name="anima",
+                          spatial_align=self.dit.patch_spatial)
+
+    def c2s_view(self, params: SamplingParams) -> C2SView:
+        """The walk carries a singleton frame axis the spectral ops would
+        mistake for the temporal one: the canvas is the 4D canonical latent.
+        """
+        sc = self.vae.spatial_compression
+        target = (params.height // sc, params.width // sc)
+        return C2SView(target,
+                       lambda x, grid: x.squeeze(2),
+                       lambda canvas: canvas.unsqueeze(2))
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        self.dit.pos_embedder.clear()
+        self.dit.pos_embedder.store("emb", x.shape, x.device, dtype=self.dtype)
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         dev = torch.device(self.device)

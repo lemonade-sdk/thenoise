@@ -47,6 +47,7 @@ class Sampler(ABC):
         seed: int,
         desc: str = "sampling",
         step_callback: Callable[[torch.Tensor, int, int], torch.Tensor] | None = None,
+        transition=None,
     ) -> torch.Tensor:
         """Run one denoising pass over ``schedule``, returning the denoised latent.
 
@@ -54,4 +55,17 @@ class Sampler(ABC):
         value goes to ``finalize_latent``. Implementations hand ``schedule`` to
         ``model.begin_sampling`` first, so a model that needs the whole grid sees the
         one that is actually being run.
+
+        ``transition`` is a coarse-schedule plan (see ``utils.c2s.C2STransition``):
+        before each step its ``enter`` may grow the latent grid and restate the
+        step, answering ``(x, step, jumped)``; a multistep solver must flush its
+        history wherever ``jumped`` is true, and solvers that cannot survive a
+        jump refuse a run that carries one.
         """
+
+
+def enter_step(transition, x: torch.Tensor, step: Step, i: int):
+    """One loop-top call shared by every sampler that runs coarse schedules."""
+    if transition is None:
+        return x, step, False
+    return transition.enter(x, step, i)

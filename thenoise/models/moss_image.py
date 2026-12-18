@@ -29,9 +29,12 @@ from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import Refine, UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
+from thenoise.utils.c2s import C2SSupport
 from thenoise.utils.lora_names import stacked
 from thenoise.utils.math import round_up
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
 from thenoise.vae import load_flux2_vae
+from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +48,7 @@ class MossImageModel(PixelModel):
         "guidance_scale": 3.0,
         "ref_method": VISION_REF_METHOD,
         "flow_shift": FLOW_SHIFT,
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, COARSE_PHASE),
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,
@@ -140,19 +144,28 @@ class MossImageModel(PixelModel):
         """
         dev = torch.device(self.device)
         x = latents.to(device=dev, dtype=self.dtype)
-        height, width = x.shape[-2], x.shape[-1]
 
         self._txt = cond.cond.to(device=dev, dtype=self.dtype)
         self._un_txt = None if cond.null is None else cond.null.to(device=dev, dtype=self.dtype)
+        self.on_c2s_grid((x.shape[-2], x.shape[-1]), x)
+        return x
 
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild both branches' rotary tables and refined text for ``grid``.
+
+        The rotary tables embed the grid; stashed ones would misstate the token
+        count and positions of a coarse-to-fine expansion. prepare calls this
+        once at the target grid; the transition calls it again on each jump.
+        """
+        height, width = grid
         self.dit.pe_embedder.clear()
         self._txt_states: Dict[str, Optional[torch.Tensor]] = {
             "cond": self._prepare_branch("cond", self._txt, height, width)
         }
         self._txt_states["uncond"] = (
-            None if self._un_txt is None else self._prepare_branch("uncond", self._un_txt, height, width)
+            None if self._un_txt is None else self._prepare_branch(
+                "uncond", self._un_txt, height, width)
         )
-        return x
 
     def _prepare_branch(self, branch: str, ctx: torch.Tensor, height: int, width: int) -> torch.Tensor:
         """One branch's tables and refined tokens, from its own prompt length.
@@ -164,6 +177,11 @@ class MossImageModel(PixelModel):
         self.dit.pe_embedder.store(joint_name, ids, dtype=self.dtype)
         self.dit.pe_embedder.store(txt_name, ids[height * width:], dtype=self.dtype)
         return self.dit.text_states(ctx, self.dit.pe_embedder[txt_name])
+
+    def c2s_support(self) -> C2SSupport:
+        # The same encoder klein, fibo2 and ideogram46 read; a re-measure on
+        # the broad corpus landed on the shared fit.
+        return C2SSupport(FLUX2_VAE_SPECTRUM, name="moss_image")
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         image_ts = get_schedule(params.steps, shift=self.ladder_shift(params))

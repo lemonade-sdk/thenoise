@@ -35,11 +35,13 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
+from thenoise.utils.c2s import C2SSupport, grid_refs
 from thenoise.utils.image_tensor import cover_crop
 from thenoise.utils.lora_names import QKV, stacked
 from thenoise.utils.math import round_up
-from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS, KVCACHE
 from thenoise.vae import load_flux2_vae
+from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
 
 if TYPE_CHECKING:  # pragma: no cover - only for annotations
     from PIL import Image
@@ -60,7 +62,7 @@ class Fibo2Model(PixelModel):
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
         "flow_shift": FIBO_SHIFT,
-        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE, COARSE_PHASE),
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,
@@ -140,16 +142,15 @@ class Fibo2Model(PixelModel):
         """
         dev = torch.device(self.device)
         x = latents.to(device=dev, dtype=self.dtype)
-        height, width = x.shape[-2], x.shape[-1]
         self._refs = [r.to(device=dev, dtype=self.dtype) for r in ref or ()]
+        self._c2s_refs = self._refs
 
-        self.dit.pe_embedder.clear()
-        self._branches: Dict[str, Tuple[torch.Tensor, torch.Tensor]] = {}
-        context = cond.cond.to(device=dev, dtype=self.dtype)
-        self._branches["cond"] = (context, self._prepare_branch("cond", context, height, width))
+        self._c2s_contexts: Dict[str, torch.Tensor] = {
+            "cond": cond.cond.to(device=dev, dtype=self.dtype)}
         if cond.null is not None:
-            null = cond.null.to(device=dev, dtype=self.dtype)
-            self._branches["uncond"] = (null, self._prepare_branch("uncond", null, height, width))
+            self._c2s_contexts["uncond"] = cond.null.to(device=dev, dtype=self.dtype)
+        self._c2s_full_grid = (x.shape[-2], x.shape[-1])
+        self.on_c2s_grid((x.shape[-2], x.shape[-1]), x)
 
         self.start_kv_caches(
             cacheable=bool(self._refs),
@@ -172,6 +173,32 @@ class Fibo2Model(PixelModel):
         )
         self.dit.pe_embedder.store(branch, positions)
         return self.dit.gist_tokens(context)
+
+    def _grid_refs(self, grid: tuple[int, int]) -> list:
+        return grid_refs(self._c2s_refs, self._c2s_full_grid, grid)
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild both branches' rotary tables and gist for ``grid``.
+
+        The ``[gist, image, references]`` rope table embeds the grid; a
+        coarse-to-fine jump invalidates it. Rebuilt from the contexts and refs
+        prepare cached — the references rescaled with the grid. The K/V buffers
+        were sized against the old layout, so the step landing on the new grid
+        refills them.
+        """
+        height, width = grid
+        self._refs = self._grid_refs(grid)
+        self.dit.pe_embedder.clear()
+        self._branches: Dict[str, Tuple[torch.Tensor, torch.Tensor]] = {}
+        for branch, context in self._c2s_contexts.items():
+            self._branches[branch] = (context, self._prepare_branch(
+                branch, context, height, width))
+        self.refill_kv_caches()
+
+    def c2s_support(self) -> C2SSupport:
+        # Fibo reads the flux2 stream unpacked and unscaled, like klein: the
+        # codec's one spectrum fits both.
+        return C2SSupport(FLUX2_VAE_SPECTRUM, name="fibo2")
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         ts = get_sigmas(params.steps, torch.device(self.device),
@@ -217,7 +244,9 @@ class Fibo2Model(PixelModel):
         """Drop the run's caches and per-branch state before anything decodes."""
         self.end_kv_caches()
         self._branches = {}
+        self._c2s_contexts = {}
         self._refs = []
+        self._c2s_refs = []
         return latents
 
     # ------------------------------------------------------------ editing

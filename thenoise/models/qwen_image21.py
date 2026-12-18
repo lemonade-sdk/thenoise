@@ -45,9 +45,10 @@ from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
+from thenoise.utils.c2s import C2SSupport, Spectrum, grid_refs
 from thenoise.utils.lora_names import GATE_UP
 from thenoise.utils.math import round_up
-from thenoise.utils.optimizations import DEFAULT_OPTIMIZATIONS, KVCACHE
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS, KVCACHE
 from thenoise.vae import load_wan22_vae
 
 logger = logging.getLogger(__name__)
@@ -76,7 +77,7 @@ class QwenImage21Model(PixelModel):
         "sampler": "euler",
         "ref_method": "index_timestep_zero",
         "sigmas": [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568],
-        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, KVCACHE, COARSE_PHASE),
     }
 
     CAPABILITIES = {**PixelModel.CAPABILITIES,
@@ -174,17 +175,10 @@ class QwenImage21Model(PixelModel):
             refs = [self.pack_reference_latent(r, ref_method, ref_index=i + 1)[0]
                     for i, r in enumerate(ref)]
 
-        self._seqs = {
-            "cond": self.dit.build_sequence(
-                x, cond.cond, refs, getattr(cond, "cond_slots", None),
-                name="seq", dtype=self.dtype,
-            )
-        }
-        if cond.null is not None:
-            self._seqs["uncond"] = self.dit.build_sequence(
-                x, cond.null, refs, getattr(cond, "null_slots", None),
-                name="seq_uncond", dtype=self.dtype,
-            )
+        self._c2s_refs = refs
+        self._c2s_cond = cond
+        self._c2s_full_grid = tuple(int(s) for s in x.shape[-2:])
+        self.on_c2s_grid(tuple(int(s) for s in x.shape[-2:]), x)
 
         self.start_kv_caches(
             cacheable=self._seqs["cond"].prefix is not None,  # text also caches in T2I
@@ -199,6 +193,31 @@ class QwenImage21Model(PixelModel):
         ts = qwen21_sampling.get_schedule(params.steps, image_seq_len,
                                        flow_shift=self.ladder_shift(params))
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(params.steps)]
+
+    def c2s_support(self) -> C2SSupport:
+        # Fitted with scripts/c2s_fit_spectrum.py (qi21 corpora, 270 images).
+        return C2SSupport(Spectrum(A_sp=423.09, beta_sp=2.359), name="qwen_image21")
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild both branches' causal sequences for ``grid``.
+
+        The rope table and segment layout embed the target grid; the trunk
+        re-projects the live latent every step, so only the grid-derived
+        structure is rebuilt here — from ``x`` (the resampled latent, read for
+        its shape) and the cond and refs prepare cached, the references
+        resampled onto the grid. The K/V buffers were sized against the old
+        sequence length, so they refill on the step that lands on the new grid.
+        """
+        cond = self._c2s_cond
+        refs = grid_refs(self._c2s_refs, self._c2s_full_grid, grid, align=2)
+        self._seqs = {"cond": self.dit.build_sequence(
+            x, cond.cond, refs, getattr(cond, "cond_slots", None),
+            name="seq", dtype=self.dtype)}
+        if cond.null is not None:
+            self._seqs["uncond"] = self.dit.build_sequence(
+                x, cond.null, refs, getattr(cond, "null_slots", None),
+                name="seq_uncond", dtype=self.dtype)
+        self.refill_kv_caches()
 
     def denoise_step(
         self,
@@ -223,6 +242,8 @@ class QwenImage21Model(PixelModel):
     def finalize_latent(self, latents: torch.Tensor, params: SamplingParams) -> torch.Tensor:
         self.end_kv_caches()
         self._seqs = {}
+        self._c2s_refs = None
+        self._c2s_cond = None
         return latents
 
     def resolve_size(self, width: int, height: int) -> tuple[int, int]:

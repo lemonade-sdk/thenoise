@@ -31,10 +31,13 @@ from thenoise.models.base import Conditioning, Step
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.upscale import UpscalerSpec
+from thenoise.utils.c2s import C2SSupport, grid_refs
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
 from thenoise.vae import load_flux2_vae
+from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
 
 logger = logging.getLogger(__name__)
 
@@ -53,12 +56,15 @@ MAX_REF_TOKENS = 20480
 class Ideogram46Model(PixelModel):
     name = "ideogram46"
 
-    #: The released preset: twelve steps of the turbo ladder, one DiT pass each.
+    #: The released preset: twelve steps of the turbo ladder, one DiT pass
+    #: each, coarse early steps included — fitted on the codec's broad corpus
+    #: and validated on hardware.
     DEFAULT_PREFS = {
         **PixelModel.DEFAULT_PREFS,
         "steps": 12,
         "guidance_scale": 1.0,
         "sampler": "euler",
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, COARSE_PHASE),
     }
 
     CAPABILITIES = {
@@ -172,6 +178,15 @@ class Ideogram46Model(PixelModel):
         noise = torch.randn(shape, generator=generator, device=dev, dtype=torch.float32)
         return from_dit(noise).to(self.dtype)
 
+    def c2s_support(self) -> C2SSupport:
+        # The same encoder klein, fibo2 and moss read; the shared broad-corpus
+        # fit covers it. Ideogram's own generations skew detailed, so its
+        # earlier narrow fit was more conservative than the codec requires.
+        return C2SSupport(FLUX2_VAE_SPECTRUM, name="ideogram46")
+
+    def c2s_fit_frame(self, latents: torch.Tensor) -> torch.Tensor:
+        return to_dit(latents)
+
     def prepare_latent(
         self,
         latents: torch.Tensor,
@@ -180,26 +195,45 @@ class Ideogram46Model(PixelModel):
         ref: Optional[torch.Tensor] = None,
         ref_method: str = "index",
     ) -> torch.Tensor:
-        """Both branches' sequences and rotary tables, built ONCE before the loop.
+        """Both branches' sequences and rotary tables, built for this latent grid.
 
         Everything that depends on the prompt length and the reference shapes is
-        step-invariant — the embedded prefix, every token's position, the rope table — so
-        it is paid for here and :meth:`denoise_step` is a pure forward. Each branch keeps
-        its own table under its own name; the latent and the references cross into the
-        DiT's frame on the way in.
+        step-invariant — the embedded prefix, every token's position, the rope table —
+        so it is paid for here and :meth:`denoise_step` is a pure forward. Each branch
+        keeps its own table under its own name; the latent and the references cross
+        into the DiT's frame on the way in. A coarse-to-sparse expansion changes the
+        grid mid-run, and the tables are exactly what that invalidates:
+        :meth:`on_c2s_grid` rebuilds them from what this call caches.
         """
         dev = torch.device(self.device)
         refs = [to_dit(one.to(device=dev, dtype=self.dtype)) for one in ref or ()]
         self._warn_reference_budget(refs)
+        self._c2s_cond = cond
+        self._c2s_refs = refs
+        self._c2s_full_grid = (latents.shape[-2], latents.shape[-1])
+        self.on_c2s_grid((latents.shape[-2], latents.shape[-1]), latents)
+        return to_dit(latents.to(device=dev, dtype=self.dtype))
 
-        grid = (latents.shape[-2], latents.shape[-1])
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """Rebuild both branches' sequences and rope tables for ``grid``.
+
+        The embedded prefix, every token's position and the rope table embed the
+        grid, so a coarse-to-fine jump invalidates exactly these. prepare calls
+        it once at the target grid; the transition calls it again on each jump,
+        before the step that reads the new tables. ``x`` is unused: this trunk
+        re-projects the live latent, and the cached sequence carries only
+        grid-derived structure. The references ride the grid: their positions
+        span their own extent, and a target walking a coarse grid with
+        full-extent references reads its conditioning off-register.
+        """
+        cond = self._c2s_cond
+        refs = grid_refs(self._c2s_refs, self._c2s_full_grid, grid)
         self.dit.pe_embedder.clear()
         self._seq = self._branch(cond.cond, grid, refs, "joint")
         self._un_seq = (
             None if cond.null is None
             else self._branch(cond.null, grid, refs, "joint_uncond")
         )
-        return to_dit(latents.to(device=dev, dtype=self.dtype))
 
     def _branch(
         self,

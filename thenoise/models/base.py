@@ -16,6 +16,7 @@ from thenoise.dit.kvcache import KVCache
 from thenoise.memory import MemoryManager
 from thenoise.models.lora_support import LoRASupport
 from thenoise.utils.device_patches import apply_device_patches
+from thenoise.utils.c2s import C2SSupport, C2SView
 from thenoise.utils.attention import (
     int8_attention_for,
     resolve_attention_kernels,
@@ -312,6 +313,42 @@ class DiffusionModel(LoRASupport, ABC):
     def schedule(self, params: SamplingParams) -> list[Step]:
         """Build the model's denoising schedule (one ``Step`` per iteration)."""
 
+    def c2s_support(self) -> Optional[C2SSupport]:
+        """This model's coarse-schedule stance: a spectrum and floors fitted on
+        its own latents, or ``None`` — which serves a C2S request dense, loudly.
+        """
+        return None
+
+    def c2s_fit_frame(self, latents: torch.Tensor) -> torch.Tensor:
+        """The field the C2S spectrum is measured in: the latent as the walk
+        holds it, which is what the coarse transition resamples. The canonical
+        latent by default; a model whose loop frame applies an affine to it
+        returns the transformed tensor here — ``A`` read off the wrong frame
+        misleads, ``beta`` does not.
+        """
+        return latents
+
+    def c2s_view(self, params: SamplingParams) -> Optional[C2SView]:
+        """The bridge for a walk tensor that hides its grid — a token-packed
+        frame gives ``C2SView``; ``None`` means the latent carries its grid in
+        its shape, which is the common case. Grid-derived state is rebuilt in
+        :meth:`on_c2s_grid`, which fires whether or not there is a view.
+        """
+        return None
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        """The coarse plan moved to ``grid``; ``x`` is the walk tensor resampled
+        onto it. Called before the step that consumes them.
+
+        A model whose ``prepare_latent`` stashed anything derived from the grid
+        — rope tables, token ids, K/V buffers sized to the old sequence —
+        rebuilds it here, from the state prepare cached and (for a trunk that
+        projects the latent into its sequence) ``x``. The base does nothing:
+        a model that recomputes per step, or never moves off the target grid,
+        has nothing to invalidate.
+        """
+        return None
+
     def begin_sampling(self, schedule: list[Step]) -> None:
         """Called once per denoise pass with the schedule the solver is about to run.
 
@@ -410,21 +447,43 @@ class DiffusionModel(LoRASupport, ABC):
         """The cache of one conditioning branch (``cond`` / ``uncond``), else ``None``."""
         return None if self._kv_caches is None else self._kv_caches.get(branch)
 
+    def refill_kv_caches(self) -> None:
+        """Forget this run's cached K/V so the next forward refills them.
+
+        A coarse-to-fine jump rewrites the whole sequence: the buffers are
+        sized for the old grid, and a frozen slice that includes resampled
+        references holds values from the old one. Refilling costs no extra
+        forward — the step landing on the new grid recomputes every token's
+        K/V anyway, and only the reuse waits for the stage's second step.
+        Models with a cached slice call this from ``on_c2s_grid``.
+        """
+        for cache in (self._kv_caches or {}).values():
+            cache.clear()
+
     def end_kv_caches(self) -> None:
         """Drop the run's caches. Call in ``finalize_latent``, before the decode."""
         self._kv_caches = None
 
     # ------------------------------------------------------- LoRA-able components
+    #: Names this model can answer beyond the ones it permits: a request may
+    #: permit them, an unset run does not take them. The next rung belongs to
+    #: hardware: a name the maintainer validates moves into ``DEFAULT_PREFS``.
+    EXTRA_OPTIMIZATIONS: Tuple[str, ...] = ()
+
+    def optimizations_offered(self) -> Tuple[str, ...]:
+        """Every name this model can answer, permitted or not."""
+        return tuple(self.default_prefs["optimizations"]) + self.EXTRA_OPTIMIZATIONS
+
     def optimizations_supported(self) -> Tuple[str, ...]:
-        """The optimization names this model answers on its hardware: the defaults
-        minus what ``optimization_blocked`` refuses.
+        """The optimization names this model answers on its hardware: what it
+        offers, minus what ``optimization_blocked`` refuses.
         """
-        return tuple(one for one in self.default_prefs["optimizations"]
+        return tuple(one for one in self.optimizations_offered()
                      if self.optimization_blocked(one) is None)
 
     def optimization_blocked(self, name: str) -> Optional[str]:
         """Why ``name`` is not on offer here, as one sentence; ``None`` when it is."""
-        if name not in self.default_prefs["optimizations"]:
+        if name not in self.optimizations_offered():
             answered = ", ".join(self.optimizations_supported()) or "nothing"
             return f"{self.name} does not ship {name!r}; it answers {answered}"
         if name == INT8_ATTENTION and int8_attention_for(self.device) is None:

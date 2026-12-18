@@ -21,6 +21,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from thenoise.utils.attention import single_head_attention
+from thenoise.utils.c2s import Spectrum
 from .fused import (
     FusedResnetMixin,
     fused_available,
@@ -552,6 +553,12 @@ def _restore_1x1_convs(state_dict: dict, tree: dict) -> dict:
 #: The three subtrees a Flux.2 AE is made of. The same names tell a Mage-Flow run
 #: which of its two codecs it was pointed at.
 FLUX2_AE_SIGNATURE = Signature("Flux.2 AE", prefixes=("encoder.", "decoder.", "bn."))
+
+
+#: The fitted C2S spatial spectrum of this codec's canonical latents — one per
+#: checkpoint, shared by every model that consumes this stream unpacked
+#: (measured with scripts/c2s_fit_spectrum.py).
+FLUX2_VAE_SPECTRUM = Spectrum(A_sp=59.65, beta_sp=1.402)
 
 
 def load_flux2_vae(

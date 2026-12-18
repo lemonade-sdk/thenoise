@@ -18,6 +18,10 @@ from thenoise.store.recipes import component_of
 
 from conftest import hub_file
 
+#: A second revision of one repository: what an older download wrote its snapshot
+#: under, before the repository moved on.
+OLD = "f" * 40
+
 
 # ---------------------------------------------------------------- the root
 
@@ -99,6 +103,28 @@ def test_a_cache_written_by_lemonade_resolves(tmp_path):
 def test_a_file_not_in_the_store_is_nobody_else_s_file(tmp_path):
     hub_file(tmp_path, "org/repo", "present.safetensors")
     assert resolve(component_of("vae", "org/repo:absent.safetensors"), tmp_path) is None
+
+
+def test_a_file_shared_with_an_older_download_of_one_repository_resolves(tmp_path):
+    """``refs/main`` names the newest revision anything fetched, not the only one this
+    machine holds. A second recipe from a repository that has moved on downloads its
+    new files — which moves the ref — and the checkpoints it shares with the first
+    recipe are still here, in the snapshot of the revision that arrived with them."""
+    shared = hub_file(tmp_path, "org/repo", "umt5.safetensors", revision=OLD)
+    current = hub_file(tmp_path, "org/repo", "moss.safetensors")   # the ref moves
+    assert resolve(component_of("text_encoder", "org/repo:umt5.safetensors"),
+                   tmp_path) == str(shared)
+    assert resolve(component_of("main", "org/repo:moss.safetensors"), tmp_path) == str(current)
+
+
+def test_two_snapshots_holding_one_path_resolve_to_the_newest(tmp_path):
+    """A path carried across revisions has a different file behind it per revision;
+    the copy written last is the closest the store can come to the revision a
+    recipe left unspecified."""
+    hub_file(tmp_path, "org/repo", "dit.safetensors", revision=OLD)
+    newest = hub_file(tmp_path, "org/repo", "dit.safetensors", linked=False)
+    (tmp_path / "models--org--repo" / "refs" / "main").write_text("0" * 40)
+    assert resolve(component_of("main", "org/repo:dit.safetensors"), tmp_path) == str(newest)
 
 
 def test_a_repository_never_fetched_resolves_to_nothing(tmp_path):

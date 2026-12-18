@@ -12,9 +12,11 @@ INT8_ATTENTION = "int8_attention"
 SPARSE_ATTENTION = "sparse_attention"
 #: The step-invariant-prefix K/V cache of ``thenoise.dit.kvcache``.
 KVCACHE = "kv_cache"
+#: Coarse-to-fine early steps, per the model's own fitted spectrum (C2S).
+COARSE_PHASE = "coarse_phase"
 
 #: Every name the engine knows; anything else a request names is a typo.
-OPTIMIZATIONS = (INT8_ATTENTION, SPARSE_ATTENTION, KVCACHE)
+OPTIMIZATIONS = (INT8_ATTENTION, SPARSE_ATTENTION, KVCACHE, COARSE_PHASE)
 
 #: What an unset request permits; models override it in their ``DEFAULT_PREFS``.
 DEFAULT_OPTIMIZATIONS = (INT8_ATTENTION,)
@@ -69,6 +71,7 @@ def allowed() -> Tuple[str, ...]:
     return _allowed
 
 
-__all__ = ["INT8_ATTENTION", "SPARSE_ATTENTION", "KVCACHE",
-           "OPTIMIZATIONS", "DEFAULT_OPTIMIZATIONS", "NONE", "OPTIMIZATIONS_HELP",
+__all__ = ["INT8_ATTENTION", "SPARSE_ATTENTION", "KVCACHE", "COARSE_PHASE",
+           "OPTIMIZATIONS", "DEFAULT_OPTIMIZATIONS", "NONE",
+           "OPTIMIZATIONS_HELP",
            "parse_optimizations", "checked", "set_run", "allowed"]
