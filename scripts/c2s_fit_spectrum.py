@@ -163,7 +163,9 @@ def main() -> None:
             "route (e.g. diffusers AutoencoderKL from the same file with the "
             "class's shift/scale factors applied).")
     stride = int(getattr(vae, "spatial_compression", 8))
-    print(f"model: {args.model} ({loader_name}, stride {stride})")
+    rgba = int(getattr(vae, "input_channels", 3)) == 4
+    print(f"model: {args.model} ({loader_name}, stride {stride}"
+          + (", RGBA encoder" if rgba else "") + ")")
 
     pooled: list[tuple[float, float]] = []
     largest: tuple[int, int] = (0, 0)
@@ -174,8 +176,11 @@ def main() -> None:
             skipped += 1
             continue
         with torch.no_grad():
-            frame = fit_frame(None, vae.encode_pixels_to_latents(
-                pixels.unsqueeze(0).to(device)))
+            pixels4 = pixels.unsqueeze(0).to(device)
+            if rgba:   # the ming codec encodes RGBA; opaque is the identity
+                pixels4 = torch.cat([pixels4,
+                                     torch.ones_like(pixels4[:, :1])], dim=1)
+            frame = fit_frame(None, vae.encode_pixels_to_latents(pixels4))
         if frame.dim() == 5:
             frame = frame.squeeze(2)   # an image through the video codec
         if frame.dim() != 4:
@@ -190,6 +195,9 @@ def main() -> None:
     if not pooled:
         raise SystemExit("every image was skipped; lower --max-pixels or check inputs")
     print(f"encoded {used} images ({skipped} skipped) in the {args.model} fit frame")
+    if used < 100:
+        print("warning: a thin corpus — A_sp is sensitive to content mix; "
+              "pool a broader set before shipping this preset.")
     a, beta = report_fit(pooled, "pooled fit")
     print(f"proposed: Spectrum(A_sp={a:.2f}, beta_sp={beta:.3f})")
     if largest[0] >= 32:
