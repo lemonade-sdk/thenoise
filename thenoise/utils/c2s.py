@@ -352,7 +352,7 @@ def spectral_downsample(x: torch.Tensor, target: tuple[int, ...], *,
 
 
 def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
-              grid: Sequence[int]) -> list:
+              grid: Sequence[int], *, align: int = 1) -> list:
     """Conditioning references resampled to the scale of ``grid``.
 
     Reference streams share the target's spatial axes starting at 0, and
@@ -361,15 +361,25 @@ def grid_refs(refs: Sequence[torch.Tensor], full_grid: Sequence[int],
     coordinate-matches a corner of the source — edits copy it, or their
     conditioning smears off-register and textures smooth. Resampling always
     derives from the originals, so the landing step hands back the untouched
-    latents and reads as a run that never left full resolution.
+    latents and reads as a run that never left full resolution. ``align``
+    keeps reference dims divisible by the patch a trunk patchifies them by.
+    A run without references (``None``) passes through as one.
     """
-    if not refs or tuple(grid) == tuple(full_grid):
+    if not refs:
+        return refs
+    if tuple(grid) == tuple(full_grid):
         return list(refs)
     h0, w0 = full_grid
     h, w = grid
+
+    def scaled(orig: int, axis_new: int, axis_full: int) -> int:
+        v = orig * axis_new / axis_full
+        if align > 1 and orig % align == 0:
+            return max(align, round(v / align) * align)
+        return max(1, round(v))
+
     return [spectral_downsample(
-        r, (max(1, round(r.shape[-2] * h / h0)),
-            max(1, round(r.shape[-1] * w / w0))),
+        r, (scaled(r.shape[-2], h, h0), scaled(r.shape[-1], w, w0)),
         preserve_amplitude=True)
         for r in refs]
 

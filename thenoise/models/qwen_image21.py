@@ -45,7 +45,7 @@ from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.image_tensor import ReferenceSizing
-from thenoise.utils.c2s import C2SSupport, Spectrum
+from thenoise.utils.c2s import C2SSupport, Spectrum, grid_refs
 from thenoise.utils.lora_names import GATE_UP
 from thenoise.utils.math import round_up
 from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS, KVCACHE
@@ -177,6 +177,7 @@ class QwenImage21Model(PixelModel):
 
         self._c2s_refs = refs
         self._c2s_cond = cond
+        self._c2s_full_grid = tuple(int(s) for s in x.shape[-2:])
         self.on_c2s_grid(tuple(int(s) for s in x.shape[-2:]), x)
 
         self.start_kv_caches(
@@ -203,17 +204,18 @@ class QwenImage21Model(PixelModel):
         The rope table and segment layout embed the target grid; the trunk
         re-projects the live latent every step, so only the grid-derived
         structure is rebuilt here — from ``x`` (the resampled latent, read for
-        its shape) and the cond and refs prepare cached. The K/V buffers were
-        sized against the old sequence length, so they refill on the step that
-        lands on the new grid.
+        its shape) and the cond and refs prepare cached, the references
+        resampled onto the grid. The K/V buffers were sized against the old
+        sequence length, so they refill on the step that lands on the new grid.
         """
         cond = self._c2s_cond
+        refs = grid_refs(self._c2s_refs, self._c2s_full_grid, grid, align=2)
         self._seqs = {"cond": self.dit.build_sequence(
-            x, cond.cond, self._c2s_refs, getattr(cond, "cond_slots", None),
+            x, cond.cond, refs, getattr(cond, "cond_slots", None),
             name="seq", dtype=self.dtype)}
         if cond.null is not None:
             self._seqs["uncond"] = self.dit.build_sequence(
-                x, cond.null, self._c2s_refs, getattr(cond, "null_slots", None),
+                x, cond.null, refs, getattr(cond, "null_slots", None),
                 name="seq_uncond", dtype=self.dtype)
         self.refill_kv_caches()
 

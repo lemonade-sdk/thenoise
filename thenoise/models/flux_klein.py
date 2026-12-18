@@ -33,7 +33,7 @@ from thenoise.models.base import (
 from thenoise.models.pixel_base import PixelModel
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
-from thenoise.utils.c2s import C2SSupport, C2SView
+from thenoise.utils.c2s import C2SSupport, C2SView, grid_refs
 from thenoise.utils.lora_names import QKV, Alias
 from thenoise.utils.math import round_up
 from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS, KVCACHE
@@ -191,18 +191,14 @@ class FluxKleinModel(PixelModel):
             # Each ref gets a successive t-axis index; the target's image ids stay
             # apart from the reference ids so the KV cache can drop the reference
             # tokens from the sequence while still knowing their positions.
-            ref_tokens, ref_ids = [], []
-            for i, ref_latent in enumerate(ref):
-                t, ids = self.pack_reference_latent(ref_latent, ref_method, ref_index=i + 1)
-                ref_tokens.append(t)
-                ref_ids.append(ids)
-            self._ref_tokens = torch.cat(ref_tokens, dim=1)
-            ref_ids = torch.cat(ref_ids, dim=1)
-            self._ref_token_count = self._ref_tokens.shape[1]
+            self._c2s_refs = [r.to(device=dev, dtype=self.dtype) for r in ref]
         else:
-            self._ref_tokens = None
-            self._ref_token_count = 0
-            ref_ids = torch.zeros(1, 0, 4, device=dev, dtype=torch.long)
+            self._c2s_refs = []
+        self._c2s_ref_method = ref_method
+        self._c2s_full_grid = tuple(int(s) for s in latents.shape[-2:])
+        self._ref_tokens, ref_ids = self._pack_refs(self._c2s_full_grid)
+        self._ref_token_count = (
+            0 if self._ref_tokens is None else self._ref_tokens.shape[1])
 
         self.dit.pe_embedder.clear()
         self.dit.pe_embedder.store("img", x_ids, dtype=self.dtype)
@@ -241,13 +237,36 @@ class FluxKleinModel(PixelModel):
 
         return C2SView(target, to_canvas, to_frame)
 
+    def _pack_refs(self, grid: tuple[int, ...]):
+        """The reference tokens and position ids, resampled onto ``grid``.
+
+        Reference ids span their own extent from 0, so leaving them at full
+        scale while the target walks a coarse grid aligns every token with
+        the source's top-left region; they ride the grid with it, packed
+        from the originals.
+        """
+        refs = grid_refs(self._c2s_refs, self._c2s_full_grid, grid, align=2)
+        if not refs:
+            return None, torch.zeros(1, 0, 4, device=torch.device(self.device),
+                                     dtype=torch.long)
+        packed = [self.pack_reference_latent(r, self._c2s_ref_method,
+                                             ref_index=i + 1)
+                  for i, r in enumerate(refs)]
+        return (torch.cat([t for t, _ in packed], dim=1),
+                torch.cat([ids for _, ids in packed], dim=1))
+
     def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
         # prc_img reads only shape and device for the ids, so a dummy of
-        # the new grid reproduces prepare's table exactly.
+        # the new grid reproduces prepare's table exactly. The references
+        # repack from the originals at the new scale.
         _, ids = prc_img(torch.zeros(1, 1, *grid, device=torch.device(self.device),
                                      dtype=self.dtype))
         self._img_ids = ids
         self.dit.pe_embedder.store("img", ids, dtype=self.dtype)
+        self._ref_tokens, ref_ids = self._pack_refs(grid)
+        self.dit.pe_embedder.store("ref", ref_ids, dtype=self.dtype)
+        self._ref_token_count = (
+            0 if self._ref_tokens is None else self._ref_tokens.shape[1])
         self.refill_kv_caches()
 
     def schedule(self, params: SamplingParams) -> list[Step]:

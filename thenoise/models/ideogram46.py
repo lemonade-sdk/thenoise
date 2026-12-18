@@ -31,7 +31,7 @@ from thenoise.models.base import Conditioning, Step
 from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.upscale import UpscalerSpec
-from thenoise.utils.c2s import C2SSupport
+from thenoise.utils.c2s import C2SSupport, grid_refs
 from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.lora_names import QKV
@@ -210,6 +210,7 @@ class Ideogram46Model(PixelModel):
         self._warn_reference_budget(refs)
         self._c2s_cond = cond
         self._c2s_refs = refs
+        self._c2s_full_grid = (latents.shape[-2], latents.shape[-1])
         self.on_c2s_grid((latents.shape[-2], latents.shape[-1]), latents)
         return to_dit(latents.to(device=dev, dtype=self.dtype))
 
@@ -221,14 +222,17 @@ class Ideogram46Model(PixelModel):
         it once at the target grid; the transition calls it again on each jump,
         before the step that reads the new tables. ``x`` is unused: this trunk
         re-projects the live latent, and the cached sequence carries only
-        grid-derived structure.
+        grid-derived structure. The references ride the grid: their positions
+        span their own extent, and a target walking a coarse grid with
+        full-extent references reads its conditioning off-register.
         """
         cond = self._c2s_cond
+        refs = grid_refs(self._c2s_refs, self._c2s_full_grid, grid)
         self.dit.pe_embedder.clear()
-        self._seq = self._branch(cond.cond, grid, self._c2s_refs, "joint")
+        self._seq = self._branch(cond.cond, grid, refs, "joint")
         self._un_seq = (
             None if cond.null is None
-            else self._branch(cond.null, grid, self._c2s_refs, "joint_uncond")
+            else self._branch(cond.null, grid, refs, "joint_uncond")
         )
 
     def _branch(

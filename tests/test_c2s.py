@@ -582,6 +582,9 @@ class TestWiredModels:
             store=lambda name, ids, dtype=None: stored.__setitem__(name, ids)))
         cleared = []
         model._kv_caches = {"cond": SimpleNamespace(clear=lambda: cleared.append(True))}
+        model._c2s_refs = []
+        model._c2s_ref_method = "index"
+        model._c2s_full_grid = (4, 8)
         view = model.c2s_view(SimpleNamespace(height=64, width=128))
         assert view.target == (4, 8)
         tokens = torch.randn(1, 32, 128)
@@ -618,6 +621,7 @@ class TestWiredModels:
         model = object.__new__(QwenImage21Model)
         model.dtype = torch.float32
         model._c2s_refs = None
+        model._c2s_full_grid = (4, 6)
         model._c2s_cond = SimpleNamespace(cond="c", null="n",
                                           cond_slots=None, null_slots=None)
         cleared = []
@@ -753,6 +757,75 @@ class TestWiredModels:
         model.on_c2s_grid((16, 16), torch.zeros(1, 4, 16, 16))
         assert model._refs[0] is ref
         assert stored["cond"].shape[1] == gist + 256 + 256
+
+    def test_klein_references_repack_on_the_coarse_grid(self):
+        from types import SimpleNamespace
+        from thenoise.models.flux_klein import FluxKleinModel
+        model = object.__new__(FluxKleinModel)
+        model.device = "cpu"
+        model.dtype = torch.float32
+        stored = {}
+        model.dit = SimpleNamespace(pe_embedder=SimpleNamespace(
+            store=lambda name, ids, dtype=None: stored.__setitem__(name, ids)))
+        refills = []
+        model.refill_kv_caches = lambda: refills.append(True)
+        model._c2s_refs = [torch.randn(1, 128, 16, 16)]
+        model._c2s_ref_method = "index"
+        model._c2s_full_grid = (16, 16)
+        model.on_c2s_grid((16, 16), torch.zeros(1, 128, 16, 16))
+        full = model._ref_token_count
+        model.on_c2s_grid((8, 8), torch.zeros(1, 128, 8, 8))
+        assert model._ref_token_count == full // 4
+        assert stored["ref"].shape[1] == full // 4
+        assert model._c2s_refs[0].shape == (1, 128, 16, 16)   # originals kept
+        model.on_c2s_grid((16, 16), torch.zeros(1, 128, 16, 16))
+        assert model._ref_token_count == full                 # landing restores
+        assert refills == [True, True, True]
+
+    def test_qwen21_references_ride_the_coarse_grid(self):
+        from types import SimpleNamespace
+        from thenoise.models.qwen_image21 import QwenImage21Model
+        model = object.__new__(QwenImage21Model)
+        model.dtype = torch.float32
+        seen = []
+
+        def build_sequence(x, text, refs, slots, name, dtype):
+            seen.append((name, [tuple(r.shape[-2:]) for r in refs] if refs is not None
+                         and len(refs) else None))
+            return f"seq:{name}"
+
+        model.dit = SimpleNamespace(build_sequence=build_sequence)
+        refills = []
+        model.refill_kv_caches = lambda: refills.append(True)
+        model._c2s_cond = SimpleNamespace(cond="c", null=None,
+                                          cond_slots=None, null_slots=None)
+        ref = torch.randn(1, 16, 16, 16)
+        model._c2s_refs = [ref]
+        model._c2s_full_grid = (16, 16)
+        model.on_c2s_grid((8, 8), torch.zeros(1, 16, 8, 8))
+        assert seen[0] == ("seq", [(8, 8)])
+        assert model._c2s_refs[0] is ref
+        model.on_c2s_grid((16, 16), torch.zeros(1, 16, 16, 16))
+        assert seen[1] == ("seq", [(16, 16)])   # landing hands back the original
+
+    def test_ideogram_references_ride_the_coarse_grid(self):
+        from types import SimpleNamespace
+        from thenoise.models.ideogram46 import Ideogram46Model
+        model = object.__new__(Ideogram46Model)
+        model.dtype = torch.float32
+        model.dit = SimpleNamespace(pe_embedder=SimpleNamespace(clear=lambda: None))
+        seen = []
+        model._branch = lambda ctx, grid, refs, name: (
+            seen.append((name, [tuple(r.shape[-2:]) for r in refs])) or "seq")
+        model._c2s_cond = SimpleNamespace(cond="c", null="n")
+        ref = torch.randn(1, 4, 16, 16)
+        model._c2s_refs = [ref]
+        model._c2s_full_grid = (16, 16)
+        model.on_c2s_grid((8, 8), torch.zeros(1, 4, 8, 8))
+        assert seen == [("joint", [(8, 8)]), ("joint_uncond", [(8, 8)])]
+        assert model._c2s_refs[0] is ref
+        model.on_c2s_grid((16, 16), torch.zeros(1, 4, 16, 16))
+        assert seen[-2:] == [("joint", [(16, 16)]), ("joint_uncond", [(16, 16)])]
 
     def test_anima_and_krea2_share_the_qwen_spectrum(self):
         # One codec, one fit, one number — the corpus is identical by design.
