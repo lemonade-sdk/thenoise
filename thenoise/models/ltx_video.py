@@ -338,7 +338,15 @@ class LTXVideo(VideoModel):
         # run. The frame axis is locked (the image family's video codec measures
         # it near-white); the pinned endpoints are canvas frames and ride the
         # moves, rebuilt from the prepared originals.
-        return C2SSupport(Spectrum(A_sp=423.09, beta_sp=2.359), name="ltx_video")
+        #
+        # min_spatial_scale is raised off the family default: an unmeasured
+        # spectrum says nothing about how much the codec's first latent frame
+        # (one pixel frame under the causal encoder, so the plainest image of
+        # the clip and the most hurt by a resample) can carry across a move,
+        # and the distilled recipe has few steps to repair what overshoots.
+        # The fit retires this.
+        return C2SSupport(Spectrum(A_sp=423.09, beta_sp=2.359),
+                          min_spatial_scale=0.7, name="ltx_video")
 
     def c2s_view(self, params):
         """Bridge the pack: video tokens, then audio tokens, over the run's canvas.
