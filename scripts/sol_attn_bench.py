@@ -11,10 +11,11 @@ Prints per-call milliseconds for four arms and the per-step sum a trunk pays
 at the cadence given, so the decision -- fewer replans, no regrouping at all,
 or dense -- is arithmetic rather than a hunch.
 
-    .venv/bin/python scripts/sol_attn_bench.py            # ideogram 1024^2
+    .venv/bin/python scripts/sol_attn_bench.py            # ideogram at 2 MP
+    .venv/bin/python scripts/sol_attn_bench.py --tokens 15616   # ... at 4 MP
     .venv/bin/python scripts/sol_attn_bench.py \
         --tokens 30720 --prefix 2 --heads 40 --head-dim 128 \
-        --layers 30 --topk 0.10                            # a wan-sized clip
+        --layers 30 --passes 2 --topk 0.10                 # a wan-sized clip
 """
 from __future__ import annotations
 
@@ -44,15 +45,18 @@ def _time(fn, repeat: int, warmup: int) -> float:
 
 def main() -> None:
     ap = argparse.ArgumentParser(__doc__)
-    ap.add_argument("--batch", type=int, default=2, help="CFG branches in the call")
-    ap.add_argument("--tokens", type=int, default=4096, help="target tokens")
-    ap.add_argument("--prefix", type=int, default=256, help="exact rows (prompt, refs)")
-    ap.add_argument("--heads", type=int, default=32)
+    ap.add_argument("--batch", type=int, default=1, help="CFG branches in the call")
+    ap.add_argument("--tokens", type=int, default=7808,
+                    help="target tokens; a token covers 16x16 pixels, so 2 MP is 7808")
+    ap.add_argument("--prefix", type=int, default=256,
+                    help="exact rows (prompt, refs)")
+    ap.add_argument("--heads", type=int, default=18)
     ap.add_argument("--head-dim", type=int, default=256)
     ap.add_argument("--tau", type=float, default=0.0)
     ap.add_argument("--topk", type=float, default=0.062)
-    ap.add_argument("--layers", type=int, default=26, help="attention modules per pass")
-    ap.add_argument("--passes", type=int, default=2, help="trunk calls per step (CFG)")
+    ap.add_argument("--layers", type=int, default=34, help="attention modules per pass")
+    ap.add_argument("--passes", type=int, default=1,
+                    help="trunk calls per step: 1 for a guidance-distilled run, 2 under CFG")
     ap.add_argument("--refresh", type=int, default=2,
                     help="OrderCache cadence: one regroup per N calls per module")
     ap.add_argument("--repeat", type=int, default=10)
