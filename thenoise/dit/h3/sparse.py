@@ -14,7 +14,8 @@ from typing import Optional, Tuple
 import torch
 
 from thenoise.utils.optimizations import SPARSE_ATTENTION, allowed
-from thenoise.utils.sol_attention import BLOCK, SolAttention, route
+from thenoise.utils.sol_attention import (BLOCK, SolAttention, prefix_sinks,
+                                          route)
 
 
 TAU = 1.3
@@ -42,7 +43,7 @@ def sol_sinks(layout, *, audio_rows_dense: bool = True
     video = layout.video_span
     if video is None or video[0] <= 0:
         return (0, 0), (0, 0)
-    exact = (0, -(-video[0] // BLOCK))
+    exact = prefix_sinks(video[0])
     audio = layout.audio_span
     if not audio_rows_dense:
         return exact, (0, 0)

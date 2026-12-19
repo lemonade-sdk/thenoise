@@ -13,7 +13,10 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from conftest import header_of, tiny_qwen_config, write_safetensors
+import thenoise.dit.ideogram46.models as ideogram_models
+import thenoise.dit.ideogram46.sparse as ideogram_sparse
+import thenoise.utils.sol_attention as sol_module
+from conftest import header_of, kernels_at, tiny_qwen_config, write_safetensors
 from thenoise.dit.ideogram46.encoder import (
     CONTEXT_DIM,
     TAP_LAYERS,
@@ -38,6 +41,8 @@ from thenoise.dit.ideogram46.models import (
     pad_to_patch_size,
     tokens_to_img,
 )
+from thenoise.dit.ideogram46.sparse import DENSE_KEEP, TAU
+from thenoise.dit.ideogram46.sparse import keep as sol_keep
 from thenoise.dit.ideogram46.sampling import (
     ALPHA,
     KNOWN_SIDE,
@@ -51,6 +56,10 @@ from thenoise.dit.ideogram46.utils import IDEOGRAM46_SIGNATURE, detect_params, l
 from thenoise.memory import MemoryManager
 from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, SamplingParams
+from thenoise.utils.attention import attention as dense_attention
+from thenoise.utils.optimizations import SPARSE_ATTENTION, set_run
+from thenoise.utils.sol_attention import BLOCK, SolAttention, routing_unavailable
+from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
 from thenoise.models.ideogram46 import (
     MAX_REF_TOKENS,
     MAX_TEXT_TOKENS,
@@ -774,3 +783,151 @@ def test_references_past_the_token_budget_are_said_once(caplog):
     model._warn_reference_budget([ref])
 
     assert f"{tokens} reference tokens" in caplog.text
+
+
+# ------------------------------------------------------------- sparse attention
+
+
+class TestSparseAttention:
+    """The C2S budget on this trunk: what is offered, which steps route, where
+    the conditioning sits, and what the routed branch shows the kernel."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_routing_verdict(self):
+        routing_unavailable.cache_clear()
+        yield
+        routing_unavailable.cache_clear()
+
+    @staticmethod
+    def _routing_adapter(monkeypatch, grid=(16, 16)):
+        """The tiny adapter on a box that can route, permitted, latent and
+        sequences parked on ``grid``. The token floor is a speed heuristic, so
+        the plan tests lower it rather than the tiny DiT's canvas."""
+        model = _adapter()
+        monkeypatch.setattr(sol_module, "routing_unavailable",
+                            lambda device, dtype, head_dim: None)
+        monkeypatch.setattr(ideogram_sparse, "MIN_TOKENS", 8)
+        set_run((SPARSE_ATTENTION,))
+        cond = Conditioning(cond=torch.randn(1, 5, TINY["context_in_dim"]),
+                            null=torch.randn(1, 9, TINY["context_in_dim"]))
+        model.prepare_latent(torch.randn(1, ADAPTER_Z, *grid), cond, _ask())
+        return model
+
+    def test_the_box_answers_for_this_trunk_head_width(self, monkeypatch):
+        model = _adapter()
+        assert "cpu" in model.sparse_routing_blocked()
+        monkeypatch.setattr(sol_module, "available",
+                            kernels_at(model.dit.params.head_dim))
+        model.device, model.dtype = "cuda", torch.bfloat16
+        assert model.sparse_routing_blocked() is None
+
+    def test_the_law_decides_which_steps_route_and_which_stay_dense(self, monkeypatch):
+        model = self._routing_adapter(monkeypatch)
+        seq = model._seq
+        plan = model._sol_plan(seq, 0.3)
+        assert isinstance(plan, SolAttention)
+        assert plan.tau == TAU
+        assert plan.topk_ratio == sol_keep(0.3, seq.grid,
+                                           model.c2s_support().spectrum)
+        # The conditioning prefix is exact KV for every query and attends
+        # dense itself; the rows are not reordered, so nothing can move.
+        assert plan.sink_blocks == (0, 1)
+        assert plan.sink_q == (0, 1)
+        assert plan.key_order_from is None
+
+        assert model._sol_plan(seq, 0.95) is None     # top of the ladder
+
+    def test_a_coarse_step_never_routes(self, monkeypatch):
+        model = self._routing_adapter(monkeypatch)
+        model.on_c2s_grid((8, 8), torch.randn(1, ADAPTER_Z, 8, 8))
+        assert model._sol_plan(model._seq, 0.3) is None
+
+    def test_a_run_that_does_not_permit_it_plans_nothing(self, monkeypatch):
+        model = self._routing_adapter(monkeypatch)
+        set_run(())
+        assert model._sol_plan(model._seq, 0.3) is None
+
+    def test_denoise_routes_only_where_the_law_says_and_the_step_survives_it(
+            self, monkeypatch):
+        model = self._routing_adapter(monkeypatch)
+
+        def fake(q, k, v, plan):
+            return dense_attention([q.transpose(1, 2), k.transpose(1, 2),
+                                    v.transpose(1, 2)])
+
+        monkeypatch.setattr(ideogram_models, "sol_attention", fake)
+        cond = Conditioning(cond=torch.randn(1, 5, TINY["context_in_dim"]),
+                            null=torch.randn(1, 9, TINY["context_in_dim"]))
+        latents = model.prepare_latent(torch.randn(1, ADAPTER_Z, 16, 16), cond,
+                                       _ask())
+        seen: list = []
+        model.dit.register_forward_pre_hook(
+            lambda _m, a: seen.append(a[4] if len(a) > 4 else None))
+
+        routed = model.denoise_step(latents, torch.tensor(0.3), cond, 1.0, 0)
+        assert len(seen) == 1 and isinstance(seen[0], SolAttention)
+
+        seen.clear()
+        model.denoise_step(latents, torch.tensor(0.95), cond, 1.0, 0)
+        assert seen[0] is None
+
+        seen.clear()
+        guided = model.denoise_step(latents, torch.tensor(0.3), cond, 2.0, 0)
+        assert len(seen) == 2 and all(isinstance(p, SolAttention) for p in seen)
+
+        set_run(())
+        dense = model.denoise_step(latents, torch.tensor(0.3), cond, 1.0, 0)
+        assert torch.allclose(routed, dense, atol=1e-5)
+
+
+def test_the_routed_attention_shows_the_kernel_what_sdpa_would_see(monkeypatch):
+    """Normed, rotated, row-order operands with the fused qkv pitch — so the
+    kernel's grouping decides what to keep, never who to confuse."""
+    from thenoise.utils.attention import l_major
+    torch.manual_seed(3)
+    attn = ideogram_models.Attention(emb_dim=16, num_heads=2)
+    length = 70
+    x = torch.randn(1, length, 16)
+    pe = (torch.randn(1, 1, length, 3), torch.randn(1, 1, length, 3))
+    plan = SolAttention(tau=TAU, topk_ratio=0.25, sink_blocks=(0, 1),
+                        sink_q=(0, 1), key_order_from=BLOCK, sigma=0.3)
+    seen: dict = {}
+
+    real_sdpa = ideogram_models.sdpa_attention
+
+    def spy_sdpa(qkv, *args, **kwargs):
+        # Dense: SDPA picks its code path from strides, and the fast fused
+        # kernels want L-major q/k. v is the packed projection's slice, which
+        # uniform_layout re-lays out on the way in — as it always was.
+        handed = [t.stride() for t in qkv]
+        seen["dense_l_major"] = (l_major(qkv[0]), l_major(qkv[1]))
+        seen["dense_v_pitch"] = qkv[2].stride(2)
+        return real_sdpa(qkv, *args, **kwargs)
+
+    def fake(q, k, v, _plan):
+        # Routed: row order for the sparse kernel, v still at the fused pitch.
+        seen["routed_shapes"] = (tuple(q.shape), tuple(k.shape))
+        seen["pitch"] = v.stride(1)
+        return dense_attention([q.transpose(1, 2), k.transpose(1, 2),
+                                v.transpose(1, 2)])
+
+    monkeypatch.setattr(ideogram_models, "sol_attention", fake)
+    monkeypatch.setattr(ideogram_models, "sdpa_attention", spy_sdpa)
+    routed = attn(x, pe, plan)
+    assert torch.allclose(routed, attn(x, pe), atol=1e-5)
+    assert seen["dense_l_major"] == (True, True)
+    assert seen["dense_v_pitch"] == 3 * 16
+    assert seen["routed_shapes"] == ((1, length, 2, 8),) * 2
+    # q/k are recomputed by the norm and rope; v reaches the kernel as the
+    # fused projection left it.
+    assert seen["pitch"] == 3 * 16
+
+
+def test_the_budget_dense_at_the_top_floor_at_the_bottom_and_scaled_by_nothing():
+    law = FLUX2_VAE_SPECTRUM
+    walk = [1.0 - i / 12 for i in range(12)]
+    keeps = [sol_keep(sigma, (64, 64), law) for sigma in walk]
+    assert keeps[0] >= DENSE_KEEP and keeps[-1] < keeps[0]
+    assert all(a >= b for a, b in zip(keeps, keeps[1:]))
+    # The kept fraction is the law's, not the canvas's.
+    assert sol_keep(0.3, (128, 128), law) == sol_keep(0.3, (64, 64), law)

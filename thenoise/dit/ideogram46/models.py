@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from typing import NamedTuple, Optional, Sequence, Tuple
 
 import torch
-from einops import rearrange
 from torch import Tensor, nn
 from torch.nn import functional as F
 
@@ -18,6 +17,7 @@ from thenoise.utils.positions import broadcast_positions, grid_positions
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.rope import RopeCache, apply_rope_split_half
 from thenoise.utils.rms_norm import RMSNorm
+from thenoise.utils.sol_attention import SolAttention, sol_attention
 
 #: Every norm inside a block, QK norms included.
 NORM_EPS = 1e-5
@@ -66,7 +66,7 @@ class Ideogram46Params:
 
 
 class Attention(nn.Module):
-    """Fused QKV, per-head QK-RMSNorm, MRoPE, SDPA."""
+    """Fused QKV, per-head QK-RMSNorm, MRoPE, SDPA — or the routed kernel on a plan."""
 
     def __init__(self, emb_dim: int, num_heads: int, eps: float = NORM_EPS) -> None:
         super().__init__()
@@ -75,20 +75,29 @@ class Attention(nn.Module):
         self.o = QuantizedLinear(emb_dim, emb_dim, bias=False)
         self.qk_norm = QKNorm(emb_dim // num_heads, eps=eps)
 
-    def forward(self, x: Tensor, pe: Tuple[Tensor, Tensor]) -> Tensor:
-        """``[B, L, emb]`` in and out — SDPA answers token-major, for ``o``.
+    def forward(self, x: Tensor, pe: Tuple[Tensor, Tensor],
+                sol: Optional[SolAttention] = None) -> Tensor:
+        """``[B, L, emb]`` in and out.
 
         Never masked: the mask the reference builds walls off *padding* only, and each CFG
         branch is encoded at its own length.
         """
-        q, k, v = rearrange(
-            self.qkv(x), "B L (K H D) -> K B H L D", K=3, H=self.num_heads
-        )
-        # Normed per head, then rotated: the order the checkpoint was trained in.
-        q, k = self.qk_norm(q, k)
+        # Branch on layout first: the routed kernel reads row order and the
+        # dense entry wants L-major, so each is one view away from the fused
+        # projection, and the rope table broadcasts against whichever order
+        # the operands hold.
+        q, k, v = (t.unflatten(-1, (self.num_heads, -1))
+                   for t in self.qkv(x).chunk(3, dim=-1))
         cos, sin = pe
+        if sol is None:
+            q, k, v = (t.transpose(1, 2) for t in (q, k, v))
+        else:
+            cos, sin = (t.transpose(1, 2) for t in (cos, sin))
+        q, k = self.qk_norm(q, k)
         q, k = apply_rope_split_half(q, cos, sin), apply_rope_split_half(k, cos, sin)
-        return self.o(sdpa_attention([q, k, v]))
+        if sol is None:
+            return self.o(sdpa_attention([q, k, v]))
+        return self.o(sol_attention(q, k, v, sol).flatten(2))
 
 
 class TransformerBlock(nn.Module):
@@ -115,14 +124,17 @@ class TransformerBlock(nn.Module):
         self.ffn_norm2 = RMSNorm(emb_dim, eps=eps)
         self.adaln_modulation = QuantizedLinear(adaln_dim, 4 * emb_dim, bias=True)
 
-    @torch.compile(fullgraph=True)
-    def forward(self, x: Tensor, adaln: Tensor, pe: Tuple[Tensor, Tensor]) -> Tensor:
+    # The routed branch cuts the graph around the kernel island; a dense step
+    # still compiles whole, because the branch is a guard taken outside it.
+    @torch.compile(fullgraph=False)
+    def forward(self, x: Tensor, adaln: Tensor, pe: Tuple[Tensor, Tensor],
+                sol: Optional[SolAttention] = None) -> Tensor:
         scale_msa, gate_msa, scale_mlp, gate_mlp = self.adaln_modulation(adaln).chunk(
             4, dim=-1
         )
         gate_msa, gate_mlp = torch.tanh(gate_msa), torch.tanh(gate_mlp)
 
-        out = self.attention(self.attention_norm1(x) * (1.0 + scale_msa), pe)
+        out = self.attention(self.attention_norm1(x) * (1.0 + scale_msa), pe, sol)
         x = x + gate_msa * self.attention_norm2(out)
         mlp = self.feed_forward(self.ffn_norm1(x) * (1.0 + scale_mlp))
         return x + gate_mlp * self.ffn_norm2(mlp)
@@ -318,7 +330,8 @@ class Ideogram46(nn.Module):
         )
 
     # ------------------------------------------------------------ denoise step
-    def forward(self, x: Tensor, t: Tensor, seq: Ideogram46Sequence, pe: Tuple[Tensor, Tensor]) -> Tensor:
+    def forward(self, x: Tensor, t: Tensor, seq: Ideogram46Sequence, pe: Tuple[Tensor, Tensor],
+                sol: Optional[SolAttention] = None) -> Tensor:
         """The velocity of the whole latent, in ``x``'s own packed layout.
 
         ``t`` is the flow timestep, 1 at pure noise and 0 at the clean image. The
@@ -339,7 +352,7 @@ class Ideogram46(nn.Module):
 
         for block in self.layers:
             mark_token_axis(tokens, *pe)
-            tokens = block(tokens, adaln, pe)
+            tokens = block(tokens, adaln, pe, sol)
 
         out = self.final_layer(tokens[:, seq.prefix_length:], adaln)
         return -tokens_to_img(out, seq.grid[0], seq.grid[1])

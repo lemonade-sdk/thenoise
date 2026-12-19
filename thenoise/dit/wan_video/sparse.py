@@ -15,7 +15,7 @@ import torch
 
 from thenoise.samplers import sigma_at
 from thenoise.utils.optimizations import SPARSE_ATTENTION, allowed
-from thenoise.utils.sol_attention import BLOCK, SolAttention, route
+from thenoise.utils.sol_attention import BLOCK, SolAttention, prefix_sinks, route
 
 
 TAU = 1.3
@@ -38,7 +38,7 @@ def wan_sinks(tokens_per_frame: int) -> Tuple[int, int]:
     is also what makes this affordable: the range is a fraction of the work that shrinks as
     clips get longer, which is the direction a feature wants to be in.
     """
-    return (0, -(-tokens_per_frame // BLOCK))
+    return prefix_sinks(tokens_per_frame)
 
 
 def window_sigmas(sigmas: Sequence[float],
