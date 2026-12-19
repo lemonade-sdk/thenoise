@@ -110,7 +110,8 @@ def main() -> None:
     # the module `passes` times per step replans passes/refresh times per step.
     replans = args.passes / max(args.refresh, 1)
     step_dense = args.layers * args.passes * dense_ms
-    step_sparse = args.layers * args.passes * order_ms + args.layers * replans * plan_ms
+    step_natural = args.layers * args.passes * sol_ms
+    step_grouped = step_natural + args.layers * replans * plan_ms
 
     print(f"B {B}  L {L} ({args.prefix} prefix + {args.tokens})  H {H}  D {D}  "
           f"bf16  topk {args.topk}  tau {args.tau}")
@@ -119,11 +120,14 @@ def main() -> None:
     print(f"  sol, natural rows      {sol_ms:8.2f} ms/call")
     print(f"  sol, regrouped rows    {order_ms:8.2f} ms/call")
     print(f"  sol_key_order alone    {plan_ms:8.2f} ms/replan")
-    print(f"per step at {args.layers} layers, {args.passes} passes, cadence {args.refresh}:")
+    print(f"per step at {args.layers} layers, {args.passes} passes:")
     print(f"  dense                  {step_dense:8.1f} ms")
-    print(f"  sparse                 {step_sparse:8.1f} ms "
-          f"({replans:.2f} replans/layer)")
-    print("(kernel arms are one module's call; the step lines sum the trunk's)")
+    print(f"  sparse, natural rows   {step_natural:8.1f} ms")
+    print(f"  sparse, regrouped      {step_grouped:8.1f} ms "
+          f"(cadence {args.refresh}: {replans:.2f} replans/layer)")
+    print("(kernel arms are one module's call; the step lines sum the trunk's. "
+          "The compiled trunk fuses what this eager loop copies per call — the "
+          "arms rank mechanisms, wall clocks adjudicate.)")
 
 
 if __name__ == "__main__":
