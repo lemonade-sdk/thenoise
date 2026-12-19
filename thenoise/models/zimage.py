@@ -25,7 +25,7 @@ from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
-from thenoise.utils.optimizations import COARSE_PHASE
+from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
 from thenoise.utils.safetensors import Header
 from thenoise.utils.c2s import C2SSupport, C2SView
 from thenoise.vae import load_flux_vae
@@ -44,11 +44,8 @@ class ZImageModel(PixelModel):
         "guidance_scale": 1.0,
         "sampler": "euler",
         "flow_shift": zimage_sampling.SHIFT,
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, COARSE_PHASE),
     }
-
-    #: Offered but not yet on by default: the phase is fitted and wired, and
-    #: waits for a grading run to join the defaults.
-    EXTRA_OPTIMIZATIONS = (COARSE_PHASE,)
 
     MAX_SEQUENCE_LENGTH = 512
 
