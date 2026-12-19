@@ -244,11 +244,11 @@ BIG = 4608      # 4608 x 4608 is past INT8_MIN_WORK, so the 128-wide bounds quan
 
 
 @pytest.mark.parametrize(("head_dim", "queries", "int8", "wide"), [
-    (128, BIG, True, False),        # main's bounds would quantize it
+    (128, BIG, True, False),        # the INT8 bounds would quantize it
     (128, 1024, True, False),       # ...and leave this one to SDPA
     (128, BIG, False, False),       # quantizing not permitted
     (WIDE, 4096, True, True),       # the Triton server's rows
-    (WIDE, 8192, True, True),       # past WIDE_MAX_QUERIES: main quantizes
+    (WIDE, 8192, True, True),       # past WIDE_MAX_QUERIES: would quantize
     (WIDE, 8192, False, True),      # not permitted: the server at any length
 ])
 def test_the_exact_kernel_takes_every_call_it_serves(monkeypatch, head_dim, queries, int8,
@@ -269,7 +269,7 @@ def test_the_exact_kernel_takes_every_call_it_serves(monkeypatch, head_dim, quer
 def test_without_the_exact_kernel_the_shipped_ranking_is_untouched(monkeypatch, head_dim,
                                                                    queries, int8, wide, taken):
     """Where the kernel does not serve (no comfy_kitchen kernel, not gfx11, a short key
-    set), main's bounds and permissions decide exactly as they did."""
+    set), the INT8/Triton/SDPA bounds and permissions decide as before."""
     took = _taken(monkeypatch, head_dim, queries, queries, int8=int8, wide=wide, exact=False)
     assert took == ([taken] if taken else [])
 

@@ -92,7 +92,6 @@ def _value_map(key: str, tensor: torch.Tensor) -> tuple[str, torch.Tensor]:
 
 
 RELAY_STORES = True
-#: Measured per block on gfx1151 (see ``thenoise.utils.layout.PAD_MIN_PITCH_BYTES``).
 PAD_STORES = True
 
 

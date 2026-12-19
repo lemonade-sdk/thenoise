@@ -24,7 +24,6 @@ from thenoise.utils.safetensors import (
 logger = logging.getLogger(__name__)
 
 RELAY_STORES = True
-#: Measured per block on gfx1151 (see ``thenoise.utils.layout.PAD_MIN_PITCH_BYTES``).
 PAD_STORES = True
 
 IDEOGRAM46_SIGNATURE = Signature(

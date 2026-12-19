@@ -1,10 +1,8 @@
 """``weight_padded``: a row-major weight kept in rows wider than itself.
 
-A row pitch that is a multiple of a large power of two puts a GEMM tile's rows on the same
-cache sets; the padded store spreads them. What is tested here is the plumbing, since the
-rate needs the card: the values and the shape survive, the store arrives through the loader
-for a model that asks, it outlives every move and cast the module goes through, it is
-written back out packed, and the activation rows it meets take the same pad.
+The plumbing only (the rate needs the card): values and shape survive, the loader applies
+it for a model that asks, it survives moves and casts, it saves packed, and the activation
+rows it meets take the same pad.
 """
 from __future__ import annotations
 

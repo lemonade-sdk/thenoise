@@ -5,10 +5,9 @@ stream is short, and ``F.linear`` reads that weight strided by the row it is sto
 Storing the same numbers the other way round — ``W`` kept as ``Wᵀ``, with ``W``'s shape —
 hands the GEMM the operand it wants. That is the relayed store.
 
-A weight kept row-major has a second problem: a row pitch that is a multiple of a large
-power of two puts every row of a GEMM tile on the same few cache sets, and the GEMM reads
-its tiles at a fraction of its rate. Keeping the rows a little wider than the weight —
-the same shape, viewed out of a padded store — spreads them. That is the padded store.
+A row-major weight whose row pitch is a multiple of a large power of two puts a GEMM
+tile's rows on the same few cache sets. Viewing the same shape out of slightly wider rows
+spreads them. That is the padded store.
 
 The loader applies both as the weights land, for the models that ask. Which ask is written
 down once each, as ``RELAY_STORES`` and ``PAD_STORES`` in the ``thenoise.dit`` module that
@@ -62,14 +61,11 @@ def weight_relayed(weight: torch.Tensor) -> torch.Tensor:
     return weight.t().contiguous().t()
 
 
-#: Row pitch, in bytes, from which a row-major weight's rows alias in the GEMM's caches.
-#: Measured on gfx1151 with hipBLASLt at Ideogram 4.6's and Qwen-Image 2.1's shapes (4352
-#: rows): padded, a 12288-wide input projects at 32-33 TF/s against 27-28 kept packed, a
-#: 4096-wide one at ~33 against ~31, a 4608-wide one at 39-41 against 36-38. Relayed weights
-#: are not padded; their pitch is the output width and they measured no better for it.
+#: Row pitch, in bytes, from which row-major weights are padded. Relayed weights gained
+#: nothing from it and stay packed.
 PAD_MIN_PITCH_BYTES = 8192
-#: What a padded row adds: 256 bytes, which keeps every row 128-byte aligned. Narrower pads
-#: (16 to 64 bytes) recover less, and a pad that is not a multiple of 128 bytes loses it.
+#: Elements a padded row adds: 256 bytes in BF16, keeping rows 128-byte aligned. Narrower
+#: or unaligned pads recovered less.
 PAD_ELEMENTS = 128
 
 
@@ -89,10 +85,8 @@ def has_padded_store(weight: torch.Tensor) -> bool:
 def weight_padded(weight: torch.Tensor) -> torch.Tensor:
     """``weight``'s own numbers in rows :data:`PAD_ELEMENTS` wider, or ``weight``.
 
-    Like the relay, shape and values are unchanged: ``F.linear``, a LoRA delta added in
-    place and a quantizer reading by shape all see the weight they expected. Unlike it, the
-    store is not dense, so a move or a dtype cast answers it with a packed copy; the module
-    holding it puts it back (``QuantizedLinear._apply``). The pad is zeroed, never read.
+    Shape and values are unchanged. The store is not dense, so a move or cast packs it;
+    ``QuantizedLinear._apply`` pads it again. The pad is zeroed and never read.
     """
     if not stores_weight_padded(weight):
         return weight

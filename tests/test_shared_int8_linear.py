@@ -1,10 +1,8 @@
 """shared_int8_linear: INT8 layers that read one activation, quantized once.
 
 Where comfy_kitchen's multi-weight kernel takes the shape (gfx1151, from 1024 rows) the result
-must be bitwise what the layers give one at a time (for SwiGLU, followed by the FP32 silu-mul
-with one rounding that inductor fuses); wherever that would not hold or not pay — a runtime
-LoRA, a bias, a non-INT8 weight, mixed ConvRot settings, another device, a shape the kernel
-does not take — it answers None and the caller runs its layers as before.
+is bitwise what the layers give one at a time (SwiGLU: plus Inductor's fused silu-mul).
+Anywhere else it answers None and the caller runs its layers as before.
 """
 from __future__ import annotations
 

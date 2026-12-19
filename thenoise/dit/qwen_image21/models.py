@@ -42,12 +42,8 @@ ROPE_THETA = 10000.0
 def _autocast_input(h: Tensor) -> Tensor:
     """``h`` in the dtype autocast would hand a linear layer, or ``h`` itself.
 
-    The attention's eager SDPA is a graph break inside ``Attention.forward``, so the norm
-    in front of the attention is compiled as a graph of its own and its output crosses
-    the break as a tensor. Under autocast the LayerNorm answers fp32 and the Q/K/V
-    projections immediately cast it to the autocast dtype; casting before the break
-    instead makes the norm kernel store that narrower tensor, rather than storing fp32
-    and paying a separate cast pass after the break. The values are the same either way.
+    Casting before the attention's graph break lets the norm kernel store the narrow
+    tensor, instead of FP32 plus a cast pass after the break. Same values.
     """
     device = h.device.type
     if torch.is_autocast_enabled(device) and h.is_floating_point() and h.dtype != torch.float64:
@@ -120,8 +116,7 @@ class AttentionPlan:
 
         if len(self.segments) == 1:
             return segment(*self.segments[0])
-        # Each segment lands in its own token rows of one output, which the exact kernel
-        # writes in place: no concatenation pass over the whole sequence afterwards.
+        # Segments write their token rows of one output in place: no concatenation.
         B, H, N, D = q.shape
         out = q.new_empty(B, N, H * D)
         for start, end, mask in self.segments:
@@ -182,8 +177,7 @@ class SwiGLUFeedForward(nn.Module):
         self.out = QuantizedLinear(hidden_dim, dim, bias=False)
 
     def forward(self, x: Tensor) -> Tensor:
-        # INT8 on ROCm: the silu-mul is formed in the GEMM epilogue (and the unfused pair
-        # shares one quantization of x).
+        # INT8 on ROCm: one quantization of x, silu-mul in the GEMM epilogue.
         layers = (self.gate_up,) if self.fused else (self.gate_layer, self.proj)
         hidden = shared_int8_linear(x, layers, swiglu=True)
         if hidden is None:
@@ -225,12 +219,9 @@ class Attention(nn.Module):
             v = split(self.to_v(x))
         q, k = self.qk_norm(q, k)
         q, k = apply_rope(q, k, pe)
-        # autocast keeps the QK-norm, and so the RoPE after it, fp32 beside the bf16 v.
-        # Attention brings the trio to v's dtype either way (``_one_dtype``); doing it here,
-        # inside the compiled block, folds the cast into the norm/RoPE kernel's store instead
-        # of two eager passes over q and k after the graph break. Same single rounding; the
-        # fused kernel may contract its FP32 math differently, so the last FP32 bit before
-        # that rounding can differ (equal error against an FP32 reference).
+        # Autocast leaves q and k FP32 (QK-norm, RoPE) beside a bf16 v. Casting here folds
+        # it into the compiled norm/RoPE kernel instead of two eager passes after the graph
+        # break. Same rounding; the FP32 bit before it may differ.
         if v.dtype.itemsize < q.dtype.itemsize and k.dtype == q.dtype:
             q, k = q.to(v.dtype), k.to(v.dtype)
         return self.to_out[0](plan.run(q, k, v))
@@ -267,24 +258,16 @@ class QwenImage21TransformerBlock(nn.Module):
         prefix: Optional[Tensor] = None,
     ) -> Tensor:
         def rows(m: Tensor) -> Tensor:
-            # With a prefix the modulations are ``[2, D]`` row tables (sampled-t row, t = 0
-            # row) and ``prefix`` a per-token mask; each token's row is gathered at its point
-            # of use, so the norm and residual kernels read the mask and a two-row table
-            # instead of [N, D] copies. Picking all four up front would put them before the
-            # attention graph break and write three [N, D] tensors out of the first graph.
-            # A gather (one table read) rather than ``where`` (two): the mid-block residual
-            # then stays within Inductor's read budget and is recomputed, not stored.
+            # With a prefix the modulations are [2, D] tables (sampled t, t = 0), gathered
+            # per token where used rather than stored as [N, D] copies before the graph
+            # break. A gather reads once (``where`` twice), so Inductor recomputes the
+            # mid-block residual instead of storing it.
             return m if prefix is None else m[prefix.view(-1).long()]
 
-        # Under autocast the residual between the two adds is FP32 and rounded once, at the
-        # block's output. Compiled, Inductor recomputes it in every consumer (FP32, never
-        # rounded); should it ever store it instead (it does once its inputs pass a read
-        # budget), it must not store it in the residual dtype, a rounding the recomputed
-        # form never had. The norm after it reads FP32 under autocast either way. Without
-        # autocast every op runs in the residual dtype, the MLP's input included, so the
-        # residual stays in it. The upcast comes after the attention call: before it, it
-        # would sit in the graph ahead of the attention break and be written out as an
-        # FP32 copy of ``x``.
+        # Under autocast the residual between the two adds stays FP32 and is rounded once,
+        # at the output, so a stored copy matches Inductor's recomputed one. Without
+        # autocast it stays in x's dtype. Upcasting after the attention call keeps an FP32
+        # copy of ``x`` from being written out ahead of the graph break.
         out_dtype = x.dtype
         attn = self.attn(_autocast_input(self.img_norm1(x) * (1.0 + rows(scale1))), pe, plan)
         residual = x.float() if torch.is_autocast_enabled(x.device.type) else x
@@ -473,8 +456,7 @@ class QwenImage21Transformer2DModel(nn.Module):
         mods = (scale1, gate1.tanh(), scale2, gate2.tanh())
         prefix = None
         if prefix_len:
-            # The blocks pick each token's row (what ``modulation_rows`` would copy out)
-            # from this mask themselves, so no [N, D] modulation copies are read per block.
+            # The blocks gather each token's modulation row by this mask: no [N, D] copies.
             prefix = (torch.arange(n_tokens, device=hidden.device) < prefix_len).view(1, -1, 1)
         else:
             mods = tuple(modulation_rows(r, 0, n_tokens) for r in mods)

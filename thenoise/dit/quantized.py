@@ -28,7 +28,7 @@ from comfy_kitchen.tensor import (
     w4a8_int8_linear,
 )
 
-try:  # comfy_kitchen >= the shared-activation INT8 op; older builds keep per-layer GEMMs
+try:  # older comfy_kitchen builds lack the multi-weight INT8 op
     from comfy_kitchen.tensor import (
         int8_linear_multi,
         int8_linear_multi_fuses,
@@ -175,10 +175,8 @@ def pitch_padded(x: torch.Tensor, weight: Optional[torch.Tensor] = None) -> torc
     compiled block Inductor folds the write into whatever produced the rows, so this is a
     wider allocation rather than another kernel.
 
-    Against a ``weight`` kept in a padded store the rows take that store's pad instead: the
-    two operands' rows then sit on the same footing, which measured 3-9% faster again on
-    gfx1151 than the sixteen bytes. The test for wide rows is the same either way, so no
-    activation is copied here that was not copied before.
+    Against a padded-store ``weight``, ``x`` takes that store's pad instead. Which ``x``
+    gets widened does not change.
     """
     if not LAYOUT_PENALTY or x.device.type != "cuda" or not pitch_too_wide(x):
         return x
@@ -234,9 +232,7 @@ class QuantizedLinear(nn.Module):
             destination[f"{prefix}weight"] = weight.contiguous()
 
     def _apply(self, fn, recurse=True):
-        # A padded store (``thenoise.utils.layout.weight_padded``) is not dense, and a move or
-        # a cast answers a tensor that is not dense with a packed copy. Put the store back,
-        # into the same parameter, so a layer keeps the store its load gave it.
+        # A move or cast packs a padded store (it is not dense); re-pad the same parameter.
         padded = isinstance(self.weight, nn.Parameter) and has_padded_store(self.weight)
         super()._apply(fn, recurse)
         weight = self.weight
@@ -462,25 +458,17 @@ def shared_int8_linear(
 ) -> Optional[torch.Tensor]:
     """``x`` through INT8 ``layers`` that all read it, quantizing ``x`` once.
 
-    Returns the layers' outputs side by side, ``[..., sum(out_features)]``; with
-    ``swiglu``, ``silu(gate(x)) * up(x)`` for ``(gate, up)`` layers, or for one layer
-    whose rows are ``[gate; up]``. Either is bitwise what the layers give one at a time
-    (for ``swiglu``, followed by inductor's fused silu-mul), from one activation
-    quantization and one GEMM launch with the SwiGLU product formed in its epilogue: no
-    ``[tokens, 2 * hidden]`` intermediate and no separate pass over it.
+    Returns the outputs concatenated, ``[..., sum(out_features)]``, or with ``swiglu``
+    ``silu(gate(x)) * up(x)`` for ``(gate, up)`` layers or one ``[gate; up]`` layer, formed
+    in the GEMM epilogue. Bitwise equal to running the layers one at a time (for
+    ``swiglu``, followed by Inductor's fused silu-mul).
 
-    None where that does not hold, and the caller runs its layers as before: a layer
-    that is not plain row-major INT8, or keeps a bias, a calibrated input scale or a
-    runtime LoRA branch (which adds to its own output before the activation); layers
-    disagreeing on width or ConvRot settings; a device other than ROCm; a
-    comfy_kitchen without the op. A baked LoRA lives in the weights and needs nothing.
-
-    Also None where comfy_kitchen's multi-weight kernel would not take the shape (gfx1151
-    only, from 1024 rows: ``int8_linear_multi_fuses``). The op still answers there, by
-    per-weight GEMMs and, for SwiGLU, an eager FP32 epilogue inside the op, where the
-    caller's graph fuses that epilogue into one kernel: on Z-Image's 512-token text
-    refiner that cost 7% of the block on gfx1151, and on any other GPU it would be every
-    call.
+    None, and the caller runs its layers as before, unless: every layer is plain row-major
+    INT8 without a bias, a calibrated input scale or a runtime LoRA branch (a baked LoRA is
+    fine); the layers agree on width and ConvRot; the device is ROCm; and comfy_kitchen's
+    multi-weight kernel takes the shape (``int8_linear_multi_fuses``: gfx1151, from 1024
+    rows). Elsewhere the op falls back to per-weight GEMMs and an eager epilogue, slower
+    than the caller's compiled one.
     """
     if int8_linear_multi is None or torch.version.hip is None or x.device.type != "cuda":
         return None

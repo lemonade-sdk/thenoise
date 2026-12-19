@@ -1653,27 +1653,24 @@ def measure(run, ctx: Ctx) -> Timing:
                   [round(g, 4) for g in groups], peak, compile_s)
 
 
-#: The attention servers a case can reach, keyed by the profiler name of the op each one
-#: dispatches (a prefix, so ``_out`` and ``_masked`` variants count with their kernel).
-#: First match wins, which is what puts SDPA's math fallback apart from its fused kernels.
+#: Attention servers by profiler op-name prefix (``_out``/``_masked`` variants included).
+#: First match wins, which keeps SDPA's math fallback apart from its fused kernels.
 ATTENTION_SERVERS = (("comfy_kitchen::bf16_attention", "bf16"),
                      ("comfy_kitchen::int8_attention", "int8"),
                      ("comfy_kitchen::sol_attn", "sol"),
                      ("thenoise::wide_head_attention", "triton"),
                      ("aten::_scaled_dot_product_attention_math", "math"),
                      ("aten::_scaled_dot_product_", "sdpa"))
-# A Python custom op called from a compiled graph leaves no CPU event, only its kernel;
-# so the wide-head op is also counted by its Triton kernel, when its op went unseen.
+# A Python custom op called from a compiled graph leaves only its kernel's event, so the
+# wide-head op is also counted by its Triton kernel.
 ATTENTION_KERNELS = (("_attention_kernel", "triton"),)
 
 
 def attention_census(run) -> str:
     """The attention kernels one call of ``run`` executed, e.g. ``bf16x2 sdpa``.
 
-    The dispatch picks a server per call, from the shape, the run's permissions and the
-    hardware, and a compiled block hides that choice from Python, so a label written
-    from the fixture would be a guess. This asks the profiler which ops ran. It is one
-    extra call after the timing and is never part of it.
+    A compiled block hides the per-call dispatch from Python, so this asks the profiler,
+    in one extra call outside the timing.
     """
     from torch.profiler import ProfilerActivity, profile
 

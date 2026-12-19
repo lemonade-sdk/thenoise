@@ -246,15 +246,9 @@ def _memory_efficient_dtype(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
 
 
 #: Head widths comfy_kitchen's exact BF16 kernel (gfx11 WMMA) takes, each with the fewest
-#: keys from which it is the faster path. Measured on gfx1151 through ``attention()`` itself
-#: at the calls the block fixtures make (their strides, GQA and KV-cache views, generation
-#: and editing, both weight formats), each rival paying its own copies: across 308 distinct
-#: calls the kernel was never slower than the path main's bounds pick there. A 128-wide head
-#: runs a median 21% under INT8 and 27% under SDPA, a 256-wide one 30% under INT8 and 32%
-#: under the Triton server, and it quantizes nothing. A short key set is where a workgroup's
-#: fixed cost shows: walked down from the prompt attentions' 512 keys, the 128-wide head
-#: stays ahead from 192 keys at every captured query count, and falls up to 30% behind SDPA
-#: at 16 to 128 keys beside a long query set.
+#: keys from which it is the faster path. Measured at the calls the block fixtures make, it
+#: was never slower than the path the bounds below pick, and it quantizes nothing. Below
+#: 192 keys a 128-wide head can trail SDPA.
 BF16_KERNEL_HEAD_DIMS = ((128, 192), (256, 1))
 #: Above this head width SDPA is off its fast path at every length, so a wider head
 #: is quantized whatever the call.
@@ -276,8 +270,7 @@ WIDE_MAX_QUERIES = 4608
 
 _int8_kernels: dict[int, Optional[Callable]] = {}
 _bf16_kernels: dict[int, Optional[Callable]] = {}
-#: Whether the resolved BF16 kernel writes into a caller's buffer (``out=``); a
-#: comfy_kitchen that predates it answers False and its result is copied instead.
+#: Whether the resolved BF16 kernel takes ``out=`` (older comfy_kitchen builds do not).
 _bf16_kernel_out: dict[int, bool] = {}
 
 
@@ -322,8 +315,8 @@ def int8_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
 def bf16_attention_for(device: Union[str, torch.device]) -> Optional[Callable]:
     """comfy_kitchen's exact BF16 attention on ``device``, ``None`` when it has none.
 
-    Resolved and cached exactly like :func:`int8_attention_for`. A comfy_kitchen that
-    predates the kernel answers ``None``, and every head keeps the path it had.
+    Resolved and cached like :func:`int8_attention_for`; also ``None`` for a comfy_kitchen
+    that predates the kernel.
     """
     index = _device_index(device)
     if index is None:
@@ -415,10 +408,8 @@ def attention(
     re-derives the folded stride from that uncropped buffer and reads past the crop,
     silently in a compiled block.
 
-    ``out``, a ``[B, L, H*D]`` tensor in q's dtype (typically a token slice of a longer
-    sequence's output), receives the result and is returned. The exact BF16 kernel writes
-    it directly, so attention run segment by segment needs no concatenation afterwards;
-    every other path copies its result in.
+    ``out`` (``[B, L, H*D]`` in q's dtype, e.g. a token slice of a longer output) receives
+    the result and is returned. The exact BF16 kernel writes it directly; other paths copy.
 
     Returns:
         Attention output tensor [B, L, H*D].
@@ -445,14 +436,10 @@ def attention(
 
     q, k, v = _one_dtype(q, k, v)
     mask = attn_params.attention_mask
-    # None of the kernels below takes a mask or dropout: SDPA keeps those calls. The
-    # quantized one would read a mask at quantized precision, and has no port of dropout.
+    # Masked and dropout calls stay on SDPA: no kernel below takes either.
     plain = mask is None and not drop_rate
-    # The exact BF16 kernel first, where it serves: it was never the slower path at the
-    # calls it takes (see BF16_KERNEL_HEAD_DIMS), so neither quantizing nor the Triton
-    # server is asked. It reads GQA and strided operands in place, so it is asked before
-    # the head expansion and the layout copies, both of which it would only pay for. Its
-    # answer is a view of a token-major buffer, which makes the fold below free.
+    # Exact BF16 first (see BF16_KERNEL_HEAD_DIMS). It reads GQA and strided operands in
+    # place, so it is asked before the head expansion and layout copies.
     exact = bf16_attention_kernel(q, k) if plain else None
     kernel = None
     if exact is None and plain:

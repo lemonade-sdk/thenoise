@@ -161,9 +161,8 @@ def _strip_rows(
     for a in range(0, size, step):
         b = min(size, a + step)
         lo, hi = max(0, a - halo), min(size, b + halo)
-        # A strip whose halo reaches the edge row has its context and wants no pad: padded
-        # anyway it makes a row more than ``dst`` holds, which a kernel writing in place
-        # refuses.
+        # Pad only the strips on the edge: a halo that merely reaches it has its context, and
+        # a pad there would make a row more than ``dst`` holds.
         top = int(a == 0) if edge_padded else halo
         bottom = int(b == size) if edge_padded else halo
         dst = None if hold or out is None else out.narrow(-2, scale * a, scale * (b - a))
@@ -255,13 +254,10 @@ def _conv_weight(weight: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
     answer to "is the kitchen conv in charge here". Its CUDA twin accumulates in FP16 behind
     a knob this engine does not expose, so there cuDNN keeps the conv, and FP32 with it.
 
-    The image's rows may sit apart: a block halving its channels in place leaves the rest of
-    its level a row-strided stream (:func:`interleaved_view`), and the kernel never reads
-    ``x`` itself, only the packed strip the fused pad writes from it. Sent to MIOpen instead,
-    such a level's 3x3s ran 1.8x-2.5x slower on gfx1151 counting the transposes back into
-    the stream, through an FP16-accumulating Winograd. An output the kernel's 8-channel tile
-    does not divide (a ``conv_out``'s RGB) it declines into torch's 3D conv, which is slower
-    than MIOpen's 2D one, so that weight stays 4D.
+    Row-strided NHWC (:func:`interleaved_view`) qualifies too, since the kernel reads only
+    the packed strip the fused pad writes; MIOpen is slower there.
+    Outputs the kernel's 8-channel tile does not divide (``conv_out``'s RGB) stay 4D, as its
+    fallback, torch's 3D conv, is slower than MIOpen's 2D one.
     """
     if (
         x.dtype is torch.float16

@@ -180,8 +180,7 @@ class QwenImage21Model(PixelModel):
         self._c2s_full_grid = tuple(int(s) for s in x.shape[-2:])
         self.on_c2s_grid(tuple(int(s) for s in x.shape[-2:]), x)
 
-        # References only: a text-only prefix saves less than the per-block K/V copies
-        # cost (2% slower t2i on gfx1151 with the exact attention kernel).
+        # References only: a text-only prefix saves less than the per-block K/V copies cost.
         self.start_kv_caches(
             cacheable=bool(refs) and self._seqs["cond"].prefix is not None,
             has_uncond=params.guidance_scale > 1.0 and "uncond" in self._seqs,

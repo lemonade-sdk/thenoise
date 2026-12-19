@@ -964,16 +964,11 @@ def id46_arms() -> dict[str, Arm]:
     total width, which is what makes this block's TFLOPs fall as the sequence grows --
     the quadratic term is the slow one and it is the one that grows.
 
-    Three answers were written down against that cliff. Where comfy_kitchen has its exact
-    BF16 kernel (gfx11), it takes the head before anything else is asked: measured never
-    slower than the other two, and it quantizes nothing. Without it, the exact Triton
-    server answers up to ``WIDE_MAX_QUERIES`` rows and quantizing past them; ``triton``
-    and ``int8_attention`` are those two paths forced inside the compiled block, where the
-    fusions the kernels refuse are in the balance and not assumed away. ``int8_no_copy``
-    drops ``uniform_layout``'s copies from the quantized path: a server that reads strides
-    natively is one claim to check against a kernel that has a strided path too. The
-    baseline says which server it ran in the census line of the run (``block_bench``'s
-    ``attention`` field), so the arms are read against what actually shipped.
+    Where comfy_kitchen has its exact BF16 kernel (gfx11) it takes the head first; without
+    it the Triton server answers up to ``WIDE_MAX_QUERIES`` rows and quantizing past them.
+    The other arms force each path inside the compiled block; ``int8_no_copy`` also drops
+    ``uniform_layout``'s copies. The run's census line (``block_bench``'s ``attention``
+    field) says which path the baseline took.
     """
     no_exact = (attention_mod, "bf16_attention_kernel", lambda q, k: None)
     no_wide = (attention_mod, "wide_head_attention_serves", lambda q, k, v: False)
@@ -982,13 +977,13 @@ def id46_arms() -> dict[str, Arm]:
                         "has it, else the Triton server or quantizing as the bounds pick"),
         Arm("triton",
             "the exact kernel declines and the Triton server takes the head at any length: "
-            "main's order up to WIDE_MAX_QUERIES rows",
+            "the order without it, up to WIDE_MAX_QUERIES rows",
             terms=("attention",), exact=False,
             patches=[no_exact, (attention_mod, "int8_attention_kernel",
                                 lambda device, head_dim, work: None)]),
         Arm("int8_attention",
             "the exact kernel and the Triton server decline and quantizing takes the head: "
-            "main's order past WIDE_MAX_QUERIES rows",
+            "the order without it, past WIDE_MAX_QUERIES rows",
             terms=("attention",), exact=False, patches=[no_exact, no_wide]),
         Arm("int8_no_copy",
             "quantized and straight from the order the projection left the operands, "
@@ -1644,9 +1639,8 @@ def int8_section(ctx: bb.Ctx, iters: int, repeats: int, seqs: list[int],
       that itself grows with the square of the length.
     * ``i8:pk`` hands the kernel the bytes a transposed ``[B, L, H*D]`` projection
       left, so against ``int8`` it prices the copies on the quantized path.
-    * ``bf16`` is comfy_kitchen's exact BF16 kernel on those same packed views, which it
-      reads in place and answers token-major: like ``wide``, a whole path, so it is
-      priced against ``+copy`` and the quantized path's ``int8`` (copies on top) alike.
+    * ``bf16`` is comfy_kitchen's exact BF16 kernel on the same packed views: like
+      ``wide``, a whole path, priced against ``+copy``.
 
     ``cos`` is against the SDPA answer on the same operands: ``unit`` rows are what a
     microbenchmark gives, ``peak`` rows sharpen past the near-uniform softmax that
