@@ -1,8 +1,7 @@
 """The Flux VAE (used by Z-Image, and the latent format of the Flux upscaler).
 
-Decode-only by design (this engine never encodes pixels): the 8x decode geometry,
-the latent normalization and the checkpoint loader's key handling, on a
-reduced-channel instance.
+The 8x decode and encode geometry, the latent normalization and the checkpoint
+loader's key handling, on a reduced-channel instance.
 """
 from __future__ import annotations
 
@@ -62,26 +61,53 @@ def test_decode_applies_the_affine_latent_transform(tiny_vae, monkeypatch):
     assert torch.allclose(seen["z"].float(), torch.full_like(seen["z"], expected, dtype=torch.float32))
 
 
+def test_encode_answers_the_mean_in_the_canonical_frame(tiny_vae):
+    """The affine cancels at the far end: ``encode_pixels_to_latents``'s
+    canonical, handed to ``decode_to_pixels``, delivers the raw mean onward.
+    """
+    x = torch.zeros(1, 3, 32, 32)
+    with torch.no_grad():
+        moments = tiny_vae.encoder(x.to(dtype=tiny_vae.dtype))
+        mean = moments[:, :16]
+        canonical = tiny_vae.encode_pixels_to_latents(x)
+        assert canonical.dtype == torch.float32
+        assert torch.allclose(
+            canonical,
+            (mean.float() - AutoencoderKLFlux.shift_factor)
+            * AutoencoderKLFlux.scaling_factor,
+        )
+        through = tiny_vae.decode_to_pixels(canonical)
+        direct = tiny_vae.decode(mean).clamp(-1, 1)
+    assert torch.allclose(through, direct, atol=1e-5)
+
+
+def test_encode_downsamples_the_image_8x(tiny_vae):
+    with torch.no_grad():
+        latent = tiny_vae.encode_pixels_to_latents(torch.zeros(1, 3, 40, 24))
+    assert latent.shape == (1, 16, 5, 3)
+
+
 def test_dtype_and_device_follow_the_weights(tiny_vae):
     assert tiny_vae.dtype == tiny_vae.conv_in.weight.dtype
     assert tiny_vae.device == tiny_vae.conv_in.weight.device
 
 
-def _write_decoder_checkpoint(tmp_path, vae):
-    """Write a checkpoint in the shipped ``ae.safetensors`` key layout."""
+def _write_ae_checkpoint(tmp_path, vae):
+    """A checkpoint in the shipped ``ae.safetensors`` key layout: decoder under
+    ``decoder.``, encoder under ``encoder.``, nothing else.
+    """
     from safetensors.torch import save_file
 
-    tensors = {f"decoder.{k}": v for k, v in vae.state_dict().items()}
-    # A real ae.safetensors also carries the encoder side, which must be ignored.
-    tensors["encoder.conv_in.weight"] = torch.zeros(3)
-    tensors["quant_conv.weight"] = torch.zeros(3)
+    tensors = {f"decoder.{k}": v for k, v in vae.state_dict().items()
+               if not k.startswith("encoder.")}
+    tensors |= {k: v for k, v in vae.state_dict().items() if k.startswith("encoder.")}
     save_file(tensors, str(tmp_path / "ae.safetensors"))
     return str(tmp_path / "ae.safetensors")
 
 
-def test_load_flux_vae_reads_only_the_decoder_side(tmp_path, monkeypatch):
+def test_load_flux_vae_reads_both_halves(tmp_path, monkeypatch):
     source = _tiny_vae()
-    path = _write_decoder_checkpoint(tmp_path, source)
+    path = _write_ae_checkpoint(tmp_path, source)
 
     monkeypatch.setattr("thenoise.vae.flux.AutoencoderKLFlux", _tiny_vae)
     vae = load_flux_vae(path, device="cpu", dtype=torch.bfloat16)
@@ -97,7 +123,7 @@ def test_load_flux_vae_reads_only_the_decoder_side(tmp_path, monkeypatch):
 
 def test_the_flux_ae_picks_its_own_compute_dtype(tmp_path, monkeypatch):
     """``dtype`` is an override; leaving it out is not a request for FP32."""
-    path = _write_decoder_checkpoint(tmp_path, _tiny_vae())
+    path = _write_ae_checkpoint(tmp_path, _tiny_vae())
     monkeypatch.setattr("thenoise.vae.flux.AutoencoderKLFlux", _tiny_vae)
 
     assert load_flux_vae(path, device="cpu").dtype is AutoencoderKLFlux.compute_dtype
