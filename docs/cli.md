@@ -52,29 +52,6 @@ permits the model's own defaults; `none` computes everything exactly.
 | `kv_cache` | attention K/V computed once and reused while it is step-invariant, refilled where it drifts |
 | `coarse_phase` | the early, high-noise steps run on a smaller grid, and the walk resamples up as the schedule descends |
 
-The coarse phase plans itself from two things the model carries: a spectrum
-fitted on its own codec (how much high-frequency energy a resample throws
-away) and the run's schedule. A step's plan holds as long as the denoising
-still ahead covers the error the resample introduced — which is most expensive
-at high sigma and shrinks from there — so the first steps run small, the last
-steps are native, and the picture is finished at the resolution asked for.
-The plan follows from the schedule alone; the noise a move adds back is drawn
-from the run's seed, so a coarse run reproduces like a dense one. It composes
-with pixel-upscaling and with conditioning: an image model builds its
-reference tokens at their own resolution throughout, and a video model's
-pinned frames travel with the walk, re-scaled from the encoded originals at
-every move.
-
-`int8_attention` is the default everywhere it serves, and the models validated
-with `sparse_attention` or `kv_cache` carry those as defaults too. The coarse
-phase is default on wherever it has been fitted and validated — the image
-models that carry it, and the video models h3 and Wan (Wan's 5B release keeps
-it an offer: its codec has no measurement of its own, so it borrows a law and
-runs the phase only when asked). Ideogram 4.6's `sparse_attention` takes its
-keep fraction from that same fitted law rather than a fixed ratio. `/health`'s
-`optimizations_supported` and `optimizations_default` answer for the model
-actually loaded, and a name a model does not ship is simply never taken.
-
 ## Recipes: named checkpoints
 
 A recipe (`.json`, in [`recipes/`](../recipes/)) says which files make one model, so a
