@@ -25,6 +25,7 @@ import statistics
 
 import torch
 
+from thenoise.utils.attention import attention
 from thenoise.utils.sol_attention import BLOCK, grouped_backend
 
 
@@ -78,11 +79,13 @@ def main() -> None:
     # fused projection's pitch of 3 heads.
     qkv = torch.randn(B, L, 3 * H * D, dtype=torch.bfloat16, device="cuda")
     q, k, v = (t.view(B, L, H, D) for t in qkv.chunk(3, dim=-1))
-    # And the dense arm's: L-major operands, which is what the compiled blocks
-    # leave for SDPA's fast kernels.
+    # And the dense arm's, exactly as the trunk's Attention hands it: the
+    # fused slices transposed to head-major, through the repo's entry —
+    # which dispatches int8 at these head widths where it serves, and that
+    # is the kernel to beat, not plain sdpa.
+    dense = lambda: attention([t.transpose(1, 2) for t in (q, k, v)])  # noqa: E731
     lm = [t.transpose(1, 2).contiguous() for t in (q, k, v)]
-
-    dense = lambda: torch.nn.functional.scaled_dot_product_attention(*lm)  # noqa: E731
+    sdpa = lambda: torch.nn.functional.scaled_dot_product_attention(*lm)  # noqa: E731  # noqa: E731
     routed = lambda: kernel(q, k, v, tau=args.tau,  # noqa: E731
                             sink_blocks=[0, prefix_blocks],
                             sink_q=[0, prefix_blocks], token_aug=0,
@@ -98,6 +101,7 @@ def main() -> None:
                order=order[0])
 
     dense_ms = _time(dense, args.repeat, 3)
+    sdpa_ms = _time(sdpa, args.repeat, 3)
     sol_ms = _time(routed, args.repeat, 3)
     plan_ms = _time(plan, max(3, args.repeat // 2), 2)
     order_ms = _time(with_order, args.repeat, 3)
@@ -110,7 +114,8 @@ def main() -> None:
 
     print(f"B {B}  L {L} ({args.prefix} prefix + {args.tokens})  H {H}  D {D}  "
           f"bf16  topk {args.topk}  tau {args.tau}")
-    print(f"  dense sdpa (L-major)   {dense_ms:8.2f} ms/call")
+    print(f"  dense, trunk entry     {dense_ms:8.2f} ms/call")
+    print(f"  (plain sdpa, for scale)  {sdpa_ms:8.0f} ms/call")
     print(f"  sol, natural rows      {sol_ms:8.2f} ms/call")
     print(f"  sol, regrouped rows    {order_ms:8.2f} ms/call")
     print(f"  sol_key_order alone    {plan_ms:8.2f} ms/replan")
