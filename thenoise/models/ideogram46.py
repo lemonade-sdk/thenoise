@@ -70,17 +70,14 @@ class Ideogram46Model(PixelModel):
         "steps": 12,
         "guidance_scale": 1.0,
         "sampler": "euler",
-        "optimizations": (*DEFAULT_OPTIMIZATIONS, COARSE_PHASE),
+        "optimizations": (*DEFAULT_OPTIMIZATIONS, COARSE_PHASE,
+                          SPARSE_ATTENTION),
     }
 
     CAPABILITIES = {
         **PixelModel.CAPABILITIES,
         "image": {**PixelModel.CAPABILITIES["image"], "i2i": True},
     }
-
-    #: The C2S budget replaces a hand-picked keep fraction; offered until the
-    #: maintainer's eyes have graded it against dense at the same seed.
-    EXTRA_OPTIMIZATIONS = (SPARSE_ATTENTION,)
 
     #: An index row would promise a modulation this model does not have: its single AdaLN
     #: row covers the reference tokens at the sampled ``t`` like every other token.

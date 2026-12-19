@@ -813,11 +813,6 @@ class TestSparseAttention:
         model.prepare_latent(torch.randn(1, ADAPTER_Z, *grid), cond, _ask())
         return model
 
-    def test_the_budget_is_offered_not_default(self):
-        model = _adapter()
-        assert SPARSE_ATTENTION in model.optimizations_offered()
-        assert SPARSE_ATTENTION not in model.default_prefs["optimizations"]
-
     def test_the_box_answers_for_this_trunk_head_width(self, monkeypatch):
         model = _adapter()
         assert "cpu" in model.sparse_routing_blocked()
