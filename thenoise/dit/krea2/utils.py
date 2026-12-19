@@ -19,7 +19,7 @@ from thenoise.utils.text_encoder import find_tokenizer_dir
 
 logger = logging.getLogger(__name__)
 
-
+PAD_STORES = True
 
 # The config shipped with the OSS checkpoints.
 single_mmdit_large_wide = SingleMMDiTConfig(
@@ -64,6 +64,7 @@ def load_krea2_dit(
         key_map=lambda k: qk_norm_key_map(k, "qknorm.qnorm", "qknorm.knorm"),
         drop_keys=("last.down", "last.up"),
         value_map=_krea2_rms_map,
+        pad_stores=PAD_STORES,
     )
 
 

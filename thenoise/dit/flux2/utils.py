@@ -72,6 +72,7 @@ def detect_klein_params(checkpoint: Union[str, Header]) -> Flux2Params:
 
 
 RELAY_STORES = True
+PAD_STORES = True
 
 
 def load_flux2_dit(
@@ -88,6 +89,7 @@ def load_flux2_dit(
         dtype=dtype,
         key_map=_flux2_key_map,
         relay_stores=RELAY_STORES,
+        pad_stores=PAD_STORES,
     )
 
 
@@ -177,5 +179,5 @@ __all__ = [
     "load_qwen3_embedder",
     "OUTPUT_LAYERS_QWEN3",
     "MAX_LENGTH",
-    "RELAY_STORES",
+    "PAD_STORES", "RELAY_STORES",
 ]

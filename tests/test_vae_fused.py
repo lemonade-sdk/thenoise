@@ -244,6 +244,30 @@ def test_the_destination_is_handed_over_only_where_nothing_reads_it(monkeypatch)
     assert len(seen) > 1 and not any(seen)
 
 
+@pytest.mark.parametrize("rows, strip_elems", [
+    (9, 4),      # one row a strip: the second strip's halo is the image's first row
+    (10, 10),    # three rows a strip: one ends a row short of the image's last
+])
+def test_a_strip_written_in_place_makes_exactly_its_own_rows(monkeypatch, rows, strip_elems):
+    """Only a strip at the image's edge is padded there. One whose halo reaches the edge row
+    has that row as context; padded as well it would make a row more than ``dst`` holds.
+    """
+    monkeypatch.setattr(fused_module, "STRIP_ELEMS", strip_elems)
+    torch.manual_seed(0)
+    x = torch.randn(1, 1, rows, 4)
+    w = torch.randn(1, 1, 3, 3)
+    made: list[tuple[int, int]] = []
+
+    def conv(strip, top, bottom, dst):
+        y = F.conv2d(F.pad(strip, (1, 1, top, bottom)), w)
+        made.append((y.shape[-2], dst.shape[-2]))
+        return dst.copy_(y)
+
+    got = _strip_rows(conv, x, x.numel(), out=torch.empty_like(x))
+    assert len(made) > 2 and all(y == d for y, d in made)
+    assert torch.allclose(got, F.conv2d(x, w, padding=1), atol=1e-6)
+
+
 # ------------------------------------------------------------- the shared buffer views
 
 
@@ -433,6 +457,79 @@ def test_flux_leaves_the_pixels_alone_when_the_gate_says_no():
             got = fused.decode_to_pixels(latents)
     assert not calls
     assert torch.equal(got, want)
+
+
+# ------------------------------------------------- which convolution the kitchen takes
+
+
+def _nhwc(c: int, h: int, w: int, dtype=torch.float16) -> torch.Tensor:
+    return torch.empty(1, c, h, w, dtype=dtype).contiguous(memory_format=torch.channels_last)
+
+
+@pytest.mark.parametrize("image, out_channels, kitchen", [
+    (lambda: _nhwc(16, 5, 4), 16, True),                                    # packed NHWC
+    (lambda: interleaved_view(_nhwc(32, 5, 4), 16, 1), 16, True),           # rows apart
+    (lambda: torch.empty(1, 16, 5, 4, dtype=torch.float16), 16, False),     # NCHW
+    (lambda: interleaved_view(_nhwc(32, 5, 4), 16, 1), 3, False),           # an RGB conv_out
+    (lambda: _nhwc(16, 5, 4), 3, False),
+    (lambda: _nhwc(16, 5, 4, torch.float32), 16, False),                    # not FP16
+])
+def test_the_kitchen_conv_takes_every_nhwc_image_whose_output_its_tile_divides(
+        monkeypatch, image, out_channels, kitchen):
+    monkeypatch.setattr(torch.version, "hip", "7.0")
+    x = image()
+    weight = torch.randn(out_channels, x.shape[1], 3, 3).to(x.dtype)
+    got = fused_module._conv_weight(weight, x)
+    assert (got.ndim == 5) is kitchen
+    if kitchen:
+        assert torch.equal(got.squeeze(2), weight)
+        assert got.is_contiguous(memory_format=torch.channels_last_3d)
+    else:
+        assert got is weight
+
+
+def test_the_kitchen_conv_is_never_asked_off_rocm(monkeypatch):
+    monkeypatch.setattr(torch.version, "hip", None)
+    weight = torch.empty(16, 16, 3, 3, dtype=torch.float16)
+    assert fused_module._conv_weight(weight, _nhwc(16, 5, 4)) is weight
+
+
+@pytest.mark.skipif(torch.version.hip is None or not torch.cuda.is_available(),
+                    reason="the kitchen conv is a ROCm GPU kernel")
+def test_flux2_fp16_decode_runs_the_halved_levels_on_the_kitchen_conv(monkeypatch):
+    """The levels after a block halves its channels in place read a row-strided stream.
+
+    Every 3x3 of the decode but the RGB ``conv_out`` goes to the kitchen conv, and the result
+    holds against the FP32 plain decode of the same weights.
+    """
+    if not fused_available(torch.device("cuda"), torch.float16):
+        pytest.skip("no kitchen conv for FP16 on this device")
+    stock, fused = _flux2_pair()
+    stock = stock.to("cuda")
+    fused = fused.to(device="cuda", dtype=torch.float16)
+    latents = torch.randn(1, 128, 6, 10, device="cuda")
+    seen: list[tuple[int, int]] = []            # (output channels, weight rank) a conv
+    real = fused_module._padded_conv
+
+    def spy(padded, weight, bias, dst=None):
+        seen.append((weight.shape[0], weight.ndim))
+        return real(padded, weight, bias, dst)
+
+    monkeypatch.setattr(fused_module, "_padded_conv", spy)
+    monkeypatch.setattr(fused_module, "STRIP_ELEMS", 1 << 12)  # several strips per level
+    with torch.inference_mode():
+        want = stock.decode_to_pixels(latents)
+        got = fused.decode_to_pixels(latents.half())
+    halving = fused.decoder.up[0].block[0]
+    assert halving.in_channels == 2 * halving.out_channels
+    assert seen and all(ndim == 5 for cout, ndim in seen if cout % 8 == 0)
+    assert (3, 4) in seen
+    # FP16 activations against FP32 ones: measured at 2.0e-3 RMS and 1.8e-2 max here, where
+    # the same levels on MIOpen gave 2.4e-3 and 2.3e-2. A wrong pad or stride is off by O(1).
+    scale = want.abs().max().item()
+    diff = (got.float() - want).abs()
+    assert diff.max().item() < 5e-2 * scale
+    assert diff.pow(2).mean().sqrt().item() < 4e-3 * scale
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="the fused conv is a GPU kernel")

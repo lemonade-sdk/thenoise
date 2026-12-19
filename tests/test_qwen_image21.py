@@ -95,7 +95,7 @@ def test_the_adapter_upscales_with_the_trained_transcoder(monkeypatch):
     assert model.get_upscaler() is upscaler  # built once, then cached
 
 
-def test_text_only_run_can_create_kv_caches():
+def test_text_only_run_creates_no_kv_caches():
     from types import SimpleNamespace
 
     from thenoise.models.base import Conditioning
@@ -115,5 +115,31 @@ def test_text_only_run_can_create_kv_caches():
     )
     model.prepare_latent(
         torch.zeros(1, 4, 2, 2), Conditioning(cond=torch.zeros(1, 2, 4)), params
+    )
+    assert model.kv_cache("cond") is None
+
+
+def test_a_run_with_references_creates_kv_caches():
+    from types import SimpleNamespace
+
+    from thenoise.models.base import Conditioning
+    from thenoise.models.config import SamplingParams
+    from thenoise.utils.optimizations import KVCACHE, set_run
+
+    dit = SimpleNamespace(
+        build_sequence=lambda *_args, **_kwargs: SimpleNamespace(
+            prefix=torch.ones(1, 2, 4)
+        )
+    )
+    model = _bare(dit=dit)
+    model.pack_reference_latent = lambda r, method, ref_index: (torch.zeros(1, 1, 4),)
+    set_run((KVCACHE,))
+    params = SamplingParams(
+        height=32, width=32, steps=2, seed=1,
+        guidance_scale=1.0, sampler="euler",
+    )
+    model.prepare_latent(
+        torch.zeros(1, 4, 2, 2), Conditioning(cond=torch.zeros(1, 2, 4)), params,
+        ref=[torch.zeros(1, 4, 2, 2)],
     )
     assert model.kv_cache("cond") is not None

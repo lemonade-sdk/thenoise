@@ -103,6 +103,7 @@ def detect_params(checkpoint: Union[str, Header]) -> Fibo2Params:
 
 
 RELAY_STORES = True
+PAD_STORES = True
 
 
 def load_fibo2_dit(
@@ -119,8 +120,9 @@ def load_fibo2_dit(
         dtype=dtype,
         key_map=fibo2_key_map,
         relay_stores=RELAY_STORES,
+        pad_stores=PAD_STORES,
     )
 
 
 __all__ = ["FIBO2_SIGNATURE", "detect_params", "fibo2_key_map", "load_fibo2_dit",
-          "RELAY_STORES"]
+          "PAD_STORES", "RELAY_STORES"]

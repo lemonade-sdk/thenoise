@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from einops import rearrange
 from torch import Tensor
 
-from thenoise.dit.quantized import QuantizedLinear
+from thenoise.dit.quantized import QuantizedLinear, shared_int8_linear
 from thenoise.utils.attention import AttentionParams, attention as common_attention
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.rope import RopeCache, apply_rope, matrix_rope
@@ -84,8 +84,11 @@ class SwiGLU(torch.nn.Module):
         self.up = QuantizedLinear(features, mlpdim, bias=bias)
         self.down = QuantizedLinear(mlpdim, features, bias=bias)
 
-    def forward(self, x: Tensor) -> Tensor:
-        return self.down(F.silu(self.gate(x)) * self.up(x))
+    def forward(self, x: Tensor, *, share: bool = False) -> Tensor:
+        hidden = shared_int8_linear(x, (self.gate, self.up), swiglu=True) if share else None
+        if hidden is None:
+            hidden = F.silu(self.gate(x)) * self.up(x)
+        return self.down(hidden)
 
 
 class Attention(torch.nn.Module):
@@ -102,8 +105,15 @@ class Attention(torch.nn.Module):
         self.qk_norm = QKNorm(self.headdim)
         self.wo = QuantizedLinear(dim, dim, bias=bias)
 
-    def forward(self, qkv: Tensor, freqs: Tensor | None = None, attn_params: AttentionParams | None = None) -> Tensor:
-        q, k, v, gate = self.wq(qkv), self.wk(qkv), self.wv(qkv), self.gate(qkv)
+    def forward(self, qkv: Tensor, freqs: Tensor | None = None,
+                attn_params: AttentionParams | None = None, *, share: bool = False) -> Tensor:
+        projected = shared_int8_linear(qkv, (self.wq, self.wk, self.wv)) if share else None
+        if projected is None:
+            q, k, v = self.wq(qkv), self.wk(qkv), self.wv(qkv)
+        else:
+            q, k, v = projected.split((self.wq.out_features, self.wk.out_features,
+                                       self.wv.out_features), dim=-1)
+        gate = self.gate(qkv)
 
         # QKNorm + RoPE run in [B, H, L, D] to preserve the reference numerics.
         q, k, v = (
@@ -213,8 +223,11 @@ class SingleStreamBlock(nn.Module):
     @torch.compile(fullgraph=True)
     def forward(self, x: Tensor, vec: Tensor, freqs: Tensor, attn_params: AttentionParams | None = None) -> Tensor:
         prescale, preshift, pregate, postscale, postshift, postgate = self.mod(vec)
-        x = x + pregate * self.attn((1 + prescale) * self.prenorm(x) + preshift, freqs, attn_params)
-        x = x + postgate * self.mlp((1 + postscale) * self.postnorm(x) + postshift)
+        # Only the image trunk amortizes the multi-weight launch. The short
+        # text blocks keep their separate projections and eager SiLU rounding.
+        x = x + pregate * self.attn((1 + prescale) * self.prenorm(x) + preshift,
+                                    freqs, attn_params, share=True)
+        x = x + postgate * self.mlp((1 + postscale) * self.postnorm(x) + postshift, share=True)
 
         return x
 

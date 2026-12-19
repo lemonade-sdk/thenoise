@@ -27,7 +27,7 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 from thenoise.dit.kvcache import KVBuffers, KVCache, attend, cache_mode
-from thenoise.dit.quantized import QuantizedLinear
+from thenoise.dit.quantized import QuantizedLinear, shared_int8_linear
 from thenoise.utils.attention import AttentionParams, eager_attention as eager_sdpa_attention
 from thenoise.utils.positions import broadcast_positions, grid_from_axes
 from thenoise.utils.qk_norm import QKNorm
@@ -37,6 +37,18 @@ from thenoise.utils.timestep import timestep_embedding
 
 #: RoPE theta of the released checkpoints.
 ROPE_THETA = 10000.0
+
+
+def _autocast_input(h: Tensor) -> Tensor:
+    """``h`` in the dtype autocast would hand a linear layer, or ``h`` itself.
+
+    Casting before the attention's graph break lets the norm kernel store the narrow
+    tensor, instead of FP32 plus a cast pass after the break. Same values.
+    """
+    device = h.device.type
+    if torch.is_autocast_enabled(device) and h.is_floating_point() and h.dtype != torch.float64:
+        return h.to(torch.get_autocast_dtype(device))
+    return h
 
 
 @dataclass
@@ -95,14 +107,21 @@ class AttentionPlan:
             self.bufs.write(k, v)
             k, v = self.bufs.k, self.bufs.v
 
-        outs = [
-            eager_sdpa_attention(
+        def segment(start: int, end: int, mask: Optional[Tensor],
+                    out: Optional[Tensor] = None) -> Tensor:
+            return eager_sdpa_attention(
                 [q[:, :, start:end], k[:, :, :end], v[:, :, :end]],
-                attn_params=None if mask is None else AttentionParams(mask),
+                attn_params=None if mask is None else AttentionParams(mask), out=out,
             )
-            for start, end, mask in self.segments
-        ]
-        return outs[0] if len(outs) == 1 else torch.cat(outs, dim=1)
+
+        if len(self.segments) == 1:
+            return segment(*self.segments[0])
+        # Segments write their token rows of one output in place: no concatenation.
+        B, H, N, D = q.shape
+        out = q.new_empty(B, N, H * D)
+        for start, end, mask in self.segments:
+            segment(start, end, mask, out[:, start:end])
+        return out
 
 
 class TimestepEmbedding(nn.Module):
@@ -158,11 +177,16 @@ class SwiGLUFeedForward(nn.Module):
         self.out = QuantizedLinear(hidden_dim, dim, bias=False)
 
     def forward(self, x: Tensor) -> Tensor:
-        if self.fused:
-            gate, up = self.gate_up(x).chunk(2, dim=-1)
-        else:
-            gate, up = self.gate_layer(x), self.proj(x)
-        return self.out(F.silu(gate) * up)
+        # INT8 on ROCm: one quantization of x, silu-mul in the GEMM epilogue.
+        layers = (self.gate_up,) if self.fused else (self.gate_layer, self.proj)
+        hidden = shared_int8_linear(x, layers, swiglu=True)
+        if hidden is None:
+            if self.fused:
+                gate, up = self.gate_up(x).chunk(2, dim=-1)
+            else:
+                gate, up = self.gate_layer(x), self.proj(x)
+            hidden = F.silu(gate) * up
+        return self.out(hidden)
 
 
 class Attention(nn.Module):
@@ -185,11 +209,21 @@ class Attention(nn.Module):
         def split(t: Tensor) -> Tensor:
             return t.view(B, N, self.num_heads, -1).transpose(1, 2)
 
-        q = split(self.to_q(x))
-        k = split(self.to_k(x))
-        v = split(self.to_v(x))
+        # INT8 on ROCm: x is quantized once for the three projections, one GEMM launch.
+        qkv = shared_int8_linear(x, (self.to_q, self.to_k, self.to_v))
+        if qkv is not None:
+            q, k, v = (split(t) for t in qkv.chunk(3, dim=-1))
+        else:
+            q = split(self.to_q(x))
+            k = split(self.to_k(x))
+            v = split(self.to_v(x))
         q, k = self.qk_norm(q, k)
         q, k = apply_rope(q, k, pe)
+        # Autocast leaves q and k FP32 (QK-norm, RoPE) beside a bf16 v. Casting here folds
+        # it into the compiled norm/RoPE kernel instead of two eager passes after the graph
+        # break. Same rounding; the FP32 bit before it may differ.
+        if v.dtype.itemsize < q.dtype.itemsize and k.dtype == q.dtype:
+            q, k = q.to(v.dtype), k.to(v.dtype)
         return self.to_out[0](plan.run(q, k, v))
 
 
@@ -221,9 +255,25 @@ class QwenImage21TransformerBlock(nn.Module):
         gate2: Tensor,
         pe: Tensor,
         plan: AttentionPlan,
+        prefix: Optional[Tensor] = None,
     ) -> Tensor:
-        x = torch.addcmul(x, self.attn(self.img_norm1(x) * (1.0 + scale1), pe, plan), gate1)
-        x = torch.addcmul(x, self.img_mlp(self.img_norm2(x) * (1.0 + scale2)), gate2)
+        def rows(m: Tensor) -> Tensor:
+            # With a prefix the modulations are [2, D] tables (sampled t, t = 0), gathered
+            # per token where used rather than stored as [N, D] copies before the graph
+            # break. A gather reads once (``where`` twice), so Inductor recomputes the
+            # mid-block residual instead of storing it.
+            return m if prefix is None else m[prefix.view(-1).long()]
+
+        # Under autocast the residual between the two adds stays FP32 and is rounded once,
+        # at the output, so a stored copy matches Inductor's recomputed one. Without
+        # autocast it stays in x's dtype. Upcasting after the attention call keeps an FP32
+        # copy of ``x`` from being written out ahead of the graph break.
+        out_dtype = x.dtype
+        attn = self.attn(_autocast_input(self.img_norm1(x) * (1.0 + rows(scale1))), pe, plan)
+        residual = x.float() if torch.is_autocast_enabled(x.device.type) else x
+        x = torch.addcmul(residual, attn, rows(gate1))
+        x = torch.addcmul(
+            x, self.img_mlp(self.img_norm2(x) * (1.0 + rows(scale2))), rows(gate2)).to(out_dtype)
         if x.dtype == torch.float16:
             x = x.clip(-65504.0, 65504.0)
         return x
@@ -403,10 +453,13 @@ class QwenImage21Transformer2DModel(nn.Module):
         temb = self.time_text_embed(torch.cat([t, t * 0]))
         scale1, gate1, scale2, gate2 = self.modulation(temb).chunk(4, dim=-1)
 
-        def rows(r: Tensor) -> Tensor:
-            return modulation_rows(r, prefix_len, n_tokens)
-
-        mods = (rows(scale1), rows(gate1.tanh()), rows(scale2), rows(gate2.tanh()))
+        mods = (scale1, gate1.tanh(), scale2, gate2.tanh())
+        prefix = None
+        if prefix_len:
+            # The blocks gather each token's modulation row by this mask: no [N, D] copies.
+            prefix = (torch.arange(n_tokens, device=hidden.device) < prefix_len).view(1, -1, 1)
+        else:
+            mods = tuple(modulation_rows(r, 0, n_tokens) for r in mods)
 
         plan = AttentionPlan(mode=mode, segments=seq.segments)
         cached = mode in ("fill", "read")
@@ -418,7 +471,7 @@ class QwenImage21Transformer2DModel(nn.Module):
                     (B, self.num_heads, n_tokens, self.head_dim),
                     hidden.dtype, hidden.device,
                 )
-            hidden = block(hidden, *mods, pe, replace(plan, bufs=bufs))
+            hidden = block(hidden, *mods, pe, replace(plan, bufs=bufs), prefix)
         if cached and mode == "fill":
             kv.set_filled()
 

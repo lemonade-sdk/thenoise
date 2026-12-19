@@ -1,12 +1,16 @@
-"""The store a wide-output projection wants its weight kept in.
+"""The stores a full-precision projection wants its weight kept in.
 
 A projection much wider out than in reads its weight rather than its activation when the
 stream is short, and ``F.linear`` reads that weight strided by the row it is stored in.
 Storing the same numbers the other way round — ``W`` kept as ``Wᵀ``, with ``W``'s shape —
-hands the GEMM the operand it wants. The loader applies it as the weights land, for the
-models that ask.
+hands the GEMM the operand it wants. That is the relayed store.
 
-Which ask is written down once each, as ``RELAY_STORES`` in the ``thenoise.dit`` module that
+A row-major weight whose row pitch is a multiple of a large power of two puts a GEMM
+tile's rows on the same few cache sets. Viewing the same shape out of slightly wider rows
+spreads them. That is the padded store.
+
+The loader applies both as the weights land, for the models that ask. Which ask is written
+down once each, as ``RELAY_STORES`` and ``PAD_STORES`` in the ``thenoise.dit`` module that
 loads that transformer, and ``bench-scripts/block_bench.py`` reads those: a photographed
 block has to carry the store a load would leave it in, on the backend the photograph is
 taken on.
@@ -57,5 +61,41 @@ def weight_relayed(weight: torch.Tensor) -> torch.Tensor:
     return weight.t().contiguous().t()
 
 
-__all__ = ["LAYOUT_PENALTY", "TRANSPOSE_MIN_RATIO", "stores_weight_transposed",
-           "weight_relayed"]
+#: Row pitch, in bytes, from which row-major weights are padded. Relayed weights gained
+#: nothing from it and stay packed.
+PAD_MIN_PITCH_BYTES = 8192
+#: Elements a padded row adds: 256 bytes in BF16, keeping rows 128-byte aligned. Narrower
+#: or unaligned pads recovered less.
+PAD_ELEMENTS = 128
+
+
+def stores_weight_padded(weight: torch.Tensor) -> bool:
+    """Whether ``weight`` is a packed row-major store whose pitch wants padding."""
+    return (LAYOUT_PENALTY and weight.dim() == 2 and weight.is_floating_point()
+            and weight.stride(-1) == 1 and weight.stride(-2) == weight.shape[-1]
+            and weight.shape[-1] * weight.element_size() >= PAD_MIN_PITCH_BYTES)
+
+
+def has_padded_store(weight: torch.Tensor) -> bool:
+    """Whether ``weight`` is a row-major view of rows wider than itself."""
+    return (weight.dim() == 2 and weight.stride(-1) == 1
+            and weight.stride(-2) > weight.shape[-1] and weight.shape[-2] > 1)
+
+
+def weight_padded(weight: torch.Tensor) -> torch.Tensor:
+    """``weight``'s own numbers in rows :data:`PAD_ELEMENTS` wider, or ``weight``.
+
+    Shape and values are unchanged. The store is not dense, so a move or cast packs it;
+    ``QuantizedLinear._apply`` pads it again. The pad is zeroed and never read.
+    """
+    if not stores_weight_padded(weight):
+        return weight
+    rows, cols = weight.shape
+    store = torch.zeros(rows, cols + PAD_ELEMENTS, dtype=weight.dtype, device=weight.device)
+    store[:, :cols] = weight
+    return store[:, :cols]
+
+
+__all__ = ["LAYOUT_PENALTY", "PAD_ELEMENTS", "PAD_MIN_PITCH_BYTES", "TRANSPOSE_MIN_RATIO",
+           "has_padded_store", "stores_weight_padded", "stores_weight_transposed",
+           "weight_padded", "weight_relayed"]

@@ -22,6 +22,7 @@ from thenoise.utils.text_encoder import (
 )
 
 logger = logging.getLogger(__name__)
+PAD_STORES = True
 
 
 ZIMAGE_DIT_CONFIG = dict(
@@ -58,6 +59,7 @@ def load_zimage_dit(
         device=device,
         dtype=dtype,
         key_map=lumina_key_map,
+        pad_stores=PAD_STORES,
     )
 
 

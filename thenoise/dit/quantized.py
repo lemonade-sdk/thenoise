@@ -28,8 +28,17 @@ from comfy_kitchen.tensor import (
     w4a8_int8_linear,
 )
 
+try:  # older comfy_kitchen builds lack the multi-weight INT8 op
+    from comfy_kitchen.tensor import (
+        int8_linear_multi,
+        int8_linear_multi_fuses,
+        int8_linear_multi_operands,
+    )
+except ImportError:  # pragma: no cover - depends on the installed comfy_kitchen
+    int8_linear_multi = int8_linear_multi_fuses = int8_linear_multi_operands = None
+
 from thenoise.utils.device import int_mm_supported
-from thenoise.utils.layout import LAYOUT_PENALTY
+from thenoise.utils.layout import LAYOUT_PENALTY, has_padded_store, weight_padded
 from thenoise.utils.loader import restore_quantized_layer
 from thenoise.utils.lora import Dense, Factors, Kron, LowRank, LoraMode
 from thenoise.utils.safetensors import restore_plain_layer
@@ -159,17 +168,22 @@ def pitch_too_wide(x: torch.Tensor) -> bool:
     return pitch >= PITCH_MIN_BYTES and pitch == x.shape[-1] * x.element_size()
 
 
-def pitch_padded(x: torch.Tensor) -> torch.Tensor:
+def pitch_padded(x: torch.Tensor, weight: Optional[torch.Tensor] = None) -> torch.Tensor:
     """``x`` in rows ``PITCH_PAD_ELEMENTS`` wider, when its rows are wide in the slow way.
 
     Sixteen bytes per row break whatever bank or set conflict costs the GEMM its rate. In a
     compiled block Inductor folds the write into whatever produced the rows, so this is a
     wider allocation rather than another kernel.
+
+    Against a padded-store ``weight``, ``x`` takes that store's pad instead. Which ``x``
+    gets widened does not change.
     """
     if not LAYOUT_PENALTY or x.device.type != "cuda" or not pitch_too_wide(x):
         return x
-    wide = torch.empty((*x.shape[:-1], x.shape[-1] + PITCH_PAD_ELEMENTS),
-                       dtype=x.dtype, device=x.device)
+    pad = PITCH_PAD_ELEMENTS
+    if weight is not None and has_padded_store(weight):
+        pad = weight.stride(-2) - weight.shape[-1]
+    wide = torch.empty((*x.shape[:-1], x.shape[-1] + pad), dtype=x.dtype, device=x.device)
     wide[..., :x.shape[-1]] = x
     return wide[..., :x.shape[-1]]
 
@@ -209,12 +223,22 @@ class QuantizedLinear(nn.Module):
 
     def _save_to_state_dict(self, destination, prefix, keep_vars):
         super()._save_to_state_dict(destination, prefix, keep_vars)
-        # The relayed store is a runtime layout, not a format, and safetensors refuses a
-        # strided tensor outright. With ``keep_vars`` the entry is the parameter itself and
-        # other code holds that identity, so it stays as it is.
+        # The relayed and padded stores are runtime layouts, not formats, and safetensors
+        # refuses a strided tensor outright. With ``keep_vars`` the entry is the parameter
+        # itself and other code holds that identity, so it stays as it is.
         weight = destination.get(f"{prefix}weight")
-        if not keep_vars and isinstance(weight, torch.Tensor) and weight.stride(-1) != 1:
+        if (not keep_vars and isinstance(weight, torch.Tensor)
+                and (weight.stride(-1) != 1 or has_padded_store(weight))):
             destination[f"{prefix}weight"] = weight.contiguous()
+
+    def _apply(self, fn, recurse=True):
+        # A move or cast packs a padded store (it is not dense); re-pad the same parameter.
+        padded = isinstance(self.weight, nn.Parameter) and has_padded_store(self.weight)
+        super()._apply(fn, recurse)
+        weight = self.weight
+        if padded and isinstance(weight, nn.Parameter) and not has_padded_store(weight):
+            weight.data = weight_padded(weight.data)
+        return self
 
     def _reset_parameters(self) -> None:
         nn.init.kaiming_uniform_(self.weight, a=math.sqrt(5))
@@ -401,7 +425,7 @@ class QuantizedLinear(nn.Module):
             # Full precision stays an ordinary ``F.linear``: an op boundary here would cut
             # the layer off from the elementwise fusion around it. Widening the operand's
             # rows is pointwise, so it is not one.
-            y = F.linear(pitch_padded(x), weight, self.bias)
+            y = F.linear(pitch_padded(x, weight), weight, self.bias)
         elif self.input_scale is not None:
             # Only quantized layers loaded with calibrated FP8 input scaling take
             # this path; all others use the standard linear dispatch.
@@ -429,6 +453,40 @@ class QuantizedLinear(nn.Module):
         return y
 
 
+def shared_int8_linear(
+    x: torch.Tensor, layers: tuple[QuantizedLinear, ...], *, swiglu: bool = False,
+) -> Optional[torch.Tensor]:
+    """``x`` through INT8 ``layers`` that all read it, quantizing ``x`` once.
+
+    Returns the outputs concatenated, ``[..., sum(out_features)]``, or with ``swiglu``
+    ``silu(gate(x)) * up(x)`` for ``(gate, up)`` layers or one ``[gate; up]`` layer, formed
+    in the GEMM epilogue. Bitwise equal to running the layers one at a time (for
+    ``swiglu``, followed by Inductor's fused silu-mul).
+
+    None, and the caller runs its layers as before, unless: every layer is plain row-major
+    INT8 without a bias, a calibrated input scale or a runtime LoRA branch (a baked LoRA is
+    fine); the layers agree on width and ConvRot; the device is ROCm; and comfy_kitchen's
+    multi-weight kernel takes the shape (``int8_linear_multi_fuses``: gfx1151, from 1024
+    rows). Elsewhere the op falls back to per-weight GEMMs and an eager epilogue, slower
+    than the caller's compiled one.
+    """
+    if int8_linear_multi is None or torch.version.hip is None or x.device.type != "cuda":
+        return None
+    weights = []
+    for layer in layers:
+        weight = layer.weight
+        if (not isinstance(weight, QuantizedTensor)
+                or weight.layout_cls is not TensorWiseINT8Layout
+                or layer.bias is not None or layer.input_scale is not None
+                or layer._lora_branch is not None):
+            return None
+        weights.append(weight)
+    if (int8_linear_multi_operands(weights) is None
+            or not int8_linear_multi_fuses(x, weights, swiglu=swiglu)):
+        return None
+    return int8_linear_multi(x, weights, swiglu=swiglu)
+
+
 def replace_linears(model: nn.Module) -> None:
     """Replace every ``nn.Linear`` in ``model`` with a drop-in ``QuantizedLinear``.
 
@@ -450,4 +508,4 @@ def replace_linears(model: nn.Module) -> None:
             )
 
 
-__all__ = ["QuantizedLinear", "replace_linears"]
+__all__ = ["QuantizedLinear", "replace_linears", "shared_int8_linear"]

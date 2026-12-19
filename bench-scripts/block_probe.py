@@ -209,7 +209,11 @@ _FUSED = ("aten::_flash_attention_forward", "aten::_efficient_attention_forward"
           "aten::_cudnn_attention_forward")
 #: The quantized kernel answers the same slot as a fused SDPA and prints no SDPA record at
 #: all, so without this a wide head is reported as an unfused attention on every run.
-_QUANTIZED = ("comfy_kitchen::int8_attention",)
+_QUANTIZED = ("comfy_kitchen::int8_attention", "comfy_kitchen::int8_attention_masked")
+#: Likewise the exact servers outside SDPA: comfy_kitchen's BF16 kernel (both of its ops)
+#: and the wide-head Triton server.
+_EXACT = ("comfy_kitchen::bf16_attention", "comfy_kitchen::bf16_attention_out",
+          "thenoise::wide_head_attention")
 
 
 def raise_recompile_limits() -> None:
@@ -264,6 +268,7 @@ def graph_check(run: Callable[[], object], attentions: Optional[int],
     counts = {e.key: e.count for e in prof.key_averages()}
     fused = sum(counts.get(key, 0) for key in _FUSED)
     quantized = sum(counts.get(key, 0) for key in _QUANTIZED)
+    exact = {key.split("::")[1]: counts[key] for key in _EXACT if counts.get(key)}
     decomposed = sum(counts.get(key, 0) for key in ("aten::bmm", "aten::_softmax"))
     kernels = _dedupe([(e.key, e.self_device_time_total / 1000, e.count)
                        for e in prof.key_averages()
@@ -274,6 +279,8 @@ def graph_check(run: Callable[[], object], attentions: Optional[int],
     fused_note = f"{fused}/{attentions} fused" if attentions else f"{fused} fused"
     if quantized:
         fused_note += f", {quantized} quantized"
+    for name, count in exact.items():
+        fused_note += f", {count} {name}"
     print(f"  graph {label}: {fused_note}, {decomposed} bmm/softmax,"
           f" {launches:.0f} launches, triton {triton:.1f} ms, at:: elementwise"
           f" {aten_ew:.1f} ms   cache {_cache_dir()}"
@@ -282,7 +289,7 @@ def graph_check(run: Callable[[], object], attentions: Optional[int],
     if not kernels:
         print("    WARNING the profile captured no device kernels, so this line measures "
               "nothing: CUPTI serves one client per device and something else holds it.")
-    elif fused + quantized < attentions:
+    elif fused + quantized + sum(exact.values()) < attentions:
         print("    WARNING an unfused attention. With the environment set that is a stale "
               "artifact: rerun with --fresh-cache.")
     if aten_ew > 4 * triton:
@@ -950,46 +957,46 @@ def id46_fixture(ctx: bb.Ctx, tokens: int) -> Fixture:
 
 
 def id46_arms() -> dict[str, Arm]:
-    """The arms this block is worth: the two servers for a 256-wide head, and the copy.
+    """The arms this block is worth: every server for a 256-wide head, and the copy.
 
     It is the engine's only attention on a head that wide, and a head that wide is off
     the fused SDPA kernel's fast path: the rate is a cliff in the head width at constant
     total width, which is what makes this block's TFLOPs fall as the sequence grows --
     the quadratic term is the slow one and it is the one that grows.
 
-    Two answers were written down against that cliff and only one ships: the exact
-    Triton server takes the head before either quantizing or SDPA is asked. It was
-    ranked against a quantized kernel carrying ~700 VGPR of spills on the stock wheel;
-    the fork cleared them, so the ranking is the arm ``int8_attention`` — a 256-wide
-    head quantizes again, inside the compiled block, where the fusions the kernel
-    refuses are in the balance and not assumed away. ``int8_no_copy`` drops
-    ``uniform_layout``'s copies from that path as well: a server that reads strides
-    natively is one claim to check against a kernel that has a strided path too.
+    Where comfy_kitchen has its exact BF16 kernel (gfx11) it takes the head first; without
+    it the Triton server answers up to ``WIDE_MAX_QUERIES`` rows and quantizing past them.
+    The other arms force each path inside the compiled block; ``int8_no_copy`` also drops
+    ``uniform_layout``'s copies. The run's census line (``block_bench``'s ``attention``
+    field) says which path the baseline took.
     """
+    no_exact = (attention_mod, "bf16_attention_kernel", lambda q, k: None)
+    no_wide = (attention_mod, "wide_head_attention_serves", lambda q, k, v: False)
     return {a.name: a for a in (
-        Arm("baseline", "the block as shipped: the exact Triton server answers the "
-                        "256-wide head before the other two are asked"),
-        Arm("int8_attention",
-            "the Triton server declines and quantizing takes the head: the order that "
-            "shipped before the server, re-opened by the forked wheel's spill fix",
+        Arm("baseline", "the block as shipped: the exact BF16 kernel where comfy_kitchen "
+                        "has it, else the Triton server or quantizing as the bounds pick"),
+        Arm("triton",
+            "the exact kernel declines and the Triton server takes the head at any length: "
+            "the order without it, up to WIDE_MAX_QUERIES rows",
             terms=("attention",), exact=False,
-            patches=[(attention_mod, "wide_head_attention_serves",
-                      lambda q, k, v: False)]),
+            patches=[no_exact, (attention_mod, "int8_attention_kernel",
+                                lambda device, head_dim, work: None)]),
+        Arm("int8_attention",
+            "the exact kernel and the Triton server decline and quantizing takes the head: "
+            "the order without it, past WIDE_MAX_QUERIES rows",
+            terms=("attention",), exact=False, patches=[no_exact, no_wide]),
         Arm("int8_no_copy",
             "quantized and straight from the order the projection left the operands, "
             "copies off: prices ``uniform_layout``'s three of them against the "
             "kernel's strided read, which is what it is for on an exact path only",
             terms=("attention",), exact=False,
-            patches=[(attention_mod, "wide_head_attention_serves",
-                      lambda q, k, v: False),
+            patches=[no_exact, no_wide,
                      (attention_mod, "uniform_layout", lambda q, k, v: (q, k, v))]),
-        Arm("exact_attention",
+        Arm("sdpa",
             "plain SDPA at a 256-wide head, the fallback from before the cliff was found",
             terms=("attention",), exact=False,
-            patches=[(attention_mod, "wide_head_attention_serves",
-                      lambda q, k, v: False),
-                     (attention_mod, "int8_attention_kernel",
-                      lambda device, head_dim, work: None)]),
+            patches=[no_exact, no_wide, (attention_mod, "int8_attention_kernel",
+                                         lambda device, head_dim, work: None)]),
     )}
 
 
@@ -1618,9 +1625,10 @@ INT8_PEAK = 3.0
 
 def int8_section(ctx: bb.Ctx, iters: int, repeats: int, seqs: list[int],
                  only: str, verbose: bool = False) -> None:
-    """INT8 attention against exact SDPA and the 256-wide Triton server, eager.
+    """INT8 attention against exact SDPA, the exact BF16 kernel and the 256-wide Triton
+    server, eager.
 
-    Three questions in one table, all at shapes the engine runs:
+    Four questions in one table, all at shapes the engine runs:
 
     * ``int8`` beside ``wide``: which server answers each head. The server's whole
       path is ``wide`` against ``+copy`` (``uniform_layout``'s copies plus SDPA, the
@@ -1631,6 +1639,8 @@ def int8_section(ctx: bb.Ctx, iters: int, repeats: int, seqs: list[int],
       that itself grows with the square of the length.
     * ``i8:pk`` hands the kernel the bytes a transposed ``[B, L, H*D]`` projection
       left, so against ``int8`` it prices the copies on the quantized path.
+    * ``bf16`` is comfy_kitchen's exact BF16 kernel on the same packed views: like
+      ``wide``, a whole path, priced against ``+copy``.
 
     ``cos`` is against the SDPA answer on the same operands: ``unit`` rows are what a
     microbenchmark gives, ``peak`` rows sharpen past the near-uniform softmax that
@@ -1639,20 +1649,22 @@ def int8_section(ctx: bb.Ctx, iters: int, repeats: int, seqs: list[int],
     """
     from torch.nn.functional import cosine_similarity, scaled_dot_product_attention
 
-    from thenoise.utils.attention import int8_attention_for
+    from thenoise.utils.attention import bf16_attention_for, int8_attention_for
     from thenoise.utils.head_major import head_major
     from thenoise.utils.wide_head_attention import (
         wide_head_attention, wide_head_attention_for)
 
     kernel = int8_attention_for(ctx.tdev)
     wide = wide_head_attention_for(ctx.tdev)
-    print(f"\nint8: quantized attention against SDPA and the wide-head server, {ctx.dtype}, "
-          f"{iters} iters x {repeats} groups, ms per call\n"
+    exact = bf16_attention_for(ctx.tdev) if ctx.dtype is torch.bfloat16 else None
+    print(f"\nint8: quantized attention against SDPA, the exact BF16 kernel and the wide-head "
+          f"server, {ctx.dtype}, {iters} iters x {repeats} groups, ms per call\n"
           + ("  int8 kernel available" if kernel else "  NO INT8 KERNEL ON THIS DEVICE")
+          + (", exact bf16 kernel available" if exact else ", no exact bf16 kernel")
           + (", wide-head server available" if wide else ", no wide-head server"))
     print(f"\n{'geometry':18s}{'seq':>6s}{'TF/call':>8s}{'sdpa':>9s}{'sdpa:pk':>9s}"
-          f"{'+copy':>9s}{'int8':>9s}{'i8:pk':>9s}{'wide':>9s}{'int8 x':>8s}{'wide xcp':>9s}"
-          f"{'cos':>9s}{'cos pk':>8s}  sdpa:pk / int8:pk")
+          f"{'+copy':>9s}{'int8':>9s}{'i8:pk':>9s}{'bf16':>9s}{'wide':>9s}{'int8 x':>8s}"
+          f"{'bf16 x':>8s}{'wide xcp':>9s}{'cos':>9s}{'cos pk':>8s}  sdpa:pk / int8:pk")
     for name, heads, head_dim in INT8_GEOMS:
         if only and not any(g.strip() == name for g in only.split(",")):
             continue
@@ -1691,6 +1703,10 @@ def int8_section(ctx: bb.Ctx, iters: int, repeats: int, seqs: list[int],
                             else "NOT BITWISE EQUAL")
             else:
                 cos = cos_peak = float("nan")
+            if exact is not None and head_dim in (128, 256):
+                cells["bf16"] = _median_ms(lambda: exact(*pk), iters, repeats)
+                diff = (exact(*pk).transpose(1, 2).float() - ref).abs().max().item()
+                note.append(f"bf16 maxabs {diff:.2e}")
             if wide:
                 cells["wide"] = _median_ms(lambda: wide_head_attention(*pk), iters, repeats)
                 if verbose:
@@ -1702,8 +1718,10 @@ def int8_section(ctx: bb.Ctx, iters: int, repeats: int, seqs: list[int],
                   f"{cells['copy']:9.1f}"
                   f"{cells.get('int8', float('nan')):9.1f}"
                   f"{cells.get('int8_pk', float('nan')):9.1f}"
+                  f"{cells.get('bf16', float('nan')):9.1f}"
                   f"{cells.get('wide', float('nan')):9.1f}"
                   f"{(sd / cells['int8'] if 'int8' in cells else float('nan')):8.2f}"
+                  f"{(cells['copy'] / cells['bf16'] if 'bf16' in cells else float('nan')):8.2f}"
                   f"{(cells['copy'] / cells['wide'] if 'wide' in cells else float('nan')):9.2f}"
                   f"{cos:9.5f}{cos_peak:8.4f}  " + " ".join(note))
             del proj, lm, pk
@@ -1714,8 +1732,9 @@ def int8_section(ctx: bb.Ctx, iters: int, repeats: int, seqs: list[int],
           "  that shape, which is length- and alignment-dependent: rerun the ladder with\n"
           "  ragged ``--int8-seq`` rungs before believing an aligned win. ``wide`` is the\n"
           "  whole wide path — no copies, token-major out — so ``wide xcp`` is pipeline\n"
-          "  against pipeline. ``int8 x`` is kernel against kernel; the engine's quantized\n"
-          "  path pays ``+copy``'s copies on top.")
+          "  against pipeline, and so is ``bf16 x`` for the exact BF16 kernel. ``int8 x``\n"
+          "  is kernel against kernel; the engine's quantized path pays ``+copy``'s copies\n"
+          "  on top.")
 
 
 # ------------------------------------------------------------------ eager GEMMs
@@ -2370,8 +2389,8 @@ def main() -> None:
     if args.device == "cuda":
         from thenoise.utils.device_patches import apply_device_patches
         apply_device_patches(args.device)
-        # A model load is what resolves the attention kernel in the engine, and a trace
-        # cannot ask for itself: without this the camera compiles the exact path and
+        # A model load is what resolves the attention kernels in the engine, and a trace
+        # cannot ask for itself: without this the camera compiles the SDPA path and
         # reports it as shipped.
         attention_mod.resolve_attention_kernels(args.device)
 

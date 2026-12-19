@@ -162,6 +162,7 @@ def _stack_scales(tensors: list[torch.Tensor]) -> torch.Tensor:
 
 
 RELAY_STORES = True
+PAD_STORES = True
 
 
 def load_flux3_dit(
@@ -179,6 +180,7 @@ def load_flux3_dit(
         key_map=_flux3_key_map,
         state_map=None if params.fused_qkv else fuse_qkv_state,
         relay_stores=RELAY_STORES,
+        pad_stores=PAD_STORES,
     )
 
 
@@ -187,5 +189,5 @@ __all__ = [
     "detect_params",
     "fuse_qkv_state",
     "load_flux3_dit",
-    "RELAY_STORES",
+    "PAD_STORES", "RELAY_STORES",
 ]

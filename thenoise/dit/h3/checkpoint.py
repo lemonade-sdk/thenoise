@@ -31,6 +31,7 @@ from thenoise.utils.safetensors import (
 )
 
 logger = logging.getLogger(__name__)
+PAD_STORES = True
 
 #: The trunk, the modulation curve and the video head: names every H3 checkpoint carries.
 _CORE_KEYS = (
@@ -181,6 +182,7 @@ def load_h3_av_dit(
         dtype=None,
         key_map=qk_norm_key_map,
         relay_stores=RELAY_STORES,
+        pad_stores=PAD_STORES,
         drop_keys=_DROP_KEYS,
     )
     model.to(dtype=dtype)
@@ -206,6 +208,7 @@ def load_h3_image_dit(
         dtype=None,
         key_map=qk_norm_key_map,
         relay_stores=RELAY_STORES,
+        pad_stores=PAD_STORES,
         drop_keys=_DROP_KEYS,
     )
     model.to(dtype=dtype)
@@ -215,7 +218,7 @@ def load_h3_image_dit(
 __all__ = [
     "H3_AV_SIGNATURE",
     "H3_IMAGE_SIGNATURE",
-    "RELAY_STORES",
+    "PAD_STORES", "RELAY_STORES",
     "detect_params",
     "load_h3_av_dit",
     "load_h3_image_dit",
