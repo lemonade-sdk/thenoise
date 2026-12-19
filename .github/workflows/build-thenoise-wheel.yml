@@ -1,0 +1,61 @@
+name: Build TheNoise Python wheel
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/build-thenoise-wheel.yml
+      - pyproject.toml
+      - thenoise/**
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build and verify the application wheel without GPU dependencies
+        run: |
+          set -euo pipefail
+          python -m pip wheel --no-deps --wheel-dir dist .
+          python -m venv .wheel-test
+          .wheel-test/bin/python -m pip install --no-index --no-deps dist/*.whl
+          # Isolated mode keeps the source checkout off sys.path.
+          .wheel-test/bin/python -I - <<'PY'
+          import subprocess
+          import tomllib
+          from importlib.metadata import version
+          from pathlib import Path
+
+          import thenoise
+
+          expected = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          assert version("thenoise") == thenoise.__version__ == expected
+          root = Path(thenoise.__file__).resolve().parent
+          tracked = subprocess.check_output(["git", "ls-files", "thenoise/"], text=True)
+          # Check model modules and package data, including tokenizers, UI and weights.
+          for name in tracked.splitlines():
+              source = Path(name)
+              installed = root / source.relative_to("thenoise")
+              assert installed.read_bytes() == source.read_bytes(), name
+          PY
+          cd dist
+          sha256sum thenoise-*-py3-none-any.whl > thenoise-wheel.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thenoise-wheel
+          path: |
+            dist/*.whl
+            dist/thenoise-wheel.sha256
+          if-no-files-found: error
