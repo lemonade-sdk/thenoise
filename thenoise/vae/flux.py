@@ -1,8 +1,10 @@
-# Flux VAE decoder (AutoencoderKL), ported from diffusers / black-forest-labs.
+# Flux VAE (AutoencoderKL), ported from diffusers / black-forest-labs.
 #
-# Decode-only: the encoder, quant_conv and post_quant_conv are omitted. Latent
-# post-processing follows the Flux convention: z = (latent / scaling_factor) +
-# shift_factor before decoding, then the pixels are clamped to [-1, 1].
+# The encoder follows black-forest-labs/flux ``src/flux/modules/autoencoder.py`` — the
+# implementation the checkpoint's own metadata names — including its right/bottom zero
+# pad before each stride-2 conv. Latent post-processing follows the Flux convention in
+# both directions: canonical = scale * (mean - shift), and
+# z = (latent / scaling_factor) + shift_factor before decoding.
 #
 # Copyright 2023 The HuggingFace Team. Licensed under the Apache-2.0 License.
 # Copyright 2024 Black Forest Labs. The Flux VAE is released under the Apache-2.0 License.
@@ -107,6 +109,41 @@ class _Attention(nn.Module):
         return x + (pointwise(self.proj_out, hidden) if fused else self.proj_out(hidden))
 
 
+class _Downsample(nn.Module):
+    """Stride-2 conv fed by the zero pad the checkpoint was trained with (``downsample.conv``).
+
+    Torch convs cannot pad asymmetrically, and the trained convention pads right and
+    bottom; the windows that follow sample the grid that choice fixes.
+    """
+
+    def __init__(self, channels):
+        super().__init__()
+        self.conv = nn.Conv2d(channels, channels, kernel_size=3, stride=2, padding=0)
+
+    def forward(self, x):
+        return self.conv(F.pad(x, (0, 1, 0, 1)))
+
+
+class _DownBlock(nn.Module):
+    """Residual encoder stages, halving resolution at the end but the last
+    (``down.<i>.block.<j>``, ``down.<i>.downsample.conv``)."""
+
+    def __init__(self, num_layers, in_channels, out_channels, norm_num_groups, act_fn,
+                 add_downsampling, *, fused: bool):
+        super().__init__()
+        blocks = []
+        for i in range(num_layers):
+            res_in = in_channels if i == 0 else out_channels
+            blocks.append(_ResnetBlock(res_in, out_channels, norm_num_groups, act_fn, fused=fused))
+        self.block = nn.ModuleList(blocks)  # -> block.0 / block.1
+        self.downsample = _Downsample(out_channels) if add_downsampling else nn.Identity()
+
+    def forward(self, x):
+        for resnet in self.block:
+            x = resnet(x)
+        return self.downsample(x)
+
+
 class _Upsample(nn.Module):
     """Nearest 2x upsampler followed by a 3x3 conv (``upsample.conv``)."""
 
@@ -156,12 +193,47 @@ class _UpBlock(nn.Module):
 COMPUTE_DTYPE = torch.float16
 
 
+class _Encoder(nn.Module):
+    """The encoder half, in black-forest-labs/flux key naming (``conv_in``,
+    ``down.<i>``, ``mid``, ``norm_out``, ``conv_out``): downsamples ``0 -> 3``,
+    and answers the ``2 * z_channels`` moments whose first half is the latent.
+    """
+
+    def __init__(self, pixel_channels, z_channels, block_out_channels, layers_per_block,
+                 norm_num_groups, act_fn, mid_block_add_attention, *, fused: bool):
+        super().__init__()
+        self.conv_in = nn.Conv2d(pixel_channels, block_out_channels[0], kernel_size=3, padding=1)
+        ins = [block_out_channels[0]] + block_out_channels[:-1]
+        self.down = nn.ModuleDict(
+            {
+                idx: _DownBlock(
+                    layers_per_block, in_c, out_c, norm_num_groups, act_fn,
+                    add_downsampling=flag, fused=fused
+                )
+                for idx, in_c, out_c, flag in zip(("0", "1", "2", "3"), ins, block_out_channels,
+                                                  (True, True, True, False))
+            }
+        )
+        self.mid = _MidBlock(block_out_channels[-1], norm_num_groups, act_fn,
+                             mid_block_add_attention, fused=fused)
+        self.norm_out = nn.GroupNorm(norm_num_groups, block_out_channels[-1], eps=1e-6, affine=True)
+        self.conv_act = nn.SiLU()
+        self.conv_out = nn.Conv2d(block_out_channels[-1], 2 * z_channels, kernel_size=3, padding=1)
+
+    def forward(self, x):
+        h = self.conv_in(x)
+        for idx in ("0", "1", "2", "3"):
+            h = self.down[idx](h)
+        h = self.mid(h)
+        return self.conv_out(self.conv_act(self.norm_out(h)))
+
+
 class AutoencoderKLFlux(nn.Module):
-    """Flux VAE decoder (decode-only), with ComfyUI / Flux-VAE key naming.
+    """Flux VAE, with ComfyUI / Flux-VAE key naming.
 
     The decoder up blocks are applied in the order ``up.3 -> up.2 -> up.1 ->
-    up.0`` (512 -> 512 -> 256 -> 128). Accepts canonical 4D latents
-    ``[B, C, H, W]``.
+    up.0`` (512 -> 512 -> 256 -> 128); the encoder downsamples ``0 -> 3``.
+    Accepts canonical 4D latents ``[B, C, H, W]``.
     """
 
     compute_dtype = COMPUTE_DTYPE
@@ -180,6 +252,10 @@ class AutoencoderKLFlux(nn.Module):
         super().__init__()
         self.fused = fused
         self.block_out_channels = list(block_out_channels)
+
+        self.encoder = _Encoder(self.pixel_channels, in_channels, self.block_out_channels,
+                                layers_per_block, norm_num_groups, act_fn,
+                                mid_block_add_attention, fused=fused)
         self.conv_in = nn.Conv2d(in_channels, self.block_out_channels[-1], kernel_size=3, padding=1)
         self.mid = _MidBlock(self.block_out_channels[-1], norm_num_groups, act_fn, mid_block_add_attention,
                              fused=fused)
@@ -274,6 +350,18 @@ class AutoencoderKLFlux(nn.Module):
                 )
         return strip_conv(self.conv_out, h, self.norm_out)
 
+    def encode_pixels_to_latents(self, pixels: torch.Tensor) -> torch.Tensor:
+        """Encode pixels ``[B, 3, H, W]`` in [-1, 1] -> canonical latent ``[B, C, h, w]``.
+
+        The canonical is the inverse of :meth:`decode_to_pixels`' pre-processing,
+        ``scale * (mean - shift)``; the mean, because the released AE has no
+        quantization convolutions and eval-mode encoding takes the first half of
+        the ``conv_out`` moments and samples nothing.
+        """
+        moments = self.encoder(pixels.to(device=self.device, dtype=self.dtype))
+        mean = moments.chunk(2, dim=1)[0]
+        return (mean.float() - self.shift_factor) * self.scaling_factor
+
     def decode_to_pixels(self, latents: torch.Tensor) -> torch.Tensor:
         """Decode canonical 2D latents ``[B, C, H, W]`` to ``[B, C, H, W]`` pixels in [-1, 1]."""
         z = (latents.float() / self.scaling_factor) + self.shift_factor
@@ -281,8 +369,8 @@ class AutoencoderKLFlux(nn.Module):
         return image.clamp(-1.0, 1.0)
 
 
-#: The AE ships whole; this engine reads only its decoder half.
-FLUX_AE_SIGNATURE = Signature("Flux AE", prefixes=("decoder.",))
+#: The AE ships whole: this engine reads both halves.
+FLUX_AE_SIGNATURE = Signature("Flux AE", prefixes=("decoder.", "encoder."))
 
 
 def load_flux_vae(
@@ -290,18 +378,22 @@ def load_flux_vae(
     device: Union[str, torch.device],
     dtype: Optional[torch.dtype] = None,
 ) -> AutoencoderKLFlux:
-    """Load the Flux VAE decoder weights from ``vae_path`` (e.g. flux-dev/ae.safetensors).
+    """Load the Flux VAE from ``vae_path`` (e.g. flux-dev/ae.safetensors).
 
     The AE runs in its own :attr:`AutoencoderKLFlux.compute_dtype`; ``dtype`` is an
     override, not a request for FP32.
     """
     return load_codec(
         vae_path, device,
-        what="Flux VAE decoder",
+        what="Flux VAE",
         signature=FLUX_AE_SIGNATURE,
         construct=lambda header: AutoencoderKLFlux(),
+        # The decoder is flattened into the model's root, so its keys lose the
+        # prefix; the encoder's tree already matches the file, which carries
+        # nothing else — and a key the tree cannot hold is reported, not hidden.
         state_map=lambda sd, vae: {
-            k[len("decoder."):]: v for k, v in sd.items() if k.startswith("decoder.")
+            (k[len("decoder."):] if k.startswith("decoder.") else k): v
+            for k, v in sd.items()
         },
         dtype=dtype,
     )

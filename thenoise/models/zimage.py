@@ -1,8 +1,7 @@
 """Z-Image (S3-DiT) adapter — supports the distilled Z-Image-Turbo checkpoint.
 
 Turbo is an 8-NFE flow model with guidance disabled. The latent is the canonical 4D
-format ([B, 16, H//8, W//8]); the VAE is Flux's (decoder) and the caption encoder is
-Qwen3.
+format ([B, 16, H//8, W//8]); the VAE is Flux's and the caption encoder is Qwen3.
 """
 from __future__ import annotations
 
@@ -75,7 +74,6 @@ class ZImageModel(PixelModel):
             tokenizer_dir=find_tokenizer_dir(config.text_encoder_path),
         )
 
-        # Flux VAE (decoder-only).
         self.vae = load_flux_vae(self.vae_path, device=self._load_target(self.vae_path))
 
         self.memory.register("dit", self.dit)

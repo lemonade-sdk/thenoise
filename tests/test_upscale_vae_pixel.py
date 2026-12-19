@@ -184,7 +184,7 @@ def test_scale_is_required():
 
 
 def test_a_vae_that_cannot_encode_is_rejected_at_construction():
-    """The Flux VAE is decoder-only; fail where the adapter wired it up.
+    """The adapter needs an encoder; fail where it was wired to one without.
 
     Without this the mismatch surfaces on the first upscale request, far from the
     line that caused it.
