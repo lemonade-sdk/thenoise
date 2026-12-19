@@ -531,5 +531,6 @@ def test_operands_reach_the_kernel_in_the_projections_dtype(monkeypatch):
             (q.dtype, k.dtype, v.dtype)) or torch.zeros_like(q))
     sol.sol_attention(torch.zeros(1, 128, 2, 8, dtype=torch.float32),
                       torch.zeros(1, 128, 2, 8, dtype=torch.float32),
-                      torch.zeros(1, 128, 2, 8, dtype=torch.bfloat16), _plan())
+                      torch.zeros(1, 128, 2, 8, dtype=torch.bfloat16),
+                      _grouped(0.9, 1))
     assert handed[0] == (torch.bfloat16,) * 3
