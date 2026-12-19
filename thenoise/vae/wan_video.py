@@ -16,6 +16,7 @@ from torch.nn import functional as F
 from thenoise.utils.loader import load_dit
 from thenoise.utils.safetensors import read_header
 from thenoise.utils.wan_weights import wan_vae_key, wan_vae21_key
+from thenoise.vae import wan_video_cl as cl
 from thenoise.vae.wan22 import (
     COMPUTE_DTYPE as WAN22_COMPUTE_DTYPE,
     LATENT_STATS, Wan22AttentionBlock,
@@ -214,6 +215,30 @@ class _Resample(nn.Module):
             feat_idx[0] += 1
         return x
 
+    def forward_cl(self, x: Tensor, feat_cache: list, feat_idx: list[int]) -> Tensor:
+        """:meth:`forward` of an upsampler, channels-last (see :mod:`wan_video_cl`)."""
+        b, c, _, h, w = x.shape
+        if self.mode == "upsample3d":
+            idx = feat_idx[0]
+            if feat_cache[idx] is None:
+                feat_cache[idx] = "Rep"
+            else:
+                old = feat_cache[idx]
+                held = None if isinstance(old, str) else old
+                front = self.time_conv._causal_padding[4]
+                buf = cl.pad_copy(x, held, front, 0, 0)
+                # The frames this conv read last, the front included (zeros on the first).
+                feat_cache[idx] = buf[:, :, -CACHE_T:].clone()
+                y = cl.conv(self.time_conv, buf)
+                # Frame 2i + j of the result is channel half j of frame i.
+                t = y.shape[2]
+                x = torch.empty((b, c, 2 * t, h, w), dtype=y.dtype, device=y.device,
+                                memory_format=cl.CL)
+                x[:, :, 0::2] = y[:, :c]
+                x[:, :, 1::2] = y[:, c:]
+            feat_idx[0] += 1
+        return cl.conv(self.resample[1], cl.upsample_pad(x))
+
 
 def _cached_conv(conv: _CausalConv3D, x: Tensor, cache: list | None, idx: list[int] | None) -> Tensor:
     if cache is None:
@@ -226,6 +251,21 @@ def _cached_conv(conv: _CausalConv3D, x: Tensor, cache: list | None, idx: list[i
     cache[i] = last
     idx[0] += 1
     return out
+
+
+def _cached_conv_cl(conv: _CausalConv3D, x: Tensor, cache: list, idx: list[int],
+                    norm: _RMSNorm | None = None, residual: Tensor | None = None) -> Tensor:
+    """:func:`_cached_conv` channels-last, with ``silu(norm(x))`` built into the conv's input
+    when ``norm`` is given and ``residual`` added in the conv's epilogue."""
+    pw, _, ph, _, front, _ = conv._causal_padding
+    i = idx[0]
+    buf = (cl.pad_copy(x, cache[i], front, ph, pw) if norm is None
+           else cl.rms_silu_pad(x, norm, cache[i], front, ph, pw))
+    # The last frames the conv reads, front included: with one new frame that is the one
+    # before it, which _cached_conv appends from the old cache.
+    cache[i] = cl.interior(buf, ph, pw)[:, :, -CACHE_T:].clone()
+    idx[0] += 1
+    return cl.conv(conv, buf, residual)
 
 
 class _ResidualBlock(nn.Module):
@@ -243,6 +283,12 @@ class _ResidualBlock(nn.Module):
         x = _cached_conv(self.conv1, F.silu(self.norm1(x)), feat_cache, feat_idx)
         x = _cached_conv(self.conv2, self.dropout(F.silu(self.norm2(x))), feat_cache, feat_idx)
         return x + shortcut
+
+    def forward_cl(self, x: Tensor, feat_cache: list, feat_idx: list[int]) -> Tensor:
+        shortcut = x if isinstance(self.conv_shortcut, nn.Identity) else cl.conv(
+            self.conv_shortcut, x)
+        x = _cached_conv_cl(self.conv1, x, feat_cache, feat_idx, self.norm1)
+        return _cached_conv_cl(self.conv2, x, feat_cache, feat_idx, self.norm2, shortcut)
 
 
 class _AttentionBlock(Wan22AttentionBlock):
@@ -262,6 +308,11 @@ class _MidBlock(nn.Module):
     def forward(self, x: Tensor, feat_cache=None, feat_idx=None) -> Tensor:
         x = self.resnets[0](x, feat_cache, feat_idx)
         return self.resnets[1](self.attentions[0](x), feat_cache, feat_idx)
+
+    def forward_cl(self, x: Tensor, feat_cache: list, feat_idx: list[int]) -> Tensor:
+        x = self.resnets[0].forward_cl(x, feat_cache, feat_idx)
+        x = self.attentions[0](x).contiguous(memory_format=cl.CL)
+        return self.resnets[1].forward_cl(x, feat_cache, feat_idx)
 
 
 class _ResidualDownBlock(nn.Module):
@@ -331,6 +382,15 @@ class _ResidualUpBlock(nn.Module):
         return (self.avg_shortcut.add_to(shortcut, x, first_chunk=first_chunk)
                 if self.avg_shortcut is not None else x)
 
+    def forward_cl(self, x, feat_cache, feat_idx, first_chunk=False):
+        shortcut = x if self.avg_shortcut is not None else None
+        for block in self.resnets:
+            x = block.forward_cl(x, feat_cache, feat_idx)
+        if self.upsampler is not None:
+            x = self.upsampler.forward_cl(x, feat_cache, feat_idx)
+        return (self.avg_shortcut.add_to(shortcut, x, first_chunk=first_chunk)
+                if self.avg_shortcut is not None else x)
+
 
 class _Decoder3D(nn.Module):
     def __init__(self, *, dim, z_dim, dim_mult, num_res_blocks, temporal_upsample,
@@ -355,6 +415,14 @@ class _Decoder3D(nn.Module):
         for block in self.up_blocks:
             x = block(x, feat_cache, feat_idx, first_chunk=first_chunk)
         return _cached_conv(self.conv_out, F.silu(self.norm_out(x)), feat_cache, feat_idx)
+
+    def forward_cl(self, x, feat_cache, feat_idx, first_chunk=False):
+        """:meth:`forward` with channels-last activations on comfy_kitchen's conv."""
+        x = _cached_conv_cl(self.conv_in, x, feat_cache, feat_idx)
+        x = self.mid_block.forward_cl(x, feat_cache, feat_idx)
+        for block in self.up_blocks:
+            x = block.forward_cl(x, feat_cache, feat_idx, first_chunk=first_chunk)
+        return _cached_conv_cl(self.conv_out, x, feat_cache, feat_idx, self.norm_out)
 
 
 
@@ -617,12 +685,23 @@ class AutoencoderKLWanVideo(nn.Module):
         if z.ndim != 5 or z.shape[1] != self.z_dim or z.shape[2] < 1:
             raise ValueError(f"Wan VAE expects [B,{self.z_dim},T,H,W] latent video")
 
+    def _decodes_channels_last(self) -> bool:
+        """Whether the decoder runs channels-last on comfy_kitchen's conv; its weights are
+        stored channels-last the first time it does."""
+        if not cl.available(self.device, self.dtype, self.decoder.conv_in.out_channels):
+            return False
+        if not getattr(self, "_decoder_cl", False):
+            cl.prepare_weights(self.decoder)
+            self._decoder_cl = True
+        return True
+
     def _decode_frames(self, z: Tensor) -> Iterator[Tensor]:
         try:
             x = self.post_quant_conv(z.to(dtype=self.dtype))
+            decoder = (self.decoder.forward_cl if self._decodes_channels_last()
+                       else self.decoder)
             for i in range(x.shape[2]):
-                chunk = self.decoder(x[:, :, i:i + 1], self._feat_map, [0],
-                                     first_chunk=(i == 0))
+                chunk = decoder(x[:, :, i:i + 1], self._feat_map, [0], first_chunk=(i == 0))
                 yield unpatchify(chunk, self.config.patch_size).clamp(-1.0, 1.0)
         finally:
             self.clear_cache()
