@@ -70,7 +70,9 @@ with `sparse_attention` or `kv_cache` carry those as defaults too. The coarse
 phase is default on wherever it has been fitted and validated — the image
 models that carry it, and the video models h3 and Wan (Wan's 5B release keeps
 it an offer: its codec has no measurement of its own, so it borrows a law and
-runs the phase only when asked). `/health`'s
+runs the phase only when asked). Ideogram 4.6 offers a `sparse_attention` whose
+keep fraction comes from that same fitted law rather than a fixed ratio; it is
+on offer pending grading, not default. `/health`'s
 `optimizations_supported` and `optimizations_default` answer for the model
 actually loaded, and a name a model does not ship is simply never taken.
 

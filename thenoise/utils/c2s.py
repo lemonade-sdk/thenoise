@@ -237,22 +237,48 @@ def sparse_windows(
     for idx, sigma in enumerate(sigmas[:-1]):
         t = float(sigma)
         g_t, g_h, g_w = grids[idx] if temporal else (1, *grids[idx])
+        if g_t <= 1:
+            # A locked (or collapsed) frame axis rides the image rule; the plan's
+            # own shape decides the tuple, as below.
+            win_sp = _image_window(t, g_h, g_w, min_h, min_w, spectrum, eta)
+            windows.append((1, win_sp, win_sp) if temporal else (win_sp, win_sp))
+            continue
         g_sp = min(g_h, g_w)
         win_sp = _window_for(t, spectrum.resolved_frequency(t, eta), g_sp)
-        if g_t <= 1:
-            # Images: the floor keeps the window's area over the smallest legal
-            # coarse grid (node heuristic).
-            win_sp = max(win_sp, int(math.ceil(min_h * min_w / max(1, g_sp))))
-            win_t = 1
-        else:
-            win_sp = max(win_sp, min(min_h, min_w))
-            win_t = _window_for(t, spectrum.resolved_frequency(t, eta, temporal=True),
-                                g_t)
-            win_t = max(win_t, min_t)
+        win_sp = max(win_sp, min(min_h, min_w))
+        win_t = _window_for(t, spectrum.resolved_frequency(t, eta, temporal=True),
+                            g_t)
+        win_t = max(win_t, min_t)
         win_sp = min(win_sp, max(g_h, g_w))
         win_t = min(win_t, g_t)
-        windows.append((win_t, win_sp, win_sp) if temporal else (win_sp, win_sp))
+        windows.append((win_t, win_sp, win_sp))
     return windows
+
+
+def _image_window(t: float, g_h: int, g_w: int, min_h: int, min_w: int,
+                  spectrum: Spectrum, eta: float) -> int:
+    """One image step's square window side, in grid units."""
+    g_sp = min(g_h, g_w)
+    win_sp = _window_for(t, spectrum.resolved_frequency(t, eta), g_sp)
+    # The floor keeps the window's area over the smallest legal coarse grid
+    # (node heuristic), so a step with no coarse plan beneath it still has an
+    # honest floor to route at.
+    win_sp = max(win_sp, int(math.ceil(min_h * min_w / max(1, g_sp))))
+    return min(win_sp, max(g_h, g_w))
+
+
+def spatial_window(t: float, grid: tuple[int, int], spectrum: Spectrum, eta: float,
+                   *, min_spatial_scale: float = 0.5) -> int:
+    """Eq. (12) for one image step at ``grid``: the square window's side, in grid
+    units. A window equal to the grid means dense attention. The floor ties the
+    smallest window to the smallest coarse grid the phase could have produced
+    this one, which is what makes a step routed without any coarse plan
+    beneath it still an honest measurement.
+    """
+    h_n, w_n = grid
+    min_h = max(1, int(math.ceil(h_n * min_spatial_scale)))
+    min_w = max(1, int(math.ceil(w_n * min_spatial_scale)))
+    return _image_window(float(t), h_n, w_n, min_h, min_w, spectrum, eta)
 
 
 def _window_for(t: float, omega_eta: float, g: int) -> int:

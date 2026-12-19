@@ -497,3 +497,39 @@ def test_without_the_order_seam_the_public_entry_point_plans(monkeypatch):
     q = k = v = torch.zeros(1, 128, 2, 8)
     sol.sol_attention(q, k, v, _grouped(0.9, 2), sol.OrderCache())
     assert public[0]["key_order_from"] == BLOCK
+
+
+def test_the_grouping_planner_closes_an_ambient_autocast():
+    """Spark's grouping is estimated by eager matmuls, and a bf16 autocast — which
+    image trunks run a whole denoise in — recasts its fp32 Gram to bf16 before eigh
+    is asked to factor it. An order is an int32 permutation; autocast has no claim
+    on the arithmetic that finds it.
+    """
+    seen = {}
+
+    def planner(q, k, start):
+        seen["inside"] = torch.is_autocast_enabled(q.device.type)
+        return "order"
+
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        assert torch.is_autocast_enabled("cpu")
+        assert sol.OrderCache().order_for(planner, torch.zeros(1, 128, 2, 8),
+                                          torch.zeros(1, 128, 2, 8),
+                                          _grouped(0.9, 1)) == "order"
+    assert seen["inside"] is False
+
+
+def test_operands_reach_the_kernel_in_the_projections_dtype(monkeypatch):
+    """An autocast run's QK-norm answers fp32 — its op policy says so — and the
+    kernel takes one dtype with no policy to reconcile: q/k come down to v's, the
+    reconciliation the dense path gets from autocast at SDPA's op boundary.
+    """
+    monkeypatch.setattr(sol, "grouped_backend", lambda: None)
+    handed = []
+    monkeypatch.setattr(
+        sol, "sol_attn", lambda q, k, v, **kw: handed.append(
+            (q.dtype, k.dtype, v.dtype)) or torch.zeros_like(q))
+    sol.sol_attention(torch.zeros(1, 128, 2, 8, dtype=torch.float32),
+                      torch.zeros(1, 128, 2, 8, dtype=torch.float32),
+                      torch.zeros(1, 128, 2, 8, dtype=torch.bfloat16), _plan())
+    assert handed[0] == (torch.bfloat16,) * 3

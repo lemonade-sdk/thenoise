@@ -22,6 +22,7 @@ from thenoise.dit.ideogram46.encoder import load_ideogram46_text_encoder
 from thenoise.dit.ideogram46.latent import from_dit, to_dit
 from thenoise.dit.ideogram46.models import Ideogram46Sequence
 from thenoise.dit.ideogram46.sampling import MU, get_schedule
+from thenoise.dit.ideogram46.sparse import sol_plan
 from thenoise.dit.ideogram46.utils import (
     IDEOGRAM46_SIGNATURE,
     detect_params,
@@ -32,10 +33,15 @@ from thenoise.models.config import EncodePromptArgs, ModelConfig, SamplingParams
 from thenoise.models.pixel_base import PixelModel, expect_latent_width
 from thenoise.upscale import UpscalerSpec
 from thenoise.utils.c2s import C2SSupport, grid_refs
-from thenoise.utils.optimizations import COARSE_PHASE, DEFAULT_OPTIMIZATIONS
+from thenoise.utils.optimizations import (
+    COARSE_PHASE,
+    DEFAULT_OPTIMIZATIONS,
+    SPARSE_ATTENTION,
+)
 from thenoise.utils.image_tensor import ReferenceSizing
 from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
+from thenoise.utils.sol_attention import routing_unavailable
 from thenoise.vae import load_flux2_vae
 from thenoise.vae.flux2 import FLUX2_VAE_SPECTRUM
 
@@ -72,6 +78,10 @@ class Ideogram46Model(PixelModel):
         "image": {**PixelModel.CAPABILITIES["image"], "i2i": True},
     }
 
+    #: The C2S budget replaces a hand-picked keep fraction; offered until the
+    #: maintainer's eyes have graded it against dense at the same seed.
+    EXTRA_OPTIMIZATIONS = (SPARSE_ATTENTION,)
+
     #: An index row would promise a modulation this model does not have: its single AdaLN
     #: row covers the reference tokens at the sampled ``t`` like every other token.
     REF_METHODS = ("index",)
@@ -86,6 +96,8 @@ class Ideogram46Model(PixelModel):
 
     #: The released exports fuse the attention projections, as diffusers' naming does not.
     lora_aliases = (QKV,)
+
+    _c2s_coarse: bool = False
 
     #: The release ships the stock Flux.2 VAE, so the raw latent Sesqui reads is Flux.2's.
     LATENT_UPSCALE = UpscalerSpec("sesqui:ideogram46")
@@ -227,6 +239,7 @@ class Ideogram46Model(PixelModel):
         full-extent references reads its conditioning off-register.
         """
         cond = self._c2s_cond
+        self._c2s_coarse = tuple(grid) != tuple(self._c2s_full_grid)
         refs = grid_refs(self._c2s_refs, self._c2s_full_grid, grid)
         self.dit.pe_embedder.clear()
         self._seq = self._branch(cond.cond, grid, refs, "joint")
@@ -279,6 +292,20 @@ class Ideogram46Model(PixelModel):
         # Step.t is the flow timestep (1 -> 0); delta = t_i - t_{i+1}.
         return [Step(t=ts[i], delta=ts[i] - ts[i + 1]) for i in range(params.steps)]
 
+    def sparse_routing_blocked(self):
+        return routing_unavailable(self.device, self.dtype,
+                                    self.dit.params.head_dim)
+
+    def _sol_plan(self, seq: Ideogram46Sequence, sigma: float):
+        """This step's routing for one branch. The two branches answer apart:
+        their prefixes differ.
+        """
+        return sol_plan(dense=self._c2s_coarse, grid=seq.grid,
+                        prefix_length=seq.prefix_length, sigma=sigma,
+                        spectrum=self.c2s_support().spectrum,
+                        dtype=self.dtype, head_dim=self.dit.params.head_dim,
+                        device=self.device)
+
     def denoise_step(
         self,
         latents: torch.Tensor,
@@ -290,11 +317,15 @@ class Ideogram46Model(PixelModel):
         """One DiT forward (+ CFG), answering the velocity the Euler update integrates."""
         dev = torch.device(self.device)
         t_full = torch.full((len(latents),), float(t), dtype=latents.dtype, device=dev)
+        sigma = float(t)
         with torch.autocast(device_type=dev.type, dtype=self.dtype):
-            pos = self.dit(latents, t_full, self._seq, self.dit.pe_embedder["joint"])
+            pos = self.dit(latents, t_full, self._seq,
+                           self.dit.pe_embedder["joint"],
+                           self._sol_plan(self._seq, sigma))
             if guidance_scale > 1.0 and self._un_seq is not None:
                 neg = self.dit(
-                    latents, t_full, self._un_seq, self.dit.pe_embedder["joint_uncond"]
+                    latents, t_full, self._un_seq, self.dit.pe_embedder["joint_uncond"],
+                    self._sol_plan(self._un_seq, sigma),
                 )
                 return neg + guidance_scale * (pos - neg)
             return pos

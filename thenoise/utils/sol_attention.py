@@ -99,6 +99,15 @@ def routing_unavailable(device, dtype: torch.dtype,
     return None
 
 
+def prefix_sinks(rows: int) -> Tuple[int, int]:
+    """The exact-KV blocks covering the first ``rows`` — the rows a family will not
+    pool (a prompt and its references, an i2v anchor frame) — and the line the
+    Spark regrouping starts past (``key_order_from=sinks[1] * BLOCK``): a regroup
+    moves the target's rows and must leave the prefix where its sinks say it is.
+    """
+    return (0, -(-rows // BLOCK))
+
+
 def route(*, tokens: int, sigma: float, sinks: Tuple[int, int],
           device, dtype: torch.dtype, head_dim: int, tau: float,
           order_refresh: int,
@@ -205,7 +214,12 @@ class OrderCache:
         if (self.order is None or key != self._key or plan.order_refresh <= 1
                 or self._sigma is None or not plan.sigma < self._sigma
                 or self._since % plan.order_refresh == 0):
-            self._key, self.order = key, key_order(q, k, plan.key_order_from)
+            # Spark's planner is eager linalg over matmuls, and a bf16 autocast —
+            # which the image trunks run a whole denoise in — recasts its fp32
+            # Gram to bf16 before eigh is asked to factor it. The order is an
+            # int32 permutation: what the estimate ran in is not in what it says.
+            with torch.autocast(device_type=q.device.type, enabled=False):
+                self._key, self.order = key, key_order(q, k, plan.key_order_from)
             self._since = 0
         self._sigma = plan.sigma
         self._since += 1
@@ -234,7 +248,14 @@ def sol_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
     and the compiled backend takes orders, the planner runs on the cache's cadence and the
     order goes in as such; without one of the two, the public entry point plans the grouping
     itself, which is correct and pays for it every call.
+
+    The kernel takes one dtype and has no autocast policy of its own, while an autocast
+    run's ``F.rms_norm`` is on fp32: the operands are brought to v's dtype — the one the
+    projection wrote — which is the reconciliation the dense path gets from autocast at
+    SDPA's op boundary.
     """
+    if q.dtype is not v.dtype or k.dtype is not v.dtype:
+        q, k = q.to(v.dtype), k.to(v.dtype)
     if plan.key_order_from is not None and grouping is not None:
         entry = grouped_backend()
         if entry is not None:
