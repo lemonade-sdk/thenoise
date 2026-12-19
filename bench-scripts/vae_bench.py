@@ -453,14 +453,30 @@ def wan21_video_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
     """The Wan 2.1 video codec: 16ch latent at 8x spatial and 4x temporal, RGB.
 
     Its decoder caches and streams a latent frame at a time, so the peak is a clip's tail
-    rather than a clip. MIOpen keeps its convolutions: fused, the kernel wins every block and
-    the walk between them loses more — ``vae_probe.py wan21 --blocks eager,fused`` shows it on
-    ``_Resample``, at +121% per call.
+    rather than a clip. Where comfy_kitchen serves its convs, the encoder and the decoder run
+    channels-last on them end to end (``thenoise.vae.wan_video_cl``): swapped in conv by conv,
+    the kernel wins every block and the layout walk between them loses more, which is what
+    ``vae_probe.py wan21 --blocks eager,fused`` still shows.
     """
     from thenoise.vae.wan_video import AutoencoderKLWanVideo, _comfy_vae_config, _wan21_vae_config
 
     vae = new_vae(ctx, "wan21", AutoencoderKLWanVideo, _comfy_vae_config(_wan21_vae_config()))
     return clip_case(ctx, vae, "wan21", res, frames, op, "16ch/8x4 rgb, streaming decoder",
+                     comp=vae.spatial_compression, ratio_t=vae.temporal_compression,
+                     z_dim=vae.z_dim, pixels=vae.pixel_channels)
+
+
+@fixture("wan22_video", BOTH, temporal=True)
+def wan22_video_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
+    """The Wan 2.2 video codec: 48ch latent at 16x spatial (patchify 2) and 4x temporal.
+
+    The same module tree as ``wan21`` with the residual shortcuts on and a 1024-wide
+    decoder, in BF16 where the 16ch codec runs FP16.
+    """
+    from thenoise.vae.wan_video import AutoencoderKLWanVideo, _comfy_vae_config
+
+    vae = new_vae(ctx, "wan22_video", AutoencoderKLWanVideo, _comfy_vae_config())
+    return clip_case(ctx, vae, "wan22_video", res, frames, op, "48ch/16x4 rgb, streaming decoder",
                      comp=vae.spatial_compression, ratio_t=vae.temporal_compression,
                      z_dim=vae.z_dim, pixels=vae.pixel_channels)
 
