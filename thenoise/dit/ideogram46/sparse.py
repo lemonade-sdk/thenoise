@@ -24,8 +24,7 @@ import torch
 
 from thenoise.utils.c2s import Spectrum, spatial_window
 from thenoise.utils.optimizations import SPARSE_ATTENTION, allowed
-from thenoise.utils.sol_attention import (BLOCK, SolAttention, prefix_sinks,
-                                          route)
+from thenoise.utils.sol_attention import (SolAttention, prefix_sinks, route)
 
 #: The uncertainty threshold of Eq. 10: how much posterior variance still buys
 #: a window wide enough to trust. 0.7 is where the paper post-trains; 0.5 is
@@ -37,12 +36,9 @@ ETA = 0.5
 #: quality verdict stays attributable to the law rather than to a second dial.
 TAU = 0.0
 
-#: Above this kept fraction the step runs dense: routing's planning costs what
+#: Above this kept fraction the step runs dense: routing's fixed costs what
 #: the few skipped blocks would save.
 DENSE_KEEP = 0.85
-
-#: How many routed steps one Spark grouping may serve; Wan's measured cadence.
-ORDER_REFRESH = 2
 
 #: The shortest sequence worth routing. The shared 10240 was measured on
 #: clip-length sequences; an Ideogram run at its documented canvas is far
@@ -68,8 +64,13 @@ def sol_plan(*, dense: bool, grid: Tuple[int, int], prefix_length: int,
 
     Decided outside the compiled blocks, and never on a coarse step: the coarse
     latent is already this step's approximation. The conditioning prefix — text
-    and references — is exact KV for every query and its own rows attend dense;
-    the grouping starts past it, so both sinks survive the reordering.
+    and references — is exact KV for every query and its own rows attend dense.
+
+    The rows reach the kernel as the grid lays them out. Spark's regrouping
+    costs a full dense attention call per replan on this hardware — timed
+    apart in ``scripts/sol_attn_bench.py`` — which a video sequence amortizes
+    under its quadratic win and an image does not, and neighbouring patches
+    already attend alike without a planner grouping them.
     """
     if dense or SPARSE_ATTENTION not in allowed():
         return None
@@ -80,5 +81,4 @@ def sol_plan(*, dense: bool, grid: Tuple[int, int], prefix_length: int,
     return route(tokens=prefix_length + grid[0] * grid[1], sigma=sigma,
                  sinks=sinks, dense_rows=sinks, device=device, dtype=dtype,
                  head_dim=head_dim, tau=TAU, topk_ratio=fraction,
-                 min_tokens=MIN_TOKENS, key_order_from=sinks[1] * BLOCK,
-                 order_refresh=ORDER_REFRESH)
+                 min_tokens=MIN_TOKENS, key_order_from=None, order_refresh=1)
