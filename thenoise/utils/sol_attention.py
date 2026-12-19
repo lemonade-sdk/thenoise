@@ -214,10 +214,6 @@ class OrderCache:
         if (self.order is None or key != self._key or plan.order_refresh <= 1
                 or self._sigma is None or not plan.sigma < self._sigma
                 or self._since % plan.order_refresh == 0):
-            # Spark's planner is eager linalg over matmuls, and a bf16 autocast —
-            # which the image trunks run a whole denoise in — recasts its fp32
-            # Gram to bf16 before eigh is asked to factor it. The order is an
-            # int32 permutation: what the estimate ran in is not in what it says.
             with torch.autocast(device_type=q.device.type, enabled=False):
                 self._key, self.order = key, key_order(q, k, plan.key_order_from)
             self._since = 0
