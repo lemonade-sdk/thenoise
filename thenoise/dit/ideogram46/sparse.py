@@ -40,9 +40,10 @@ TAU = 0.0
 #: the few skipped blocks would save.
 DENSE_KEEP = 0.85
 
-#: The shortest sequence worth routing. The shared 10240 was measured on
-#: clip-length sequences; an Ideogram run at its documented canvas is far
-#: shorter and still has plenty of blocks to route. The first hardware dial.
+#: The shortest sequence worth routing. The shared floor was measured on
+#: clip-length sequences, and 2 MP — the smallest canvas this model renders
+#: well — sits under it; the routed arm already beats the trunk's dense entry
+#: there (``scripts/sol_attn_bench.py``), so images keep a floor of their own.
 MIN_TOKENS = 4096
 
 

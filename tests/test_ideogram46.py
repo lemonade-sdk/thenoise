@@ -856,7 +856,7 @@ class TestSparseAttention:
             self, monkeypatch):
         model = self._routing_adapter(monkeypatch)
 
-        def fake(q, k, v, plan, grouping):
+        def fake(q, k, v, plan):
             return dense_attention([q.transpose(1, 2), k.transpose(1, 2),
                                     v.transpose(1, 2)])
 
@@ -909,7 +909,7 @@ def test_the_routed_attention_shows_the_kernel_what_sdpa_would_see(monkeypatch):
         seen["dense_v_pitch"] = qkv[2].stride(2)
         return real_sdpa(qkv, *args, **kwargs)
 
-    def fake(q, k, v, _plan, _grouping):
+    def fake(q, k, v, _plan):
         # Routed: row order for the sparse kernel, v still at the fused pitch.
         seen["routed_shapes"] = (tuple(q.shape), tuple(k.shape))
         seen["pitch"] = v.stride(1)

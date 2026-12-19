@@ -17,7 +17,7 @@ from thenoise.utils.positions import broadcast_positions, grid_positions
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.rope import RopeCache, apply_rope_split_half
 from thenoise.utils.rms_norm import RMSNorm
-from thenoise.utils.sol_attention import OrderCache, SolAttention, sol_attention
+from thenoise.utils.sol_attention import SolAttention, sol_attention
 
 #: Every norm inside a block, QK norms included.
 NORM_EPS = 1e-5
@@ -74,8 +74,6 @@ class Attention(nn.Module):
         self.qkv = QuantizedLinear(emb_dim, 3 * emb_dim, bias=False)
         self.o = QuantizedLinear(emb_dim, emb_dim, bias=False)
         self.qk_norm = QKNorm(emb_dim // num_heads, eps=eps)
-        #: This layer's Spark grouping, reused across steps; the plan sets the cadence.
-        self._sol_orders = OrderCache()
 
     def forward(self, x: Tensor, pe: Tuple[Tensor, Tensor],
                 sol: Optional[SolAttention] = None) -> Tensor:
@@ -84,11 +82,10 @@ class Attention(nn.Module):
         Never masked: the mask the reference builds walls off *padding* only, and each CFG
         branch is encoded at its own length.
         """
-        # The head axis opens without a transpose: the routed kernel reads
-        # tokens in row order and the dense path is one view away; the rope
-        # table swaps its singleton head slot with the length axis to match.
-        # v keeps the fused projection's pitch of 3 heads, which sol_attention
-        # is built to read; the norm and rope recompute q/k either way.
+        # Branch on layout first: the routed kernel reads row order and the
+        # dense entry wants L-major, so each is one view away from the fused
+        # projection, and the rope table broadcasts against whichever order
+        # the operands hold.
         q, k, v = (t.unflatten(-1, (self.num_heads, -1))
                    for t in self.qkv(x).chunk(3, dim=-1))
         cos, sin = pe
@@ -100,7 +97,7 @@ class Attention(nn.Module):
         q, k = apply_rope_split_half(q, cos, sin), apply_rope_split_half(k, cos, sin)
         if sol is None:
             return self.o(sdpa_attention([q, k, v]))
-        return self.o(sol_attention(q, k, v, sol, self._sol_orders).flatten(2))
+        return self.o(sol_attention(q, k, v, sol).flatten(2))
 
 
 class TransformerBlock(nn.Module):
