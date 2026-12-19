@@ -1,8 +1,8 @@
-"""Channels-last decode for the Wan video VAE on comfy_kitchen's conv (ROCm).
+"""Channels-last encode and decode for the Wan video VAE on comfy_kitchen's conv (ROCm).
 
 MIOpen runs this codec's 3x3x3 convs NCDHW; comfy_kitchen's implicit-GEMM conv runs them
-NDHWC, in FP16 or BF16 with FP32 accumulation, and faster. So the decoder keeps its
-activations channels-last and builds every conv's input itself: a buffer with the causal
+NDHWC, in FP16 or BF16 with FP32 accumulation, and faster. So the encoder and the decoder
+keep their activations channels-last and build every conv's input themselves: a buffer with the causal
 front frames (the cache, or zeros), a zero spatial border, and the frames inside, written
 there by whatever produces them. After a norm that is :func:`rms_silu_pad`, one pass that
 normalises, activates and stores where the conv reads.
@@ -28,7 +28,7 @@ try:  # Triton ships with the CUDA and ROCm torch builds; anything else takes to
 except ImportError:  # pragma: no cover - a build without Triton
     triton = None
 
-__all__ = ["CL", "available", "conv", "interior", "pad_copy", "prepare_weights",
+__all__ = ["CL", "available", "conv", "interior", "pad_copy", "pad_tail", "prepare_weights",
            "rms_silu_pad", "upsample_pad"]
 
 CL = torch.channels_last_3d
@@ -36,12 +36,20 @@ CL = torch.channels_last_3d
 #: F.normalize's floor on the norm.
 NORM_EPS = 1e-12
 
+#: The kernel's unit of channels: a conv's inputs and outputs are padded to it with zeros.
+UNIT = 8
+
+
+def _width(channels: int) -> int:
+    return channels + -channels % UNIT
+
 
 def available(device: torch.device, dtype: torch.dtype, width: int) -> bool:
-    """Whether a decoder of ``width`` channels should take this path on ``device``.
+    """Whether an encoder or decoder ``width`` channels wide at its middle should take this
+    path on ``device``.
 
-    Asks comfy_kitchen about the decoder's deepest conv (a 3x3x3 at ``width``) on a frame
-    large enough to fill the device; one that predates the question answers no.
+    Asks comfy_kitchen about its deepest conv (a 3x3x3 at ``width``) on a frame large enough
+    to fill the device; one that predates the question answers no.
     """
     if (fp16_conv3d_serves is None or torch.version.hip is None
             or device.type != "cuda" or dtype not in (torch.float16, torch.bfloat16)):
@@ -73,10 +81,13 @@ def _buffer(x: torch.Tensor, cache: torch.Tensor | None, front: int, ph: int,
             pw: int) -> torch.Tensor:
     """``[N, C, front + T, H + 2ph, W + 2pw]`` channels-last, all but x's frames written:
     the last frames of ``cache`` at the end of the front (zeros before them) and a zero
-    border."""
+    border. ``C`` is x's channels padded to the kernel's unit, the padding zeros (a pixel
+    input's few channels)."""
     n, c, t, h, w = x.shape
-    buf = torch.empty((n, c, front + t, h + 2 * ph, w + 2 * pw), dtype=x.dtype,
+    buf = torch.empty((n, _width(c), front + t, h + 2 * ph, w + 2 * pw), dtype=x.dtype,
                       device=x.device, memory_format=CL)
+    if buf.shape[1] != c:
+        buf.zero_()  # a buffer this narrow costs nothing to clear whole
     if ph:
         buf[..., :ph, :].zero_()
         buf[..., h + ph:, :].zero_()
@@ -95,7 +106,19 @@ def pad_copy(x: torch.Tensor, cache: torch.Tensor | None, front: int, ph: int,
              pw: int) -> torch.Tensor:
     """x's frames in a conv buffer (see :func:`_buffer`)."""
     buf = _buffer(x, cache, front, ph, pw)
-    interior(buf, ph, pw)[:, :, front:].copy_(x)
+    interior(buf, ph, pw)[:, :x.shape[1], front:].copy_(x)
+    return buf
+
+
+def pad_tail(x: torch.Tensor) -> torch.Tensor:
+    """x with a zero row below and a zero column right of every frame: the input of a
+    stride-2 downsample, which pads only those sides."""
+    n, c, t, h, w = x.shape
+    buf = torch.empty((n, c, t, h + 1, w + 1), dtype=x.dtype, device=x.device,
+                      memory_format=CL)
+    buf[..., h, :].zero_()
+    buf[..., :h, w].zero_()
+    buf[..., :h, :w].copy_(x)
     return buf
 
 
@@ -151,7 +174,7 @@ def rms_silu_pad(x: torch.Tensor, norm: torch.nn.Module, cache: torch.Tensor | N
     bit, not more.
     """
     buf = _buffer(x, cache, front, ph, pw)
-    _rms_silu_into(x, norm, interior(buf, ph, pw)[:, :, front:])
+    _rms_silu_into(x, norm, interior(buf, ph, pw)[:, :x.shape[1], front:])
     return buf
 
 
@@ -170,36 +193,46 @@ def upsample_pad(x: torch.Tensor) -> torch.Tensor:
     return buf
 
 
-def _kernel_weight(module: torch.nn.Module) -> tuple[torch.Tensor, torch.Tensor | None, int]:
-    """The module's weight as a 5D channels-last kernel, its outputs padded to a multiple of
-    eight (the kernel's unit), with the bias to match and the true output count.
+def _kernel_weight(module: torch.nn.Module, channels: int | None = None,
+                   last_tap: bool = False) -> tuple[torch.Tensor, torch.Tensor | None, int]:
+    """The module's weight as a 5D channels-last kernel over ``channels`` inputs, its outputs
+    padded to the kernel's unit, with the bias to match and the true output count;
+    ``last_tap`` keeps only the kernel's last temporal tap.
 
-    Only a codec's output conv is off the unit, and its weight is small: it is padded per
-    call rather than held, so a weight loaded in place is never stale.
+    Only a codec's first and last convs are off the unit, and their weights are small: they
+    are padded per call rather than held, so a weight loaded in place is never stale. A
+    last tap is cut per call too, but only for a clip's first frame.
     """
     weight = module.weight if module.weight.dim() == 5 else module.weight.unsqueeze(2)
+    if last_tap:
+        weight = weight[:, :, -1:].contiguous(memory_format=CL)
     k = weight.shape[0]
-    if k % 8 == 0:
+    extra_k = -k % UNIT
+    extra_c = 0 if channels is None else channels - weight.shape[1]
+    if not (extra_k or extra_c):
         return weight, module.bias, k
-    extra = -k % 8
-    padded = F.pad(weight, (0, 0, 0, 0, 0, 0, 0, 0, 0, extra)).contiguous(memory_format=CL)
-    bias = None if module.bias is None else F.pad(module.bias, (0, extra))
-    return padded, bias, k
+    padded = F.pad(weight, (0, 0, 0, 0, 0, 0, 0, extra_c, 0, extra_k))
+    bias = None if module.bias is None else F.pad(module.bias, (0, extra_k))
+    return padded.contiguous(memory_format=CL), bias, k
 
 
-def conv(module: torch.nn.Module, buf: torch.Tensor,
-         residual: torch.Tensor | None = None) -> torch.Tensor:
+def conv(module: torch.nn.Module, buf: torch.Tensor, residual: torch.Tensor | None = None,
+         out: torch.Tensor | None = None, last_tap: bool = False) -> torch.Tensor:
     """``module``'s conv over a prepared buffer (no padding of its own), plus ``residual``.
 
     comfy_kitchen's kernel where it serves, the residual added in its epilogue; torch's
-    conv otherwise. The result is channels-last.
+    conv otherwise. The result is channels-last, written into ``out`` when given (the
+    kernel writes a frame window of a larger tensor in place). ``last_tap`` convolves with
+    the kernel's last temporal tap alone (see :func:`_kernel_weight`).
     """
-    weight, bias, k = _kernel_weight(module)
+    weight, bias, k = _kernel_weight(module, buf.shape[1], last_tap)
     stride = tuple(module.stride) if len(module.stride) == 3 else (1, *module.stride)
     if fp16_conv3d is not None and buf.is_cuda and fp16_conv3d_serves(buf, weight, stride):
         if k == weight.shape[0]:
-            return fp16_conv3d(buf, weight, bias, residual, stride)
-        out = fp16_conv3d(buf, weight, bias, None, stride)[:, :k]
+            return fp16_conv3d(buf, weight, bias, residual, stride, out=out)
+        result = fp16_conv3d(buf, weight, bias, None, stride)[:, :k]
     else:
-        out = F.conv3d(buf, weight[:k], None if bias is None else bias[:k], stride)
-    return out if residual is None else out + residual
+        result = F.conv3d(buf, weight[:k], None if bias is None else bias[:k], stride)
+    if residual is not None:
+        result = result + residual
+    return result if out is None else out.copy_(result)

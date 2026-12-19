@@ -453,10 +453,10 @@ def wan21_video_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
     """The Wan 2.1 video codec: 16ch latent at 8x spatial and 4x temporal, RGB.
 
     Its decoder caches and streams a latent frame at a time, so the peak is a clip's tail
-    rather than a clip. Where comfy_kitchen serves its convs, the decoder runs channels-last
-    on them end to end (``thenoise.vae.wan_video_cl``): swapped in conv by conv, the kernel
-    wins every block and the layout walk between them loses more, which is what
-    ``vae_probe.py wan21 --blocks eager,fused`` still shows. The encoder keeps MIOpen.
+    rather than a clip. Where comfy_kitchen serves its convs, the encoder and the decoder run
+    channels-last on them end to end (``thenoise.vae.wan_video_cl``): swapped in conv by conv,
+    the kernel wins every block and the layout walk between them loses more, which is what
+    ``vae_probe.py wan21 --blocks eager,fused`` still shows.
     """
     from thenoise.vae.wan_video import AutoencoderKLWanVideo, _comfy_vae_config, _wan21_vae_config
 
