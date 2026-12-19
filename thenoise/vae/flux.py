@@ -17,6 +17,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from thenoise.utils.attention import single_head_attention
+from thenoise.utils.c2s import Spectrum
 from .fused import (
     FusedResnetMixin,
     fused_available,
@@ -27,6 +28,12 @@ from .fused import (
     strip_conv,
 )
 from thenoise.utils.loader import load_codec
+
+
+#: The fitted C2S spatial spectrum of this codec's canonical latents — the
+#: FLUX.1 AE stream, measured with scripts/c2s_fit_spectrum.py on 100 z-image
+#: generations (8087 rings; beta 95% CI [2.035, 2.094]).
+FLUX_VAE_SPECTRUM = Spectrum(A_sp=755.52, beta_sp=2.065)
 from thenoise.utils.safetensors import Signature
 from thenoise.utils.setup_logging import setup_logging
 

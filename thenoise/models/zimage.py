@@ -26,7 +26,9 @@ from thenoise.upscale import UpscalerSpec
 from thenoise.utils.lora_names import QKV
 from thenoise.utils.math import round_up
 from thenoise.utils.safetensors import Header
+from thenoise.utils.c2s import C2SSupport, C2SView
 from thenoise.vae import load_flux_vae
+from thenoise.vae.flux import FLUX_VAE_SPECTRUM
 
 logger = logging.getLogger(__name__)
 
@@ -137,10 +139,38 @@ class ZImageModel(PixelModel):
     ) -> torch.Tensor:
         # The DiT expects an F (frame) axis: [B, C, H, W] -> [B, C, 1, H, W].
         latents = latents.unsqueeze(2)
+        self._c2s_cond = cond
         self.dit.prepare_rope([latents[0]], [cond.cond[0]])
         if cond.null is not None:
             self.dit.prepare_rope([latents[0]], [cond.null[0]], key="_neg", clear=False)
         return latents
+
+    def c2s_support(self) -> C2SSupport:
+        # The walk tensor is the canonical latent — the DiT patchifies it
+        # itself — so the identity fit frame is exact and coarse grids divide
+        # the (2, 2) spatial patch. No temporal spectrum is fitted: the single
+        # frame stays locked at full resolution on the F axis.
+        return C2SSupport(FLUX_VAE_SPECTRUM, name="zimage",
+                          spatial_align=self.dit.patch_size)
+
+    def c2s_view(self, params: SamplingParams) -> C2SView:
+        """The walk carries a singleton frame axis the spectral ops would
+        mistake for the temporal one: the canvas is the 4D canonical latent.
+        """
+        sc = self.vae.spatial_compression
+        return C2SView((params.height // sc, params.width // sc),
+                       lambda x, grid: x.squeeze(2),
+                       lambda canvas: canvas.unsqueeze(2))
+
+    def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
+        # The rope tables are built once from the latent shape, so a coarse
+        # grid is a stale table for a different image block; both branches
+        # rebuild. Caption positions are untouched by the move, so nothing is
+        # cleared — the stores overwrite the image keys in place.
+        self.dit.prepare_rope([x[0]], [self._c2s_cond.cond[0]], clear=False)
+        if self._c2s_cond.null is not None:
+            self.dit.prepare_rope([x[0]], [self._c2s_cond.null[0]],
+                                  key="_neg", clear=False)
 
     def schedule(self, params: SamplingParams) -> list[Step]:
         dev = torch.device(self.device)
