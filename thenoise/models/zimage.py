@@ -148,10 +148,8 @@ class ZImageModel(PixelModel):
         return latents
 
     def c2s_support(self) -> C2SSupport:
-        # The walk tensor is the canonical latent — the DiT patchifies it
-        # itself — so the identity fit frame is exact and coarse grids divide
-        # the (2, 2) spatial patch. No temporal spectrum is fitted: the single
-        # frame stays locked at full resolution on the F axis.
+        # Measured on this codec's latents; no temporal fit, so the F axis
+        # stays locked.
         return C2SSupport(FLUX_VAE_SPECTRUM, name="zimage",
                           spatial_align=self.dit.patch_size)
 
@@ -165,10 +163,8 @@ class ZImageModel(PixelModel):
                        lambda canvas: canvas.unsqueeze(2))
 
     def on_c2s_grid(self, grid: tuple[int, ...], x: torch.Tensor) -> None:
-        # The rope tables are built once from the latent shape, so a coarse
-        # grid is a stale table for a different image block; both branches
-        # rebuild. Caption positions are untouched by the move, so nothing is
-        # cleared — the stores overwrite the image keys in place.
+        # Rope positions are built once from the latent shape, so a moved grid
+        # needs them rebuilt per branch; clear=False keeps the caption stores.
         self.dit.prepare_rope([x[0]], [self._c2s_cond.cond[0]], clear=False)
         if self._c2s_cond.null is not None:
             self.dit.prepare_rope([x[0]], [self._c2s_cond.null[0]],

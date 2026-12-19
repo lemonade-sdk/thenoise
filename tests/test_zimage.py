@@ -91,9 +91,8 @@ def test_zimage_view_bridges_the_singleton_frame_axis():
 
 
 def test_zimage_coarse_plan_closes_by_the_ladder_end():
-    """At the trained 1 MP point the fitted law opens a real coarse phase and
-    lands full-res with room to resolve — properties of the plan, not its
-    exact rungs."""
+    """At the trained 1 MP point the fitted law opens a coarse phase and lands
+    full-res before the ladder ends — properties, not exact rungs."""
     from thenoise.dit.zimage.sampling import SHIFT
     from thenoise.utils import c2s
 
@@ -132,9 +131,7 @@ def test_zimage_rebuilds_rope_when_the_grid_moves():
 
 
 def test_zimage_offers_the_coarse_phase():
-    """The phase must reach the offer list or the engine refuses to run it;
-    asserted on the offer list alone so a promotion to the defaults keeps
-    holding."""
+    """Asserted on the offer list, which survives a promotion to the defaults."""
     from thenoise.models.zimage import ZImageModel
     from thenoise.utils.optimizations import COARSE_PHASE
 

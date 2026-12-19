@@ -62,10 +62,8 @@ def test_decode_applies_the_affine_latent_transform(tiny_vae, monkeypatch):
 
 
 def test_encode_answers_the_mean_in_the_canonical_frame(tiny_vae):
-    """``encode_pixels_to_latents`` states ``scale * (mean - shift)`` over the
-    first half of ``conv_out``'s moments — and the affine cancels at the far
-    end: handing that canonical to ``decode_to_pixels`` delivers exactly the
-    mean onward to the decoder.
+    """The affine cancels at the far end: ``encode_pixels_to_latents``'s
+    canonical, handed to ``decode_to_pixels``, delivers the raw mean onward.
     """
     x = torch.zeros(1, 3, 32, 32)
     with torch.no_grad():
@@ -95,9 +93,8 @@ def test_dtype_and_device_follow_the_weights(tiny_vae):
 
 
 def _write_ae_checkpoint(tmp_path, vae):
-    """Write a checkpoint in the shipped ``ae.safetensors`` key layout: the decoder
-    side under ``decoder.``, the encoder's under ``encoder.``, and nothing else —
-    the released AE is exactly those two halves.
+    """A checkpoint in the shipped ``ae.safetensors`` key layout: decoder under
+    ``decoder.``, encoder under ``encoder.``, nothing else.
     """
     from safetensors.torch import save_file
 

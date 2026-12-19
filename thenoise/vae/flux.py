@@ -2,9 +2,7 @@
 #
 # The encoder follows black-forest-labs/flux ``src/flux/modules/autoencoder.py`` — the
 # implementation the checkpoint's own metadata names — including its right/bottom zero
-# pad before each stride-2 conv. Latent post-processing follows the Flux convention in
-# both directions: canonical = scale * (mean - shift), and
-# z = (latent / scaling_factor) + shift_factor before decoding.
+# pad before each stride-2 conv, and canonical = scale * (mean - shift).
 #
 # Copyright 2023 The HuggingFace Team. Licensed under the Apache-2.0 License.
 # Copyright 2024 Black Forest Labs. The Flux VAE is released under the Apache-2.0 License.
@@ -28,16 +26,15 @@ from .fused import (
     strip_conv,
 )
 from thenoise.utils.loader import load_codec
-
-
-#: The fitted C2S spatial spectrum of this codec's canonical latents — the
-#: FLUX.1 AE stream, measured with scripts/c2s_fit_spectrum.py on 100 z-image
-#: generations (8087 rings; beta 95% CI [2.035, 2.094]).
-FLUX_VAE_SPECTRUM = Spectrum(A_sp=755.52, beta_sp=2.065)
 from thenoise.utils.safetensors import Signature
 from thenoise.utils.setup_logging import setup_logging
 
 setup_logging()
+
+
+#: Fitted C2S spatial spectrum of this codec's canonical latents, measured
+#: with scripts/c2s_fit_spectrum.py on a z-image corpus.
+FLUX_VAE_SPECTRUM = Spectrum(A_sp=755.52, beta_sp=2.065)
 
 logger = logging.getLogger(__name__)
 
@@ -117,10 +114,9 @@ class _Attention(nn.Module):
 
 
 class _Downsample(nn.Module):
-    """Stride-2 conv fed by the zero pad the checkpoint was trained with (``downsample.conv``).
-
-    Torch convs cannot pad asymmetrically, and the trained convention pads right and
-    bottom; the windows that follow sample the grid that choice fixes.
+    """Stride-2 conv fed by the zero pad the checkpoint was trained with
+    (``downsample.conv``): torch convs cannot pad asymmetrically, hence the
+    explicit right/bottom pad.
     """
 
     def __init__(self, channels):
@@ -360,10 +356,10 @@ class AutoencoderKLFlux(nn.Module):
     def encode_pixels_to_latents(self, pixels: torch.Tensor) -> torch.Tensor:
         """Encode pixels ``[B, 3, H, W]`` in [-1, 1] -> canonical latent ``[B, C, h, w]``.
 
-        The canonical is the inverse of :meth:`decode_to_pixels`' pre-processing,
-        ``scale * (mean - shift)``; the mean, because the released AE has no
-        quantization convolutions and eval-mode encoding takes the first half of
-        the ``conv_out`` moments and samples nothing.
+        Takes the first half of the ``conv_out`` moments — the released AE has
+        no quantization convolutions and eval-mode encoding samples nothing —
+        and states ``scale * (mean - shift)``, the inverse of
+        :meth:`decode_to_pixels`' pre-processing.
         """
         moments = self.encoder(pixels.to(device=self.device, dtype=self.dtype))
         mean = moments.chunk(2, dim=1)[0]
@@ -396,8 +392,7 @@ def load_flux_vae(
         signature=FLUX_AE_SIGNATURE,
         construct=lambda header: AutoencoderKLFlux(),
         # The decoder is flattened into the model's root, so its keys lose the
-        # prefix; the encoder's tree already matches the file, which carries
-        # nothing else — and a key the tree cannot hold is reported, not hidden.
+        # prefix.
         state_map=lambda sd, vae: {
             (k[len("decoder."):] if k.startswith("decoder.") else k): v
             for k, v in sd.items()
