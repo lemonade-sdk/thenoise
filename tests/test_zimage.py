@@ -129,3 +129,13 @@ def test_zimage_rebuilds_rope_when_the_grid_moves():
     model._c2s_cond = SimpleNamespace(cond=torch.zeros(1, 4, 2560), null=None)
     model.on_c2s_grid((64, 64), torch.zeros(1, 16, 1, 64, 64))
     assert calls == [("", False, (16, 1, 64, 64))]
+
+
+def test_zimage_offers_the_coarse_phase():
+    """The phase must reach the offer list or the engine refuses to run it;
+    asserted on the offer list alone so a promotion to the defaults keeps
+    holding."""
+    from thenoise.models.zimage import ZImageModel
+    from thenoise.utils.optimizations import COARSE_PHASE
+
+    assert COARSE_PHASE in object.__new__(ZImageModel).optimizations_offered()
