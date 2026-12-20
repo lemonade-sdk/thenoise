@@ -81,9 +81,10 @@ def synchronize_device(device: Optional[Union[str, torch.device]]):
         torch.mps.synchronize()
 
 # torch._int_mm needs integer tensor cores (sm_75) on NVIDIA; Triton, and so
-# torch.compile, needs sm_70.
+# torch.compile, needs sm_70. Inductor compiles bf16 from sm_80 only.
 INT_MM_MIN_CAPABILITY = (7, 5)
 COMPILE_MIN_CAPABILITY = (7, 0)
+BF16_COMPILE_MIN_CAPABILITY = (8, 0)
 
 
 @torch.compiler.assume_constant_result
@@ -116,3 +117,13 @@ def compile_supported(device: Union[str, torch.device]) -> bool:
         return False
     cap = nvidia_capability(device)
     return not (cap is not None and cap < COMPILE_MIN_CAPABILITY)
+
+
+def bf16_compile_supported(device: Union[str, torch.device]) -> bool:
+    """False when ``device`` is an NVIDIA GPU for which Inductor skips every bf16 graph.
+
+    A skipped ``fullgraph=True`` block is not run eager as a whole: Dynamo goes on to its
+    callees one by one, under the same strictness, and the first generator raises.
+    """
+    cap = nvidia_capability(device)
+    return not (cap is not None and cap < BF16_COMPILE_MIN_CAPABILITY)

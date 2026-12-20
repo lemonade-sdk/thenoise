@@ -64,15 +64,18 @@ def _serve(args) -> None:
     uvicorn.run(app, host=settings.host, port=settings.port)
 
 
-def _eager_without_triton(device: str) -> None:
-    """Use the eager path (as ``TORCHDYNAMO_DISABLE=1``) when the selected GPU cannot compile.
+def _eager_without_triton(device: str, devices: str = "") -> None:
+    """Use the eager path (as ``TORCHDYNAMO_DISABLE=1``) when a selected GPU cannot compile.
 
+    The blocks run in bf16, so a GPU that cannot compile bf16 counts as one. ``devices`` is
+    the ``--devices`` text: one such card in the stack is enough, its blocks would fail.
     Read where ``torch.compile`` is applied, so it must be set before models are imported.
     """
     if "TORCHDYNAMO_DISABLE" in os.environ:
         return
-    from .utils.device import compile_supported
-    if not compile_supported(device):
+    from .multigpu import parse_devices
+    from .utils.device import bf16_compile_supported
+    if not all(bf16_compile_supported(one) for one in parse_devices(devices).devices or [device]):
         os.environ["TORCHDYNAMO_DISABLE"] = "1"
         logging.getLogger(__name__).info("GPU too old for torch.compile: running eager")
 
@@ -80,7 +83,7 @@ def _eager_without_triton(device: str) -> None:
 def main(argv=None) -> None:
     args = build_parser().parse_args(argv)
     if args.command in {"serve", "generate", "edit", "video", "mesh"}:
-        _eager_without_triton(args.device or "cuda")
+        _eager_without_triton(args.device or "cuda", getattr(args, "devices", None) or "")
     if args.command == "serve":
         _serve(args)
     elif args.command == "generate":

@@ -38,6 +38,36 @@ def test_int_mm_and_compile_support(monkeypatch):
     assert device.nvidia_capability("cuda") == (8, 9)
 
 
+@pytest.mark.parametrize("cap, supported", [((6, 1), False), ((7, 5), False), ((8, 0), True), ((8, 9), True)])
+def test_bf16_compiles_from_ampere(monkeypatch, cap, supported):
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda dev: cap)
+    assert device.bf16_compile_supported("cuda:0") is supported
+
+
+@pytest.mark.parametrize("main, stack, eager", [
+    ("cuda:0", "", True),                       # Turing alone
+    ("cuda:1", "", False),                      # Ampere alone
+    ("cuda", "cuda:1,cuda:0", True),            # the second card of the stack is the old one
+    ("cuda", "cuda:1@6, cuda:2", False),        # caps and blanks are not part of the name
+    ("cpu", "", False),
+])
+def test_a_card_without_bf16_compile_runs_eager(monkeypatch, main, stack, eager):
+    """Turing reaches Triton, but Inductor skips its bf16 graphs and a strict block raises."""
+    import os
+    from thenoise import __main__
+
+    caps = {0: (7, 5), 1: (8, 6), 2: (8, 9)}
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda dev: caps[dev.index or 0])
+    monkeypatch.setenv("TORCHDYNAMO_DISABLE", "")     # registers the restore of what is set below
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE")
+    __main__._eager_without_triton(main, stack)
+    assert (os.environ.get("TORCHDYNAMO_DISABLE") == "1") is eager
+
+
 def _long_bf16(seed=0, tokens=4096):
     g = torch.Generator().manual_seed(seed)
     shape = (1, 2, tokens, 64)
