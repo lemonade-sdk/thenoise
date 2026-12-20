@@ -834,7 +834,7 @@ class TestSparseAttention:
         assert plan.sink_blocks == (0, 1)
         assert plan.sink_q == (0, 1)
         assert plan.key_order_from == BLOCK
-        assert plan.order_refresh == 4
+        assert plan.order_refresh == ideogram_sparse.ORDER_REFRESH
 
         assert model._sol_plan(seq, 0.95) is None     # top of the ladder
 

@@ -61,7 +61,7 @@ $TorchVisionVer = if ($env:TORCHVISION_VER) { $env:TORCHVISION_VER } else { "0.2
 $TorchIndex = if ($env:TORCH_INDEX) { $env:TORCH_INDEX } else { "https://rc.repo.amd.com/rocm/whl-next/" }
 # ROCm fork wheel; rationale and gate: FORK.md in lemonade-sdk/comfy-kitchen.
 $ComfyWheel = if ($env:COMFY_KITCHEN_ROCM_WHEEL) { $env:COMFY_KITCHEN_ROCM_WHEEL } else {
-  "https://github.com/lemonade-sdk/comfy-kitchen/releases/download/tn3/comfy_kitchen-0.2.44+rocm10.3.0.tn3-cp312-abi3-win_amd64.whl"
+  "https://github.com/lemonade-sdk/comfy-kitchen/releases/download/tn4/comfy_kitchen-0.2.44+rocm10.3.0.tn4-cp312-abi3-win_amd64.whl"
 }
 
 $SP = "Lib\site-packages"

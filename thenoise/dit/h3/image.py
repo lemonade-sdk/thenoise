@@ -12,7 +12,7 @@ import torch
 
 from thenoise.dit.h3.layout import COND_TIMESTEP, Layout, pad_to_patch
 
-from thenoise.dit.h3.sparse import STILL_ORDER_REFRESH, STILL_WINDOW, sol_plan
+from thenoise.dit.h3.sparse import STILL_WINDOW, sol_plan
 from thenoise.dit.h3.trunk import FinalLayer, H3DiT, H3Params, _spans
 from thenoise.dit.kvcache import KVCache, cache_mode
 from thenoise.utils.dynamo import mark_token_axis
@@ -116,8 +116,7 @@ class H3ImageDiT(H3DiT):
         # every step.
         sol = sol_plan(layout=layout, tokens=h.shape[1], dtype=h.dtype, device=device,
                        head_dim=self.params.head_dim, sigma=sigma,
-                       sample_sigmas=sample_sigmas, window=STILL_WINDOW,
-                       order_refresh=STILL_ORDER_REFRESH)
+                       sample_sigmas=sample_sigmas, window=STILL_WINDOW)
         if kv is not None and mode == "fill":
             # The sparse kernel never writes the run's K/V buffers — only the
             # dense ``attend`` does.

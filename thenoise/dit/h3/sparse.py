@@ -24,7 +24,6 @@ TOKEN_AUG = 0
 WINDOW = (0.0, 1.0)
 STILL_WINDOW = (0.4, 1.0)
 ORDER_REFRESH = 2
-STILL_ORDER_REFRESH = 1
 
 
 def sol_sinks(layout, *, audio_rows_dense: bool = True
@@ -67,8 +66,7 @@ def window_sigmas(sample_sigmas: torch.Tensor,
 
 def sol_plan(*, layout, tokens: int, dtype: torch.dtype, head_dim: int, device,
              sigma: float, sample_sigmas: Optional[torch.Tensor],
-             window: Tuple[float, float] = WINDOW,
-             order_refresh: int = ORDER_REFRESH) -> Optional[SolAttention]:
+             window: Tuple[float, float] = WINDOW) -> Optional[SolAttention]:
     """This run's kernel arguments, or ``None`` to keep the step dense.
 
     The whole step takes one answer, decided outside the compiled blocks: a per-step
@@ -87,5 +85,5 @@ def sol_plan(*, layout, tokens: int, dtype: torch.dtype, head_dim: int, device,
                  device=device, dtype=dtype, head_dim=head_dim,
                  window=window_sigmas(sample_sigmas, window),
                  tau=TAU, topk_ratio=TOPK, token_aug=TOKEN_AUG,
-                 order_refresh=order_refresh,
+                 order_refresh=ORDER_REFRESH,
                  key_order_from=sinks[1] * BLOCK)

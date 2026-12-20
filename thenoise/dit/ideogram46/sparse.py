@@ -40,6 +40,9 @@ TAU = 0.0
 #: the few skipped blocks would save.
 DENSE_KEEP = 0.85
 
+#: How long one grouping may serve, in routed steps — the family-wide cadence.
+ORDER_REFRESH = 2
+
 
 def keep(sigma: float, grid: Tuple[int, int], spectrum: Spectrum) -> float:
     """The fraction of the target's tokens the law says a step at ``sigma`` needs.
@@ -75,4 +78,4 @@ def sol_plan(*, dense: bool, grid: Tuple[int, int], prefix_length: int,
     return route(tokens=prefix_length + grid[0] * grid[1], sigma=sigma,
                  sinks=sinks, dense_rows=sinks, device=device, dtype=dtype,
                  head_dim=head_dim, tau=TAU, topk_ratio=fraction,
-                 key_order_from=sinks[1] * BLOCK, order_refresh=4)
+                 key_order_from=sinks[1] * BLOCK, order_refresh=ORDER_REFRESH)
