@@ -31,9 +31,11 @@ DTYPES = (torch.bfloat16, torch.float16)
 #: chooses how much of it to ask for; an arm that regroups rows asks for none.
 TOKEN_AUG_MAX = 256
 
-#: Below this many tokens a call is not worth routing: dense is faster. Measured on
-#: gfx1151.
-MIN_TOKENS = 10240
+#: Below this many tokens a call is not worth routing: dense is faster, even
+#: with the grouped arm's replan folded in at the recipe's own cadence.
+#: Measured on gfx1151; rerun the ladder in ``bench-scripts/sol_attn_bench.py``
+#: if the planner's cost changes again.
+MIN_TOKENS = 8192
 
 
 @dataclass(frozen=True)

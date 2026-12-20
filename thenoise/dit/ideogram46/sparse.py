@@ -40,12 +40,6 @@ TAU = 0.0
 #: the few skipped blocks would save.
 DENSE_KEEP = 0.85
 
-#: The shortest sequence worth routing. The shared floor was measured on
-#: clip-length sequences, and 2 MP — the smallest canvas this model renders
-#: well — sits under it; the routed arm already beats the trunk's dense entry
-#: there (``scripts/sol_attn_bench.py``), so images keep a floor of their own.
-MIN_TOKENS = 4096
-
 
 def keep(sigma: float, grid: Tuple[int, int], spectrum: Spectrum) -> float:
     """The fraction of the target's tokens the law says a step at ``sigma`` needs.
@@ -81,4 +75,4 @@ def sol_plan(*, dense: bool, grid: Tuple[int, int], prefix_length: int,
     return route(tokens=prefix_length + grid[0] * grid[1], sigma=sigma,
                  sinks=sinks, dense_rows=sinks, device=device, dtype=dtype,
                  head_dim=head_dim, tau=TAU, topk_ratio=fraction,
-                 min_tokens=MIN_TOKENS, key_order_from=sinks[1] * BLOCK, order_refresh=4)
+                 key_order_from=sinks[1] * BLOCK, order_refresh=4)

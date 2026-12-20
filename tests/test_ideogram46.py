@@ -806,7 +806,7 @@ class TestSparseAttention:
         model = _adapter()
         monkeypatch.setattr(sol_module, "routing_unavailable",
                             lambda device, dtype, head_dim: None)
-        monkeypatch.setattr(ideogram_sparse, "MIN_TOKENS", 8)
+        monkeypatch.setattr(sol_module, "MIN_TOKENS", 8)
         set_run((SPARSE_ATTENTION,))
         cond = Conditioning(cond=torch.randn(1, 5, TINY["context_in_dim"]),
                             null=torch.randn(1, 9, TINY["context_in_dim"]))

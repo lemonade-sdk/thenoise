@@ -18,7 +18,7 @@ from thenoise.utils.optimizations import SPARSE_ATTENTION, allowed
 from thenoise.utils.sol_attention import BLOCK, SolAttention, prefix_sinks, route
 
 
-TAU = 1.3
+TAU = 0.0
 TOPK = 0.10
 TOKEN_AUG = 0
 #: Wide enough that the coarse phase's landing onto the full grid routes even

@@ -18,7 +18,7 @@ from thenoise.utils.sol_attention import (BLOCK, SolAttention, prefix_sinks,
                                           route)
 
 
-TAU = 1.3
+TAU = 0.0
 TOPK = 0.10
 TOKEN_AUG = 0
 WINDOW = (0.0, 1.0)
