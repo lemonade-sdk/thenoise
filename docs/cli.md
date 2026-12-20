@@ -29,7 +29,7 @@ DiT checkpoint.
 | `--lora-dir` | no | `<store>/thenoise/loras` | Directory containing LoRA `.safetensors` files |
 | `--device` | no | `cuda` | Inference device (ROCm aliases `cuda` → `hip`) |
 | `--optimizations` | `generate` / `edit` / `video` / `mesh` | the model's defaults | Comma-separated list of the lossy accelerations this run permits; see [Optimizations](#optimizations) |
-| `--devices` | no | — | `serve` / `generate` / `edit` / `video` / `mesh`: stack several GPUs for one model, e.g. `cuda:0,cuda:1`; see [Several GPUs](#several-gpus-for-one-model) |
+| `--devices` | no | — | `serve` / `generate` / `edit` / `video` / `mesh`: stack several GPUs for one model, e.g. `cuda:0,cuda:1`, or `auto`; see [Several GPUs](#several-gpus-for-one-model) |
 | `--place` | no | — | With `--devices`: where each component goes, e.g. `dit=split,text_encoder=cuda:1` |
 
 `serve` requires only `--dit`. Any further checkpoint is determined by the loaded
@@ -435,6 +435,9 @@ The first device is the primary: inputs, latents and the VAE live there.
 thenoise generate --devices cuda:0,cuda:1 --dit ... --vae ... --text-encoder ... --prompt "..."
 ```
 
+- `--devices auto` takes every visible GPU, the one with the most free memory first, and
+  splits a model only when its DiT does not fit on that one. An integrated GPU is left out
+  when there is another. `CUDA_VISIBLE_DEVICES` limits the choice.
 - By default every DiT is **split**: its blocks are dealt out so every device keeps the
   same free room — each device runs its own blocks' activations, the same size on each.
 - The text encoder goes on the primary when it fits beside its share of the DiT (it
