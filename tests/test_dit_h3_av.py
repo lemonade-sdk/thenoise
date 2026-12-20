@@ -6,6 +6,8 @@ since the two share every name but the audio pair.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import pytest
 import torch
 
@@ -504,3 +506,16 @@ def test_the_velocity_conversion_is_the_derivative_of_the_carry():
         own = (1.0 - sigma_audio) * x0 + sigma_audio * noise
         predicted = audio_velocity(noise - x0, own, sigma=sigma, shift=SHIFT)
         assert torch.allclose(predicted, finite, atol=1e-6)
+
+
+def test_a_block_on_another_device_brings_its_modulation_input_along(monkeypatch):
+    """The trunk calls ``block.adaln_proj`` itself, so a split DiT's wrapped ``forward`` never sees ``t_emb``."""
+    dit = _av_dit()
+    t_emb = torch.randn(2, dit.blocks[0].adaln_proj.linear.in_features)
+    rows = dit.blocks[0].adaln_proj(t_emb)
+    monkeypatch.setattr(torch, "autocast", lambda **kwargs: nullcontext())  # it does not know "meta"
+    moved = dit.blocks[1].to("meta").adaln_proj(t_emb)
+
+    assert all(r.device.type == "cpu" for r in rows)
+    assert [r.shape for r in moved] == [r.shape for r in rows]
+    assert all(r.device.type == "meta" for r in moved)
