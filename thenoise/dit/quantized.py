@@ -37,7 +37,7 @@ try:  # older comfy_kitchen builds lack the multi-weight INT8 op
 except ImportError:  # pragma: no cover - depends on the installed comfy_kitchen
     int8_linear_multi = int8_linear_multi_fuses = int8_linear_multi_operands = None
 
-from thenoise.utils.device import int_mm_supported
+from thenoise.utils.device import int8_float32_preferred, int_mm_supported
 from thenoise.utils.layout import LAYOUT_PENALTY, has_padded_store, weight_padded
 from thenoise.utils.loader import restore_quantized_layer
 from thenoise.utils.lora import Dense, Factors, Kron, LowRank, LoraMode
@@ -186,6 +186,29 @@ def pitch_padded(x: torch.Tensor, weight: Optional[torch.Tensor] = None) -> torc
     wide = torch.empty((*x.shape[:-1], x.shape[-1] + pad), dtype=x.dtype, device=x.device)
     wide[..., :x.shape[-1]] = x
     return wide[..., :x.shape[-1]]
+
+
+def _int8_linear_float32(x: torch.Tensor, weight: QuantizedTensor,
+                         bias: Optional[torch.Tensor]) -> torch.Tensor:
+    """``x @ weight.T + bias`` for an INT8 weight, in float32, result in ``x``'s dtype.
+
+    A ConvRot weight is stored as ``Q H`` (rotated in groups of ``convrot_groupsize``), so
+    ``x (Q H)^T = (x H) Q^T``: the few rows of ``x`` are rotated instead of un-rotating the
+    whole weight for every product. The per-row scale multiplies the result.
+    """
+    params = weight.params
+    q, scale = TensorWiseINT8Layout.get_plain_tensors(weight)
+    x32 = x.float()
+    if getattr(params, "convrot", False):
+        from comfy_kitchen.tensor.int8_utils import _build_hadamard
+
+        group = params.convrot_groupsize
+        h = _build_hadamard(group, device=x32.device, dtype=torch.float32)
+        x32 = (x32.reshape(-1, x32.shape[-1] // group, group) @ h).reshape(x32.shape)
+    y = F.linear(x32, q.float()) * scale.float().reshape(-1)
+    if bias is not None:
+        y = y + bias.float()
+    return y.to(x.dtype)
 
 
 class QuantizedLinear(nn.Module):
@@ -396,6 +419,10 @@ class QuantizedLinear(nn.Module):
         under ``torch.compile`` rather than building the wrong graph.
         """
         params = weight.params
+        if (weight.layout_cls is TensorWiseINT8Layout and int8_float32_preferred(x.device)
+                and not getattr(params, "transposed", False)):
+            # No VNNI: ``torch._int_mm`` has no fast path on this processor, float32 does.
+            return _int8_linear_float32(x, weight, bias)
         if weight.layout_cls is TensorWiseINT8Layout and not int_mm_supported(x.device):
             # The INT8 eager handler re-enters _int_mm below sm_75 unless we dequantize.
             # W4A8 eager does not use _int_mm and needs no escape hatch.

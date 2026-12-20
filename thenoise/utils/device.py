@@ -1,5 +1,6 @@
 """Device helpers that are agnostic to the active backend (CUDA/ROCm, XPU, MPS)."""
 from typing import Optional, Union
+import functools
 import gc
 import os
 import torch
@@ -99,6 +100,22 @@ def int_mm_supported(device: torch.device) -> bool:
     """Whether to keep the existing INT8 path; only older NVIDIA needs a fallback."""
     cap = nvidia_capability(device)
     return not (cap is not None and cap < INT_MM_MIN_CAPABILITY)
+
+
+@functools.lru_cache(maxsize=1)
+def cpu_has_vnni() -> bool:
+    """Whether the processor has AVX-512 VNNI, which ``torch._int_mm`` needs for its fast path on x86.
+
+    Where torch does not say (another architecture, an older build) the answer is True: the present path stays.
+    """
+    capabilities = getattr(torch.cpu, "get_capabilities", dict)()
+    return bool(capabilities.get("avx512_vnni", True))
+
+
+@torch.compiler.assume_constant_result
+def int8_float32_preferred(device: Union[str, torch.device]) -> bool:
+    """Whether an INT8 product on ``device`` should run in float32: a processor without VNNI."""
+    return torch.device(device).type == "cpu" and not cpu_has_vnni()
 
 
 def _compilation_requested() -> bool:
