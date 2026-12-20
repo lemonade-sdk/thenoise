@@ -199,13 +199,15 @@ def _int8_linear_float32(x: torch.Tensor, weight: QuantizedTensor,
     params = weight.params
     q, scale = TensorWiseINT8Layout.get_plain_tensors(weight)
     x32 = x.float()
-    if getattr(params, "convrot", False):
-        from comfy_kitchen.tensor.int8_utils import _build_hadamard
+    # Autocast would round both products down to its own dtype again.
+    with torch.autocast(device_type=x.device.type, enabled=False):
+        if getattr(params, "convrot", False):
+            from comfy_kitchen.tensor.int8_utils import _build_hadamard
 
-        group = params.convrot_groupsize
-        h = _build_hadamard(group, device=x32.device, dtype=torch.float32)
-        x32 = (x32.reshape(-1, x32.shape[-1] // group, group) @ h).reshape(x32.shape)
-    y = F.linear(x32, q.float()) * scale.float().reshape(-1)
+            group = params.convrot_groupsize
+            h = _build_hadamard(group, device=x32.device, dtype=torch.float32)
+            x32 = (x32.reshape(-1, x32.shape[-1] // group, group) @ h).reshape(x32.shape)
+        y = F.linear(x32, q.float()) * scale.float().reshape(-1)
     if bias is not None:
         y = y + bias.float()
     return y.to(x.dtype)

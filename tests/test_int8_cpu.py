@@ -133,6 +133,18 @@ def test_the_weight_is_not_dequantized_and_the_result_is_exact(no_vnni, monkeypa
 
 
 @pytest.mark.parametrize("convrot", [True, False])
+def test_autocast_does_not_round_the_product(no_vnni, convrot):
+    layer = _layer(convrot, bias=False)
+    x = torch.randn(5, IN)
+    ref = _exact(layer, x)
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        out = layer(x)
+
+    assert out.dtype == torch.float32
+    assert (out - ref).abs().max() <= ref.abs().max() * 1e-5
+
+
+@pytest.mark.parametrize("convrot", [True, False])
 @pytest.mark.parametrize("bias", [True, False])
 def test_it_agrees_with_the_old_path_within_bf16_rounding(no_vnni, convrot, bias):
     layer = _layer(convrot, bias)
