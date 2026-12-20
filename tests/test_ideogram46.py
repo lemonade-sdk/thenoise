@@ -830,10 +830,11 @@ class TestSparseAttention:
         assert plan.topk_ratio == sol_keep(0.3, seq.grid,
                                            model.c2s_support().spectrum)
         # The conditioning prefix is exact KV for every query and attends
-        # dense itself; the rows are not reordered, so nothing can move.
+        # dense itself; grouping starts after it.
         assert plan.sink_blocks == (0, 1)
         assert plan.sink_q == (0, 1)
-        assert plan.key_order_from is None
+        assert plan.key_order_from == BLOCK
+        assert plan.order_refresh == 4
 
         assert model._sol_plan(seq, 0.95) is None     # top of the ladder
 

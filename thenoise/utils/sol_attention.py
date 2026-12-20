@@ -187,10 +187,10 @@ class OrderCache:
     A row order is a heuristic tile, not a correctness invariant: the kernel takes any
     permutation and returns the output in the caller's row order, so a stale grouping
     changes only which tokens share a key block, never what the attention computes. That is
-    what makes reuse legal. What makes it worth having: the planner costs roughly the same
-    per call however long the sequence, while the routed win is quadratic -- the intercept
-    alone can price a routed run above its dense one, which is how a grouped arm that beat
-    its threshold arm in a kernel sweep lost to it end to end.
+    what makes reuse legal. What makes it worth having: the planner grows roughly
+    linearly in heads and sequence while the routed win grows quadratically, so the
+    cadence turns the planner into a rounding term on long runs and grouping stays
+    a quality decision.
 
     A flow schedule descends, so a sigma that fails to descend says the run changed and the
     grouping is dropped rather than carried across generations. A recipe that refuses
