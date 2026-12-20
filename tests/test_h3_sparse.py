@@ -19,7 +19,7 @@ import thenoise.dit.h3.trunk as trunk
 import thenoise.utils.sol_attention as sol
 from test_dit_h3_av import _av_dit, _av_layout, _run
 from thenoise.dit.h3.layout import Layout
-from thenoise.dit.h3.sparse import (ORDER_REFRESH, STILL_ORDER_REFRESH, STILL_WINDOW, TAU,
+from thenoise.dit.h3.sparse import (ORDER_REFRESH, STILL_WINDOW, TAU,
                                     TOKEN_AUG, TOPK, WINDOW, SolAttention, sol_plan,
                                     sol_sinks, window_sigmas)
 from thenoise.utils.optimizations import SPARSE_ATTENTION, set_run
@@ -400,9 +400,9 @@ def test_a_plan_carries_the_identity_the_cache_keys_on(kernel_present):
     assert plan.order_refresh == ORDER_REFRESH
 
 
-def test_a_still_run_asks_its_plan_for_no_grouping_reuse(monkeypatch):
-    """Cross-step reuse of a grouping was measured on still captures and died there, so
-    the still trunk's call -- not just the constant -- must say replan-every-call.
+def test_a_still_run_shares_the_family_cadence(monkeypatch):
+    """The still trunk takes the family's ``ORDER_REFRESH`` and overrides only its
+    window; a cadence of its own would need to come back through the call site.
     """
     import thenoise.dit.h3.image as h3_image
     from test_dit_h3_image import _tiny_dit, _forward
@@ -414,7 +414,7 @@ def test_a_still_run_asks_its_plan_for_no_grouping_reuse(monkeypatch):
              torch.randn(1, 5, dit.params.hidden_size), Layout.image(5, 6, 6),
              sample_sigmas=torch.tensor([1.0, 0.5, 0.0]))
     assert seen["window"] == STILL_WINDOW
-    assert seen["order_refresh"] == STILL_ORDER_REFRESH == 1
+    assert "order_refresh" not in seen
 
 
 def test_a_grouping_serves_exactly_refresh_steps():

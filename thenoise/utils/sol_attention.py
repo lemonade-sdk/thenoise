@@ -31,9 +31,11 @@ DTYPES = (torch.bfloat16, torch.float16)
 #: chooses how much of it to ask for; an arm that regroups rows asks for none.
 TOKEN_AUG_MAX = 256
 
-#: Below this many tokens a call is not worth routing: dense is faster. Measured on
-#: gfx1151.
-MIN_TOKENS = 10240
+#: Below this many tokens a call is not worth routing: dense is faster, even
+#: with the grouped arm's replan folded in at the recipe's own cadence.
+#: Measured on gfx1151; rerun the ladder in ``bench-scripts/sol_attn_bench.py``
+#: if the planner's cost changes again.
+MIN_TOKENS = 8192
 
 
 @dataclass(frozen=True)
@@ -187,10 +189,10 @@ class OrderCache:
     A row order is a heuristic tile, not a correctness invariant: the kernel takes any
     permutation and returns the output in the caller's row order, so a stale grouping
     changes only which tokens share a key block, never what the attention computes. That is
-    what makes reuse legal. What makes it worth having: the planner costs roughly the same
-    per call however long the sequence, while the routed win is quadratic -- the intercept
-    alone can price a routed run above its dense one, which is how a grouped arm that beat
-    its threshold arm in a kernel sweep lost to it end to end.
+    what makes reuse legal. What makes it worth having: the planner grows roughly
+    linearly in heads and sequence while the routed win grows quadratically, so the
+    cadence turns the planner into a rounding term on long runs and grouping stays
+    a quality decision.
 
     A flow schedule descends, so a sigma that fails to descend says the run changed and the
     grouping is dropped rather than carried across generations. A recipe that refuses

@@ -185,7 +185,7 @@ install_comfy_kitchen() {
   if [ "$backend" = rocm ]; then
     echo "Installing comfy-kitchen (ROCm fork wheel) ..."
     uv pip install --python "$VENV_DIR/bin/python" \
-      "${COMFY_KITCHEN_ROCM_WHEEL:-https://github.com/lemonade-sdk/comfy-kitchen/releases/download/tn3/comfy_kitchen-0.2.44+rocm10.3.0.tn3-cp312-abi3-linux_x86_64.whl}"
+      "${COMFY_KITCHEN_ROCM_WHEEL:-https://github.com/lemonade-sdk/comfy-kitchen/releases/download/tn4/comfy_kitchen-0.2.44+rocm10.3.0.tn4-cp312-abi3-linux_x86_64.whl}"
   else
     uv pip install --python "$VENV_DIR/bin/python" \
       "comfy-kitchen==${COMFY_KITCHEN_VER:-0.2.44}"

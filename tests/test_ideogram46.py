@@ -806,7 +806,7 @@ class TestSparseAttention:
         model = _adapter()
         monkeypatch.setattr(sol_module, "routing_unavailable",
                             lambda device, dtype, head_dim: None)
-        monkeypatch.setattr(ideogram_sparse, "MIN_TOKENS", 8)
+        monkeypatch.setattr(sol_module, "MIN_TOKENS", 8)
         set_run((SPARSE_ATTENTION,))
         cond = Conditioning(cond=torch.randn(1, 5, TINY["context_in_dim"]),
                             null=torch.randn(1, 9, TINY["context_in_dim"]))
@@ -830,10 +830,11 @@ class TestSparseAttention:
         assert plan.topk_ratio == sol_keep(0.3, seq.grid,
                                            model.c2s_support().spectrum)
         # The conditioning prefix is exact KV for every query and attends
-        # dense itself; the rows are not reordered, so nothing can move.
+        # dense itself; grouping starts after it.
         assert plan.sink_blocks == (0, 1)
         assert plan.sink_q == (0, 1)
-        assert plan.key_order_from is None
+        assert plan.key_order_from == BLOCK
+        assert plan.order_refresh == ideogram_sparse.ORDER_REFRESH
 
         assert model._sol_plan(seq, 0.95) is None     # top of the ladder
 
