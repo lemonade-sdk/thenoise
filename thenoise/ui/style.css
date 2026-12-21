@@ -793,6 +793,10 @@ body {
   background: var(--accent-soft);
 }
 
+.loaded-tag {
+  margin-left: auto;
+}
+
 .stage-action.wide {
   padding-inline: .8rem;
 }

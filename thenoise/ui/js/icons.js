@@ -21,6 +21,7 @@ const LUCIDE = {
   'play': `<polygon points="6 3 20 12 6 21 6 3" />`,
   'square': `<rect width="18" height="18" x="3" y="3" rx="2" />`,
   'search': `<circle cx="11" cy="11" r="8" /> <path d="m21 21-4.3-4.3" />`,
+  'history': `<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" />`,
   'rotate-cw': `<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" />`,
   'eject': `<path d="M12 16h.01" /> <path d="M2 17.5a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2L12 5 2 17.5Z" />`,
   'arrow-left-right': `<path d="M8 3 4 7l4 4" /> <path d="M4 7h16" /> <path d="m16 21 4-4-4-4" /> <path d="M20 17H4" />`,

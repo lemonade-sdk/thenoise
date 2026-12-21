@@ -23,6 +23,7 @@ let cancelSent = false;
 let lastState = null;
 let modelQuery = '';
 const modelMediums = new Set();
+let modelRecentlyLoaded = false;
 
 function fmtBytes(n) {
   if (!(n > 0)) return '0 B';
@@ -114,11 +115,15 @@ function modelWords(entry) {
           ...(entry.labels || [])].join(' ').toLowerCase();
 }
 
-function modelRows(index) {
+function modelRows(index, lastLoads) {
   const words = modelQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rank = new Map(lastLoads.map((one, i) => [one, i]));
   const here = index.models.filter(one => (!modelMediums.size || modelMediums.has(one.medium))
-    && (!words.length || words.every(word => modelWords(one).includes(word))));
-  return here.sort((a, b) => Number(b.downloaded) - Number(a.downloaded)
+    && (!words.length || words.every(word => modelWords(one).includes(word)))
+    && (!modelRecentlyLoaded || rank.has(one.full_name)));
+  return here.sort((a, b) => (modelRecentlyLoaded
+      ? rank.get(a.full_name) - rank.get(b.full_name) : 0)
+    || Number(b.downloaded) - Number(a.downloaded)
     || a.name.localeCompare(b.name));
 }
 
@@ -127,7 +132,7 @@ function renderMediumTags(index) {
   for (const one of (index ? index.models : [])) {
     counts[one.medium] = (counts[one.medium] || 0) + 1;
   }
-  for (const btn of document.querySelectorAll('#model_tags .medium-tag')) {
+  for (const btn of document.querySelectorAll('#model_tags .medium-tag[data-medium]')) {
     const medium = btn.dataset.medium;
     btn.classList.toggle('on', modelMediums.has(medium));
     btn.setAttribute('aria-pressed', String(modelMediums.has(medium)));
@@ -200,9 +205,15 @@ function renderPanel() {
     $('model_note').textContent = 'reading the recipes…';
     return;
   }
-  const rows = modelRows(modelsSeen);
+  const lastLoads = recentKept();
+  const rows = modelRows(modelsSeen, lastLoads);
   for (const entry of rows) list.appendChild(modelRow(entry));
   renderMediumTags(modelsSeen);
+  const chip = $('model_recently_loaded');
+  chip.classList.toggle('on', modelRecentlyLoaded);
+  chip.setAttribute('aria-pressed', String(modelRecentlyLoaded));
+  chip.querySelector('.medium-count').textContent =
+    modelsSeen.models.filter(one => lastLoads.includes(one.full_name)).length;
   $('model_note').textContent = recipeCount(modelsSeen.models.length, rows.length);
 }
 
@@ -457,7 +468,7 @@ $('model_cancel').addEventListener('click', () => {
   swapNote('', 'stopping');
   cancelJob({ id: swappingJob }, $('model_cancel'));
 });
-for (const btn of document.querySelectorAll('#model_tags .medium-tag')) {
+for (const btn of document.querySelectorAll('#model_tags .medium-tag[data-medium]')) {
   btn.addEventListener('click', () => {
     const medium = btn.dataset.medium;
     if (modelMediums.has(medium)) modelMediums.delete(medium);
@@ -465,6 +476,10 @@ for (const btn of document.querySelectorAll('#model_tags .medium-tag')) {
     renderPanel();
   });
 }
+$('model_recently_loaded').addEventListener('click', () => {
+  modelRecentlyLoaded = !modelRecentlyLoaded;
+  renderPanel();
+});
 $('model_search').addEventListener('input', e => {
   modelQuery = e.target.value;
   renderPanel();
