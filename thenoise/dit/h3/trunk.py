@@ -166,7 +166,9 @@ class AdalnProj(nn.Module):
                                  out_dtype=out_dtype)
 
     def forward(self, t_emb: torch.Tensor) -> Tuple[torch.Tensor, ...]:
-        x = self.linear(t_emb)
+        # The trunk calls a block's projection before the block itself, so on a split DiT
+        # nothing has brought ``t_emb`` to the block's device yet.
+        x = self.linear(t_emb.to(self.linear.weight.device))
         x = x.view(-1, self.expand * self.hidden)
         return x.chunk(self.expand, dim=-1)
 
