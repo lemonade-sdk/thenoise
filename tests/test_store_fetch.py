@@ -6,6 +6,7 @@ stand-in writes the real cache layout — so ``resolve`` stays the code under te
 from __future__ import annotations
 
 import os
+import threading
 from argparse import Namespace
 from pathlib import Path
 
@@ -195,6 +196,51 @@ def test_raising_from_the_progress_sink_cancels_that_file(components, store):
     assert resolve(components["main"], root) is None
     scratch = list((root / "models--org--repo" / "blobs").glob("*.incomplete"))
     assert scratch, "the aborted transfer should have left its scratch file"
+
+
+def test_a_raise_on_the_reporters_thread_buys_an_abort(components):
+    """Xet reports progress on its own thread, where a raise aborts nothing: from there
+    the bar trades the raise for the abort and goes quiet."""
+    heard = []
+
+    def cancelled(done, total, one):
+        raise KeyboardInterrupt
+
+    bar = hub_module._bar(cancelled, components["main"], show=False,
+                          cancel=lambda: heard.append(True))(total=100)
+    outcome = []
+
+    def report():
+        try:
+            bar.update(40)
+        except BaseException as problem:
+            outcome.append(problem)
+
+    reporter = threading.Thread(target=report)
+    reporter.start()
+    reporter.join(5)
+    assert outcome == [], "the reporting thread should not die on the raise"
+    assert heard == [True]
+
+    bar.update(10)
+    assert heard == [True], "once asked, the bar stops relaying and re-asking"
+
+
+def test_the_watch_stops_the_transfer_only_while_it_lives(monkeypatch):
+    pulled = []
+    monkeypatch.setattr(hub_module, "abort_xet_session", lambda: pulled.append(True))
+
+    finished = hub_module._AbortWatch()
+    finished.start()
+    finished.finish()
+    finished.join(5)
+    assert pulled == [], "a transfer that finished on its own needs nothing aborted"
+
+    canceled = hub_module._AbortWatch()
+    canceled.start()
+    canceled.cancel()
+    canceled.join(5)
+    assert pulled == [True], "a canceled transfer is stopped by aborting the session"
 
 
 def test_a_full_store_is_refused_before_anything_is_written(components, store, monkeypatch):

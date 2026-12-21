@@ -1,5 +1,4 @@
 
-const MESH_VIEWED_FORMATS = ['glb', 'obj', 'stl'];
 const MESH_FOV = 0.8;
 const MESH_REST = {yaw: 0.7, pitch: 0.28};
 const MESH_TILT = 1.45;

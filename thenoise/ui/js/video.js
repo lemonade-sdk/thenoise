@@ -10,15 +10,10 @@ registerRun('video', {
   name: (prefix, meta) =>
     `thenoise_video_${seedName(meta, 'x')}.${(meta || {}).output_format || 'webm'}`,
   show: (prefix, url, blob, meta) => showClip(prefix, url, meta),
-  select: (prefix, item) => {
-    applySettings(prefix, item.meta);
-    showClip(prefix, item.url, item.meta);
-  },
+  select: (prefix, item) => showClip(prefix, item.url, item.meta),
 });
 
-/* What a browser will not show, said plainly. The lossless master is a file to take away and open
-   elsewhere — it is not a failure of the run — and a player that stays black with no word on it
-   reads as a broken generation. The download beside it works either way. */
+/* What no browser will show: a file to take away, not a preview. */
 const UNPLAYABLE = {mkv: 'A browser cannot play Matroska'};
 const NO_PLAY = '. Take it with Download below to view or edit it.';
 
@@ -28,7 +23,13 @@ function showClip(prefix, url, meta) {
   showResult(prefix + 'media', prefix + 'placeholder', url);
   const words = clipWords(meta);
   sayInClip(prefix, words);
-  if (!words) $(prefix + 'media').play().catch(() => {});
+  if (words) return;
+  const media = $(prefix + 'media');
+  /* Autoplay can reject the unmuted play long after the click; muted is always allowed. */
+  media.play().catch(() => {
+    media.muted = true;
+    media.play().catch(() => {});
+  });
 }
 
 function sayInClip(prefix, words) {
@@ -40,8 +41,7 @@ function sayInClip(prefix, words) {
   media.style.display = words ? 'none' : 'block';
 }
 
-/* A container this list has never heard of is refused by the element itself, and says so then —
-   but not over an explanation already on screen, which knows what the file is. */
+/* An unknown container is refused by the element itself, unless a note already explains it. */
 $(FLOWS.video.prefix + 'media').addEventListener('error', () => {
   if (!$(FLOWS.video.prefix + 'media_note').textContent) {
     sayInClip(FLOWS.video.prefix, 'A browser cannot play this file');

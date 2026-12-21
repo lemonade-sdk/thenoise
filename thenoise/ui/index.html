@@ -166,6 +166,9 @@
     <div class="actions">
       <button class="dl ctrl" id="cm_download" disabled title="Download PNG" data-icon="download"> Download</button>
       <button class="info ctrl" id="cm_info_btn" disabled title="Extraction info" aria-label="Extraction info" data-icon="info"></button>
+      <button class="ctrl hidden" id="cm_edit" disabled
+        title="Open the form this map was sent to" aria-label="Open the form this map was sent to"
+        data-icon="image-plus"> Edit</button>
     </div>
   </div>
 
@@ -203,14 +206,15 @@
       </div>
     </div>
 
-    <div class="model-swap job-progress hidden" id="model_swap">
-      <div class="job-line">
-        <span class="timer" id="model_timer"><span class="dot"></span></span>
-        <span class="job-progress-label" id="model_progress_label"></span>
-        <button class="btn small cancel" id="model_cancel" disabled>Cancel</button>
+    <div class="model-swap hidden" id="model_swap">
+      <div class="job-progress" id="model_progress">
+        <div class="job-line">
+          <span class="job-progress-label" id="model_progress_label"></span>
+          <button class="btn small cancel" id="model_cancel" disabled>Cancel</button>
+        </div>
+        <div class="job-track"><div class="job-bar" id="model_bar"></div></div>
       </div>
-      <div class="job-track"><div class="job-bar" id="model_bar"></div></div>
-      <span class="hint" id="model_timer_text"></span>
+      <span class="hint hidden" id="model_timer_text"></span>
     </div>
 
     <div class="model-tags" id="model_tags">
@@ -225,6 +229,11 @@
       <button class="medium-tag ctrl" data-medium="mesh" aria-pressed="true">
         <span class="medium-icon" data-icon="shapes" aria-hidden="true"></span>
         <span>mesh <span class="medium-count"></span></span>
+      </button>
+      <button class="medium-tag ctrl loaded-tag" id="model_recently_loaded" aria-pressed="false"
+              title="the models this browser loaded, newest first">
+        <span class="medium-icon" data-icon="history" aria-hidden="true"></span>
+        <span>recently loaded <span class="medium-count"></span></span>
       </button>
     </div>
 
@@ -247,6 +256,14 @@
       <button class="modal-close" id="info_modal_close" title="Close" aria-label="Close" data-icon="x"></button>
     </div>
     <dl class="info-grid" id="info_modal_grid"></dl>
+    <div class="info-prompt hidden" id="info_modal_prompt">
+      <span class="info-cap">Prompt</span>
+      <p id="info_modal_prompt_text"></p>
+    </div>
+    <div class="info-foot hidden" id="info_modal_foot">
+      <button class="ctrl info-use" id="info_modal_use" data-icon="copy">
+        <span id="info_modal_use_word">Use prompt, seed &amp; size</span></button>
+    </div>
   </div>
 </div>
 

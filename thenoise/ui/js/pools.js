@@ -1,23 +1,21 @@
-/* Filling a pool: one button per pane.
-
- The click sends no variant, which is what the bare command does — the manifest's defaults,
- the one set whose size the manifest states. A fill started elsewhere is adopted, so a
- `models download` in another shell does not leave the pane idle while the bytes move.
-*/
-
 const FILL_STAGES = { queued: 'in line', downloading: 'fetching' };
+
+/* A slash between two sizes reads as a fraction; this line is asked for the wait, and
+   says the stage alone while nothing has moved. */
+const fillSaid = (p, step, of, stage) => of ? `${stage} ${step} of ${of}` : stage;
 
 const FILL_PANES = {
   controlmaps: {
     prefix: 'cm_',
     progress: { root: 'cm_fill_progress', label: 'cm_fill_label', bar: 'cm_fill_bar',
-                fmt: fmtBytes, labels: FILL_STAGES },
+                fmt: fmtBytes, labels: FILL_STAGES, format: fillSaid },
     reload: () => loadControlmaps(),
   },
   upscalers: {
     prefix: 'upscaler_',
     progress: { root: 'upscaler_fill_progress', label: 'upscaler_fill_label',
-                bar: 'upscaler_fill_bar', labels: FILL_STAGES, fmt: fmtBytes },
+                bar: 'upscaler_fill_bar', labels: FILL_STAGES, fmt: fmtBytes,
+                format: fillSaid },
     reload: () => loadUpscalers(),
   },
 };
@@ -39,8 +37,7 @@ function paintFill(name, body) {
   const offers = fillSeen[name].fetchable || [];
   const missing = offers.filter(one => one.default && !one.present);
   const row = $(prefix + 'fill_row');
-  /* Nothing to bring, nothing to show: a count with no way of raising it is a tease, and the
-     entries outside the defaults are fetched by name on the server. */
+  /* Nothing to bring, nothing to show: a count with no way of raising it is a tease. */
   row.classList.toggle('hidden', !missing.length);
   if (!missing.length) return;
 

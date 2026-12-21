@@ -5,7 +5,7 @@ module.exports = (MEDIUM) => {
 /* One answer per medium, with the capabilities that make its options appear. */
 const HEALTH = {
   image: {model_state: 'loaded', engine: 'an-image-engine', medium: 'image',
-          recipe: 'builtin.image', pixel_channels: 3, models: [{name: 'image-a'}],
+          recipe: 'builtin.image', pixel_channels: 3, models: ['image-a'],
           samplers: ['euler', 'dpmpp_2m'], defaults: {steps: 28, width: 1024, height: 1024},
           capabilities: {image: {i2i: true},
                          /* The latent pass this model can run right now — what the model half of
@@ -15,7 +15,7 @@ const HEALTH = {
                          optimizations_supported: ['int8_attention', 'sparse_attention'],
                          optimizations_default: ['int8_attention']}},
   video: {model_state: 'loaded', engine: 'a-video-engine', medium: 'video',
-          recipe: 'builtin.video', pixel_channels: 3, models: [{name: 'video-a'}],
+          recipe: 'builtin.video', pixel_channels: 3, models: ['video-a'],
           samplers: ['euler'],
           defaults: {steps: 50, width: 1280, height: 720, fps: 24, frames: 81, duration: 3.375,
                      optimizations: ['sparse_attention']},
@@ -24,13 +24,13 @@ const HEALTH = {
                          optimizations_supported: ['int8_attention', 'sparse_attention'],
                          optimizations_default: ['int8_attention', 'sparse_attention']}},
   other: {model_state: 'loaded', engine: 'another-image-engine', medium: 'image',
-          recipe: 'builtin.image-other', pixel_channels: 3, models: [{name: 'image-b'}],
+          recipe: 'builtin.image-other', pixel_channels: 3, models: ['image-b'],
           samplers: ['euler'], defaults: {steps: 40},
           capabilities: {image: {}, optimizations_supported: []}},
   /* No `upscale`: this one would have to fetch a pass before running it, so the card's model half
      and the video stage's action are not offered. */
   mesh: {model_state: 'loaded', engine: 'a-shape-engine', medium: 'mesh',
-         recipe: 'builtin.mesh', pixel_channels: 3, models: [{name: 'mesh-a'}],
+         recipe: 'builtin.mesh', pixel_channels: 3, models: ['mesh-a'],
          defaults: {steps: 30, seed: 42},
          capabilities: {mesh: {i2d: true, mv2d: 1},
                         mesh_fields: {latents: {default: 4096, min: 256, max: 16384},

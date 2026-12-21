@@ -21,6 +21,7 @@ const LUCIDE = {
   'play': `<polygon points="6 3 20 12 6 21 6 3" />`,
   'square': `<rect width="18" height="18" x="3" y="3" rx="2" />`,
   'search': `<circle cx="11" cy="11" r="8" /> <path d="m21 21-4.3-4.3" />`,
+  'history': `<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" />`,
   'rotate-cw': `<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" />`,
   'eject': `<path d="M12 16h.01" /> <path d="M2 17.5a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2L12 5 2 17.5Z" />`,
   'arrow-left-right': `<path d="M8 3 4 7l4 4" /> <path d="M4 7h16" /> <path d="m16 21 4-4-4-4" /> <path d="M20 17H4" />`,
@@ -28,13 +29,11 @@ const LUCIDE = {
   'moon': `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />`,
   'panel-left': `<rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M9 3v18" />`,
   'panel-right': `<rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M15 3v18" />`,
+  'copy': `<rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />`,
 };
 
-/* `icon('image')`, or `icon('image', 'big')` — colour comes from currentColor, so a button
-   styles it like its text. Paths are lucide-static v0.469.0 (ISC), in-tree for the same
-   reason as everything else here: the page renders with no network. Stroke is 1.55 rather
-   than Lucide's 2 because that is the weight the mockups were reviewed at — at 2 the glyphs
-   are darker than the 13px label beside them. */
+/* Colour comes from currentColor. Paths are lucide-static v0.469.0 (ISC), in-tree so the page
+   renders with no network; stroke 1.55 is the weight the mockups were reviewed at, not Lucide's 2. */
 function icon(name, cls) {
   const body = LUCIDE[name];
   if (!body) return '';
