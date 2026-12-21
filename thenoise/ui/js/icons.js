@@ -31,11 +31,8 @@ const LUCIDE = {
   'copy': `<rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />`,
 };
 
-/* `icon('image')`, or `icon('image', 'big')` — colour comes from currentColor, so a button
-   styles it like its text. Paths are lucide-static v0.469.0 (ISC), in-tree for the same
-   reason as everything else here: the page renders with no network. Stroke is 1.55 rather
-   than Lucide's 2 because that is the weight the mockups were reviewed at — at 2 the glyphs
-   are darker than the 13px label beside them. */
+/* Colour comes from currentColor. Paths are lucide-static v0.469.0 (ISC), in-tree so the page
+   renders with no network; stroke 1.55 is the weight the mockups were reviewed at, not Lucide's 2. */
 function icon(name, cls) {
   const body = LUCIDE[name];
   if (!body) return '';

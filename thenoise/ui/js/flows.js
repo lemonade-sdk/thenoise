@@ -104,20 +104,8 @@ function actionHtml(prefix, [id, title, word]) {
     word ? title : ''}</button>`;
 }
 
-/* One card, one ask, two things that may be done to the picture on the stage. The switch carries
-   the name of its half, and the model half is ticked as the card opens:
-
-   - **Upscale & Refine** re-runs this request with the cleaning asked for. The latent pass
-     belongs to the loaded model and is offered only while `capabilities.upscale` says it can
-     run one now; the stylesheet hides the half for a model that cannot.
-   - **Pixel Upscaler** runs a net over the picture being shown. It needs no model, so the
-     picture flow always offers it, and it starts unticked.
-
-   Ticked alone, the pixel half takes the shown bytes to `/upscale`, where the net runs at its
-   own scale — the card offers no factor, because the other route reads none and this one is
-   better served by the net's native answer than by a number it would only clamp. Ticked with
-   the model half, the ask is one job whose pass list ends in the net at its native scale. Which
-   half exists follows `pixelOffered`/`latentOffered` in app.js, mirrored in CSS. */
+/* Upscale & Refine: the model's latent pass, offered while `capabilities.upscale` says it can
+   run. Pixel Upscaler: a net over the shown bytes at its own scale; the CSS copies which half. */
 function refineHtml(p) {
   return `<div class="refine hidden" id="${p}refine" role="group" aria-label="Upscale this result">
     <div class="refine-head">
@@ -197,8 +185,7 @@ ${flow.tabs.map((one, i) => `    <button class="pane-tab${i ? '' : ' active'}" r
   </div>`;
 }
 
-/* Where a clip starts and where it ends is one decision asked twice, so the two slots share a row
-   rather than pushing everything below the fold. */
+/* A clip's start and end are one decision asked twice, so the two slots share a row. */
 function slotRows(prefix, ids) {
   const rows = [];
   for (let i = 0; i < ids.length; i += 1) {
@@ -224,8 +211,8 @@ function tabPanelHtml(prefix, tab) {
                                          : FIELDS[name].group === one;
     const body = fieldsHtml(prefix, names, asked);
     if (!body) return null;
-    /* The groups order the tab and are not otherwise seen: a heading over fields that name
-       themselves repeats what was just read, so what a group leaves behind is its fields. */
+    /* The groups order the tab and are not otherwise seen; what a group leaves behind is
+       its fields. */
     return pad(body, '  ');
   }).filter(Boolean);
   const knobs = (tab.knobs || []).map(one =>
@@ -249,8 +236,8 @@ ${pad(stageHtml(flow), '  ')}
 </section>`;
 }
 
-/* A tab's groups order its fields but do not gate them: a field `PANES` counts and the markup
-   never drew would be looked up, found missing, and taken for a model that does not ask. */
+/* A tab's groups order its fields but do not gate them: a field `PANES` counts and the
+   markup never drew would be taken for a model that does not ask. */
 function tabFields(prefix, tab) {
   const mine = PANES[prefix].filter((name) => tabOf(name, prefix) === tab.id);
   const ordered = (tab.groups || [])

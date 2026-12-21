@@ -14,15 +14,12 @@ const FIELDS = {
   negative_prompt: {label: 'Negative prompt', group: 'prompt',
                     tab: {mesh: null, default: 'main'}, kind: 'text', cls: 'prompt',
                     fold: 'Add a negative prompt'},
-  /* A seed belongs with the words it replays, not with the size of the picture: the pair is
-     what makes a run repeatable. */
+  /* A seed belongs with the words it replays: the pair is what makes a run repeatable. */
   seed: {label: 'Seed', group: 'prompt', tab: {default: 'main'}, kind: 'int', check: COUNT,
          placeholder: 'random', hint: 'empty runs a fresh one each time'},
   lora_specs: {label: 'LoRA', group: 'lora', tab: {default: 'main'}, kind: 'lora',
-               /* A result that ran with no LoRAs has none to show: without this the field keeps
-                  whatever was in it, because a fill that finds no value writes nothing at all —
-                  which is right for a knob and wrong for the row of chips, where the absence is
-                  the answer. */
+               /* A run with no LoRAs has none to show, and a plain fill writes nothing when
+                  the value is missing — here the absence is the answer. */
                restore: (el, meta) => {
                  const specs = meta.lora_specs;
                  el.value = specs == null ? '' : formatLoraInput(specs, loraRoles);
@@ -51,10 +48,8 @@ const FIELDS = {
             check: WHOLE, modelOnly: true, control: 'select',
             menu: [['lean', 0.5], ['standard', 1], ['detailed', 2]]},
 
-  /* A slide is drawn to a ceiling, not to what the widest net can swallow. The number box stays
-     free and the server judges the ask; a value over the ceiling parks the knob at the end.
-     Mesh is the case that trusts it -- its knobs arrive from `capabilities.mesh_fields` and those
-     bounds win, so this is only ever the guess printed when a server says nothing. */
+  /* The slide is drawn to a ceiling, not to the widest ask: the box stays free and the
+     server judges. A shape's served bounds win over this guess. */
   steps: {label: 'Steps', group: 'render', tab: {default: 'sampling'}, kind: 'int',
           check: WHOLE, slide: {max: 80}},
   guidance_scale: {label: 'Guidance', group: 'render', tab: {default: 'sampling'},
@@ -77,9 +72,8 @@ const FIELDS = {
                kind: 'select'},
   optimizations: {label: 'Tuning', group: 'optimizations',
                  tab: {default: 'optimizations'}, kind: 'words',
-                 /* The tab strip has already said Tuning; the label stays for the accessibility
-                    tree and the group to point at, not for a line the panel would repeat. What
-                    the field means is spoken by the intro inside the control. */
+                 /* The tab strip has already said Tuning; the label stays for the
+                    accessibility tree, not for a line the panel would repeat. */
                  labelHidden: true},
 
   octree_resolution: {label: 'Voxel resolution', group: 'surface', tab: {mesh: 'cutting'},
@@ -105,11 +99,10 @@ const FIELDS = {
   pixel_upscaler: {group: 'upscale', tab: null, kind: 'select', restore: fillPixelUpscaler},
 };
 
-/* What a field of each kind is asked with. A field's `kind` is how its value is read, which
-   is not always the control: a shape's menus hold numbers the loaded model filled. */
+/* `kind` is how a value is read, which is not always the control: a shape's menus hold
+   numbers the loaded model filled. */
 const CONTROL = {text: 'textarea', int: 'number', real: 'number', grid: 'text',
                  words: 'words', select: 'select', tri: 'tri', lora: 'lora'};
-const FULL_WIDTH = ['textarea', 'tri', 'lora'];
 
 /* What `scrollHeight` leaves out of a textarea's own box: its two borders. */
 const TEXTAREA_EDGES = 2;
@@ -128,8 +121,8 @@ const RECORD_LABELS = {mode: 'Mode', frame_count: 'Frames', references: 'Referen
 
 const PANES = {};
 
-/* Only fields: a dropzone is filled from its file and a knob set from the server, so their
-   names do not belong where the field readers look for inputs. */
+/* Only fields: dropzones and knob sets are filled from elsewhere, so their names do not
+   belong where the field readers look for inputs. */
 function buildPanes() {
   for (const flow of Object.values(FLOWS)) {
     PANES[flow.prefix] = Object.keys(FIELDS).filter((name) => tabOf(name, flow.prefix) !== null
@@ -180,10 +173,8 @@ function inputHtml(prefix, name) {
   }
   if (control === 'text') return `<input type="text"${attrs} autocomplete="off">`;
   if (control === 'words') {
-    /* The names arrive with the model, so `fillOptimizations` builds the switches and the
-       quick row above them stands ready. The text box is the setting of record and the
-       switches only mirror and amend it, so collecting, filling and refusing this setting
-       follows the same path as every other. */
+    /* The names arrive with the model and `fillOptimizations` builds the switches; the text
+       box is the setting of record, so collecting and filling follow every other field's path. */
     return `<span class="opt-panel">
   <input type="text"${attrs} class="hidden" tabindex="-1" aria-hidden="true" autocomplete="off">
   <span class="opt-intro">This is an allowlist of optimizations. Enabling one doesn’t force it
@@ -207,10 +198,8 @@ for this request.</span>
     + (bound.max === undefined ? '' : ` max="${bound.max}"`)
     + (field.step === undefined ? '' : ` step="${field.step}"`) + '>';
   if (!field.slide) return number;
-  /* A drag for the amount most people set by feel. The number keeps the field's id, so
-     everything that reads, fills or refuses a setting still reads one input. The declared
-     ends are only what the track shows before a model answers; `syncSlide` replaces them
-     with the range the loaded model publishes. */
+  /* A drag for by-feel amounts; the number keeps the field's id, so a setting is still read
+     from one input. The declared ends stand until `syncSlide` serves the model's range. */
   const ends = slideEdges(name);
   return `<div class="slide">
   <span class="slide-track">
@@ -233,9 +222,8 @@ function slideEdges(name) {
           step: served.step ?? field.step};
 }
 
-/* A choice of two or three has no room to be a menu you open in order to compare it. The
-   select stays the setting of record and the cells only ever write to it, so collecting,
-   filling and refusing a value never learns that this one has buttons. */
+/* A choice of two or three has no room to be a menu you open to compare it. The select
+   stays the setting of record and the cells only ever write to it. */
 function segHtml(attrs, labelled, choices) {
   return `<span class="seg" role="radiogroup" aria-labelledby="${labelled}">
   <select${attrs} class="hidden" tabindex="-1" aria-hidden="true">
@@ -246,10 +234,9 @@ function segHtml(attrs, labelled, choices) {
 </span>`;
 }
 
-/* ---------- behind a bar ----------
-   A fold keeps the part of a request most runs leave alone off the form. Closed, its bar
-   prints what is inside, so nothing the page holds goes unnoticed. A folded field is still
-   asked and still sent; the bar hides room, not intent. */
+/* ---------- behind a bar ---------- */
+/* A fold keeps the rarely-set part of a request off the form; closed, its bar prints what is
+   inside, and a folded field is still asked and still sent. */
 const FOLDS = {};
 
 function foldHtml(id, words, body) {
@@ -280,8 +267,6 @@ function setFold(id, open) {
   foldNote(id);
   if (FOLDS[id].changed) FOLDS[id].changed();
 }
-
-const openFold = (id) => { if (folded(id)) setFold(id, true); };
 
 function foldNote(id) {
   const note = $(`${id}_fold_used`);
@@ -434,9 +419,8 @@ function parseGrid(value) {
   return parts.length ? parts.map(Number) : null;
 }
 
-/* Names as text. An empty box asks for nothing, which leaves the model's defaults
-   in charge -- not the same as the lone word `none`, which asks for the empty list,
-   exact-everything. */
+/* Names as text. An empty box asks for nothing, leaving the model's defaults in charge —
+   not the same as the lone word `none`, which asks for the empty list, exact-everything. */
 function parseWords(value) {
   const parts = value.split(',').map(part => part.trim()).filter(part => part !== '');
   if (!parts.length) return null;
@@ -581,16 +565,14 @@ function eachField(name, fn) {
 
 function refreshForm() {
   for (const id of Object.keys(FOLDS)) foldNote(id);
-  /* The chips are a view over lora_specs, so whoever wrote that field — a recipe's defaults, a
-     run's metadata, a selected result — has the row redrawn by the same call that repaints the
-     rest of the form. */
+  /* The chips are a view over lora_specs, so whoever wrote the field, the row repaints
+     with the rest of the form. */
   for (const prefix of Object.keys(PANES)) {
     if (typeof renderLoraChips === 'function' && $(prefix + 'lora_chips')) renderLoraChips(prefix);
   }
   for (const box of document.querySelectorAll('.slide-box')) syncSlide(box);
-  /* A written prompt is read as one thing rather than scrolled inside its first lines, so each
-     box is sized to its text up to the height CSS allows. Measuring needs the height released
-     first, which costs a reflow, so a box whose text has not moved is left alone. */
+  /* A written prompt is read as one thing rather than scrolled in its first lines, so each
+     box grows to its text; a box whose text has not moved is not re-measured. */
   for (const box of document.querySelectorAll('textarea')) {
     if (box.dataset.grown === box.value) continue;
     box.dataset.grown = box.value;
@@ -645,9 +627,8 @@ function fillPixelUpscaler(el, meta) {
   if (pixel) el.value = pixel.name;
 }
 
-/* ------------------------------------------------------------------ the two mirrors
-   A slide's track and a segment's cells copy from the input that holds the setting, never
-   the other way round, so there is still one value to collect and one to refuse. */
+/* The track and the cells copy from the input that holds the setting, never the other way
+   round: there stays one value to collect and one to refuse. */
 
 function bindSliders() {
   document.addEventListener('input', (e) => {
@@ -660,8 +641,8 @@ function bindSliders() {
     const box = $(hit.id.slice(0, -'_range'.length));
     if (box && box.value !== hit.value) {
       box.value = hit.value;
-      /* The event a typed digit fires, so the size readouts and the refusal notice cannot
-         tell a dragged knob from a written one. */
+      /* The event a typed digit fires, so readouts cannot tell a dragged knob from a
+         written one. */
       box.dispatchEvent(new Event('input', {bubbles: true}));
     }
   });
@@ -682,9 +663,8 @@ function bindSliders() {
   });
 }
 
-/* The track is redrawn from the model's accepted range on every refresh, marks included.
-   A number outside it parks the handle at the nearest end and stays in the box, which is
-   where the run is refused for it. */
+/* The track is redrawn from the model's accepted range on every refresh; a number outside
+   it parks the handle at the nearest end and stays in the box, where the run is refused. */
 function syncSlide(box) {
   const track = $(`${box.id}_range`);
   if (!track) return;
@@ -700,14 +680,13 @@ function syncSlide(box) {
   const value = Number(box.value);
   const asked = box.value !== '' && Number.isFinite(value);
   track.parentElement.classList.toggle('inert', !asked);
-  /* Nothing asked of the model has no position of its own, so the knob comes back to the near
-     end of the rail instead of staying on the number that was erased. */
+  /* Nothing asked has no position of its own, so the knob returns to the near end rather
+     than staying on the number that was erased. */
   track.value = asked ? String(value) : track.min;
   paintRange(track);
 }
 
-/* How far along the knob sits, as a fraction: the wrapper draws the accent from it, so every
-   range gets told, including the ones outside the rails. */
+/* How far along the knob sits, as a fraction: the wrapper draws the accent from it. */
 function paintRange(track) {
   const min = Number(track.min || 0);
   const max = Number(track.max || 100);
@@ -744,9 +723,8 @@ function syncSegs() {
   }
 }
 
-/* The track is skipped here on purpose: the form copies every box onto its track, and a
-   drag that had not yet reached the box would be undone by that copy before its own handler
-   ran. The event the handler raises on the box refreshes the form a moment later. */
+/* The track is skipped here on purpose: the form copies every box onto its track, and the
+   box's own handler raises the refresh a moment later. */
 document.addEventListener('input', (e) => {
   if (!e.target.classList || !e.target.classList.contains('slide-range')) refreshForm();
 });

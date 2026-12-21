@@ -199,9 +199,8 @@ def test_raising_from_the_progress_sink_cancels_that_file(components, store):
 
 
 def test_a_raise_on_the_reporters_thread_buys_an_abort(components):
-    """Xet reports progress on its own thread, where a raise aborts nothing and only
-    prints; from there the bar trades the raise for the abort the transfer cannot
-    ignore, and goes quiet instead of echoing the cancellation every report."""
+    """Xet reports progress on its own thread, where a raise aborts nothing: from there
+    the bar trades the raise for the abort and goes quiet."""
     heard = []
 
     def cancelled(done, total, one):

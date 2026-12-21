@@ -13,9 +13,8 @@ registerRun('video', {
   select: (prefix, item) => showClip(prefix, item.url, item.meta),
 });
 
-/* What a browser will not show, said plainly. The lossless master is a file to take away and open
-   elsewhere — it is not a failure of the run — and a player that stays black with no word on it
-   reads as a broken generation. The download beside it works either way. */
+/* What a browser will not show, said plainly: the lossless master is a file to take away,
+   and a player black with no word on it reads as a broken generation. */
 const UNPLAYABLE = {mkv: 'A browser cannot play Matroska'};
 const NO_PLAY = '. Take it with Download below to view or edit it.';
 
@@ -37,8 +36,8 @@ function sayInClip(prefix, words) {
   media.style.display = words ? 'none' : 'block';
 }
 
-/* A container this list has never heard of is refused by the element itself, and says so then —
-   but not over an explanation already on screen, which knows what the file is. */
+/* A container this list has never heard of is refused by the element itself — but not over
+   an explanation already on screen, which knows what the file is. */
 $(FLOWS.video.prefix + 'media').addEventListener('error', () => {
   if (!$(FLOWS.video.prefix + 'media_note').textContent) {
     sayInClip(FLOWS.video.prefix, 'A browser cannot play this file');

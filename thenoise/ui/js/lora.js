@@ -70,10 +70,8 @@ function formatLora(specs) {
   return String(specs);
 }
 
-/* The chips are a view over `lora_specs`, and that textarea stays the setting of record: its line
-   format *is* the wire format, so a chip is one line and the row is those lines. Nothing here
-   re-serialises what it did not write, which is why the request body cannot move. The textarea is
-   hidden rather than removed so the field's id, its refusal rule and the info row all stay true. */
+/* The chips are a view over `lora_specs`, whose line format *is* the wire format: a chip is one
+   line, nothing re-serialised. The textarea hides rather than leaves: its id, refusal and info row. */
 function loraLines(prefix) {
   const el = $(prefix + 'lora_specs');
   return el ? el.value.split('\n').map(one => one.trim()).filter(Boolean) : [];
@@ -96,17 +94,15 @@ function renderLoraChips(prefix) {
     .join('');
 }
 
-/* A name the pool has never heard of is marked, not refused: the pool belongs to the model that
-   answered it, so a LoRA fetched after that answer — or typed from memory — is not an error. */
+/* A name the pool has never heard of is marked, not refused: the pool belongs to the model
+   that answered it, and a LoRA fetched afterwards is not an error. */
 function loraKnown(line) {
   const name = splitLoraInput(line).name;
   return !name || !loras.length || loras.some(one => one === name);
 }
 
-/* A LoRA is named, not counted: asking for `style` twice — or `style` then `style 0.8` — is one
-   LoRA whose weight just changed, so the existing entry is replaced rather than a second chip
-   appearing for the same file. The part is part of the identity, because with two experts the same
-   file can genuinely be mounted twice. */
+/* Asking for a LoRA twice is one LoRA whose weight changed, so the entry is replaced; the
+   part is part of the identity, because with two experts a file can be mounted twice. */
 function loraKey(line) {
   const {role, name} = splitLoraInput(line);
   return `${role}\u0000${name}`;
@@ -123,8 +119,7 @@ function addLoraLine(prefix, text) {
 }
 
 /* A name still sitting in the add box is a name meant: `run.body` puts it through the same
-   door Enter does before anything is collected, because remembering that Enter was needed is
-   easy to miss. It lands as a chip, so what the run carried is still what the page shows. */
+   door Enter does before anything is collected. */
 function commitPendingLora(prefix) {
   const input = $(prefix + 'lora_add');
   if (!input || !input.value.trim()) return;
@@ -150,9 +145,8 @@ function initLoraChips(prefix) {
   };
   const picked = () => list.querySelector('.sel');
   let selected = '';
-  /* A suggestion completes the box rather than filling the row: the expert typed in front and the
-     weight behind survive it, and the chip waits for Enter or a comma. `selected` follows the
-     *name*, not the row number, so typing more letters keeps the file being looked at. */
+  /* A suggestion completes the box rather than filling the row: the expert typed in front
+     and the weight behind survive it. `selected` follows the name, not the row number. */
   const complete = (name) => {
     const held = splitLoraInput(input.value);
     if (held.name === name) return false;   /* already exactly this: Enter means commit */
@@ -170,10 +164,8 @@ function initLoraChips(prefix) {
     list.innerHTML = '';
     input.setAttribute('aria-expanded', 'false');
   }
-  /* Nothing is highlighted when the list opens: with a default selection, Enter on an untouched
-     box silently mounted the first LoRA in the pool. Arrows start at the top, and the pointer
-     marks what it is over, so a row can always be reached another way. The highlight follows the
-     *name*, not the row number, so typing more letters keeps the file you were looking at. */
+  /* Nothing is highlighted when the list opens: Enter on an untouched box must not silently
+     mount the first LoRA in the pool. Arrows start at the top; the pointer marks what it is over. */
   function show(token) {
     const matches = (loras || []).filter(one => !token
       || one.toLowerCase().includes(token.toLowerCase())).slice(0, 8);
@@ -220,9 +212,8 @@ function initLoraChips(prefix) {
   });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      /* Only the list goes away: the chips are what the person chose, and Escape is not how one
-         of them is taken back — the chip's own × is. Stopping here also keeps Escape from
-         reaching the panel handlers that watch the document. */
+      /* Only the list goes away — the chip's own × is how a chip is taken back — and
+         Escape stops here rather than reaching the panel handlers. */
       e.stopPropagation();
       close();
       return;
@@ -235,8 +226,8 @@ function initLoraChips(prefix) {
     }
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault();
-      /* Enter takes what is highlighted when something is; otherwise it commits what was typed,
-         which is how a LoRA the pool never heard of still gets in — marked, not refused. */
+      /* Enter takes what is highlighted when something is; otherwise it commits what was
+         typed, which is how an unknown LoRA still gets in — marked, not refused. */
       if (list.classList.contains('open') && take()) return;
       commit();
     } else if (e.key === 'Backspace' && !input.value) {

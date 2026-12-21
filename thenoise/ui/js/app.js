@@ -4,8 +4,8 @@ mountFlows();
 const STAGES = {};
 
 function stageOf(prefix) {
-  /* `owned` says whether the url in hand is one this stage made: the filmstrip hands out its
-     own, and releasing someone else's blanks their picture. */
+  /* `owned` says whether the url in hand is one this stage made: releasing the strip's
+     own url would blank its older entries. */
   return (STAGES[prefix] = STAGES[prefix]
     || {job: {id: null}, url: null, owned: false, meta: null});
 }
@@ -64,8 +64,8 @@ function registerRun(medium, run) {
   const prefix = flowOf(medium).prefix;
   const defaults = {
     body: () => {
-      /* The ask is what the page holds, and a LoRA name still sitting in the add box is held:
-         it goes through the same door Enter does, so a run never silently drops it. */
+      /* A LoRA name still sitting in the add box goes through the same door Enter does,
+         so a run never silently drops it. */
       commitPendingLora(prefix);
       return Object.assign(collectSettings(prefix), slotBody(prefix, flowOf(medium)));
     },
@@ -89,8 +89,7 @@ function registerRun(medium, run) {
 function progressOf(prefix) {
   return {root: prefix + 'progress', label: prefix + 'progress_label',
           bar: prefix + 'progress_bar', labels: flowOfPrefix(prefix).progressLabels,
-          /* A sampler spends steps, so it may quote the pace it spent them at; jobs counted
-             in other things do not. */
+          /* A sampler spends steps, so it may quote the pace it spent them at. */
           pace: true};
 }
 
@@ -106,8 +105,7 @@ function startRun(prefix) {
     submit: run.submit(prefix, body),
     body,
     btn: $(prefix + 'run'),
-    /* The ask over the picture acts on the same stage and the same job, so it waits with the
-       rest: a second job while one is running has nothing to answer from but the first one's id. */
+    /* The ask over the picture acts on the same stage and job, so it waits with the rest. */
     also: [$(prefix + 'upscale')],
     cancelBtn: $(prefix + 'cancel'),
     timerEl: prefix + 'timer',
@@ -125,8 +123,8 @@ async function showArtifact(prefix, blob, meta) {
   st.owned = true;
   st.meta = meta;
   const thumb = await runOf(prefix).show(prefix, st.url, blob, meta);
-  /* The strip's own handle on the bytes: this stage url is revoked the moment the next answer
-     lands, and handing the same one to the filmstrip blanks every older entry. */
+  /* The strip keeps its own handle on the bytes: this stage url is revoked by the next
+     answer, and handing the same one over would blank every older entry. */
   st.hist.add(URL.createObjectURL(blob), meta, thumb);
   setStageActions($(prefix + 'download'), $(prefix + 'info'), true);
 }
@@ -136,8 +134,8 @@ function showRefine(prefix, open) {
   const shown = open === undefined ? box.classList.contains('hidden') : open;
   box.classList.toggle('hidden', !shown);
   $(prefix + 'upscale').setAttribute('aria-expanded', String(shown));
-  /* Poured on the way in: the card is rebuilt whenever the flows are, and a pool fetched once
-     at boot would leave a card with no nets to choose from. */
+  /* The pool is poured as the card opens: the card is rebuilt with the flows, so a pool
+     fetched once at boot would leave it with no nets to choose from. */
   if (shown) {
     fillNets($(prefix + 'pixel_upscaler'), upscalerPool);
     sayRefineSize(prefix);
@@ -145,19 +143,17 @@ function showRefine(prefix, open) {
   }
 }
 
-/* Which half of the card a flow may show. The stylesheet hides the same two things, and these are
-   the rules it copies: a pixel net works on any picture, so only the picture flow asks for one,
-   and the latent pass is a model's to run or not. */
+/* Which half of the card a flow may show — the stylesheet copies these two rules. A pixel
+   net works on any picture; the latent pass is a model's to run or not. */
 const pixelOffered = (prefix) => mediumOf(prefix) === 'image';
 const latentOffered = () => !!MODEL_CAPS.upscale;
 
 const refineOn = (prefix) => latentOffered() && $(prefix + 'refine_on').checked;
 const pixelWanted = (prefix) => pixelOffered(prefix) && $(prefix + 'pixel_on').checked;
 
+/* A pixel pass needs a named net — `/upscale` refuses an empty one and the job route reads
+   it as no pixel pass — so the menu starts on the first installed net. */
 function fillNets(box, names) {
-  /* A pixel pass needs a net named: `/upscale` refuses an empty one, and the job route reads an
-     empty one as no pixel pass at all. So the menu lists the installed nets and starts on the first
-     of them — there is no answer either route would give to "whatever you like". */
   const chosen = box.value;
   const short = names.map(one => one.replace(/\.safetensors$/, ''));
   box.innerHTML = names.map((one, i) => `<option value="${short[i]}">${one}</option>`).join('');
@@ -165,9 +161,8 @@ function fillNets(box, names) {
   box.disabled = !names.length;
 }
 
-/* One button, and what it does is what is ticked. The model half is ticked as the card opens —
-   it is the ask this card exists for — and a half that is not ticked keeps its fields out of the
-   way: they answer nothing, and a live box there promises the number inside it will be read. */
+/* One button, and what it does is what is ticked; a half that is not ticked keeps its fields
+   out of the way, since a live box there promises the number inside it will be read. */
 function paintRefineAsk(prefix) {
   $(prefix + 'refine_on').disabled = !latentOffered();
   $(prefix + 'pixel_on').disabled = !pixelOffered(prefix);
@@ -182,10 +177,8 @@ function paintRefineAsk(prefix) {
   sayRefineSize(prefix);
 }
 
-/* The one size the page may predict is the net's own, and only when the pixel half runs alone:
-   the latent pass answers its own scale, and a combined job ends in the net at native scale on
-   top of a picture the page has not seen yet. So no factor is asked for anywhere and no number
-   is claimed where a route would not honour it. */
+/* The one size the page may predict is the net's own, and only when the pixel half runs
+   alone — the latent pass answers its own scale, so no route would honour a claimed one. */
 function sayRefineSize(prefix) {
   const media = $(prefix + 'media');
   const native = !refineOn(prefix) && pixelWanted(prefix)
@@ -197,10 +190,9 @@ function sayRefineSize(prefix) {
   $(prefix + 'refine_pool').classList.toggle('hidden', upscalerPool.length > 0);
 }
 
+/* The picture on the stage, asked of again with the cleaning turned on; the seed that made
+   this result stands in, so a repeat press answers the same picture. */
 function refineBody(prefix) {
-  /* The picture on the stage, asked of again with the cleaning turned on. A seed left to chance
-     would answer a different picture every press, so the seed that made this result stands in
-     when the form does not carry one. */
   const body = runOf(prefix).body(prefix);
   const made = (stageOf(prefix).meta || {}).seed;
   if (made !== undefined && made !== null) body.seed = made;
@@ -213,10 +205,8 @@ function refineBody(prefix) {
   return body;
 }
 
-/* The pixel half alone asks nothing of the loaded model: it takes the bytes being shown, as they
-   are, to the route that only runs a net over them, and that route runs the net at its own scale.
-   Re-encoding them here would make the card answer a slightly different picture from the one on
-   the stage. */
+/* The pixel half asks nothing of the model: the shown bytes go as they are to the route
+   running a net at its own scale; re-encoding would answer another picture than the stage's. */
 async function startRefinePixel(prefix) {
   const st = stageOf(prefix);
   const net = $(prefix + 'pixel_upscaler').value;
@@ -275,8 +265,8 @@ function bindFlow(prefix) {
     containerId: prefix + 'history_items', rootId: prefix + 'history',
     alt: flow.medium, video: !!flow.thumbVideo,
     onSelect: (item) => {
-      /* Borrowed, so never revoked here: the strip keeps this handle and releases it when it
-         evicts. The stage's own is the one to let go, since nothing shows it any more. */
+      /* The strip keeps this handle and releases it on eviction; only the stage's own is
+         ours to revoke. */
       if (st.owned && st.url) URL.revokeObjectURL(st.url);
       st.url = item.url;
       st.owned = false;
@@ -304,14 +294,13 @@ function bindFlow(prefix) {
   $(prefix + 'info').addEventListener('click', () =>
     openInfo(runOf(prefix).title, () => runOf(prefix).info(prefix, st.meta),
       useFromResult(prefix, st.meta)));
-  /* Only where the flow offers the action: a shape is turned, not zoomed, so `mesh_full` was
-     never drawn and there is nothing to bind. */
+  /* Only where the flow offers the action: a shape is turned, not zoomed. */
   if (hasStageAction(prefix, 'full')) {
     $(prefix + 'full').addEventListener('click', () => showActualSize(st.url));
   }
   if (hasStageAction(prefix, 'ref')) {
-    /* The picture you just made becomes the reference of the next run. The slot holds it, and the
-       slot alone decides whether a run is an edit — nothing here has to agree with it. */
+    /* The picture you just made becomes the next run's reference; the slot alone decides
+       whether a run is an edit. */
     $(prefix + 'ref').addEventListener('click', async () => {
       const blob = await fetch(st.url).then(res => res.ok ? res.blob() : null);
       if (!blob) return;
@@ -336,16 +325,12 @@ registerRun('image', {
   keyword: (prefix) => slotFilled(prefix, 'refs') ? 'edit_data' : 'generation_data',
 });
 
-/* A result can say a lot, and most of it means something different to another model: a step count
-   belongs to the sampler that spent it, a lora to the recipe that named it. Prompt, seed and size
-   are the ones that travel, so the popup offers exactly those back to the form — which is also
-   why the answer does not depend on which model made the picture. A shape has no prompt and no
-   size to give; a run made without either offers nothing worth a button. */
+/* Prompt, seed and size are what travel between models — a step count belongs to the
+   sampler that spent it — so the popup offers exactly those back, and nothing without them. */
 const SAFE_ASKS = ['prompt', 'seed', 'width', 'height'];
 
 function useFromResult(prefix, meta) {
-  /* A seed alone is a thin offer under that label: the button appears once the record
-     carries a prompt or a size, which is what the label promises back. */
+  /* A seed alone is a thin offer under that label. */
   if (!meta || (meta.prompt == null && (meta.width == null || meta.height == null))) {
     return null;
   }
@@ -363,12 +348,8 @@ function useFromResult(prefix, meta) {
   };
 }
 
-/* The `+` at the head of the strip: a fresh form for this flow. Every field goes back to what it
-   declares, the slots let go of their files, the knob sets empty, and the resident recipe's
-   numbers are poured on top — the state a model swap leaves, without the swap. Clearing everything
-   is the point: the recipe pass alone has no claim on what was typed, because it only touches the
-   fields the model names, and yesterday's numbers would ride along unseen. `resolved` fields are
-   left alone; they mirror what a run answered rather than what anyone typed. */
+/* The `+` at the head of the strip: fields back to what they declare, slots cleared, knobs
+   empty, the recipe's numbers on top — alone it would let yesterday's numbers ride along. */
 function freshForm(prefix) {
   const flow = flowOfPrefix(prefix);
 
@@ -377,14 +358,13 @@ function freshForm(prefix) {
     if (field.resolved) continue;
     const el = $(prefix + name);
     if (!el) continue;
-    /* Back to what the field declares. A choice with no blank answer declares its first
-       option by not offering a blank one — that is what the page opens on, and leaving it
-       empty would open nothing at all. */
+    /* Back to what the field declares; a choice with no blank answer declares its first
+       option by not offering a blank one. */
     el.value = field.default !== undefined ? field.default
       : field.blank === false && el.options && el.options.length
         ? el.options[0].value : '';
   }
-  /* `SLOTS` is what a slot holds, so it is what says which slots this flow has files in. */
+  /* `SLOTS` is what a slot holds, so it says which slots this flow has files in. */
   for (const id of Object.keys(SLOTS[prefix] || {})) slotClear(prefix, id);
   for (const set of flow.knobs) resetKnobs(set, prefix);
   refreshForm();
@@ -398,8 +378,8 @@ let modelHealth = null;
 let defaultsApplied = null;
 let defaultsWritten = {};
 
-/* A recipe's defaults are ours to withdraw: a field the next recipe is silent about goes empty
-   rather than carrying the previous model's number. Anything else was typed, and stays. */
+/* A recipe's defaults are ours to withdraw: a field the next recipe is silent about goes
+   empty rather than carrying the previous model's number. Anything else was typed, and stays. */
 function applyRecipeDefaults() {
   const recipe = (modelHealth && modelHealth.recipe) || null;
   const defaults = (modelHealth || {}).defaults || {};
@@ -435,9 +415,8 @@ function fillModelMenus(words, name) {
   }
 }
 
-/* What the loaded model was built with, as one switch per name. A model that answers no names
-   gets no field — and its tab leaves the strip with it. A name kept or remembered that this
-   model does not answer is cleared rather than sent to be refused. */
+/* What the loaded model was built with, one switch per name. A name this model does not
+   answer is cleared rather than sent to be refused. */
 function fillOptimizations(supported) {
   const offered = supported || [];
   for (const flow of Object.values(FLOWS)) {
@@ -451,14 +430,12 @@ function fillOptimizations(supported) {
   }
 }
 
-/* ------------------------------------------------------------ the optimization switches
-   The hidden text box stays the setting of record; the switches are a view over it that
-   can also speak. An empty box is not an empty list: it asks the model's own answer, and
-   the switches draw that answer, so an untouched field still says what would run. */
+/* ------------------------------------------------------------ the optimization switches */
+/* The hidden box stays the setting of record; the switches are a view over it, and an empty
+   box asks the model's own answer — which is what the switches draw. */
 
-/* The wire name is what the server reads; what the switch shows is what the name does, and
-   what it may cost. `title` keeps the wire name one hover away for anyone comparing against
-   the engine's own words. */
+/* The switch shows what the wire name does and what it may cost; the title keeps the wire
+   name one hover away. */
 const OPTIMIZATION_WORDS = {
   coarse_phase: {word: 'Coarse first steps',
     help: 'Runs the first few steps at a lower resolution. The composition settles during '
@@ -504,9 +481,8 @@ function renderOptimizationToggles(id, names) {
   }));
 }
 
-/* What an unset request takes: the recipe's answer where one gives it, the loaded model's
-   defaults otherwise. The engine never reads the recipe, so a recipe default that wins must
-   travel on the wire — which is what `optWrite` below keeps true. */
+/* What an unset request takes: the recipe's answer where it gives one, the model's defaults
+   otherwise. The engine never reads the recipe, so a recipe default that wins must travel. */
 function optimizationDefaults() {
   const asked = ((modelHealth && modelHealth.defaults) || {}).optimizations;
   return Array.isArray(asked) ? asked : (MODEL_CAPS.optimizations_default || []);
@@ -521,10 +497,8 @@ function optimizationAsked(box) {
 const sameNames = (one, many) => one.length === many.length
   && one.every((name) => many.includes(name));
 
-/* Names as the setting of record. Asking for exactly what an empty box already asks is
-   the empty box again; asking for nothing at all is the word `none`, the run that computes
-   everything exactly. A recipe default differs from the model's, so it stays an explicit
-   list — unwritten, it would silently mean the model's answer instead. */
+/* Asking for exactly what an empty box already asks is the empty box again; asking for
+   nothing is `none`. A recipe default differs from the model's, so it stays an explicit list. */
 function optWrite(box, names) {
   const asked = [...new Set(names)];
   box.value = sameNames(asked, MODEL_CAPS.optimizations_default || []) ? ''
@@ -545,8 +519,8 @@ const OPT_QUICK = {
     [...panel.querySelectorAll('.opt-toggles input')].map((one) => one.dataset.value)),
 };
 
-/* The switches redraw from the box, whoever wrote it: a press, a recipe default, a
-   copied result. `refreshForm` calls this the way it repaints every other view. */
+/* The switches redraw from the box, whoever wrote it — a press, a recipe default, a copied
+   result — the way `refreshForm` repaints every other view. */
 function syncOptimizations() {
   for (const flow of Object.values(FLOWS)) {
     const box = $(flow.prefix + 'optimizations');
@@ -568,8 +542,7 @@ document.addEventListener('click', (e) => {
   refreshForm();
 });
 
-/* The flip lands on the box first — its value is the truth the switch was drawn from —
-   and the switch is redrawn from it with the rest of the form. */
+/* The flip lands on the box first — its value is the truth the switch was drawn from. */
 document.addEventListener('change', (e) => {
   const input = e.target.closest?.('.opt-toggles input');
   if (!input) return;
@@ -601,8 +574,8 @@ async function applyModelState() {
   }
   const hasModel = models !== null && models.length > 0;
   MODEL_CAPS = caps;
-  /* Whether the model half of the Upscale card exists at all. A model reports `upscale` as the
-     latent pass it can run now, or False for one it would have to fetch first. */
+  /* Whether the model half of the Upscale card exists at all: `upscale` is the latent pass
+     the model can run now, or False for one it would have to fetch first. */
   document.body.classList.toggle('refines_latent', !!caps.upscale);
   const video = caps.video || null;
   const mesh = caps.mesh || null;
@@ -678,9 +651,8 @@ function updateUpscaleFactor() {
   $('u_factor_val').textContent = (parseFloat(factor.value) || 1).toFixed(2);
   renderRes($('u_final_res'), uInputDims && uInputDims.w, uInputDims && uInputDims.h,
     parseFloat(factor.value) || 1);
-  /* This is the one function every change comes through — a drag, the net's own native scale,
-     the clamp that stops the slider there — so the ends of the rail and the accent are written
-     here rather than declared in the markup, where they would go stale against the clamp. */
+  /* Every change comes through here — drag, native scale, clamp — so the rail's ends and
+     accent are written here rather than declared where they would go stale. */
   $('u_factor_min').textContent = factor.min;
   $('u_factor_max').textContent = factor.max;
   paintRange(factor);
@@ -694,9 +666,8 @@ function applyUpscalerDefaults() {
   paintUpscaleReady();
 }
 
-/* Until a picture is on this view there is nothing to enlarge, so the net and its rail wait for it
-   rather than offering a drag that answers nothing. The reason rides in the title, because a dead
-   control with no word on it reads as a page that has stopped. */
+/* Until a picture is on the view there is nothing to enlarge; the reason rides in the
+   title, because a dead control with no word on it reads as a stopped page. */
 function paintUpscaleReady() {
   const asked = !!uInputB64;
   for (const id of ['u_factor', 'upscaler_model']) {
@@ -775,8 +746,7 @@ $('uinfo_btn').addEventListener('click', () => openInfo('Upscale info', renderUp
 let shownView = 'generate';
 
 function showView(view) {
-  /* A tab that names no view is asked to hide all of them, which reads as a page with no
-     layout at all rather than a bar that did not wire up. */
+  /* A tab that names no view is asked to hide all of them. */
   if (!$(`view-${view}`)) return;
   shownView = view;
   markRailSoon();
@@ -814,9 +784,8 @@ const START_CARDS = [
 ];
 
 function startFacts(index) {
-  /* What this server can actually do, in its own numbers, before anyone asks. The count of
-     recipes and of what is already in store come from one answer about the catalogue;
-     the media are the ones a job can run. Nothing here is a claim the page cannot check. */
+  /* What this server can do, in the server's own numbers: the page makes no claim it
+     cannot check. */
   const models = ((index || {}).models) || [];
   if (!models.length) return '';
   const store = models.filter(one => one.downloaded).length;
@@ -850,8 +819,6 @@ function initIntents() {
   factsLine();
 }
 
-/* The counts under the question come from the same answer as everything else about the
-   catalogue, so they are the server's numbers rather than a claim the page cannot check. */
 async function factsLine() {
   const facts = $('start_facts');
   if (!facts) return;
@@ -859,8 +826,7 @@ async function factsLine() {
   facts.classList.toggle('hidden', !facts.innerHTML);
 }
 
-/* A glyph the markup names instead of draws, so index.html never repeats a path: `LUCIDE`
-   is the one place any icon is written. */
+/* One glyph per name, written once, so index.html never repeats a path. */
 function hydrateIcons() {
   for (const one of document.querySelectorAll('[data-icon]')) {
     one.insertAdjacentHTML('afterbegin', icon(one.dataset.icon));

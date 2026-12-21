@@ -1,15 +1,8 @@
-/* Filling a pool: one button per pane.
-
- The click sends no variant, which is what the bare command does — the manifest's defaults,
- the one set whose size the manifest states. A fill started elsewhere is adopted, so a
- `models download` in another shell does not leave the pane idle while the bytes move.
-*/
-
 const FILL_STAGES = { queued: 'in line', downloading: 'fetching' };
 
-/* Bytes read so far out of the total, in the sentence itself: a slash between two sizes
-   is a fraction, and this line is asked for the remaining wait. */
-const fillSaid = (p, step, of, stage) => `${stage} ${step} of ${of}`;
+/* A slash between two sizes reads as a fraction; this line is asked for the wait, and
+   says the stage alone while nothing has moved. */
+const fillSaid = (p, step, of, stage) => of ? `${stage} ${step} of ${of}` : stage;
 
 const FILL_PANES = {
   controlmaps: {
@@ -44,8 +37,7 @@ function paintFill(name, body) {
   const offers = fillSeen[name].fetchable || [];
   const missing = offers.filter(one => one.default && !one.present);
   const row = $(prefix + 'fill_row');
-  /* Nothing to bring, nothing to show: a count with no way of raising it is a tease, and the
-     entries outside the defaults are fetched by name on the server. */
+  /* Nothing to bring, nothing to show: a count with no way of raising it is a tease. */
   row.classList.toggle('hidden', !missing.length);
   if (!missing.length) return;
 

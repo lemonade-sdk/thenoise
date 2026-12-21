@@ -59,19 +59,16 @@ initToggle({
   apply: applySidebar, next: v => v === 'right' ? 'left' : 'right',
 });
 
-/* The caption hangs at the rail's edge, so it starts at the dock when the view in front has no
-   rail to hang from — which is the page before a model is loaded. */
+/* The caption hangs at the rail's edge; with nothing to hang it off — no rail in front, or
+   an overlay lying across it — it starts at the dock instead. */
 function markRail() {
   const view = document.querySelector('.view:not(.hidden)');
-  /* Nothing to hang the bar off: no rail in front, or an overlay that lies across the rail —
-     the page that asks what to make, and the tool view that says its job is unavailable. */
   const asking = view && (view.querySelector('.start:not(.hidden)')
     || view.querySelector('.no-model:not(.hidden)'));
   const rails = view ? Array.from(view.querySelectorAll('.sidebar')) : [];
   const inFront = rails.some(one => one.offsetParent !== null);
   document.body.classList.toggle('no-rail', !!asking || !inFront);
-  /* There is no rail to move on the page that asks what to make, so the menu cannot
-     promise one there; the reason rides in the title of the sleeping row. */
+  /* The menu row sleeps where there is no rail to move, and says so in its title. */
   const side = $('sidebar_toggle');
   if (side) {
     side.disabled = !!asking;
@@ -79,11 +76,8 @@ function markRail() {
   }
 }
 
-/* The edge is re-marked whenever the page changes what is in front — a model loading, a
-   medium being switched, a tool opening — because a fixed bar cannot see that from its own
-   place in the markup, and a mark left over from boot puts the bar over the wrong column. */
-/* Asked for directly as well as observed: the class must not be left over from a layout that
-   has just changed, because that puts the bar over the rail it is supposed to stop at. */
+/* The bar cannot see the page changing around it, so every layout change re-marks it —
+   directly, and through an observer of what is in front. */
 function markRailSoon() {
   requestAnimationFrame(markRail);
 }
@@ -125,10 +119,8 @@ function checkControl(prefix, option) {
   return label;
 }
 
-/* A track and a number are one control, as they are for Steps and Guidance: the track is for
-   choosing, the box is for typing the value already in mind. The box holds the value as the
-   model takes it while the track holds it scaled to whole steps, so the two are kept in step
-   by hand — and only the track's value is ever sent. */
+/* The track drags and the box types: the box holds the model's number, the track holds it
+   scaled to whole steps, and only the box's value is ever sent. */
 function rangeControl(prefix, option) {
   const id = prefix + option.name;
   const box = document.createElement('div');
@@ -174,15 +166,14 @@ function rangeControl(prefix, option) {
 
   const val = document.createElement('input');
   val.type = 'number';
-  /* Not `.slide-box`: that class is the pairing between a field's number and the track that
-     mirrors it, and this pair keeps its own step scale. */
+  /* Not `.slide-box`: that class pairs a field to the track mirroring it, and this pair
+     keeps its own step scale. */
   val.id = id + '_val';
   val.step = 'any';
   val.setAttribute('aria-label', option.label);
   val.value = knobValue(input).toFixed(knobUnit(input).decimals);
 
-  /* The accent on the track is a gradient painted from the value, so a drag has to hand the
-     value over as well as move its own thumb. */
+  /* The accent is a gradient painted from the value, so a drag hands it over as well. */
   input.addEventListener('input', () => {
     showRangeValue(prefix, option.name);
     paintRange(input);
@@ -241,8 +232,7 @@ function collectKnobs(name, prefix) {
   return body;
 }
 
-/* Every knob back to its declared default: a fresh form that asked for nothing would keep
-   the numbers the last picture was made with — and send them. */
+/* A fresh form must not keep — and send — the numbers the last picture was made with. */
 function resetKnobs(name, prefix) {
   for (const option of knobSets[name].options) {
     const input = $(prefix + option.name);
@@ -284,12 +274,10 @@ async function loadLoras() {
   loraRoles = data ? (data.roles || []) : [];
 }
 
-/* A model of several experts takes LoRAs per part, and the box says so by asking for the part
-   in its own shape; a one-part model asks for a name and nothing more. A readout under the box
-   said the same in a smaller face, so the box carries it alone. A model change says it again. */
+/* A multi-expert model takes LoRAs per part, and the box on screen says so in its
+   placeholder; a one-part model asks for a name and nothing more. */
 function applyLoraPlaceholder() {
   for (const prefix of Object.keys(PANES)) {
-    /* The chip input is what is on screen now, so it is what carries the hint about parts. */
     const box = $(prefix + 'lora_add') || $(prefix + 'lora_specs');
     if (box) box.placeholder = loraRoles.length > 1 ? LORA_PLACEHOLDER
       : FIELDS.lora_specs.placeholder;
@@ -298,12 +286,6 @@ function applyLoraPlaceholder() {
 
 const lorasLoaded = loadLoras();
 lorasLoaded.then(applyLoraPlaceholder);
-
-
-function bindRange(sliderId, valId, digits = 2) {
-  $(sliderId).addEventListener('input', e =>
-    $(valId).textContent = parseFloat(e.target.value).toFixed(digits));
-}
 
 function clampSlider(slider, max) {
   slider.max = max;
@@ -364,9 +346,8 @@ async function decodeMeta(blob, keyword) {
   return meta;
 }
 
-/* Our XMP packet, wherever the container hides it: the element is scanned for
-   directly, so webp and avif need no container parser. The JSON is written
-   ASCII-safe, so a latin-1 view of the bytes carries it whole. */
+/* Our XMP packet, found by scanning the bytes for the element itself, so webp and avif need
+   no container parser; the JSON is written ASCII-safe, so a latin-1 view carries it whole. */
 function readXmpChunks(bytes) {
   const s = decodeLatin1(bytes);
   const start = s.indexOf('<tn:chunks');
@@ -408,7 +389,6 @@ function renderInfoRows(rows, prompt) {
 }
 
 function formatUpscale(upscale) {
-  /* The record of passes a generation_data chunk carries, as one line. */
   if (upscale == null) return 'none';
   if (!Array.isArray(upscale.passes)) return upscale ? 'yes' : 'none';
   if (!upscale.passes.length) return 'none';
@@ -473,21 +453,18 @@ function download(url, filename) {
   a.remove();
 }
 
-/* The buttons over a stage belong to the result, so they all go dead together: a view that
-   adds an action of its own does not have to say so as well. */
+/* The buttons over a stage belong to the result, so the row goes dead together however many
+   actions a view adds, and one marked `data-wait="result"` goes away until there is one. */
 function setStageActions(dlBtn, infoBtn, enabled) {
   const group = dlBtn.closest('.actions');
   for (const one of (group ? group.querySelectorAll('button') : [dlBtn, infoBtn])) {
     one.disabled = !enabled;
-    /* An action that waits for a result is put away until there is one — every button in the
-       row appears together, so a view adding an action does not have to say so as well. */
     if (one.dataset.wait === 'result') one.classList.toggle('hidden', !enabled);
   }
 }
 
 /* A result is often larger than the stage it arrived in, and the only honest way to read it
-   is at the size it was made: the picture opens over everything, one image pixel to one
-   screen pixel, and the window scrolls when the picture outgrows it. */
+   is one image pixel to one screen pixel, over everything. */
 function showActualSize(url) {
   const box = $('fullbox');
   if (!box || !url) return;
@@ -559,14 +536,12 @@ function showInputPreview(dataUrl, file, ids) {
   $(ids.single).classList.remove('hidden');
   $(ids.result).classList.add('hidden');
   $(ids.placeholder).style.display = 'none';
-  /* The picture takes the empty tile's place rather than being named beside it, because the
-     picture is the answer and its file name is a thing to hover for. */
+  /* The picture replaces the empty tile; its file name rides in the hover. */
   const tiles = $(ids.tiles);
   tiles.innerHTML = '';
   addThumb(tiles, {src: dataUrl, alt: 'input image', title: `${file.name} — click to change`});
 }
 
-/* A square the size of a preview, saying where a picture goes. */
 function addTile(box, pick) {
   const tile = document.createElement('div');
   tile.className = 'dz-add';
@@ -601,8 +576,7 @@ function addThumb(box, { src, alt, title, cls, label, onRemove }) {
     rm.className = 'ref-remove';
     rm.textContent = '\u00d7';
     rm.title = 'Remove';
-    /* The row answers a click by opening the picker, so removing one preview is not a click
-       on it. */
+    /* Removing one preview is not a click on the row, which opens the picker. */
     rm.addEventListener('click', (e) => {
       e.stopPropagation();
       onRemove();
@@ -624,8 +598,7 @@ function seedName(meta, fallback) {
   return meta && meta.seed != null ? meta.seed : fallback;
 }
 
-/* Fill a menu the server answers. A menu drawn with a blank first choice — the field asking
-   for nothing — keeps it, so a filled menu can still ask for nothing. */
+/* Fill a menu the server answers, keeping a blank first choice if it has one. */
 function fillSelect(sel, names, label) {
   const blank = Array.from(sel.options).find(one => one.value === '');
   sel.innerHTML = '';
@@ -658,9 +631,8 @@ async function errorMessage(res) {
   }
   const detail = refused.error || refused.detail;
   if (typeof detail === 'string' && detail) return detail;
-  /* A schema refusal reports a list of places and complaints, and a list of objects is what
-     the timer line would otherwise say. `loc` names which half of the exchange the field
-     came from first, which is nothing the user sent; the rest is the path they got wrong. */
+  /* A schema refusal lists places and complaints; `loc` leads with 'body', which the user
+     never sent, so it drops out of the path. */
   if (Array.isArray(detail)) {
     return detail.map((one) => {
       const where = (one.loc || []).filter(part => part !== 'body').join('.');
@@ -754,16 +726,14 @@ async function pollJob(id, onProgress) {
     if (status === null) throw new Error('the server no longer knows this job');
     misses = 0;
     if (status.status !== 'queued' && status.status !== 'running') return status;
-    /* The answer that ends a job carries no progress of its own, so it must not be drawn: a
-       line that had just said its pace would read "waiting" for the moment before the result. */
+    /* The answer that ends a job carries no progress; drawing none keeps the line's last
+       real words standing. */
     onProgress(status.progress || {});
   }
 }
 
-/* `fmt` says what the counts are: a model swap counts bytes, a sampler counts steps.
-   `pace` opts a job into the measured rate — only steps-per-second jobs earn it, a job
-   counted in bytes would be quoted a `s/it` it never spent. `format` replaces the whole
-   sentence for a job that reads better named than counted. */
+/* `fmt` says what the counts are; `pace` opts a step-counting job into the measured rate;
+   `format` replaces the whole sentence for a job that reads better named than counted. */
 function setProgress(els, p) {
   $(els.root).classList.remove('hidden');
   const stage = (els.labels || {})[p.stage] || STAGE_WORDS[p.stage] || p.stage || 'waiting';
@@ -781,11 +751,8 @@ function setProgress(els, p) {
   }
 }
 
-/* The rate is measured here rather than asked for, and only over what has been watched: from
-   the first step this page saw to this one. Counting the seconds since the job was accepted
-   would blame the queue, the text encoder and the weights moving in for the model's own pace.
-   Nothing forecasts the seconds remaining — the steps left are not known to cost what the ones
-   behind them did, and a line that guessed would be read as a promise. */
+/* The rate spans only the steps this page has watched — time since submission would blame
+   the queue and the weights for the sampler's pace. Nothing forecasts what is left. */
 function pace(els, step) {
   const now = Date.now();
   if (!els.watched) {
@@ -805,13 +772,12 @@ function clearProgress(els) {
   $(els.bar).style.width = '0';
 }
 
-async function withBusy({ btn, also = [], overlay, timerEl, timerTextEl, settle }, work) {
+async function withBusy({ btn, also = [], timerEl, timerTextEl, settle }, work) {
   const set = (state, text) => setTimer(timerEl, timerTextEl, state, text);
-  /* Everything that could start this ask again is put away for the duration, not only the button
-     that was pressed: the card and the icon over the picture start the same job. */
-  const asked = [btn, ...also];
+  /* Everything that could start this ask again goes dead for the duration; flows offer the
+     upscale action unevenly, so a missing one is not a crash. */
+  const asked = [btn, ...also].filter(Boolean);
   for (const one of asked) one.disabled = true;
-  if (overlay) overlay.classList.remove('hidden');
   const start = Date.now();
   const elapsed = () => ((Date.now() - start) / 1000).toFixed(1) + 's';
   set('running', '0.0s');
@@ -823,22 +789,19 @@ async function withBusy({ btn, also = [], overlay, timerEl, timerTextEl, settle 
     set('error', 'error: ' + e.message);
   } finally {
     clearInterval(clock);
-    if (overlay) overlay.classList.add('hidden');
     for (const one of asked) one.disabled = false;
-    /* An ask whose enabled state follows what is ticked says so again, rather than coming back
-       pressable with nothing asked. */
+    /* An ask whose enabled state follows what is ticked says so again on release. */
     if (settle) settle();
   }
 }
 
-async function runQueuedJob({ job, submit, body, btn, cancelBtn, overlay,
+async function runQueuedJob({ job, submit, body, btn, also = [], settle, cancelBtn,
                               timerEl, timerTextEl, progress, onArtifact }) {
   let id = null;
   try {
-    await withBusy({ btn, overlay, timerEl, timerTextEl }, async (elapsed) => {
-      /* The id is kept in this run's own hand. `job` is shared and published for Cancel, so reading
-         it back after a wait can name someone else's job — or none, once that one has finished and
-         cleared it — which is how a finished run came to ask for /jobs/null. */
+    await withBusy({ btn, also, settle, timerEl, timerTextEl }, async (elapsed) => {
+      /* `job.id` is published for Cancel and can name another run by the time this one
+         waits, so the id is kept in this call's own hand as well. */
       id = (await postJSONData(submit, body)).id;
       job.id = id;
       cancelBtn.disabled = false;
@@ -869,8 +832,8 @@ async function cancelJob(job, btn) {
   } catch (e) { }
 }
 
-async function runWithBusy({ btn, overlay, timerEl, timerTextEl, request, onSuccess }) {
-  await withBusy({ btn, overlay, timerEl, timerTextEl }, async (elapsed) => {
+async function runWithBusy({ btn, also = [], settle, timerEl, timerTextEl, request, onSuccess }) {
+  await withBusy({ btn, also, settle, timerEl, timerTextEl }, async (elapsed) => {
     await onSuccess(await request());
     return { state: 'done', text: elapsed() };
   });
@@ -882,10 +845,8 @@ function collectSettings(prefix) {
   for (const set of flowOfPrefix(prefix).knobs) {
     Object.assign(body, collectKnobs(set, prefix));
   }
-  /* A method says how a reference is used, and the server refuses the pair when the request
-     carries no reference. Copying a finished edit's settings is exactly how that happens: the
-     number stays in the box, the switch gets turned off, and what is wanted now is a plain
-     generation, which has no method to name. */
+  /* The server refuses a method carried without a reference; copying an edit's settings and
+     clearing the slot is exactly that pair, so an empty request drops the method. */
   if (!usesReference(prefix)) delete body.ref_method;
   return body;
 }
@@ -939,9 +900,8 @@ function pixelsFor(ratio, stop, kind) {
   return { w: onGrid(tall * ratio), h: tall };
 }
 
-/* The chips and the readout follow the two boxes however they moved — a typed digit, a chip,
-   a model's defaults, a finished run's settings put back — so a row hands its repaint out
-   under the flow's prefix. */
+/* The chips and readout follow the two boxes however they moved — a typed digit, a chip, a
+   model default, a finished run's settings put back — so a row hands its repaint out by prefix. */
 const SIZE_SHOWN = {};
 
 function showSize(prefix) {

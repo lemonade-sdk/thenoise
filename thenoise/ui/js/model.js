@@ -1,8 +1,6 @@
-const MODEL_STAGES = {
-  queued: 'in line', downloading: 'fetching',
-  loading: 'reading weights', unloading: 'putting the model down',
-  completed: 'done', canceled: 'canceled', failed: 'failed',
-};
+/* Only the stages a swap has that a job does not; the rest fall through to STAGE_WORDS. */
+const MODEL_STAGES = {downloading: 'fetching', loading: 'reading weights',
+  unloading: 'putting the model down'};
 
 /* Fetching checkpoints is the one part of a swap that can be stopped: the read of the weights
    has no checkpoint to stop at, so a control offered there would answer a press with silence. */
@@ -17,11 +15,11 @@ const MODEL_CHIP_WORDS = { downloading: 'fetching', loading: 'loading',
 
 const SWAP_POLL_MS = 3000;   /* how long a swap started elsewhere takes to show up */
 
-let modelsSeen = null;    
-let swappingJob = null;   
-let watchedJob = null;    
-let swappingTo = null;    
-let cancelSent = false;  
+let modelsSeen = null;
+let swappingJob = null;
+let watchedJob = null;
+let swappingTo = null;
+let cancelSent = false;
 let lastState = null;
 let modelQuery = '';
 const modelMediums = new Set();
@@ -38,9 +36,8 @@ function fmtBytes(n) {
    the block open for its reason while the progress itself goes silent. */
 const MODEL_PROGRESS = { root: 'model_progress', label: 'model_progress_label',
   bar: 'model_bar', labels: MODEL_STAGES, fmt: fmtBytes,
-  /* One line says what the swap is doing to which weights: the bytes belong there while
-     they move, and `which weights` is the question asked while watching — the name the job
-     carries, or, while a model is being put down, the one that is still resident. */
+  /* One line names what the swap is doing to which weights: the name the job carries, or
+     the resident one while a model is being put down. */
   format: (p, step, of, stage) => {
     const subject = swappingTo || residentName();
     const name = subject ? ` ${shortRecipe(subject)}` : '';
@@ -56,8 +53,7 @@ function swapNote(kind, text) {
   note.classList.toggle('swap-error', kind === 'error');
 }
 
-/* A swap that stopped short keeps its block on screen: the reason is the only thing the person
-   needs from it, and the block is where the reason is said. */
+/* A swap that stopped short keeps its block on screen: it is where the reason is said. */
 function keepSwapVisible() {
   $('model_swap').classList.remove('hidden');
   clearProgress(MODEL_PROGRESS);
@@ -89,8 +85,8 @@ async function readHealth() {
 /* ------------------------------------------------------------------ the panel */
 
 function recipeWords(entry) {
-  /* The medium, plus the one label that changes what a client offers: `edit` is a mode of
-     the image medium rather than another medium. */
+  /* The medium, plus the label that changes what a client offers: `edit` is a mode of the
+     image medium, not another medium. */
   const extra = (entry.labels || []).filter(one => one === 'edit');
   return [entry.medium, ...extra].join(' · ');
 }
@@ -113,8 +109,7 @@ function presence(entry) {
 }
 
 function modelWords(entry) {
-  /* What one row says about itself, in the words a filter has to match: the names it
-     answers to and the kinds it is, which is everything the row prints but the numbers. */
+  /* Everything the row prints but the numbers, so the filter matches what the row says. */
   return [entry.name, entry.full_name, entry.family, entry.registry, entry.medium,
           ...(entry.labels || [])].join(' ').toLowerCase();
 }
@@ -158,15 +153,13 @@ function modelRow(entry) {
   side.className = 'model-row-side';
   const size = document.createElement('span');
   size.className = 'model-row-size';
-  /* The recipe's own figure: what the whole model weighs, not what is missing of it — a
-     recipe carries one number and the registry is not asked for anything here. */
+  /* The recipe's own figure — what the whole model weighs, not what is missing of it. */
   size.textContent = entry.size_gb ? `${entry.size_gb} GB` : '';
   const here = document.createElement('span');
   const state = presence(entry);
   here.className = 'model-row-state' + (state.complete ? ' complete' : '');
   here.textContent = entry.loaded ? 'resident' : state.word;
-  /* The row is the load control, so it says so: play for a model that is not running, the
-     reload glyph for the one that is, since clicking it rebuilds it from its own checkpoints. */
+  /* Play for a model that is not running; the reload glyph for the resident one. */
   const go = document.createElement('span');
   go.className = 'model-row-go';
   go.innerHTML = icon(entry.loaded ? 'refresh-cw' : 'play');
@@ -185,8 +178,8 @@ function renderPanel() {
   const resident = modelsSeen && (modelsSeen.models.find(one => one.loaded) || null);
   $('model_resident_name').textContent = loaded
     ? (resident ? resident.name : shortRecipe(health.recipe)) : 'no model loaded';
-  /* What it is for, what it weighs, which kind it is. The engine's own name said nothing
-     anybody acts on; the name it answers to is the line above, so it is not said twice. */
+  /* What it is for, what it weighs, which kind it is — not the engine's name, which says
+     nothing anybody acts on. */
   const sub = [];
   if (loaded) {
     const does = ((resident || {}).labels || []).filter(one => one !== health.medium);
@@ -263,7 +256,7 @@ async function loadModel(entry) {
   if (swappingJob) return;
   swappingTo = entry.full_name;
   /* No switch for fetching: a recipe the server was given is one it is expected to be able
-     to load, and the row already says what it will have to fetch first. */
+     to load, and the row says what it will fetch first. */
   await submitSwap('/models/load', { name: entry.full_name, download: true });
 }
 
@@ -315,8 +308,8 @@ async function swapSettled(record) {
     swapNote('', record.resolved && record.resolved.action === 'unload'
       ? 'nothing loaded' : STAGE_WORDS.completed);
     await reloadForNewModel();
-    /* The panel was open to choose a model; the choice is made, so it steps aside and gives the
-       screen back. A swap that failed or was stopped leaves it open to try again. */
+    /* The panel was open to choose; the choice is made, so it steps aside. A swap that
+       failed or was stopped leaves it open to try again. */
     closePanel();
   } else if (record.status === 'canceled') {
     swapNote('', STAGE_WORDS.canceled);
@@ -326,8 +319,7 @@ async function swapSettled(record) {
     swapNote('error',
       'error: ' + (record.error || STAGE_WORDS[record.status] || record.status));
     keepSwapVisible();
-    /* A swap that failed left the resident model where it was: the page has not changed,
-       so say nothing and let the panel offer the recipes again. */
+    /* The resident model is where it was: the page has not changed. */
     await readHealth();
   }
   await finishSwap();
@@ -356,9 +348,8 @@ async function finishSwap() {
 
 /* ---------------------------------------------------- the landing's last loads */
 
-/* What this browser has loaded, newest first. The page keeps no memory of visits on the
-   server, so the line lives in the browser and gains a name when a load finishes; four is
-   what the strip shows, so four is what is kept. */
+/* What this browser has loaded, newest first — the server keeps no memory of visits, so
+   the line lives in localStorage and gains a name when a load finishes. */
 const RECENT_KEY = 'thenoise-recent';
 const RECENT_MAX = 4;
 
@@ -371,9 +362,8 @@ function rememberLoad(name) {
     [name, ...recentKept().filter(one => one !== name)].slice(0, RECENT_MAX).join(','));
 }
 
-/* The recipe's own name says what the recipe is, so the strip prints it plainly and sets
-   what that name spells — the variant, then the quantization — after it, dimmer. A name
-   that spells neither answers Base and BF16, which is what such a recipe is. */
+/* The strip prints the recipe's name plainly and sets what that name spells — variant,
+   then quantization — after it, dimmer; a name that spells neither is Base BF16. */
 const QUANTS = ['INT8', 'FP8', 'FP16', 'BF16'];
 
 function modelMark(name) {
@@ -384,8 +374,8 @@ function modelMark(name) {
            type: [marked.includes('Turbo') ? 'Turbo' : 'Base', quant || 'BF16'].join(' ') };
 }
 
-/* A model that left the store keeps its place in the line, dimmed and inert: the strip
-   says what was loaded here, and a name the chooser no longer knows has nothing to load. */
+/* A model that left the store keeps its place dimmed and inert: the strip says what was
+   loaded here, and a name the chooser no longer knows has nothing to load. */
 function paintRecent() {
   const line = $('start_recent_line');
   if (!line) return;
@@ -409,7 +399,7 @@ function paintRecent() {
   $('start_recent').classList.toggle('hidden', !line.children.length);
 }
 
-/* The line wants the index before anyone opens the chooser; an open chooser then paints
+/* The landing wants the index before anyone opens the chooser; an open chooser then paints
    without asking again. */
 function refreshIndex() {
   modelsSeen = null;
@@ -418,8 +408,6 @@ function refreshIndex() {
     paintRecent();
   });
 }
-
-refreshIndex();
 
 /* ------------------------------------------------ noticing a swap started elsewhere */
 
@@ -448,8 +436,7 @@ async function checkHealth() {
   if (busy && !swappingJob) adoptSwap();
   const wasBusy = BUSY_STATES.includes(lastState);
   if (!busy && wasBusy && !swappingJob) {
-    /* A swap this page never saw has settled. Whether it worked, the page has to ask the
-       new resident about itself again. */
+    /* A swap this page never saw has settled; ask the new resident about itself again. */
     await reloadForNewModel();
     refreshIndex();
     if (!$('model_modal').classList.contains('hidden')) openPanel();
@@ -470,8 +457,6 @@ $('model_cancel').addEventListener('click', () => {
   swapNote('', 'stopping');
   cancelJob({ id: swappingJob }, $('model_cancel'));
 });
-document.querySelectorAll('[data-open-models]').forEach(btn =>
-  btn.addEventListener('click', () => chooseModel('')));
 for (const btn of document.querySelectorAll('#model_tags .medium-tag')) {
   btn.addEventListener('click', () => {
     const medium = btn.dataset.medium;
@@ -500,4 +485,5 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closePanel()
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkHealth(); });
 
 readHealth().then(() => adoptSwap());
+refreshIndex();
 setInterval(checkHealth, SWAP_POLL_MS);

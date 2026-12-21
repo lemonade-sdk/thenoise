@@ -418,14 +418,12 @@ def _bar(on_progress: Callable[[int, int, Component], None] | None,
          cancel: Callable[[], None] | None = None) -> type[tqdm]:
     """A ``tqdm`` for one file's transfer, with a hook into it.
 
-    A raise from ``on_progress`` aborts the transfer, which is how a caller cancels one
-    — when the bar is updated on the thread making the call, which is how a plain HTTP
-    download updates it. A Xet download updates it on the library's own reporting thread
-    instead, where a raise aborts nothing and only prints; there the bar hands the
-    cancellation to ``cancel`` and goes quiet, and the ``_AbortWatch`` beside this call
-    stops the transfer with the one lever that reaches it. Bytes are counted here
-    because a disabled ``tqdm`` stops counting, and ``show=False`` must not cost a job
-    its progress or a caller its cancel.
+    A raise from ``on_progress`` aborts the transfer — but only when it lands on the
+    thread making the call, as a plain HTTP download updates it. Xet updates from its own
+    reporting thread, where a raise aborts nothing: there the bar hands the cancellation
+    to ``cancel`` and goes quiet.
+
+    Bytes are counted here because a disabled ``tqdm`` stops counting.
     """
     class Following(tqdm):
         def __init__(self, *args, total=None, initial=0, **kwargs):
@@ -457,18 +455,13 @@ def _bar(on_progress: Callable[[int, int, Component], None] | None,
 
 
 class _AbortWatch(threading.Thread):
-    """Stops a transfer that cannot hear the raise, from a thread that can.
+    """Stops a Xet transfer that cannot hear the cancelled caller's raise.
 
-    Xet reports progress on its own thread, where a cancelled caller's exception
-    reaches neither the thread blocked in the transfer nor anyone else. The lever that
-    does reach is the one ``huggingface_hub`` pulls on Ctrl+C: aborting the session
-    cancels every in-flight Rust operation, and the next fetch gets a fresh one. This
-    thread — not that callback — pulls it, so no runtime is aborted from inside its own
-    callback; what survives is a ``<etag>.<incomplete>`` scratch file, never a
-    half-file that loads.
-
-    One download runs at a time in this process, which is what lets one abort stand for
-    the one file: the job queue holds a single worker, and the CLI is another process.
+    Pulls ``abort_xet_session`` — the lever ``huggingface_hub`` pulls on Ctrl+C, which
+    cancels every in-flight Rust operation — from this thread rather than from inside the
+    library's own callback. One download runs per process (the job queue holds a single
+    worker, the CLI is another process), so one abort stands for the one file; what
+    survives is a ``<etag>.<incomplete>`` scratch file, never a half-file that loads.
     """
 
     def __init__(self) -> None:

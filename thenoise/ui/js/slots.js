@@ -1,6 +1,3 @@
-/* One dropzone per slot, and the wire fields its files become. A slot is addressed by its
-   flow's prefix and its own id. */
-
 const MEDIA = {
   refs: {field: 'image', many: true, accept: 'image/*', label: 'Edit a picture',
          note: 'the first sets the size', upTo: 4, pick: 'pictures',
@@ -28,15 +25,13 @@ function slotFiles(prefix, id) {
   return (SLOTS[key] = SLOTS[key] || []);
 }
 
-/* A slot is filled by what it holds, which is the whole of the question: a run with a picture in
-   it is an edit, a run without one is not. Nothing else decides it, so nothing else can disagree
-   with the request. */
+/* A slot is filled by what it holds, which is the whole of the question: a run with a
+   picture in it is an edit, and nothing else decides it. */
 function slotFilled(prefix, id) {
   return slotFiles(prefix, id).length > 0;
 }
 
-/* Whether the run about to go has anything a reference could act on: any slot that holds files
-   and has not been switched away. */
+/* Whether the run about to go has anything a reference could act on. */
 function usesReference(prefix) {
   return ['refs', 'first', 'last', 'views'].some((id) => slotFilled(prefix, id));
 }
@@ -47,9 +42,8 @@ function slotCeiling(prefix, id) {
   return Math.min(MEDIA[id].upTo || Infinity, cap.upTo || Infinity);
 }
 
-/* A slot is a row of square tiles, always on the form: an empty one is a `+` the same size as a
-   preview, and the previews join it as they arrive. A slot that takes one picture ends up with the
-   picture in place of the `+`, and the row still answers a click, so changing it is one action. */
+/* A slot is a row of square tiles: an empty one is a `+` the size of a preview, and a
+   single-picture slot replaces the `+` while the row still answers a click. */
 function slotHtml(prefix, id) {
   const slot = MEDIA[id];
   return `<div class="field" id="${slotId(prefix, id, 'field')}">
@@ -138,9 +132,8 @@ function slotBody(prefix, flow) {
     if (!slotFilled(prefix, id)) continue;
     const files = slotFiles(prefix, id);
     const slot = MEDIA[id];
-    // A `many` slot's field is a list on the wire even for one file --
-    // `references` accepts nothing else; `image` decodes a one-list the same
-    // as a bare string. A single-value slot (`image`, `end_image`) is bare.
+    // A `many` slot's field is a list on the wire even for one file: `references`
+    // accepts nothing else. A single-value slot (`image`, `end_image`) stays bare.
     body[slot.field] = slot.many ? files.map(one => one.b64) : files[0].b64;
   }
   return body;
@@ -159,7 +152,7 @@ function slotShown(prefix, id) {
   return !slotBox(prefix, id).classList.contains('hidden');
 }
 
-/* What the model can serve: a slot the loaded model has no use for is taken away. */
+/* A slot the loaded model has no use for is taken away. */
 function showSlot(prefix, id, shown, cap = {}) {
   slotBox(prefix, id).classList.toggle('hidden', !shown);
   Object.assign(slotCap(prefix, id), cap);
@@ -168,7 +161,7 @@ function showSlot(prefix, id, shown, cap = {}) {
   slotWords(prefix, id, shown && slotFilled(prefix, id));
 }
 
-/* The flow's own answer to a slot changing: what it was showing is no longer what is asked. */
+/* The flow's own answer to a slot changing: what it was showing is not what is asked. */
 const SLOT_CHANGES = {};
 
 function onSlotChange(prefix, done) {
