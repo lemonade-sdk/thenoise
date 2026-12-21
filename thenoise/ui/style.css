@@ -304,10 +304,12 @@ body {
 
 /* A choice fills the column it is in: cells sized to their own text leave a ragged hole at
    the right of the rail, and every width the eye skips is a width it re-reads. */
-/* One bar, drawn once and used twice: the cells that answer a setting's menu, and the chips
-   in the size popup, which write into the two boxes rather than into a setting. */
+/* One bar, drawn once and used in all the places a bar of settable words is asked for:
+   the cells that answer a setting's menu, the chips in the size popup, which write into
+   the two boxes rather than into a setting, and the quick answers on the Tuning tab. */
 .seg,
-.res-chips {
+.res-chips,
+.opt-quick {
   display: flex;
   width: 100%;
   gap: 3px;
@@ -318,7 +320,8 @@ body {
 }
 
 .seg-cell,
-.res-chip {
+.res-chip,
+.opt-quick button {
   flex: 1;
   min-height: 35px;
   border: none;
@@ -334,7 +337,8 @@ body {
 }
 
 .seg-cell:hover:not(.on),
-.res-chip:hover:not(.on) {
+.res-chip:hover:not(.on),
+.opt-quick button:hover {
   color: var(--text);
 }
 
@@ -722,14 +726,65 @@ body {
   color: var(--faint);
 }
 
-/* The models this app is good at, under the asks: the mark and the recipe's real name. It is a
-   load control, so it is drawn at the size of one — a strip of tiny grey logos reads as a sponsor
-   wall nobody clicks. The mark is a mask rather than an image, so the one asset takes the page's
-   ink in either theme instead of the vendor's colours, and the name is the recipe's own, which is
-   the word the chooser and the chip will use for it afterwards. */
-/* Not a button: a mark and a name, the way a gallery signs its walls. Recognition is the job
-   here, so the recipe's quantization and weight are left out of the word (title and the chooser
-   carry them) and the only chrome is an accent rule that draws itself under the name. */
+/* The models this browser has loaded, under the asks: the ask's own title shape one step
+   down, then a strip of wordmarks spread evenly in one tint — white space, rules and
+   frames are what separate items in a menu, so here the names hold each other apart. Each
+   wordmark is a load control at the type size the cards use, pressing one being the point;
+   the type the recipe's name spells sits after it, dimmer, and a model that left the store
+   keeps its place dimmed and inert. */
+.start-recent {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.15rem;
+  width: min(52rem, 100%);
+  margin-top: .4rem;
+}
+
+.start-recent-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.start-recent-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-evenly;
+  column-gap: 1.2rem;
+  row-gap: .7rem;
+  width: 100%;
+}
+
+.recent-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: .4rem;
+  border: none;
+  background: none;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: .78rem;
+  font-weight: 500;
+  letter-spacing: .02em;
+  color: var(--dim);
+  cursor: pointer;
+  transition: color .12s;
+}
+
+.recent-name:hover:not(:disabled) { color: var(--accent); }
+
+.recent-type {
+  font-size: .66rem;
+  font-weight: 400;
+  color: var(--faint);
+}
+
+.recent-name.gone {
+  opacity: .45;
+  cursor: default;
+}
+
 .kbd {
   color: var(--text);
   background: var(--input);
@@ -1225,12 +1280,11 @@ input[type=range]:hover::-webkit-slider-thumb {
   box-shadow: 0 0 0 5px var(--panel), 0 0 0 6px var(--border-strong);
 }
 
-/* A decision with two states is a switch, wordd on the left and the state on the right edge
-   of the column, as the mockup draws it — a tick box in the middle of a row says nothing
-   about which of the two it is currently in. The optimization switches are the same object
-   under another name: they must not carry `.check`, which the tab strip counts as a field. */
-.check,
-.opt-row {
+/* A decision with two states is a switch, worded on the left and the state on the right edge
+   of the column — a tick box in the middle of a row says nothing about which of the two it
+   is currently in. The optimization switches are the same object under another name: they
+   must not carry `.check`, which the tab strip counts as a field. */
+.check {
   display: flex;
   align-items: center;
   gap: .55rem;
@@ -1285,23 +1339,52 @@ input[type=range]:hover::-webkit-slider-thumb {
   transform: translateX(18px);
 }
 
-/* The Optimizations tab: the three quick answers above one switch per name the model
-   answers. The quick row is momentary by design — a button that stayed marked would claim
-   to be a fourth state the switches already tell between them. */
+/* The Tuning tab speaks before it switches: what the list is for, then the three quick
+   answers as one bar, then one row per name the model answers. The quick row is momentary
+   by design — a button that stayed marked would claim to be a fourth state the switches
+   already tell between them. */
 .opt-panel {
   display: grid;
-  gap: .55rem;
+  gap: .9rem;
   width: 100%;
 }
 
-.opt-quick {
-  display: flex;
-  gap: .4rem;
+.opt-intro {
+  display: block;
+  margin: 0;
+  font-size: .8rem;
+  line-height: 1.55;
+  color: var(--dim);
 }
 
 .opt-toggles {
   display: grid;
-  gap: .45rem;
+  gap: .9rem;
+}
+
+/* One line of the list: the word the switch answers, its sentence under the word, and the
+   switch held to the right edge as in every other row. The wire name the server reads
+   rides in the row's title. */
+.opt-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: .9rem;
+  row-gap: .3rem;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+}
+
+.opt-word {
+  font-size: .92rem;
+  font-weight: 600;
+}
+
+.opt-desc {
+  grid-column: 1;
+  font-size: .75rem;
+  line-height: 1.5;
+  color: var(--dim);
 }
 
 .final-res {
@@ -1493,6 +1576,13 @@ body.rgba_out .art img {
 
 .stage .actions .ctrl:disabled {
   display: none;
+}
+
+/* The pill that moves a map into another view is the one action here with a promise in it,
+   so it wears the accent even before the hover, as the mockup drew it. */
+.stage .actions #cm_edit:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .stage .actions .info {
@@ -1775,6 +1865,78 @@ body.rgba_out .art img {
 
 .info-grid dd.none {
   color: var(--faint);
+}
+
+/* The Settings popup ends in its own ask: the prompt is read as a paragraph rather than one
+   row among the numbers, and the answers worth carrying back to the form are a button —
+   everything is shown, only prompt, seed and size travel. */
+.info-prompt {
+  margin-top: 1.1rem;
+  padding-top: .9rem;
+  border-top: 1px solid var(--border);
+}
+
+.info-cap {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: .7rem;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+}
+
+.info-prompt p {
+  margin: .45rem 0 0;
+  font-size: .85rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.info-foot {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+  margin-top: 1.2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+/* The stage's action look, since this answers a request rather than being the form's own
+   gold Run. */
+.info-use {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .5rem .8rem;
+  font-size: .8rem;
+  font-weight: 600;
+  background: var(--action-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-field);
+}
+
+.info-use:hover {
+  border-color: var(--border-strong);
+}
+
+.info-use .ic {
+  width: .95rem;
+  height: .95rem;
+}
+
+/* Words for the accessibility tree alone: a control the tab strip has already named keeps
+   its label without spending the line twice. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* The panel that upscales what is on the stage sits on the stage itself: it acts on that
@@ -2451,10 +2613,14 @@ body:not(.refines_latent) #video_upscale {
 
 /* Fetching a pool is an aside about what the server holds, not a field of the request: boxed so
    it reads as one thought instead of a button, a bar and a note that came apart. */
+/* The fetch row is a line, not a column: the button, its one line of words over the bar
+   those words count, and the note — when there is one — under both. */
 .pool-fill {
-  display: flex;
-  flex-direction: column;
-  gap: .45rem;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: .7rem;
+  row-gap: .45rem;
   margin-top: .45rem;
   padding: .65rem .7rem;
   background: var(--input);
@@ -2462,12 +2628,16 @@ body:not(.refines_latent) #video_upscale {
   border-radius: var(--r-field);
 }
 
-.pool-fill .btn {
-  align-self: flex-start;
-}
-
 .pool-fill .job-progress {
   margin-top: 0;
+}
+
+.pool-fill .hint {
+  grid-column: 1 / -1;
+}
+
+.pool-fill .hint:empty {
+  display: none;
 }
 
 .pool-fill .hint.fill-error {
@@ -2724,38 +2894,34 @@ body:not(.refines_latent) #video_upscale {
   color: var(--accent);
 }
 
-/* The model popup reads the weights in one short line, so the dot sits beside the words instead of
-   at the far end of a three-column row, and the block is as tall as the text plus its bar. Cancel
-   leaves the flow so the pair stays centred with a button present. */
+/* One line does the talking: the stage, the model it is moving to, and the bytes while
+   they move; the way out sits at the end of that line. What a stopped or refused swap
+   leaves behind is the reason, kept on the block that stays open. */
 .model-swap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
   gap: .3rem;
 }
 
 .model-swap .job-line {
-  position: relative;
   display: flex;
-  justify-content: center;
   align-items: center;
   gap: .45rem;
   min-height: 1rem;
 }
 
-.model-swap .timer {
-  display: inline-flex;
-  align-items: center;
-}
-
 .model-swap .job-progress-label {
+  flex: 1;
   text-align: left;
   line-height: 1.2;
+}
+
+.model-swap .hint.swap-error {
+  color: var(--err);
 }
 
 /* The stage's copy-as-reference belongs to a model that reads references. */
 body:not(.takes_refs) .stage-action.needs-i2i {
   display: none;
-}
-
-.model-swap .cancel {
-  position: absolute;
-  right: 0;
 }

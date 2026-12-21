@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -22,6 +23,7 @@ from huggingface_hub import (constants, hf_hub_download, list_repo_files,
                            try_to_load_from_cache)
 from huggingface_hub import errors as hub_errors
 from huggingface_hub.file_download import repo_folder_name
+from huggingface_hub.utils._xet import abort_xet_session
 from tqdm import tqdm
 
 from .recipes import Component, role_label
@@ -173,13 +175,18 @@ def fetch_tree(items: Sequence[Placement], into: Path, *, planned: Tree | None =
 
     for one in todo.needed:
         placed = one.placement
+        watch = _AbortWatch()
+        watch.start()
         try:
             hf_hub_download(placed.component.repo_id, placed.component.path,
                             revision=placed.revision or None,
                             local_dir=str(placed.local_dir),
-                            tqdm_class=_bar(on_progress, placed.component, show=show))
+                            tqdm_class=_bar(on_progress, placed.component, show=show,
+                                            cancel=watch.cancel))
         except Exception as problem:
             raise _refusal(problem, placed.component, placed.label) from problem
+        finally:
+            watch.finish()
         if placed.landed != placed.target:
             # `os.replace` blames the source for a missing destination directory.
             placed.target.parent.mkdir(parents=True, exist_ok=True)
@@ -407,18 +414,26 @@ def plan(components: Mapping[str, Component], root: Path) -> Plan:
 
 
 def _bar(on_progress: Callable[[int, int, Component], None] | None,
-         component: Component, *, show: bool) -> type[tqdm]:
+         component: Component, *, show: bool,
+         cancel: Callable[[], None] | None = None) -> type[tqdm]:
     """A ``tqdm`` for one file's transfer, with a hook into it.
 
-    A raise from ``on_progress`` aborts the transfer, which is how a caller cancels one;
-    what survives is a ``<etag>.<incomplete>`` scratch file, never a half-file that
-    loads. Bytes are counted here because a disabled ``tqdm`` stops counting, and
-    ``show=False`` must not cost a job its progress or a caller its cancel.
+    A raise from ``on_progress`` aborts the transfer, which is how a caller cancels one
+    — when the bar is updated on the thread making the call, which is how a plain HTTP
+    download updates it. A Xet download updates it on the library's own reporting thread
+    instead, where a raise aborts nothing and only prints; there the bar hands the
+    cancellation to ``cancel`` and goes quiet, and the ``_AbortWatch`` beside this call
+    stops the transfer with the one lever that reaches it. Bytes are counted here
+    because a disabled ``tqdm`` stops counting, and ``show=False`` must not cost a job
+    its progress or a caller its cancel.
     """
     class Following(tqdm):
         def __init__(self, *args, total=None, initial=0, **kwargs):
             self.total_bytes = int(total or 0)
             self.transferred = int(initial or 0)
+            # The thread that makes the transfer is the one that hears a raise.
+            self.transfer_thread = threading.current_thread()
+            self.stopped = False
             kwargs.setdefault("disable", not show)
             kwargs.setdefault("unit", "B")
             kwargs.setdefault("unit_scale", True)
@@ -427,11 +442,51 @@ def _bar(on_progress: Callable[[int, int, Component], None] | None,
         def update(self, count=None):
             result = super().update(count)
             self.transferred += int(count or 0)
-            if on_progress is not None:
+            if on_progress is None or self.stopped:
+                return result
+            try:
                 on_progress(self.transferred, self.total_bytes, component)
+            except BaseException:
+                if cancel is None or threading.current_thread() is self.transfer_thread:
+                    raise
+                self.stopped = True
+                cancel()
             return result
 
     return Following
+
+
+class _AbortWatch(threading.Thread):
+    """Stops a transfer that cannot hear the raise, from a thread that can.
+
+    Xet reports progress on its own thread, where a cancelled caller's exception
+    reaches neither the thread blocked in the transfer nor anyone else. The lever that
+    does reach is the one ``huggingface_hub`` pulls on Ctrl+C: aborting the session
+    cancels every in-flight Rust operation, and the next fetch gets a fresh one. This
+    thread — not that callback — pulls it, so no runtime is aborted from inside its own
+    callback; what survives is a ``<etag>.<incomplete>`` scratch file, never a
+    half-file that loads.
+
+    One download runs at a time in this process, which is what lets one abort stand for
+    the one file: the job queue holds a single worker, and the CLI is another process.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(daemon=True)
+        self._cancel = threading.Event()
+        self._finished = threading.Event()
+
+    def run(self) -> None:
+        while not self._cancel.wait(0.1) and not self._finished.is_set():
+            pass
+        if not self._finished.is_set():
+            abort_xet_session()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def finish(self) -> None:
+        self._finished.set()
 
 
 def fetch(components: Mapping[str, Component], root: Path, *,
@@ -461,12 +516,17 @@ def fetch(components: Mapping[str, Component], root: Path, *,
                 f"room, and the store has {todo.free / GB:.2f} GB free", "no-space")
 
     for one in todo.needed:
+        watch = _AbortWatch()
+        watch.start()
         try:
             hf_hub_download(one.component.repo_id, one.component.path,
                             cache_dir=str(root),
-                            tqdm_class=_bar(on_progress, one.component, show=show))
+                            tqdm_class=_bar(on_progress, one.component, show=show,
+                                            cancel=watch.cancel))
         except Exception as problem:
             raise _refusal(problem, one.component) from problem
+        finally:
+            watch.finish()
 
     resolved = {role: resolve(component, root) for role, component in components.items()}
     unseen = [role for role, one in resolved.items() if one is None]

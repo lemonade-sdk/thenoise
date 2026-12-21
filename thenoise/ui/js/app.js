@@ -28,7 +28,7 @@ function infoRows(prefix, meta) {
     const words = MODE_WORDS[mediumOf(prefix)] || {};
     rows.push([RECORD_LABELS.mode, words[record.mode] || record.mode, '']);
   }
-  rows.push(...fieldRows(record, PANES[prefix]));
+  rows.push(...sized(fieldRows(record, PANES[prefix]), record));
   if (Array.isArray(record.references) && record.references.length) {
     rows.push([RECORD_LABELS.references, record.references.join(', '), '']);
   }
@@ -36,13 +36,29 @@ function infoRows(prefix, meta) {
   for (const set of flowOfPrefix(prefix).knobs) {
     rows.push(...knobInfoRows(set, record[set] || record));
   }
+  /* The seconds the job spent are not in the file the server wrote; the run measured them. */
+  if (record.time) rows.push(['Time', record.time, '']);
   return rows.length ? rows : null;
 }
 
-function showInfoRows(prefix, meta) {
-  const rows = infoRows(prefix, meta);
-  renderInfoRows(rows || [['', 'No settings came back with this one.', 'none']]);
+/* One line for the pair: a picture is sized, not widened and heightened. */
+function sized(rows, record) {
+  const at = rows.findIndex(one => one[0] === 'Width');
+  const pair = at >= 0 && rows[at + 1];
+  if (!pair || pair[0] !== 'Height') return rows;
+  rows.splice(at, 2, ['Size', `${record.width} × ${record.height}`, '']);
+  return rows;
 }
+
+function showInfoRows(prefix, meta) {
+  const rows = infoRows(prefix, meta) || [['', 'No settings came back with this one.', 'none']];
+  const at = rows.findIndex(one => one[0] === 'Prompt');
+  const prompt = at >= 0 ? rows.splice(at, 1)[0][1] : null;
+  renderInfoRows(rows, prompt);
+}
+
+const toldTime = (meta, elapsed) =>
+  Object.assign(meta || {}, elapsed ? {time: elapsed()} : {});
 
 function registerRun(medium, run) {
   const prefix = flowOf(medium).prefix;
@@ -60,21 +76,22 @@ function registerRun(medium, run) {
         {output_format: (fromFile || {}).output_format || blobExt(blob)});
     },
     name: (own, meta) => `thenoise_${medium}_${seedName(meta, 'x')}.${(meta || {}).output_format}`,
-    title: medium[0].toUpperCase() + medium.slice(1) + ' info',
+    /* One name for this popup wherever a run made something. */
+    title: 'Settings',
     info: (own, meta) => showInfoRows(own, meta),
     show: (own, url) => showResult(own + 'media', own + 'placeholder', url),
     hide: (own) => hideResult(own + 'media', own + 'placeholder'),
-    select: (own, item) => {
-      showResult(own + 'media', own + 'placeholder', item.url);
-      applySettings(own, item.meta);
-    },
+    select: (own, item) => showResult(own + 'media', own + 'placeholder', item.url),
   };
   MEDIUM_RUN[medium] = Object.assign(defaults, run);
 }
 
 function progressOf(prefix) {
   return {root: prefix + 'progress', label: prefix + 'progress_label',
-          bar: prefix + 'progress_bar', labels: flowOfPrefix(prefix).progressLabels};
+          bar: prefix + 'progress_bar', labels: flowOfPrefix(prefix).progressLabels,
+          /* A sampler spends steps, so it may quote the pace it spent them at; jobs counted
+             in other things do not. */
+          pace: true};
 }
 
 function startRun(prefix) {
@@ -96,8 +113,8 @@ function startRun(prefix) {
     timerEl: prefix + 'timer',
     timerTextEl: prefix + 'timer_text',
     progress: progressOf(prefix),
-    onArtifact: async (blob, status) =>
-      showArtifact(prefix, blob, await run.meta(prefix, blob, status, body)),
+    onArtifact: async (blob, status, elapsed) =>
+      showArtifact(prefix, blob, toldTime(await run.meta(prefix, blob, status, body), elapsed)),
   });
 }
 
@@ -181,10 +198,9 @@ function sayRefineSize(prefix) {
 }
 
 function refineBody(prefix) {
-  /* The picture you are looking at, as the form now holds it: picking an older result puts its
-     own settings in the form, so the cleaning is asked of that one and not of whatever ran
-     last. A seed left to chance would answer a different picture every press, so the seed that
-     made this result stands in when the form does not carry one. */
+  /* The picture on the stage, asked of again with the cleaning turned on. A seed left to chance
+     would answer a different picture every press, so the seed that made this result stands in
+     when the form does not carry one. */
   const body = runOf(prefix).body(prefix);
   const made = (stageOf(prefix).meta || {}).seed;
   if (made !== undefined && made !== null) body.seed = made;
@@ -244,8 +260,8 @@ function startRefine(prefix) {
       timerEl: prefix + 'timer',
       timerTextEl: prefix + 'timer_text',
       progress: progressOf(prefix),
-      onArtifact: async (blob, status) =>
-        showArtifact(prefix, blob, await runOf(prefix).meta(prefix, blob, status, body)),
+      onArtifact: async (blob, status, elapsed) =>
+        showArtifact(prefix, blob, toldTime(await runOf(prefix).meta(prefix, blob, status, body), elapsed)),
     });
     return;
   }
@@ -286,7 +302,8 @@ function bindFlow(prefix) {
   $(prefix + 'download').addEventListener('click', () =>
     download(st.url, runOf(prefix).name(prefix, st.meta)));
   $(prefix + 'info').addEventListener('click', () =>
-    openInfo(runOf(prefix).title, () => runOf(prefix).info(prefix, st.meta)));
+    openInfo(runOf(prefix).title, () => runOf(prefix).info(prefix, st.meta),
+      useFromResult(prefix, st.meta)));
   /* Only where the flow offers the action: a shape is turned, not zoomed, so `mesh_full` was
      never drawn and there is nothing to bind. */
   if (hasStageAction(prefix, 'full')) {
@@ -317,26 +334,40 @@ registerRun('image', {
   /* What arrived decides the route, as it does on the server: a picture makes it an edit. */
   submit: (prefix) => slotFilled(prefix, 'refs') ? '/jobs/edit' : '/jobs/text2image',
   keyword: (prefix) => slotFilled(prefix, 'refs') ? 'edit_data' : 'generation_data',
-  title: 'Image info',
 });
 
-function applySettings(prefix, meta) {
-  if (!meta) return;
-  /* A picture made by another model answers other questions; the form stays with its own. */
-  const resident = (modelHealth && modelHealth.models || []).map((one) => one.name);
-  if (meta.model && resident.length && !resident.includes(meta.model)) return;
-  fillFields(prefix, PANES[prefix], meta);
-  for (const set of flowOfPrefix(prefix).knobs) {
-    restoreKnobs(set, prefix, meta[set] || meta);
+/* A result can say a lot, and most of it means something different to another model: a step count
+   belongs to the sampler that spent it, a lora to the recipe that named it. Prompt, seed and size
+   are the ones that travel, so the popup offers exactly those back to the form — which is also
+   why the answer does not depend on which model made the picture. A shape has no prompt and no
+   size to give; a run made without either offers nothing worth a button. */
+const SAFE_ASKS = ['prompt', 'seed', 'width', 'height'];
+
+function useFromResult(prefix, meta) {
+  /* A seed alone is a thin offer under that label: the button appears once the record
+     carries a prompt or a size, which is what the label promises back. */
+  if (!meta || (meta.prompt == null && (meta.width == null || meta.height == null))) {
+    return null;
   }
-  showSize(prefix);
+  const mine = SAFE_ASKS.filter(one => PANES[prefix].includes(one)
+    && meta[one] !== undefined && meta[one] !== null && meta[one] !== '');
+  if (!mine.length) return null;
+  return {
+    run: () => {
+      fillFields(prefix, mine, meta);
+      showSize(prefix);
+      closeInfo();
+      setTimer(prefix + 'timer', prefix + 'timer_text', 'done',
+        'prompt, seed and size taken from this result');
+    },
+  };
 }
 
 /* The `+` at the head of the strip: a fresh form for this flow. Every field goes back to what it
    declares, the slots let go of their files, the knob sets empty, and the resident recipe's
    numbers are poured on top — the state a model swap leaves, without the swap. Clearing everything
-   is the point: selecting a result fills the form from that run's metadata, which the recipe pass
-   alone has no claim on, because it only touches the fields the model names. `resolved` fields are
+   is the point: the recipe pass alone has no claim on what was typed, because it only touches the
+   fields the model names, and yesterday's numbers would ride along unseen. `resolved` fields are
    left alone; they mirror what a run answered rather than what anyone typed. */
 function freshForm(prefix) {
   const flow = flowOfPrefix(prefix);
@@ -424,18 +455,51 @@ function fillOptimizations(supported) {
    The hidden text box stays the setting of record; the switches are a view over it that
    can also speak. An empty box is not an empty list: it asks the model's own answer, and
    the switches draw that answer, so an untouched field still says what would run. */
+
+/* The wire name is what the server reads; what the switch shows is what the name does, and
+   what it may cost. `title` keeps the wire name one hover away for anyone comparing against
+   the engine's own words. */
+const OPTIMIZATION_WORDS = {
+  coarse_phase: {word: 'Coarse first steps',
+    help: 'Runs the first few steps at a lower resolution. The composition settles during '
+        + 'them; the detail comes later. Faster, and it can improve quality above the size a '
+        + 'model was trained at. In editing it lets the result shift further from the source '
+        + 'picture. If a busy composition fights you, or an edit should stay close, turn it '
+        + 'off.'},
+  int8_attention: {word: 'INT8 attention',
+    help: 'Attention in 8-bit numbers. On ROCm the engine usually has faster BF16 kernels '
+        + 'and runs one of those instead. Turn it off if textures and fine '
+        + 'detail feel too smooth.'},
+  sparse_attention: {word: 'Sparse attention',
+    help: 'Attention over fewer tokens per step. Can smooth textures and soften contrast, '
+        + 'which some prefer as more natural. Turn it off for the exact answer.'},
+  kv_cache: {word: 'Reference cache',
+    help: 'Editing only. Remembers the attention over the references after the first step, so '
+        + 'the steps that follow are faster — exact for some models, an approximation for '
+        + 'others. Costs memory: turn it off when one runs out.'},
+};
+
 function renderOptimizationToggles(id, names) {
   const group = $(`${id}_toggles`);
   if (!group) return;
   group.replaceChildren(...(names || []).map((one) => {
+    const words = OPTIMIZATION_WORDS[one] || {};
     const row = document.createElement('label');
     row.className = 'opt-row';
+    row.title = one;
     const word = document.createElement('span');
-    word.textContent = one.replace(/_/g, ' ');
+    word.className = 'opt-word';
+    word.textContent = words.word || one.replace(/_/g, ' ');
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.dataset.value = one;
     row.append(word, input);
+    if (words.help) {
+      const help = document.createElement('span');
+      help.className = 'opt-desc';
+      help.textContent = words.help;
+      row.append(help);
+    }
     return row;
   }));
 }
@@ -772,6 +836,10 @@ function initIntents() {
       one.title ? `title="${one.title}"` : ''}>
       ${icon(one.icon)}<span>${one.label}</span>
     </button>`).join('')}</div>
+    <div class="start-recent hidden" id="start_recent">
+      <div class="start-recent-title">Last loaded models</div>
+      <div class="start-recent-line" id="start_recent_line"></div>
+    </div>
 `;
   for (const btn of $('start').querySelectorAll('[data-intent]')) {
     btn.addEventListener('click', () => chooseModel(btn.dataset.intent));

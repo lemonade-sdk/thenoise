@@ -77,7 +77,10 @@ const FIELDS = {
                kind: 'select'},
   optimizations: {label: 'Tuning', group: 'optimizations',
                  tab: {default: 'optimizations'}, kind: 'words',
-                 hint: 'leave on the model unless you know a name pays here'},
+                 /* The tab strip has already said Tuning; the label stays for the accessibility
+                    tree and the group to point at, not for a line the panel would repeat. What
+                    the field means is spoken by the intro inside the control. */
+                 labelHidden: true},
 
   octree_resolution: {label: 'Voxel resolution', group: 'surface', tab: {mesh: 'cutting'},
                       kind: 'int', check: WHOLE, modelOnly: true, control: 'select',
@@ -183,10 +186,13 @@ function inputHtml(prefix, name) {
        follows the same path as every other. */
     return `<span class="opt-panel">
   <input type="text"${attrs} class="hidden" tabindex="-1" aria-hidden="true" autocomplete="off">
+  <span class="opt-intro">This is an allowlist of optimizations. Enabling one doesn’t force it
+on — it lets the engine use it where it judges it pays. Disabling one forces it off, everywhere,
+for this request.</span>
   <span class="opt-quick" role="group" aria-label="Quick answers">
-    <button class="btn ctrl" type="button" data-opt="default">Default</button>
-    <button class="btn ctrl" type="button" data-opt="exact">Exact</button>
-    <button class="btn ctrl" type="button" data-opt="fast">Fast</button>
+    <button type="button" data-opt="default">Default</button>
+    <button type="button" data-opt="exact">Exact</button>
+    <button type="button" data-opt="fast">Fast</button>
   </span>
   <span class="opt-toggles" id="${id}_toggles" role="group" aria-labelledby="${id}_label">
   </span>
@@ -289,7 +295,7 @@ function fieldHtml(prefix, name) {
   const id = prefix + name;
   const note = forField(field.note, prefix);
   const box = `<div class="field${field.kind === 'lora' ? ' lora-field' : ''}" id="${id}_field">
-  <label class="label" id="${id}_label" for="${id}">${field.label}${
+  <label class="label${field.labelHidden ? ' sr-only' : ''}" id="${id}_label" for="${id}">${field.label}${
     note ? ` <span class="hint">${note}</span>` : ''}</label>
   ${inputHtml(prefix, name)}${field.kind === 'lora'
     ? `\n  <div class="lora-chips" id="${prefix}lora_chips"></div>

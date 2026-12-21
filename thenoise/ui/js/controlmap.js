@@ -158,6 +158,7 @@ function loadCmFile(file) {
     cmInputB64 = reader.result.split(',')[1];
     if (cmOutUrl) { URL.revokeObjectURL(cmOutUrl); cmOutUrl = null; }
     cmOutMeta = null;
+    $('cm_edit').classList.add('hidden');
     setStageActions($('cm_download'), $('cm_info_btn'), false);
     showInputPreview(reader.result, file, {
       singleImg: 'cm_single_img', single: 'cm_single', result: 'cm_result',
@@ -195,8 +196,9 @@ function cmRequest() {
 bindDropzone('cm_dropzone', 'cm_file', files => loadCmFile(files[0]), 'an image to read');
 $('cm_type').addEventListener('change', () => { fillCmModels(); showCmOptions(); });
 
-$('cm_run').addEventListener('click', () => {
-  runWithBusy({
+$('cm_run').addEventListener('click', async () => {
+  let sent = false;
+  await runWithBusy({
     btn: $('cm_run'),
     timerEl: 'cm_timer',
     timerTextEl: 'cm_timer_text',
@@ -207,8 +209,30 @@ $('cm_run').addEventListener('click', () => {
       showOutputPreview('cm_single', 'cm_result', 'cm_placeholder', 'cm_img', cmOutUrl);
       setStageActions($('cm_download'), $('cm_info_btn'), true);
       cmOutMeta = await decodeMeta(blob, 'controlmap_data');
+      sent = await sendToForm(blob);
     },
   });
+  if (!sent) return;
+  $('cm_edit').classList.remove('hidden');
+  $('cm_timer_text').textContent += ' · sent to Edit as reference';
+});
+
+/* The map becomes the next request's reference when the resident model reads them, taking
+   the slot whole as the stage's Edit pill does — a half-filled reference slot asks to be
+   run by accident. A model that reads no references never sees the map, since a send it
+   cannot use would only surface later as a surprise; the pill stays hidden and the map is
+   a file to download. */
+async function sendToForm(blob) {
+  const loaded = ((modelHealth || {}).models || []).length > 0;
+  if (!loaded || !(MODEL_CAPS.image && MODEL_CAPS.image.i2i)) return false;
+  await slotAdopt('', 'refs', [new File([blob], `controlmap ${$('cm_type').value}.png`,
+    { type: blob.type || 'image/png' })]);
+  return true;
+}
+
+$('cm_edit').addEventListener('click', () => {
+  showView('generate');
+  openTab('', 'main');
 });
 
 $('cm_download').addEventListener('click', () =>

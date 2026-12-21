@@ -70,6 +70,13 @@ function markRail() {
   const rails = view ? Array.from(view.querySelectorAll('.sidebar')) : [];
   const inFront = rails.some(one => one.offsetParent !== null);
   document.body.classList.toggle('no-rail', !!asking || !inFront);
+  /* There is no rail to move on the page that asks what to make, so the menu cannot
+     promise one there; the reason rides in the title of the sleeping row. */
+  const side = $('sidebar_toggle');
+  if (side) {
+    side.disabled = !!asking;
+    side.title = asking ? 'this page has no rail to move' : '';
+  }
 }
 
 /* The edge is re-marked whenever the page changes what is in front — a model loading, a
@@ -234,26 +241,8 @@ function collectKnobs(name, prefix) {
   return body;
 }
 
-function restoreKnobs(name, prefix, meta) {
-  for (const option of knobSets[name].options) {
-    const input = $(prefix + option.name);
-    const value = meta[option.name];
-    if (!input || value == null) continue;
-    if (option.type === 'boolean') input.checked = !!value;
-    else {
-      input.value = Math.round(value * knobUnit(input).unit);
-      showRangeValue(prefix, option.name);
-      /* A thumb follows a written value by itself; the accent is ours to repaint, so without this
-         a restored setting moves the knob and leaves the line at the number the last picture
-         used. */
-      paintRange(input);
-    }
-  }
-}
-
-/* Every knob back to its declared default. `restoreKnobs` answers from a run's metadata and
-   goes silent on the knobs that metadata does not name, so a fresh form that asked it for
-   nothing would keep the numbers the last picture was made with — and send them. */
+/* Every knob back to its declared default: a fresh form that asked for nothing would keep
+   the numbers the last picture was made with — and send them. */
 function resetKnobs(name, prefix) {
   for (const option of knobSets[name].options) {
     const input = $(prefix + option.name);
@@ -407,10 +396,15 @@ function addRow(grid, label, value, cls) {
   grid.append(dt, dd);
 }
 
-function renderInfoRows(rows) {
+function renderInfoRows(rows, prompt) {
   const grid = $('info_modal_grid');
   grid.innerHTML = '';
   for (const [label, value, cls] of rows) addRow(grid, label, value, cls);
+  /* The prompt is read as a paragraph, not as one row among the numbers. */
+  const box = $('info_modal_prompt');
+  const shown = prompt !== null && prompt !== undefined && prompt !== '';
+  box.classList.toggle('hidden', !shown);
+  if (shown) $('info_modal_prompt_text').textContent = prompt;
 }
 
 function formatUpscale(upscale) {
@@ -766,25 +760,25 @@ async function pollJob(id, onProgress) {
   }
 }
 
-/* `fmt` says what the counts are: a model swap counts bytes, a sampler counts steps. */
+/* `fmt` says what the counts are: a model swap counts bytes, a sampler counts steps.
+   `pace` opts a job into the measured rate — only steps-per-second jobs earn it, a job
+   counted in bytes would be quoted a `s/it` it never spent. `format` replaces the whole
+   sentence for a job that reads better named than counted. */
 function setProgress(els, p) {
   $(els.root).classList.remove('hidden');
   const stage = (els.labels || {})[p.stage] || STAGE_WORDS[p.stage] || p.stage || 'waiting';
   const bar = $(els.bar);
   if (p.of > 0) {
     const [step, of] = els.fmt ? [els.fmt(p.step), els.fmt(p.of)] : [p.step, p.of];
-    $(els.label).textContent = `${stage} ${step}/${of}${pace(els, p.step)}${tail(els)}`;
+    $(els.label).textContent = els.format
+      ? els.format(p, step, of, stage)
+      : `${stage} ${step}/${of}${els.pace ? pace(els, p.step) : ''}`;
     bar.classList.remove('indeterminate');
     bar.style.width = (100 * p.step / p.of).toFixed(1) + '%';
   } else {
-    $(els.label).textContent = stage + tail(els);
+    $(els.label).textContent = els.format ? els.format(p, '', '', stage) : stage;
     bar.classList.add('indeterminate');
   }
-}
-
-/* Some rows can name what they are on about; the model swap says which weights it is reading. */
-function tail(els) {
-  return typeof els.suffix === 'function' ? els.suffix() : '';
 }
 
 /* The rate is measured here rather than asked for, and only over what has been watched: from
@@ -856,7 +850,7 @@ async function runQueuedJob({ job, submit, body, btn, cancelBtn, overlay,
       }
       const res = await fetchOrGone('/jobs/' + id + '/content', undefined, PATIENCE);
       if (!res.ok) throw new Error('downloading the result failed: ' + await errorMessage(res));
-      await onArtifact(await res.blob(), status);
+      await onArtifact(await res.blob(), status, elapsed);
       return { state: 'done', text: elapsed() };
     });
   } finally {
@@ -1047,11 +1041,19 @@ function bindDropzone(dzId, inputId, onFile, pick = 'a picture') {
   });
 }
 
-function openInfo(title, render) {
+function openInfo(title, render, ask) {
   render();
   $('info_modal_title').textContent = title;
+  infoAsk = ask || null;
+  $('info_modal_foot').classList.toggle('hidden', !infoAsk);
   $('info_modal').classList.remove('hidden');
 }
 function closeInfo() {
   $('info_modal').classList.add('hidden');
 }
+
+let infoAsk = null;
+
+$('info_modal_use').addEventListener('click', () => {
+  if (infoAsk) infoAsk.run();
+});

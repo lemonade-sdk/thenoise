@@ -7,17 +7,22 @@
 
 const FILL_STAGES = { queued: 'in line', downloading: 'fetching' };
 
+/* Bytes read so far out of the total, in the sentence itself: a slash between two sizes
+   is a fraction, and this line is asked for the remaining wait. */
+const fillSaid = (p, step, of, stage) => `${stage} ${step} of ${of}`;
+
 const FILL_PANES = {
   controlmaps: {
     prefix: 'cm_',
     progress: { root: 'cm_fill_progress', label: 'cm_fill_label', bar: 'cm_fill_bar',
-                fmt: fmtBytes, labels: FILL_STAGES },
+                fmt: fmtBytes, labels: FILL_STAGES, format: fillSaid },
     reload: () => loadControlmaps(),
   },
   upscalers: {
     prefix: 'upscaler_',
     progress: { root: 'upscaler_fill_progress', label: 'upscaler_fill_label',
-                bar: 'upscaler_fill_bar', labels: FILL_STAGES, fmt: fmtBytes },
+                bar: 'upscaler_fill_bar', labels: FILL_STAGES, fmt: fmtBytes,
+                format: fillSaid },
     reload: () => loadUpscalers(),
   },
 };

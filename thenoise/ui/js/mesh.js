@@ -16,21 +16,19 @@ registerRun('mesh', {
   submit: () => '/jobs/mesh',
   check: (prefix, fail) => slotFilled(prefix, 'views') || MODEL_CAPS.mesh?.t2d
     ? true
-    : fail(meshHasHistory(prefix)
-      ? 'a shape needs an image — or pick one from history to bring its pictures back'
-      : 'a shape needs an image'),
-  /* History cannot hold a File, so the shape's own pictures travel with its record. */
+    : fail('a shape needs an image'),
+  /* A record names the pictures it was made from for its Settings popup; the bytes of a
+     shape are enough to show it again, so history holds no File. */
   meta: (prefix, blob, status) => Object.assign({model: status.model}, status.resolved || {}, {
-    files: slotFiles(prefix, 'views').map(one => one.file),
     picture: slotFiles(prefix, 'views').map(one => one.name).join(', '),
   }),
   name: (prefix, meta) =>
     `thenoise_mesh_${seedName(meta, 'x')}.${(meta || {}).output_format || 'glb'}`,
   show: (prefix, url, blob, meta) => drawShape(prefix, blob, meta),
   hide: (prefix) => clearShape(prefix),
+  /* A shape is shown, not restored: the form keeps what it holds. The record still names
+     the pictures it was made from, and its Settings popup says so. */
   select: async (prefix, item) => {
-    applySettings(prefix, item.meta);
-    await slotAdopt(prefix, 'views', item.meta.files || []);
     try {
       const answer = await fetch(item.url);
       if (!answer.ok) throw new Error('the browser has let it go');
@@ -42,10 +40,6 @@ registerRun('mesh', {
     }
   },
 });
-
-function meshHasHistory(prefix) {
-  return stageOf(prefix).hist.items.length > 0;
-}
 
 function clearShape(prefix) {
   meshShown += 1;

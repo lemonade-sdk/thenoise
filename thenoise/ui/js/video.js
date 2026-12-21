@@ -10,10 +10,7 @@ registerRun('video', {
   name: (prefix, meta) =>
     `thenoise_video_${seedName(meta, 'x')}.${(meta || {}).output_format || 'webm'}`,
   show: (prefix, url, blob, meta) => showClip(prefix, url, meta),
-  select: (prefix, item) => {
-    applySettings(prefix, item.meta);
-    showClip(prefix, item.url, item.meta);
-  },
+  select: (prefix, item) => showClip(prefix, item.url, item.meta),
 });
 
 /* What a browser will not show, said plainly. The lossless master is a file to take away and open

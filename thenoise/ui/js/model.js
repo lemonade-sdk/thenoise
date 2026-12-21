@@ -1,6 +1,6 @@
 const MODEL_STAGES = {
-  queued: 'in line', downloading: 'fetching the checkpoints',
-  loading: 'reading the weights', unloading: 'putting the model down',
+  queued: 'in line', downloading: 'fetching',
+  loading: 'reading weights', unloading: 'putting the model down',
   completed: 'done', canceled: 'canceled', failed: 'failed',
 };
 
@@ -34,15 +34,27 @@ function fmtBytes(n) {
   return `${value >= 10 || step === 0 ? Math.round(value) : value.toFixed(1)} ${units[step]}`;
 }
 
-const MODEL_PROGRESS = { root: 'model_swap', label: 'model_progress_label',
+/* The root is the line and its bar, not the whole block: a swap that stopped short keeps
+   the block open for its reason while the progress itself goes silent. */
+const MODEL_PROGRESS = { root: 'model_progress', label: 'model_progress_label',
   bar: 'model_bar', labels: MODEL_STAGES, fmt: fmtBytes,
-  /* `reading the weights` says a swap is running; which weights is the question asked while
-     watching it. The name the job carries, or — while a model is being put down — the one that
-     is still resident. */
-  suffix: () => {
+  /* One line says what the swap is doing to which weights: the bytes belong there while
+     they move, and `which weights` is the question asked while watching — the name the job
+     carries, or, while a model is being put down, the one that is still resident. */
+  format: (p, step, of, stage) => {
     const subject = swappingTo || residentName();
-    return subject ? ` · ${shortRecipe(subject)}` : '';
+    const name = subject ? ` ${shortRecipe(subject)}` : '';
+    return of ? `${stage}${name} \u00b7 ${step} of ${of}` : `${stage}${name}`;
   } };
+
+/* Why a swap is not running — stopped, or refused — is the only thing worth its line once
+   it has stopped; red is reserved for the answer nobody chose. */
+function swapNote(kind, text) {
+  const note = $('model_timer_text');
+  note.textContent = text;
+  note.classList.toggle('hidden', !text);
+  note.classList.toggle('swap-error', kind === 'error');
+}
 
 /* A swap that stopped short keeps its block on screen: the reason is the only thing the person
    needs from it, and the block is where the reason is said. */
@@ -262,13 +274,13 @@ async function unloadModel() {
 }
 
 async function submitSwap(url, body) {
-  setTimer('model_timer', 'model_timer_text', 'running', '');
+  swapNote('', '');
   let accepted;
   try {
     accepted = await postJSONData(url, body);
   } catch (e) {
     swappingTo = null;
-    setTimer('model_timer', 'model_timer_text', 'error', 'error: ' + e.message);
+    swapNote('error', 'error: ' + e.message);
     renderPanel();
     return;
   }
@@ -292,26 +304,26 @@ async function watch(id) {
   try {
     await swapSettled(await pollJob(id, showSwapProgress));
   } catch (e) {
-    setTimer('model_timer', 'model_timer_text', 'error', 'error: ' + e.message);
+    swapNote('error', 'error: ' + e.message);
     await finishSwap();
   }
 }
 
 async function swapSettled(record) {
   if (record.status === 'completed') {
-    setTimer('model_timer', 'model_timer_text', 'done',
-      record.resolved && record.resolved.action === 'unload'
-        ? 'nothing loaded' : STAGE_WORDS.completed);
+    rememberLoad(swappingTo);
+    swapNote('', record.resolved && record.resolved.action === 'unload'
+      ? 'nothing loaded' : STAGE_WORDS.completed);
     await reloadForNewModel();
     /* The panel was open to choose a model; the choice is made, so it steps aside and gives the
        screen back. A swap that failed or was stopped leaves it open to try again. */
     closePanel();
   } else if (record.status === 'canceled') {
-    setTimer('model_timer', 'model_timer_text', 'error', STAGE_WORDS.canceled);
+    swapNote('', STAGE_WORDS.canceled);
     keepSwapVisible();
     await readHealth();
   } else {
-    setTimer('model_timer', 'model_timer_text', 'error',
+    swapNote('error',
       'error: ' + (record.error || STAGE_WORDS[record.status] || record.status));
     keepSwapVisible();
     /* A swap that failed left the resident model where it was: the page has not changed,
@@ -338,9 +350,76 @@ async function finishSwap() {
   cancelSent = false;
   setSwapping(false);
   clearProgress(MODEL_PROGRESS);
-  modelsSeen = null;   /* which recipes the store holds just changed */
+  refreshIndex();   /* which recipes the store holds just changed */
   if (!$('model_modal').classList.contains('hidden')) openPanel();
 }
+
+/* ---------------------------------------------------- the landing's last loads */
+
+/* What this browser has loaded, newest first. The page keeps no memory of visits on the
+   server, so the line lives in the browser and gains a name when a load finishes; four is
+   what the strip shows, so four is what is kept. */
+const RECENT_KEY = 'thenoise-recent';
+const RECENT_MAX = 4;
+
+const recentKept = () => (localStorage.getItem(RECENT_KEY) || '')
+  .split(',').filter(Boolean);
+
+function rememberLoad(name) {
+  if (!name) return;   /* an unload loaded nothing to remember */
+  localStorage.setItem(RECENT_KEY,
+    [name, ...recentKept().filter(one => one !== name)].slice(0, RECENT_MAX).join(','));
+}
+
+/* The recipe's own name says what the recipe is, so the strip prints it plainly and sets
+   what that name spells — the variant, then the quantization — after it, dimmer. A name
+   that spells neither answers Base and BF16, which is what such a recipe is. */
+const QUANTS = ['INT8', 'FP8', 'FP16', 'BF16'];
+
+function modelMark(name) {
+  const parts = name.split('-');
+  const marked = parts.filter(one => one === 'Turbo' || QUANTS.includes(one.toUpperCase()));
+  const quant = marked.find(one => QUANTS.includes(one.toUpperCase()));
+  return { words: parts.filter(one => !marked.includes(one)).join(' '),
+           type: [marked.includes('Turbo') ? 'Turbo' : 'Base', quant || 'BF16'].join(' ') };
+}
+
+/* A model that left the store keeps its place in the line, dimmed and inert: the strip
+   says what was loaded here, and a name the chooser no longer knows has nothing to load. */
+function paintRecent() {
+  const line = $('start_recent_line');
+  if (!line) return;
+  const held = new Map((modelsSeen ? modelsSeen.models : []).map(one => [one.full_name, one]));
+  line.replaceChildren(...recentKept().map((one) => {
+    const entry = held.get(one);
+    const mark = modelMark((entry ? entry.name : one).replace(/^(user|builtin|extra)\./, ''));
+    const press = document.createElement('button');
+    press.type = 'button';
+    press.className = 'recent-name' + (entry ? '' : ' gone');
+    press.innerHTML = `<span>${mark.words}</span><span class="recent-type">${mark.type}</span>`;
+    if (entry) {
+      press.title = 'load ' + entry.full_name;
+      press.addEventListener('click', () => loadModel(entry));
+    } else {
+      press.disabled = true;
+      press.title = one + ' is not in the store anymore';
+    }
+    return press;
+  }));
+  $('start_recent').classList.toggle('hidden', !line.children.length);
+}
+
+/* The line wants the index before anyone opens the chooser; an open chooser then paints
+   without asking again. */
+function refreshIndex() {
+  modelsSeen = null;
+  return fetchJSON('/models').then((data) => {
+    modelsSeen = data;
+    paintRecent();
+  });
+}
+
+refreshIndex();
 
 /* ------------------------------------------------ noticing a swap started elsewhere */
 
@@ -372,7 +451,7 @@ async function checkHealth() {
     /* A swap this page never saw has settled. Whether it worked, the page has to ask the
        new resident about itself again. */
     await reloadForNewModel();
-    modelsSeen = null;
+    refreshIndex();
     if (!$('model_modal').classList.contains('hidden')) openPanel();
   }
   lastState = state;
@@ -388,7 +467,7 @@ $('model_reload').addEventListener('click', () => {
 });
 $('model_cancel').addEventListener('click', () => {
   cancelSent = true;
-  $('model_timer_text').textContent = 'stopping';
+  swapNote('', 'stopping');
   cancelJob({ id: swappingJob }, $('model_cancel'));
 });
 document.querySelectorAll('[data-open-models]').forEach(btn =>
