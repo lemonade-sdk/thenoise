@@ -1005,6 +1005,7 @@ function openInfo(title, render, ask) {
   render();
   $('info_modal_title').textContent = title;
   infoAsk = ask || null;
+  if (infoAsk) $('info_modal_use_word').textContent = infoAsk.label;
   $('info_modal_foot').classList.toggle('hidden', !infoAsk);
   $('info_modal').classList.remove('hidden');
 }

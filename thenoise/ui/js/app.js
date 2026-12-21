@@ -329,21 +329,30 @@ registerRun('image', {
    sampler that spent it — so the popup offers exactly those back, and nothing without them. */
 const SAFE_ASKS = ['prompt', 'seed', 'width', 'height'];
 
+const anded = (words, joiner) => words.length < 2 ? words[0]
+  : words.slice(0, -1).join(', ') + ' ' + joiner + ' ' + words[words.length - 1];
+
 function useFromResult(prefix, meta) {
-  /* A seed alone is a thin offer under that label. */
-  if (!meta || (meta.prompt == null && (meta.width == null || meta.height == null))) {
-    return null;
-  }
+  if (!meta) return null;
   const mine = SAFE_ASKS.filter(one => PANES[prefix].includes(one)
     && meta[one] !== undefined && meta[one] !== null && meta[one] !== '');
   if (!mine.length) return null;
+  /* The button names only what it fills: a shape carries no prompt and no canvas, and its
+     seed alone is still worth taking back. */
+  const parts = [];
+  for (const one of mine) {
+    if (one === 'width' || one === 'height') {
+      if (!parts.includes('size')) parts.push('size');
+    } else parts.push(one);
+  }
   return {
+    label: 'Use ' + anded(parts, '&'),
     run: () => {
       fillFields(prefix, mine, meta);
       showSize(prefix);
       closeInfo();
       setTimer(prefix + 'timer', prefix + 'timer_text', 'done',
-        'prompt, seed and size taken from this result');
+        anded(parts, 'and') + ' taken from this result');
     },
   };
 }
