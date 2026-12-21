@@ -9,23 +9,29 @@ TheNoise loads one model at a time and supports generation from prompts (text-to
 TheNoise can be used standalone, from the command line or through a webui or through an OpenAI-compatible server like [Lemonade](https://lemonade-server.ai/docs/dev/backends-reference/#backends), with which it is already integrated.
 
 <details open id="shot-main">
-  <summary>Main</summary>
-  <img width="2048" height="1066" alt="thenoise-main-screenshot" src="https://github.com/user-attachments/assets/afaf2d89-5857-4f50-995f-06fdf556a3c4" />
+  <summary>Generate</summary>
+  <img width="2559" height="1424" alt="Screenshot From 2026-12-21 14-58-52" src="https://github.com/user-attachments/assets/ba988aca-7068-4f78-8fac-2b6d905affe5" />
 </details>
 
 <details id="shot-edit">
   <summary>Edit</summary>
-  <img width="2048" height="1066" alt="thenoise-edit" src="https://github.com/user-attachments/assets/17efedda-b887-4f87-b0c0-c151619b19ac" />
+  <img width="2559" height="1424" alt="Screenshot From 2026-12-21 15-06-39" src="https://github.com/user-attachments/assets/86d62e88-ad8b-45b8-b90e-1e99798cdabc" />
 </details>
 
 <details id="shot-upscale">
   <summary>Upscale</summary>
-  <img width="2048" height="1066" alt="thenoise-upscaler" src="https://github.com/user-attachments/assets/f7ce89b7-fd25-4ad9-a3e4-d5e367530ab7" />
+  <img width="2559" height="1424" alt="Screenshot From 2026-12-21 15-10-04" src="https://github.com/user-attachments/assets/78770a60-3ac8-4678-acad-6729d4c6b9e4" />
 </details>
 
 <details id="shot-controlmap">
   <summary>Control Maps</summary>
-  <img width="2048" height="1066" alt="thenoise-control-maps" src="https://github.com/user-attachments/assets/c5ce6c59-f975-498a-a1e5-f9af2259a63d" />
+  <img width="2559" height="1424" alt="Screenshot From 2026-12-21 15-09-34" src="https://github.com/user-attachments/assets/3826e5c9-549f-4a97-ad60-3bfd051af56a" />
+
+</details>
+
+<details id="shot-main">
+  <summary>Landing</summary>
+  <img width="2559" height="1424" alt="Screenshot From 2026-12-21 15-10-31" src="https://github.com/user-attachments/assets/dc8970ba-616b-46c0-a610-0aca07fbb92e" />
 </details>
 
 ---
