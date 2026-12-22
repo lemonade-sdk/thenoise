@@ -5,8 +5,17 @@ registerRun('video', {
   submit: () => '/jobs/video',
   check: (prefix, fail) => $(prefix + 'prompt').value.trim()
     ? true : fail('enter a prompt'),
-  meta: (prefix, blob, status) => Object.assign({model: status.model},
-    slotNames(prefix, flowOf('video')), status.resolved || {}),
+  /* A clip carries no provenance: the record writes from the request, a frame only while the slot still holds the bytes sent. */
+  meta: (prefix, blob, status, body = {}) => {
+    const record = Object.assign({model: status.model},
+      slotNames(prefix, flowOf('video')), status.resolved || {},
+      {prompt: body.prompt, negative_prompt: body.negative_prompt});
+    for (const [slot, field, key] of FRAME_SLOTS) {
+      const held = slotFiles(prefix, slot).find(one => one.b64 === body[field]);
+      if (held) record[key] = held.dataUrl;
+    }
+    return record;
+  },
   name: (prefix, meta) =>
     `thenoise_video_${seedName(meta, 'x')}.${(meta || {}).output_format || 'webm'}`,
   show: (prefix, url, blob, meta) => showClip(prefix, url, meta),

@@ -325,9 +325,11 @@ registerRun('image', {
   keyword: (prefix) => slotFilled(prefix, 'refs') ? 'edit_data' : 'generation_data',
 });
 
-/* Prompt, seed and size are what travel between models — a step count belongs to the
-   sampler that spent it — so the popup offers exactly those back, and nothing without them. */
-const SAFE_ASKS = ['prompt', 'seed', 'width', 'height'];
+/* What a result hands its next run; a step count belongs to the sampler that spent it. */
+const SAFE_ASKS = ['prompt', 'seed', 'width', 'height', 'duration'];
+
+/* [slot, wire field, record key]: a video's key frames, carried as data in its record. */
+const FRAME_SLOTS = [['first', 'image', 'first_frame'], ['last', 'end_image', 'last_frame']];
 
 const anded = (words, joiner) => words.length < 2 ? words[0]
   : words.slice(0, -1).join(', ') + ' ' + joiner + ' ' + words[words.length - 1];
@@ -336,7 +338,8 @@ function useFromResult(prefix, meta) {
   if (!meta) return null;
   const mine = SAFE_ASKS.filter(one => PANES[prefix].includes(one)
     && meta[one] !== undefined && meta[one] !== null && meta[one] !== '');
-  if (!mine.length) return null;
+  const frames = FRAME_SLOTS.filter(([slot, , key]) => meta[key] && slotShown(prefix, slot));
+  if (!mine.length && !frames.length) return null;
   /* The button names only what it fills: a shape carries no prompt and no canvas, and its
      seed alone is still worth taking back. */
   const parts = [];
@@ -345,16 +348,34 @@ function useFromResult(prefix, meta) {
       if (!parts.includes('size')) parts.push('size');
     } else parts.push(one);
   }
+  if (frames.length > 1) parts.push('frames');
+  else frames.forEach(([slot]) => parts.push(MEDIA[slot].label.toLowerCase()));
   return {
     label: 'Use ' + anded(parts, '&'),
     run: () => {
       fillFields(prefix, mine, meta);
       showSize(prefix);
+      for (const [slot, field, key] of frames) {
+        takeFrame(prefix, slot, meta[key], meta[field]);
+      }
       closeInfo();
       setTimer(prefix + 'timer', prefix + 'timer_text', 'done',
         anded(parts, 'and') + ' taken from this result');
     },
   };
+}
+
+/* Back through the slot's own door, so its File, preview and size decision arrive together. */
+async function takeFrame(prefix, slot, dataUrl, named) {
+  const bytes = await fetch(dataUrl).then(one => one.blob()).catch(() => null);
+  if (!bytes) {
+    setTimer(prefix + 'timer', prefix + 'timer_text', 'error',
+      'error: that frame cannot be brought back');
+    return;
+  }
+  const name = (named || [])[0]
+    || `from this run.${(bytes.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
+  await slotAdopt(prefix, slot, [new File([bytes], name, {type: bytes.type || 'image/png'})]);
 }
 
 /* The `+` at the head of the strip: fields back to what they declare, slots cleared, knobs
@@ -773,7 +794,9 @@ function initMenu() {
   const shown = () => !pop.classList.contains('hidden');
   const set = (on) => {
     pop.classList.toggle('hidden', !on);
-    $('menu_btn').setAttribute('aria-expanded', on ? 'true' : 'false');
+    const btn = $('menu_btn');
+    btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+    btn.classList.toggle('active', on);
   };
   $('menu_btn').addEventListener('click', (e) => {
     e.stopPropagation();

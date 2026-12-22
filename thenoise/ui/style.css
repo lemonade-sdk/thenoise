@@ -417,6 +417,7 @@ body {
 .bar-tabs {
   display: flex;
   align-items: center;
+  position: relative;
   gap: .2rem;
 }
 
@@ -457,11 +458,6 @@ body {
 .tab.active {
   color: var(--accent);
   background: var(--accent-soft);
-}
-
-.menu-btn {
-  align-self: center;
-  padding: .4rem .55rem;
 }
 
 .dl,
@@ -851,11 +847,6 @@ body {
 .dock .tab .ic {
   width: 1.15rem;
   height: 1.15rem;
-}
-
-.dock-foot {
-  position: relative;
-  margin-top: auto;
 }
 
 .dock .menu {
@@ -2140,112 +2131,6 @@ body:not(.refines_latent) #video_upscale {
   display: block;
 }
 
-@media (max-width: 960px) {
-  :root {
-    --rail: 360px;
-  }
-}
-
-@media (max-width: 760px) {
-  body {
-    font-size: 16px;
-  }
-
-  button, input, textarea, select, .dropzone, .hist-item {
-    touch-action: manipulation;
-    -webkit-tap-highlight-color: transparent;
-  }
-
-  .tabs {
-    gap: .5rem 1rem;
-    padding: 0 1rem;
-    flex-wrap: wrap;
-  }
-  .tab {
-    padding: .85rem .1rem;
-    font-size: .95rem;
-  }
-
-  .views, .view {
-    flex-direction: column;
-  }
-  .main {
-    order: 1;
-    padding: 1rem 1rem 1.5rem;
-    justify-content: flex-start;
-  }
-  .sidebar {
-    order: 2;
-    width: 100%;
-    min-width: 0;
-    border-right: none;
-    border-left: none;
-    border-top: 1px solid var(--border);
-    padding: 1rem;
-    overflow-y: visible;
-    max-height: none;
-  }
-  .stage {
-    min-height: 55vh;
-  }
-  .stage .actions {
-    top: 8px;
-    right: 8px;
-  }
-  .modal-box {
-    max-height: 70vh;
-  }
-
-  .btn {
-    width: 100%;
-    padding: .85rem 1rem;
-    font-size: 1rem;
-  }
-  .swap {
-    width: 42px;
-    height: 42px;
-  }
-  .dropzone {
-    min-height: 120px;
-  }
-
-  input[type=range]::-webkit-slider-thumb,
-  input[type=range]::-moz-range-thumb {
-    width: 24px;
-    height: 24px;
-  }
-  input[type=range]::-webkit-slider-thumb {
-    margin-top: -6px;
-  }
-
-  .sidebar input, .sidebar textarea, .sidebar select {
-    padding: .65rem .7rem;
-    font-size: 1rem;
-  }
-}
-
-@media (max-width: 420px) {
-  .main {
-    padding: .75rem .75rem 1.25rem;
-  }
-  .sidebar {
-    padding: .85rem;
-  }
-  .row {
-    gap: .6rem;
-  }
-  .stage {
-    min-height: 45vh;
-  }
-  .filmstrip, .hist-item {
-    width: 80px;
-  }
-
-  .hist-item {
-    height: 80px;
-  }
-}
-
 /* ---------------------------------------------------------------- the model chip */
 
 .model-chip {
@@ -2679,4 +2564,274 @@ body:not(.refines_latent) #video_upscale {
 
 body:not(.takes_refs) .stage-action.needs-i2i {
   display: none;
+}
+
+/* Stacked phones, at the file's end so these outrank the same-specificity rules above. */
+
+@media (max-width: 960px) {
+  :root {
+    --rail: 360px;
+  }
+}
+
+@media (max-width: 760px) {
+  body {
+    font-size: 16px;
+  }
+
+  button, input, textarea, select, .dz-row, .hist-item {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .dock {
+    inset: auto 0 0 0;
+    width: auto;
+    height: calc(var(--dock) + env(safe-area-inset-bottom));
+    flex-direction: row;
+    align-items: center;
+    gap: .4rem;
+    padding: .3rem .8rem calc(.3rem + env(safe-area-inset-bottom));
+    border-right: none;
+    border-top: 1px solid var(--border);
+  }
+  .dock .logo {
+    display: none;
+  }
+  .dock .bar-tabs {
+    flex: 1;
+    flex-direction: row;
+    justify-content: space-evenly;
+    gap: .25rem;
+    margin: 0;
+    width: auto;
+  }
+  .dock .tab {
+    flex: 1 1 auto;
+    max-width: 7.5rem;
+  }
+
+  .bar {
+    padding: 0 1rem;
+  }
+  .model-chip {
+    width: 100%;
+    justify-content: center;
+  }
+  .model-chip #model_chip_name,
+  .model-chip-state {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dock .menu {
+    top: auto;
+    bottom: calc(100% + .5rem);
+    left: auto;
+    right: 0;
+  }
+
+  #sidebar_toggle {
+    display: none;
+  }
+
+  .bar,
+  body.no-rail .bar,
+  body.sidebar-right .bar {
+    left: 0;
+    right: 0;
+  }
+
+  .views {
+    margin-left: 0;
+    padding-bottom: calc(var(--dock) + env(safe-area-inset-bottom));
+  }
+  .view {
+    flex-direction: column;
+  }
+  .main {
+    order: 1;
+    padding: calc(1rem + var(--bar-h)) 1rem 1.25rem;
+    justify-content: flex-start;
+  }
+  .sidebar,
+  body.sidebar-right .sidebar {
+    order: 2;
+    width: auto;
+    min-width: 0;
+    border-right: none;
+    border-left: none;
+    border-top: 1px solid var(--border);
+    padding: 1rem 1rem 5.5rem;
+    overflow-y: visible;
+  }
+  .pane-tabs {
+    margin: -1rem -1rem .2rem;
+  }
+
+  /* Keyed on the landing, not body.no-rail: hiding the flow removes the rail that class measures, latching it on. */
+  .start:not(.hidden) ~ #flows {
+    display: none;
+  }
+  /* With the landing stood aside for a swap, the flow shows under the chip. */
+  body.swapping .start:not(.hidden) ~ #flows {
+    display: contents;
+  }
+  .start {
+    position: fixed;
+    inset: var(--bar-h) 0 calc(var(--dock) + env(safe-area-inset-bottom));
+  }
+
+  body.swapping .start {
+    display: none;
+  }
+
+  .start-facts {
+    display: none;
+  }
+
+  .start-cards {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto;
+    grid-template-areas:
+      "image image"
+      "video shape"
+      "upscale map";
+    width: min(26rem, 100%);
+  }
+  .start-card {
+    min-height: 4.9rem;
+  }
+  .ask-image {
+    min-height: 5.9rem;
+  }
+
+  .stage {
+    min-height: 55vh;
+  }
+  .stage .actions {
+    top: 8px;
+    right: 8px;
+  }
+
+  .flow .stage {
+    flex-direction: column;
+  }
+  .filmstrip {
+    width: auto;
+    flex-direction: row;
+    gap: .5rem;
+  }
+  .filmstrip-items {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .hist-reset, .hist-item {
+    width: 72px;
+    min-width: 72px;
+    height: 72px;
+  }
+
+  .btn {
+    width: 100%;
+    padding: .85rem 1rem;
+    font-size: 1rem;
+  }
+
+  .view .sidebar > .btn {
+    bottom: calc(var(--dock) + env(safe-area-inset-bottom));
+  }
+  .swap {
+    width: 42px;
+    height: 42px;
+  }
+
+  .sidebar input, .sidebar textarea, .sidebar select {
+    padding: .65rem .7rem;
+    font-size: 1rem;
+  }
+
+  .model-search input {
+    padding: .65rem .7rem .65rem 2.15rem;
+    font-size: 1rem;
+  }
+
+  input[type=range]::-webkit-slider-thumb,
+  input[type=range]::-moz-range-thumb {
+    width: 24px;
+    height: 24px;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    margin-top: -6px;
+  }
+
+  .ref-thumb .ref-remove {
+    width: 26px;
+    height: 26px;
+    font-size: .8rem;
+  }
+
+  .modal-box {
+    max-height: 72vh;
+  }
+
+  .model-box {
+    width: 100%;
+    max-height: 100vh;
+    height: 100vh;
+  }
+  @supports (height: 100dvh) {
+    .model-box {
+      max-height: 100dvh;
+      height: 100dvh;
+    }
+  }
+  .model-box {
+    border: none;
+    border-radius: 0;
+    padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
+  }
+  .model-box .model-list {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
+  .model-tags {
+    flex-wrap: wrap;
+    row-gap: .4rem;
+  }
+
+  #model_recently_loaded {
+    display: none;
+  }
+  .model-row-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .fullbox {
+    padding: var(--bar-h) .6rem calc(var(--dock) + .6rem);
+  }
+}
+
+@media (max-width: 420px) {
+  .main {
+    padding: calc(.85rem + var(--bar-h)) .75rem 1rem;
+  }
+  .sidebar {
+    padding: .85rem .85rem 5.5rem;
+  }
+  .pane-tabs {
+    margin: -.85rem -.85rem .2rem;
+  }
+  .stage {
+    min-height: 45vh;
+  }
+  .hist-reset, .hist-item {
+    width: 64px;
+    min-width: 64px;
+    height: 64px;
+  }
 }
