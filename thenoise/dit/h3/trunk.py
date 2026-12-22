@@ -15,6 +15,7 @@ import torch.nn.functional as F
 from thenoise.dit.h3.layout import MODALITIES, PATCH_SIZE, Layout
 from thenoise.dit.kvcache import KVBuffers, attend
 from thenoise.dit.quantized import QuantizedLinear, shared_int8_linear
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.fp32_linear import Fp32Linear
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.rms_norm import RMSNorm
@@ -205,7 +206,7 @@ class DiTBlock(nn.Module):
         self.adaln_proj = AdalnProj(params.adaln_dim, params.hidden_size, 6, MODALITIES,
                                     out_dtype=compute_dtype)
 
-    @torch.compile(fullgraph=False)
+    @compile_block(breaks=0)
     def forward(self, x: torch.Tensor, spans: Sequence[Span],
                 rope: Tuple[torch.Tensor, torch.Tensor],
                 bufs: Optional[KVBuffers],

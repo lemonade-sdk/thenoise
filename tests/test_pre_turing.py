@@ -190,3 +190,24 @@ def test_non_diffusion_commands_do_not_probe_compile_support(monkeypatch, comman
                         lambda args: called.append(args.command))
     __main__.main(command)
     assert called == [command[0]]
+
+
+def test_importing_the_cli_decorates_nothing():
+    """``_eager_without_triton`` can only decide for decorations that have not run.
+
+    ``TORCHDYNAMO_DISABLE`` is read where ``torch.compile`` is applied, so a model
+    module that the CLI's own import chain pulls in decorates itself whatever the
+    launcher then chooses — the launcher would govern only the lazy imports behind
+    it. A subprocess, because the rest of the suite has imported the models already.
+    """
+    import subprocess
+    import sys
+
+    probe = (
+        "import sys\n"
+        "import thenoise.__main__\n"
+        "early = [m for m in sys.modules if m.startswith(('thenoise.vae', 'thenoise.dit'))]\n"
+        "sys.exit(f'CLI import pulled model modules: {early}') if early else None\n"
+    )
+    done = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

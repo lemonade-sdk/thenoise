@@ -39,6 +39,7 @@ from thenoise.dit.flux2.models import (
 )
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import attention as sdpa_attention
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.positions import grid_from_axes
 from thenoise.utils.qk_norm import QKNorm
@@ -149,7 +150,7 @@ class Block(nn.Module):
         self.pre_norm = nn.LayerNorm(hidden_size, elementwise_affine=False, eps=1e-6)
         self.mlp_act = SiLUActivation()
 
-    @torch.compile(fullgraph=False)
+    @compile_block(breaks=0)
     def forward(self, x: Tensor, spans: list[Span], pe: Tensor) -> Tensor:
         x_mod = _modulate(x, spans, self.pre_norm)
         q, k, v = rearrange(self.qkv(x_mod), "B L (K H D) -> K B H L D", K=3, H=self.num_heads)

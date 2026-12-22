@@ -13,6 +13,7 @@ from torch.nn import functional as F
 
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import attention
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.positions import grid_positions
 from thenoise.utils.qk_norm import QKNorm
@@ -200,7 +201,7 @@ class WanNativeBlock(nn.Module):
     # fullgraph=False for the routed variant: the kernel is an island a compiled block does
     # not trace, so the step's graph is cut around the attention call. A dense step still
     # compiles whole, because the branch is taken outside the compiled region.
-    @torch.compile(fullgraph=False)
+    @compile_block(breaks=0)
     def forward(self, x: Tensor, context: Tensor, temb: Tensor, rope: Tensor,
                 sol: SolAttention | None = None) -> Tensor:
         # I2V supplies [B, N, 6, D]; T2V supplies [B, 6, D].

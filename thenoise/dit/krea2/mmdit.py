@@ -14,6 +14,7 @@ from torch import Tensor
 
 from thenoise.dit.quantized import QuantizedLinear, shared_int8_linear
 from thenoise.utils.attention import AttentionParams, attention as common_attention
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.rope import RopeCache, apply_rope, matrix_rope
 from thenoise.utils.rms_norm import RMSNorm
@@ -220,7 +221,7 @@ class SingleStreamBlock(nn.Module):
         self.attn = Attention(dim=features, heads=heads, bias=bias, kvheads=kvheads)
         self.mlp = SwiGLU(features, multiplier, bias)
 
-    @torch.compile(fullgraph=True)
+    @compile_block(breaks=0)
     def forward(self, x: Tensor, vec: Tensor, freqs: Tensor, attn_params: AttentionParams | None = None) -> Tensor:
         prescale, preshift, pregate, postscale, postshift, postgate = self.mod(vec)
         # Only the image trunk amortizes the multi-weight launch. The short

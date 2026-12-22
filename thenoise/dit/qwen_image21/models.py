@@ -29,6 +29,7 @@ from torch.nn import functional as F
 from thenoise.dit.kvcache import KVBuffers, KVCache, attend, cache_mode
 from thenoise.dit.quantized import QuantizedLinear, shared_int8_linear
 from thenoise.utils.attention import AttentionParams, eager_attention as eager_sdpa_attention
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.positions import broadcast_positions, grid_from_axes
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.rms_norm import RMSNorm
@@ -245,7 +246,7 @@ class QwenImage21TransformerBlock(nn.Module):
         self.img_norm2 = nn.LayerNorm(dim, elementwise_affine=False, eps=eps)
         self.img_mlp = SwiGLUFeedForward(dim, dim * mlp_ratio, fused=fused_mlp)
 
-    @torch.compile(fullgraph=False)
+    @compile_block(breaks=5)
     def forward(
         self,
         x: Tensor,

@@ -24,6 +24,7 @@ from torch import Tensor, nn
 
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import attention as sdpa_attention
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.positions import grid_from_axes
 from thenoise.utils.qk_norm import QKNorm
@@ -156,7 +157,7 @@ class Block(nn.Module):
             }
         )
 
-    @torch.compile(fullgraph=True)
+    @compile_block(breaks=0)
     def forward(
         self, x: Tensor, mod: Tuple[Tensor, ...], pe: Tuple[Tensor, Tensor]
     ) -> Tensor:

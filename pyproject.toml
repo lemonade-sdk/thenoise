@@ -36,6 +36,9 @@ dev = ["pytest"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "compile_audit: count graph breaks of compiled blocks against pinned baselines; skipped unless --compile-audit (run near release)",
+]
 
 [tool.setuptools]
 packages = [

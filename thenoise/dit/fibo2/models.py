@@ -30,6 +30,7 @@ from thenoise.dit.kvcache import KVBuffers, KVCache, cache_mode
 from thenoise.dit.lumina.models import Attention as RotatedAttention
 from thenoise.dit.lumina.models import FinalLayer, TimestepEmbedder
 from thenoise.dit.quantized import QuantizedLinear, shared_int8_linear
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.attention import attention
 from thenoise.utils.positions import grid_from_axes, grid_positions
@@ -209,7 +210,7 @@ class Block(nn.Module):
             # Closed rather than uninitialized until a checkpoint gives it a value.
             self.cross_attn_gate = nn.Parameter(torch.zeros(1))
 
-    @torch.compile(fullgraph=False)
+    @compile_block(breaks=0)
     def forward(
         self,
         x: Tensor,
@@ -253,7 +254,7 @@ class PerceiverLayer(nn.Module):
         self.ffn_norm = RMSNorm(dim, eps=eps)
         self.ffn = FeedForward(dim, params.ffn_dim, params.fused_ffn)
 
-    @torch.compile(fullgraph=True)
+    @compile_block(breaks=0)
     def forward(self, x: Tensor, context: Tensor) -> Tensor:
         x = x + self.cross_attention(self.cross_attn_norm(x), context)
         y = self.self_attn_norm(x)

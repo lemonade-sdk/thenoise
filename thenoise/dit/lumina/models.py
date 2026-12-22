@@ -11,6 +11,7 @@ from typing import Optional, Sequence
 
 from thenoise.dit.kvcache import attend
 from thenoise.dit.quantized import QuantizedLinear, shared_int8_linear
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.attention import AttentionParams, attention
 from thenoise.utils.qk_norm import QKNorm
@@ -128,7 +129,7 @@ class LuminaTransformerBlock(nn.Module):
         if modulation:
             self.adaLN_modulation = nn.Sequential(QuantizedLinear(min(dim, ADALN_EMBED_DIM), 4 * dim, bias=True))
 
-    @torch.compile(fullgraph=True)
+    @compile_block(breaks=0)
     def forward(self, x, attn_params, freqs_cis, adaln_input=None):
         if self.modulation:
             mod = self.adaLN_modulation(adaln_input)

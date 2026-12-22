@@ -13,6 +13,7 @@ import torch.nn.functional as F
 
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils import attention
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.rope import RopeCache, apply_rope_split_half, split_half_rope_1d, split_half_rope_3d
 from thenoise.utils.rms_norm import RMSNorm
@@ -545,7 +546,7 @@ class Block(nn.Module):
 
         return x_B_T_H_W_D
 
-    @torch.compile(fullgraph=True)
+    @compile_block(breaks=0)
     def forward(
         self,
         x_B_T_H_W_D: torch.Tensor,

@@ -11,6 +11,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import attention
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.rms_norm import RMSNorm
 from thenoise.utils.rope import apply_rope_split_half, split_half_rope_axes
@@ -302,7 +303,7 @@ class Attention(nn.Module):
         # Head-major, because that is the axis the QK norm and the rope read.
         return (t.transpose(1, 2) for t in torch.chunk(qkv, 3, dim=-1))
 
-    @torch.compile(fullgraph=True)
+    @compile_block(breaks=0)
     def rotate(self, query, key, rope):
         """The per-head QK norms, then the rope, on rows about to be attended."""
         cos, sin = rope
@@ -351,13 +352,13 @@ class TransformerBlock(nn.Module):
         """Everything up to the attention output; :meth:`post_attention` is the rest."""
         return self.attn.attend(x, rope, self.norm1)
 
-    @torch.compile(fullgraph=True)
+    @compile_block(breaks=0)
     def post_attention(self, attended, x):
         """Write ``attended`` back into ``x``, then the feed-forward on the result."""
         x = self.attn.out(attended, residual=x, residual_scale=self.scale1)
         return self.ff(x, self.norm2, residual=x, residual_scale=self.scale2)
 
-    @torch.compile(fullgraph=True)
+    @compile_block(breaks=0)
     def forward(self, x, rope):
         return self.post_attention(self.attend(x, rope), x)
 
