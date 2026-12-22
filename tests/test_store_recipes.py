@@ -205,8 +205,21 @@ def test_a_bundle_finds_the_recipes_beside_its_own_root(tmp_path, layout):
     assert built_in_dir(package / "recipes.py", interpreter) == bundle / "recipes"
 
 
+@pytest.mark.parametrize("name", ["recipes", "pools"])
+def test_a_wheel_finds_the_set_inside_its_package(tmp_path, name):
+    """In a venv the interpreter resolves to a Python outside it, so nothing beside the
+    interpreter can be the wheel's."""
+    package = tmp_path / "venv" / "lib" / "python3.12" / "site-packages" / "thenoise"
+    (package / "store").mkdir(parents=True)
+    (package / name).mkdir()
+
+    found = built_in_dir(package / "store" / "recipes.py",
+                         tmp_path / "cpython" / "bin" / "python3", name)
+    assert found == package / name
+
+
 def test_a_bundle_with_no_recipes_answers_none(tmp_path):
-    """A wheel installed without them is not an error until somebody asks for a recipe."""
+    """An install without them is not an error until somebody asks for a recipe."""
     package = tmp_path / "site-packages" / "thenoise" / "store" / "recipes.py"
     package.parent.mkdir(parents=True)
     assert built_in_dir(package, tmp_path / "python") is None

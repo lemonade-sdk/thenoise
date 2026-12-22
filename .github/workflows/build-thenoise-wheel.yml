@@ -6,7 +6,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/build-thenoise-wheel.yml
+      - pools/**
       - pyproject.toml
+      - recipes/**
       - thenoise/**
 
 permissions:
@@ -38,15 +40,19 @@ jobs:
           from pathlib import Path
 
           import thenoise
+          from thenoise.store.recipes import built_in_dir
 
           expected = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
           assert version("thenoise") == thenoise.__version__ == expected
           root = Path(thenoise.__file__).resolve().parent
-          tracked = subprocess.check_output(["git", "ls-files", "thenoise/"], text=True)
+          for shipped in ("recipes", "pools"):
+              assert built_in_dir(name=shipped) == root / shipped
+          tracked = subprocess.check_output(
+              ["git", "ls-files", "thenoise/", "recipes/", "pools/"], text=True)
           # Check model modules and package data, including tokenizers, UI and weights.
           for name in tracked.splitlines():
               source = Path(name)
-              installed = root / source.relative_to("thenoise")
+              installed = root.parent / source if source.parts[0] == "thenoise" else root / source
               assert installed.read_bytes() == source.read_bytes(), name
           PY
           cd dist

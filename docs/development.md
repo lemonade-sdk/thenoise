@@ -151,6 +151,30 @@ limit).
 `qualify_thenoise.sh` runs on a real GPU: import checks, model download, one
 end-to-end generation including the first-run `torch.compile`.
 
+## Building the Python wheel
+
+A release also carries `thenoise-<version>-py3-none-any.whl`, built and checked by
+[`build-thenoise-wheel.yml`](../.github/workflows/build-thenoise-wheel.yml). Locally:
+
+```bash
+python -m pip wheel --no-deps --wheel-dir dist .
+```
+
+The wheel holds the `thenoise` package with its web UI, tokenizer configs, upscaler
+weights, recipes and pool manifests. It is for installers that build their own Python
+environment; to run TheNoise by itself, use a bundle. `pip install` of the wheel alone
+does not make a working ROCm setup, because the environment has to supply what
+`build_portable.sh` and `bin/thenoise` add to a ROCm bundle:
+
+| Part | Where the bundle takes it from |
+|---|---|
+| ROCm PyTorch and the ROCm runtime for the GPU target | `TORCH_INDEX`, `TORCH_VER`, `TORCHVISION_VER` and the target's device extras in `build_portable.sh` |
+| The ROCm build of `comfy-kitchen` | `COMFY_WHEEL` in `build_portable.sh`. The PyPI wheel also satisfies the wheel's requirement, so an installer has to pin the fork itself |
+| Triton's HIP glue, `hip_utils` | Compiled by `precompile_triton` in `build_portable.sh`. Without it, the first run needs a C compiler and `Python.h` on the user's machine |
+| `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`, `MIOPEN_FIND_MODE=FAST`, `TRITON_DEFAULT_FP_FUSION=1` | Exported by [`thenoise-launcher`](../build-scripts/thenoise-launcher). Whoever starts the process has to set them; Strix Point in particular is not stable without them |
+
+Keep this table in sync when changing the bundle or the launcher.
+
 ## Building the container image
 
 [`docker/Dockerfile`](../docker/Dockerfile) builds the bundle with the same

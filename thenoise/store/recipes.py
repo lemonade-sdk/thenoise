@@ -267,10 +267,11 @@ def built_in_dir(package: Path | None = None, executable: Path | None = None,
     A portable bundle keeps it beside the bundle's root — which is the interpreter's own
     directory on Windows, where ``python.exe`` sits at the root, and one level up on
     POSIX, where the interpreter sits in ``bin/``. A checkout's own set is asked first,
-    so a venv that happens to hold a ``recipes/`` cannot win over it.
+    so a venv that happens to hold a ``recipes/`` cannot win over it. An installed wheel
+    has neither around it and carries its set inside the package.
 
-    Answering ``None`` is the point: a wheel installed without them says so when asked
-    rather than failing at import. Any other directory is ``--recipe-dir``, which is the
+    Answering ``None`` is the point: an install without them says so when asked rather
+    than failing at import. Any other directory is ``--recipe-dir``, which is the
     only way to point somewhere else — one mechanism, named on the command line where it
     takes effect. The two arguments are the locations the answer is read from, which is
     how a test stands in a bundle's layout; production passes neither.
@@ -278,7 +279,7 @@ def built_in_dir(package: Path | None = None, executable: Path | None = None,
     here = (package or Path(__file__)).resolve()
     interpreter = (executable or Path(sys.executable)).resolve()
     candidates = (here.parents[2] / name, interpreter.parent / name,
-                  interpreter.parent.parent / name)
+                  interpreter.parent.parent / name, here.parents[1] / name)
     return next((one for one in candidates if one.is_dir()), None)
 
 

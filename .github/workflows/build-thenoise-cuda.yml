@@ -334,7 +334,7 @@ jobs:
             echo 'extraction. Windows: run `thenoise.bat`.'
             echo 'For split archives, concatenate numbered parts before extracting.'
             echo
-            echo 'The Python wheel contains TheNoise and its assets only. Provide a compatible PyTorch and GPU environment separately. Portable runtime patches and GPU qualification apply to the bundles only.'
+            echo "The Python wheel is for installers that build their own environment. To run TheNoise by itself, use a bundle: the wheel has no PyTorch, CUDA runtime or launcher settings, and the GPU qualification does not cover it. See [Building the Python wheel](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/development.md#building-the-python-wheel)."
           } > notes.md
 
           prerelease=true
