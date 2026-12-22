@@ -48,13 +48,6 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 - [Qwen-Image-Edit-2511-4steps.json](../../recipes/qwen-image/Qwen-Image-Edit-2511-4steps.json) - Edit 2511 BF16 merged with [lightx2v/Qwen-Image-Edit-2511-Lightning LoRA](https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning), 4 steps, CFG 1
 - [Qwen-Image-Edit-2511-4steps-INT8.json](../../recipes/qwen-image/Qwen-Image-Edit-2511-4steps-INT8.json) - Edit 2511 INT8-ConvRot merged with [lightx2v/Qwen-Image-Edit-2511-Lightning LoRA](https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning), 4 steps, CFG 1
 
-## Performance (Strix Halo)
-
-Edit-2511 BF16, 1024×768:
-
-- Generate @ 4 steps (Lightning LoRA): ~8 s
-- Edit @ 4 steps (Lightning LoRA): ~19 s
-
 ## Examples
 
 *Generated (Qwen-Image 2512):*

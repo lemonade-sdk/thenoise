@@ -42,10 +42,6 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 - [Ming-Image-0.2-Design.json](../../recipes/ming-image/Ming-Image-0.2-Design.json) - Design BF16 DiT, 12 steps
 - [Ming-Image-0.2-Design-INT8.json](../../recipes/ming-image/Ming-Image-0.2-Design-INT8.json) - Design INT8-ConvRot DiT, 12 steps
 
-## Performance (Strix Halo)
-
-- INT8-ConvRot @ 12 steps: **~15.2 s**
-
 ## Examples
 
 <img width="30%" alt="thenoise_3611708399" src="https://github.com/user-attachments/assets/7901b2eb-5c25-4524-9a43-7ed5f447d796" />

@@ -40,13 +40,6 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 - [Qwen-Image-2.1.json](../../recipes/qwen-image2.1/Qwen-Image-2.1.json) - BF16, 28 steps
 - [Qwen-Image-2.1-INT8.json](../../recipes/qwen-image2.1/Qwen-Image-2.1-INT8.json) - INT8-ConvRot, 28 steps
 
-## Performance (Strix Halo)
-
-INT8-ConvRot, Turbo, 768x1024:
-
-- Generate @ 8 steps : **~13.2 s**
-- Edit @ 8 steps: ~16.2 s
-
 ## Examples
 
 *Generated:*

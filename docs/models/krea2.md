@@ -44,11 +44,6 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 - [Krea-2-Turbo-INT8.json](../../recipes/krea2/Krea-2-Turbo-INT8.json) - Turbo INT8-ConvRot, 8 steps
 - [Krea-2-Turbo.json](../../recipes/krea2/Krea-2-Turbo.json) - Turbo BF16, 8 steps
 
-## Performance (Strix Halo)
-
-- Turbo BF16 @ 8 steps: ~25.3 s (1024×768)
-- Turbo INT8-ConvRot @ 8 steps: **~18.7 s**
-
 ## Examples
 
 *Generated:*

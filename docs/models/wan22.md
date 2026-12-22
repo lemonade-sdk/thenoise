@@ -42,14 +42,6 @@ recipes for these models - each pins the checkpoints and the generation defaults
 Every A14B recipe names both experts: `main` is the high-noise one, `dit_low` the
 low-noise one.
 
-## Performance (Strix Halo)
-
-I2V-A14B, BF16, @ 4 steps, CFG 1, flow shift 5:
-
-- Generate 832x480, 5s clip: **~161.7 s**
-- Generate 1344x768, 5s clip: **~611.5 s**
-
-
 ## TI2V-5B
 
 Native text-to-video and image-to-video. The downloaded DiT is FastWan by default, the

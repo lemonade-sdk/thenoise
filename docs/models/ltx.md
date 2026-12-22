@@ -37,13 +37,6 @@ recipes for these models - each pins the checkpoints and the generation defaults
 The size a recipe pins is where the DiT samples; the pass, when a run asks for it, works
 from there.
 
-## Performance (Strix Halo)
-
-INT8-ConvRot, @ 8 steps, CFG 1:
-
-- Generate 832×480, 5s clip: **~42.3 s**
-- Generate 1344×768, 5s clip: **~120.2 s**
-
 ## Examples
 
 *Generated:*

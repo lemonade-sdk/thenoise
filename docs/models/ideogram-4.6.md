@@ -43,13 +43,6 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 The TurboTime recipe is BF16 only: the merge ships as one merged transformer, and a
 recipe has no role to pin a DiT and the LoRA that would turn it into the merge.
 
-## Performance (Strix Halo)
-
-BF16, 768x1024:
-
-- Generate @ 12 steps : ~20.5s
-- Edit @ 12 steps: ~34.6s
-
 ## Examples
 
 *Generated:*

@@ -47,11 +47,6 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 - [Anima-Base.json](../../recipes/anima/Anima-Base.json) - Base BF16, 20 steps, CFG 4
 - [Anima-Base-INT8.json](../../recipes/anima/Anima-Base-INT8.json) - Base INT8-ConvRot, 20 steps, CFG 4
 
-## Performance (Strix Halo)
-
-- Turbo @ 8 steps: **~5 s** (1024×768)
-- Base @ 20 steps, CFG 4: ~20 s
-
 ## Examples
 
 *Generated — `(Turbo, 8 steps)`:*

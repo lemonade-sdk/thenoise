@@ -60,13 +60,6 @@ int8-convrot text encoder in every one:
 - [Fibo-2.0-Dev-INT8.json](../../recipes/fibo2/Fibo-2.0-Dev-INT8.json) - Dev INT8-ConvRot, 50 steps at guidance 5
 - [Fibo-2.0-Dev.json](../../recipes/fibo2/Fibo-2.0-Dev.json) - Dev BF16, 50 steps at guidance 5
 
-## Performance (Strix Halo)
-
-INT8-ConvRot, Edit Turbo, 768x1024:
-
-- Generate @ 4 steps : **~6.9 s**
-- Edit @ 4 steps: ~10.4 s
-
 ## Examples
 
 *Generated:*

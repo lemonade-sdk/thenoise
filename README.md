@@ -108,51 +108,49 @@ it is a good fit when:
 
 ## Performance
 
-TheNoise is tuned for Strix Halo, and its performance is quite similar to  ComfyUI's - and sometimes even better. The numbers below are seconds per 
-image - per 33-frame clip in the video table - on a Strix Halo (128 GB unified), running Linux with kernel params `amd_iommu=off ttm.pages_limit=32505856` 
-measured after a warmup run at each size.
+TheNoise is tuned for Strix Halo, and its performance is quite similar to  ComfyUI's - and sometimes even better. The numbers below are measured on a Strix Halo (128 GB unified), 
+running Linux with kernel params `amd_iommu=off ttm.pages_limit=32505856` and default TheNoise optimizations, measured after a warmup run at each size.
 
 *Text to image (generation):*
 
 | Model & settings | 1024×1024 | 1536x2048 |
 |---|---|---|
-| Krea 2 Turbo · BF16 · 8 steps | 29s | 101s |
-| Krea 2 Turbo · INT8-ConvRot · 8 steps | 25.3s | 90.5s |
-| Anima Base · 20 steps · CGF 3 | 29.7s | 111s |
-| Anima Turbo · 8 steps | 6.6s | 25.1s |
-| Mage-Flow Turbo · BF16 · 4 steps | 2.4s | 8.4s |
-| Z-Image Turbo · 8 steps | 14.3s | 53.8s |
-| Flux.2 Klein 9B · INT8-ConvRot · 4 steps | 9.6s | 34.3s |
-| Qwen-Image 2512 · BF16 · 4 steps | 9.7s | 34.9s |
-| Qwen-Image 2.1 Turbo · INT8-ConvRot · 8 steps | 17.8s | 65s |
-| Ming-Image 0.1 · INT8-ConvRot · 12 steps | 21s | 84.8s |
-| Flux 3 Klein · INT8-ConvRot · 15 steps | 13.4s | 75.8s |
-| MOSS-Image · BF16 + [8 step DMD LoRA](https://huggingface.co/lodestones/MOSS-Image-SFT-8-steps-dmd) · 8 steps | 12.6s | 48.3s |
-| Fibo 2.0 Turbo Edit · INT8-ConvRot · 4 steps | 9.2s | 35.6s |
-| H3-Image · INT8-ConvRot · 6 steps | 8.8s | 24.8s |
-| Ideogram 4.6 · BF16 · 12 steps | 27.2s | 106.5s |
+| Krea 2 Turbo · INT8-ConvRot · 8 steps | 17.4s | 56.3s |
+| Anima Base · BF16 · 20 steps · CGF 4 | 19.5s | 67.1s |
+| Anima Turbo · BF16 · 8 steps | 4.2s | 14.6s |
+| Z-Image Turbo · BF16 · 8 steps | 10.8s | 39.1s |
+| Flux.2 Klein 9B · INT8-ConvRot · 4 steps | 7.3s | 21.4s |
+| Qwen-Image 2.1 Turbo · INT8-ConvRot · 8 steps | 12.0s | 39.7s |
+| Ming-Image 0.2 · INT8-ConvRot · 12 steps | 17.1s | 62.3s |
+| MOSS-Image · BF16 + [8 step DMD LoRA](https://huggingface.co/lodestones/MOSS-Image-SFT-8-steps-dmd) · 8 steps | 10.5s | 37.4s |
+| Fibo 2.0 Turbo Edit · INT8-ConvRot · 4 steps | 7.2s | 24.8s |
+| H3-Image · INT8-ConvRot · 6 steps | 5.7s | 20.4s |
+| Ideogram 4.6 · BF16 · 12 steps | 22.0s | 71.1s |
 
 
 *Image + simple instruction to edited image (editing):*
 
 | Model & settings | 1024×1024 · KV-cache OFF | 1024×1024 · KV-cache ON |
 |---|---|---|
-| Flux.2 Klein 9B · INT8-ConvRot · 4 steps | 19.2s | 13.4s |
-| Qwen-Image-Edit 2511 · BF16 · 4 steps | 21.7s | 14.2s |
-| Qwen-Image 2.1 Turbo · INT8-ConvRot · 8 steps | — | 21.3s |
-| Mage-Flow Turbo · BF16 · 4 steps | 4.9s | — *(no KV cache)* |
-| Flux 3 Klein · INT8-Convrot · 15 steps | 41.8s | — *(no KV cache)* |
-| Fibo 2.0 Turbo Edit · INT8-ConvRot · 4 steps | 15.5s | 20.6s |
-| H3-Image · INT8-ConvRot · 4 steps | 15s | 11.5s |
-| Ideogram 4.6 · BF16 · 12 steps | 35.3s | — *(no KV cache)* |
+| Flux.2 Klein 9B · INT8-ConvRot · 4 steps | 13.9s | 10.8s |
+| Qwen-Image 2.1 Turbo · INT8-ConvRot · 8 steps | — | 16.6s |
+| Fibo 2.0 Turbo Edit · INT8-ConvRot · 4 steps | 15.5s | 12.4s |
+| H3-Image · INT8-ConvRot · 6 steps | 20.6s | 15.0s |
+| Ideogram 4.6 · BF16 · 12 steps | 28.8s | — |
 
 *Image to video, 5s clip:*
 
 | Model & settings | 832x480 | 1344x768 |
 |---|---|---|
-| Wan 2.2 I2V-A14B (two experts) · BF16 · 4 steps | 161.7s | 611.5s |
-| LTX 2.5 Distilled · INT8-ConvRot · 8 steps + 3 refine steps | 42.3s | 120.2s |
-| MiniMax-H3 Video · BF16 + [6-steps Pika LoRA](https://huggingface.co/Kijai/MiniMax-H3_comfy/tree/main/loras/Pika) · 6 steps | 177.2s | 464.2s |
+| Wan 2.2 I2V-A14B (two experts) · BF16 · 4 steps | 103.7s | 348.8s |
+| LTX 2.5 Distilled · INT8-ConvRot · 8 steps | 55.9s | 163.5s |
+| MiniMax-H3 Video · BF16 + [6-steps Pika LoRA](https://huggingface.co/Kijai/MiniMax-H3_comfy/tree/main/loras/Pika) · 6 steps | 152.8s | 365.0s |
+
+*Mesh:*
+
+| Model & settings | Detail level 4096 | Detail level 8192 |
+|---|---|---|
+| Hunyuan3d 2.1 Shape · BF16 · 30 steps · CFG 5 | 49.8s | 98.0s |
 
 ## Quick start
 

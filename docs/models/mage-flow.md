@@ -65,13 +65,6 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 - [Mage-Flow-INT8.json](../../recipes/mageflow/Mage-Flow-INT8.json) - RL INT8-ConvRot, 20 steps, CFG 5
 - [Mage-Flow-Edit-INT8.json](../../recipes/mageflow/Mage-Flow-Edit-INT8.json) - RL edit INT8-ConvRot, 20 steps, CFG 5
 
-## Performance (Strix Halo)
-
-Turbo BF16:
-
-- Generate @ 4 steps: **~1.8 s** (1024×768)
-- Edit @ 4 steps: ~4.9 s (1024×1024, no KV cache on this model)
-
 ## Examples
 
 *Generated - Turbo @ 4 steps:*

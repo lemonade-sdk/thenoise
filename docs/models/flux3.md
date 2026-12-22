@@ -39,13 +39,6 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 - [Flux-3-Klein-INT8.json](../../recipes/flux3/Flux-3-Klein-INT8.json) - INT8-ConvRot, 16 steps
 
 
-## Performance (Strix Halo)
-
-INT8-ConvRot, Distilled, 768x1024:
-
-- Generate @ 15 steps : **~13.2 s**
-- Edit @ 15 steps: ~34.4 s
-
 ## Examples
 
 *Generated — 15 steps:*

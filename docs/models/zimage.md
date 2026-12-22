@@ -51,10 +51,6 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 - [Z-Image.json](../../recipes/zimage/Z-Image.json) - Base BF16, 28 steps, CFG 3
 - [Z-Image-INT8.json](../../recipes/zimage/Z-Image-INT8.json) - Base INT8-ConvRot, 28 steps, CFG 3
 
-## Performance (Strix Halo)
-
-- Turbo @ 8 steps: **~10 s** (1024×768)
-
 ## Examples
 
 *Generated - Turbo:*

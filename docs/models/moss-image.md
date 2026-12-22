@@ -60,12 +60,6 @@ The 8-step recipes bake lodestones'
 [MOSS-Image 8-step DMD2](https://huggingface.co/lodestones/Kromoss) LoRA into the DiT.
 Draw with them at 8 steps, guidance 1 and `--sampler euler`.
 
-## Performance (Strix Halo)
-
-INT8-ConvRot, [8 step DMD LoRA](https://huggingface.co/lodestones/MOSS-Image-SFT-8-steps-dmd), 768x1024:
-
-- Generate @ 8 steps : **~10.1 s**
-
 ## Examples
 
 *Generated:*

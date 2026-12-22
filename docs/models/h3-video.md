@@ -31,13 +31,6 @@ recipes for this model - each pins the checkpoints and the generation defaults:
 - [H3-Video-Upscale-INT8.json](../../recipes/h3video/H3-Video-Upscale-INT8.json) - the INT8 DiT with the trained [latent resizer](#latent-upscale) beside it
 - [H3-Video-Upscale.json](../../recipes/h3video/H3-Video-Upscale.json) - the BF16 DiT with it
 
-## Performance (Strix Halo)
-
-BF16 + [6-steps Pika LoRA](https://huggingface.co/Kijai/MiniMax-H3_comfy/tree/main/loras/Pika), @ 6 steps, CFG 1:
-
-- Generate 832x480, 5s clip: **~177.2 s**
-- Generate 1344x768, 5s clip: **~464.2 s**
-
 ## Examples
 
 *Generated:*
