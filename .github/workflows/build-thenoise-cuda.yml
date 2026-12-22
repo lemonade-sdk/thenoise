@@ -248,6 +248,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.3.3
+
       - uses: actions/download-artifact@v4
         with:
           name: thenoise-cuda-linux-x64
@@ -275,6 +281,14 @@ jobs:
             echo "::error::Linux bundle is TheNoise $VERSION_L, Windows is $VERSION_W"; exit 1; }
           [ "$CUDA_L" = "$CUDA_W" ] || {
             echo "::error::Linux bundle is CUDA $CUDA_L, Windows is $CUDA_W"; exit 1; }
+
+      - name: Write the manifest
+        run: |
+          set -euo pipefail
+          python3 build-scripts/release_manifest.py \
+            --wheel cuda-release/thenoise-*-py3-none-any.whl --out manifest \
+            --build cuda-linux-x86_64 --build cuda-windows-x86_64
+          mv manifest/* cuda-release/
 
       - name: Split the Windows archive (GitHub's asset limit is 2 GB)
         run: |
@@ -334,7 +348,7 @@ jobs:
             echo 'extraction. Windows: run `thenoise.bat`.'
             echo 'For split archives, concatenate numbered parts before extracting.'
             echo
-            echo "The Python wheel is for installers that build their own environment. To run TheNoise by itself, use a bundle: the wheel has no PyTorch, CUDA runtime or launcher settings, and the GPU qualification does not cover it. See [Building the Python wheel](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/development.md#building-the-python-wheel)."
+            echo "The Python wheel and \`thenoise-manifest.json\` are for installers that build their own environment, which the GPU qualification does not cover. To run TheNoise by itself, use a bundle. See [The release manifest](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/development.md#the-release-manifest)."
           } > notes.md
 
           prerelease=true

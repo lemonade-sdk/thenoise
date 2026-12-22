@@ -163,17 +163,41 @@ python -m pip wheel --no-deps --wheel-dir dist .
 The wheel holds the `thenoise` package with its web UI, tokenizer configs, upscaler
 weights, recipes and pool manifests. It is for installers that build their own Python
 environment; to run TheNoise by itself, use a bundle. `pip install` of the wheel alone
-does not make a working ROCm setup, because the environment has to supply what
-`build_portable.sh` and `bin/thenoise` add to a ROCm bundle:
+does not make a working setup: PyTorch, the ROCm fork of `comfy-kitchen` and the
+launcher's variables are missing. The release manifest lists them.
 
-| Part | Where the bundle takes it from |
+## The release manifest
+
+`thenoise-manifest.json` in a release names every wheel of every environment, for ROCm
+and CUDA on Linux and Windows, by URL, SHA-256 and size. An installer such as Lemonade
+picks a build and the wheels for the GPUs it finds, installs them without resolving
+anything, and starts TheNoise with the variables the manifest gives. The format is
+described in [`release_manifest.py`](../build-scripts/release_manifest.py), which writes
+it from what the bundles are built from:
+
+| Part | Read from |
 |---|---|
-| ROCm PyTorch and the ROCm runtime for the GPU target | `TORCH_INDEX`, `TORCH_VER`, `TORCHVISION_VER` and the target's device extras in `build_portable.sh` |
-| The ROCm build of `comfy-kitchen` | `COMFY_WHEEL` in `build_portable.sh`. The PyPI wheel also satisfies the wheel's requirement, so an installer has to pin the fork itself |
-| Triton's HIP glue, `hip_utils` | Compiled by `precompile_triton` in `build_portable.sh`. Without it, the first run needs a C compiler and `Python.h` on the user's machine |
-| `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`, `MIOPEN_FIND_MODE=FAST`, `TRITON_DEFAULT_FP_FUSION=1` | Exported by [`thenoise-launcher`](../build-scripts/thenoise-launcher). Whoever starts the process has to set them; Strix Point in particular is not stable without them |
+| Python, PyTorch, `comfy-kitchen` and, on Windows, Triton | The defaults in the four `build_portable*` scripts |
+| `env` and `library_dirs` | The launchers. `LD_LIBRARY_PATH`, `CC` and `CXX` are left out: a wheel finds its libraries itself, and the next row replaces the compiler |
+| Triton's native helper | Compiled from Triton's `driver.c` on Linux; taken from the ROCm bundle on Windows. [`triton_helper.py`](../build-scripts/triton_helper.py) packs it as a wheel, which Triton loads through `TRITON_CACHE_MANAGER` |
+| `devices` | Every GPU AMD publishes device wheels for. Which of them to offer is the installer's decision |
 
-Keep this table in sync when changing the bundle or the launcher.
+A change to a version or a variable there is all a release needs. The script stops when
+it cannot read a setting, for example a new launcher variable that holds a path.
+
+For a local manifest, build the wheel as above and limit the GPUs, since the script has to
+download every ROCm wheel it lists:
+
+```bash
+python build-scripts/release_manifest.py --wheel dist/thenoise-*.whl --out manifest \
+    --build rocm-linux-x86_64 --device gfx1151
+```
+
+The ROCm build for Windows also needs `--windows-helper`, the wheel `triton_helper.py`
+makes with the interpreter of a bundle from `build_portable.ps1`.
+
+`TORCH_INDEX` decides how long a release can be installed. AMD's `rc` index deletes its
+files two years after they were uploaded; its `stable` index announces no such date.
 
 ## Building the container image
 

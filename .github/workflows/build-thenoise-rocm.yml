@@ -216,6 +216,23 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File build-scripts/build_portable.ps1 "${{ matrix.gfx_target }}"
 
+      # For the release manifest. It is the same in every target's bundle, so the first
+      # target supplies it.
+      - name: Package Triton's prebuilt helper
+        if: matrix.gfx_target == fromJson(needs.prepare-matrix.outputs.matrix).gfx_target[0]
+        shell: powershell
+        run: |
+          & (Join-Path $env:THENOISE_ROOT "python.exe") build-scripts/triton_helper.py helper
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Triton's prebuilt helper
+        if: matrix.gfx_target == fromJson(needs.prepare-matrix.outputs.matrix).gfx_target[0]
+        uses: actions/upload-artifact@v4
+        with:
+          name: thenoise-triton-helper-win
+          path: helper/*.whl
+          if-no-files-found: error
+
       - name: Create release archive (zip)
         shell: powershell
         run: |
@@ -412,6 +429,61 @@ jobs:
     permissions:
       contents: write
 
+  # Lists the exact wheels of each environment, for installers such as Lemonade that
+  # build their own (build-scripts/release_manifest.py). It has the builds this run made.
+  build-manifest:
+    needs: [build-wheel, build-linux, build-windows, build-cuda]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    if: always() && needs.build-wheel.result == 'success'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.3.3
+
+      - name: Download the TheNoise wheel
+        uses: actions/download-artifact@v4
+        with:
+          name: thenoise-wheel
+          path: dist
+
+      - name: Download Triton's Windows helper
+        if: needs.build-windows.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: thenoise-triton-helper-win
+          path: helper
+
+      - name: Write the manifest
+        env:
+          LINUX_RESULT: ${{ needs.build-linux.result }}
+          WINDOWS_RESULT: ${{ needs.build-windows.result }}
+          CUDA_RESULT: ${{ needs.build-cuda.result }}
+        run: |
+          set -euo pipefail
+          builds=()
+          if [ "$LINUX_RESULT" = success ]; then builds+=(--build rocm-linux-x86_64); fi
+          if [ "$WINDOWS_RESULT" = success ]; then
+            builds+=(--build rocm-windows-x86_64 --windows-helper helper/*.whl)
+          fi
+          if [ "$CUDA_RESULT" = success ]; then
+            builds+=(--build cuda-linux-x86_64 --build cuda-windows-x86_64)
+          fi
+          [ "${#builds[@]}" -gt 0 ] || { echo "::error::no build succeeded"; exit 1; }
+          python3 build-scripts/release_manifest.py \
+            --wheel dist/thenoise-*-py3-none-any.whl --out manifest "${builds[@]}"
+          # The release takes this one from its own artifact.
+          rm manifest/thenoise-*-py3-none-any.whl
+          ls -la manifest
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thenoise-manifest
+          path: manifest/*
+          if-no-files-found: error
+
   # Assembles every target's Linux and Windows archives into a single release
   # named after the tag. Depends ONLY on the build jobs, so a GPU runner that is
   # down can never stop a release from being assembled. Release creation is
@@ -427,7 +499,7 @@ jobs:
   # so the release is invisible until the gfx1151 test passes. With
   # skip_qualification, or when gfx1151 was not built, it goes live at once.
   create-release:
-    needs: [prepare-matrix, build-linux, build-windows, build-cuda, build-wheel]
+    needs: [prepare-matrix, build-linux, build-windows, build-cuda, build-wheel, build-manifest]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -439,6 +511,7 @@ jobs:
     if: |
       always() &&
       needs.build-wheel.result == 'success' &&
+      needs.build-manifest.result == 'success' &&
       needs.prepare-matrix.result == 'success' &&
       (needs.build-linux.result == 'success' || needs.build-windows.result == 'success') &&
       (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') &&
@@ -497,6 +570,10 @@ jobs:
           (cd artifacts/thenoise-wheel && sha256sum -c thenoise-wheel.sha256)
           mv "artifacts/thenoise-wheel/$wheel" artifacts/thenoise-wheel/thenoise-wheel.sha256 .
           upload_files="$wheel thenoise-wheel.sha256"
+          for file in artifacts/thenoise-manifest/*; do
+            mv "$file" .
+            upload_files="$upload_files ${file##*/}"
+          done
           # split_if_large <base> <ext>: copies are already done by the caller;
           # splits <base>.<ext> into partNN-of-TT parts if it exceeds 1.9 GB.
           split_if_large() {
@@ -680,7 +757,7 @@ jobs:
               echo "> No Windows assets in this release (Windows build job: $WINDOWS_RESULT)."
             fi
             echo
-            echo "The Python wheel is for installers that build their own environment. To run TheNoise by itself, use a bundle: the wheel has no PyTorch, ROCm runtime, comfy-kitchen fork or launcher settings, and the GPU qualification does not cover it. See [Building the Python wheel](https://github.com/$REPO/blob/$TAG/docs/development.md#building-the-python-wheel)."
+            echo "The Python wheels and \`thenoise-manifest.json\` are for installers that build their own environment, which the GPU qualification does not cover. To run TheNoise by itself, use a bundle. See [The release manifest](https://github.com/$REPO/blob/$TAG/docs/development.md#the-release-manifest)."
           } > notes.md
           cat notes.md
           args=(--repo "$REPO" --title "v$VERSION" --notes-file notes.md)
