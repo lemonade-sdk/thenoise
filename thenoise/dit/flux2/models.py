@@ -19,6 +19,7 @@ from torch import Tensor, nn
 
 from thenoise.dit.kvcache import KVBuffers, KVCache, attend, cache_mode
 from thenoise.dit.quantized import QuantizedLinear
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.utils.rope import RopeCache, apply_rope, matrix_rope
@@ -171,7 +172,7 @@ class SingleStreamBlock(nn.Module):
         self.pre_norm = nn.LayerNorm(hidden_size, elementwise_affine=False, eps=1e-6)
         self.mlp_act = SiLUActivation()
 
-    @torch.compile(fullgraph=False)
+    @compile_block(breaks=0)
     def forward(self, x: Tensor, pe: Tensor, mod: tuple[Tensor, Tensor],
                 bufs: KVBuffers | None) -> Tensor:
         mod_shift, mod_scale, mod_gate = mod
@@ -217,7 +218,7 @@ class DoubleStreamBlock(nn.Module):
             QuantizedLinear(mlp_hidden_dim, hidden_size, bias=False),
         )
 
-    @torch.compile(fullgraph=False)
+    @compile_block(breaks=0)
     def forward(
         self,
         img: Tensor,

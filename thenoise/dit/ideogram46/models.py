@@ -12,6 +12,7 @@ from torch.nn import functional as F
 from thenoise.dit.lumina.models import FeedForward
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import attention as sdpa_attention
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.positions import broadcast_positions, grid_positions
 from thenoise.utils.qk_norm import QKNorm
@@ -126,7 +127,7 @@ class TransformerBlock(nn.Module):
 
     # The routed branch cuts the graph around the kernel island; a dense step
     # still compiles whole, because the branch is a guard taken outside it.
-    @torch.compile(fullgraph=False)
+    @compile_block(breaks=0)
     def forward(self, x: Tensor, adaln: Tensor, pe: Tuple[Tensor, Tensor],
                 sol: Optional[SolAttention] = None) -> Tensor:
         scale_msa, gate_msa, scale_mlp, gate_mlp = self.adaln_modulation(adaln).chunk(

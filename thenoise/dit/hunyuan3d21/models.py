@@ -8,6 +8,7 @@ import torch.nn as nn
 from thenoise.dit.feed_forward import FeedForward
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import attention, interleaved_heads
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.dynamo import mark_token_axis
 from thenoise.utils.loader import build_dit
 from thenoise.utils.qk_norm import QKNorm
@@ -92,7 +93,7 @@ class ShapeBlock(nn.Module):
         self.skip_linear = QuantizedLinear(2 * dim, dim) if skip else None
         self.skip_norm = nn.LayerNorm(dim, eps=params.norm_eps) if skip else None
 
-    @torch.compile(fullgraph=False)
+    @compile_block(breaks=0)
     def forward(self, x: torch.Tensor, context: torch.Tensor,
                 skip_value: Optional[torch.Tensor] = None) -> torch.Tensor:
         if self.skip_linear is not None:

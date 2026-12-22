@@ -11,6 +11,7 @@ from typing import Optional, Tuple, Union
 import torch
 import torch.nn as nn
 
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.loader import build_dit
 from thenoise.dit.feed_forward import FeedForward
 from thenoise.dit.kvcache import KVBuffers, KVCache, attend, cache_mode
@@ -221,7 +222,7 @@ class QwenImageTransformerBlock(nn.Module):
         gate = torch.where(token_mask, gate[:half].unsqueeze(1), gate[half:].unsqueeze(1))
         return x * (1 + scale) + shift, gate
 
-    @torch.compile(fullgraph=False)
+    @compile_block(breaks=0)
     def forward(
         self,
         hidden_states: torch.Tensor,

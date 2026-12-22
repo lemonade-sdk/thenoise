@@ -23,6 +23,7 @@ from torch import nn
 from thenoise.dit.quantized import QuantizedLinear
 
 from thenoise.utils.attention import AttentionParams, attention
+from thenoise.utils.block_compile import compile_block
 from thenoise.utils.qk_norm import QKNorm
 from thenoise.dit.ltx_video.rope import AVRope
 from thenoise.utils.dynamo import mark_token_axis
@@ -201,7 +202,7 @@ class _AVBlock(nn.Module):
     def _ada(table: torch.Tensor, emb: torch.Tensor) -> tuple[torch.Tensor, ...]:
         return (table[None, None].to(emb) + emb.reshape(emb.shape[0], emb.shape[1], table.shape[0], -1)).unbind(2)
 
-    @torch.compile(fullgraph=True)
+    @compile_block(breaks=0)
     def forward(self, v: torch.Tensor, a: torch.Tensor,
                 vtext: torch.Tensor, atext: torch.Tensor,
                 vtime: torch.Tensor, atime: torch.Tensor,

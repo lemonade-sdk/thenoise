@@ -1469,6 +1469,76 @@ def compilation_on(monkeypatch):
     monkeypatch.setattr(device_mod, "_compilation", True)
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--compile-audit", action="store_true",
+        help="count graph breaks of compiled blocks against pinned baselines (slow; run near release)")
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--compile-audit"):
+        return
+    skip = pytest.mark.skip(reason="compile audit: --compile-audit near release")
+    for item in items:
+        if "compile_audit" in item.keywords:
+            item.add_marker(skip)
+
+
+def capture_region_calls(run):
+    """The first genuine call of every ``compile_block`` region that ``run()``
+    performs, keyed by registry name: key -> ``(module, args, kwargs)``.
+
+    Captured eager (the suite's environment), so the arguments are the ones
+    the model itself built. Only ``nn.Module.__call__`` entries are visible;
+    a region invoked as a plain method is audited inside the replay of the
+    region that calls it.
+    """
+    from thenoise.utils.block_compile import REGIONS
+
+    found = {}
+
+    def record(module, args):
+        key = f"{type(module).__module__}.{type(module).__name__}.forward"
+        if key in REGIONS and key not in found:
+            found[key] = (module, args, {})
+
+    handle = torch.nn.modules.module.register_module_forward_pre_hook(record)
+    try:
+        with torch.no_grad():
+            run()
+    finally:
+        handle.remove()
+    return found
+
+
+def assert_breaks_as_declared(monkeypatch, block, args, kwargs=None, method="forward"):
+    """Trace one genuine call of the region and require its graph-break count
+    to equal the baseline pinned at the site.
+
+    ``explain`` counts through breaks instead of failing on them, so a single
+    measurement serves the ``breaks=0`` contract and the baselines of breaky
+    regions alike.
+    """
+    from thenoise.utils.block_compile import REGIONS
+
+    key = f"{type(block).__module__}.{type(block).__name__}.{method}"
+    assert key in REGIONS, f"{key} declares no compile_block baseline"
+
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    torch._dynamo.reset()
+    try:
+        with torch.no_grad():
+            traced = torch._dynamo.explain(getattr(block, method))(*(args or ()), **(kwargs or {}))
+    finally:
+        torch._dynamo.reset()
+
+    expected = REGIONS[key]
+    reasons = [str(r)[:160] for r in traced.break_reasons] if traced.graph_break_count else []
+    assert traced.graph_break_count == expected, (
+        f"{key}: baseline breaks={expected}, traced {traced.graph_count} graph(s) "
+        f"with {traced.graph_break_count} break(s)" + "".join(f"\n  {r}" for r in reasons))
+
+
 def stub_room(monkeypatch, free, *, total=None, reserved: int = 0, live: int = 0) -> None:
     """The room a CUDA device reports: driver ``free``, allocator ``reserved``/``live``.
     ``free`` and ``total`` both None for a device that quotes nothing.
