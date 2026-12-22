@@ -74,7 +74,8 @@ function renderSlot(prefix, id) {
       cls: i === 0 ? 'first' : '', title: only ? item.name : `${item.name} — ${word} ${counted[word]}`,
       onRemove: () => { files.splice(i, 1); renderSlot(prefix, id); slotChanged(prefix); },
     });
-    if (i === 0 && slot.note && files.length > 1) {
+    /* The badge marks the picture that sets the size, so it stays on the first however it got there. */
+    if (i === 0 && slot.note) {
       const badge = document.createElement('span');
       badge.className = 'first-badge';
       badge.textContent = '1st';

@@ -15,21 +15,19 @@
   <nav class="bar-tabs">
     <button class="tab ctrl active" id="generate_tab" data-tab="generate"
       data-icon="wand-sparkles">Generate</button>
-    <button class="tab ctrl" data-tab="controlmap" data-icon="layers">Control Maps</button>
+    <button class="tab ctrl" data-tab="controlmap" data-icon="layers">Maps</button>
     <button class="tab ctrl" data-tab="upscale" data-icon="image-up">Upscale</button>
+    <button class="tab ctrl" id="menu_btn" aria-expanded="false"
+      title="Preferences" data-icon="settings-2">Settings</button>
+    <div class="menu hidden" id="menu_pop">
+      <button class="menu-item ctrl" id="theme_toggle">
+        <span class="menu-icon" id="theme_icon"></span><span id="theme_label">Dark</span>
+      </button>
+      <button class="menu-item ctrl" id="sidebar_toggle">
+        <span class="menu-icon" id="sidebar_icon"></span><span id="sidebar_label">Left</span>
+      </button>
+    </div>
   </nav>
-  <div class="dock-foot">
-  <button class="menu-btn ctrl" id="menu_btn" aria-label="Preferences"
-    aria-expanded="false" title="Preferences" data-icon="settings-2"></button>
-  <div class="menu hidden" id="menu_pop">
-    <button class="menu-item ctrl" id="theme_toggle">
-      <span class="menu-icon" id="theme_icon"></span><span id="theme_label">Dark</span>
-    </button>
-    <button class="menu-item ctrl" id="sidebar_toggle">
-      <span class="menu-icon" id="sidebar_icon"></span><span id="sidebar_label">Left</span>
-    </button>
-  </div>
-  </div>
 </nav>
 
 <header class="bar">
