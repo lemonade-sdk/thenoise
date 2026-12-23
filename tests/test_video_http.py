@@ -188,9 +188,10 @@ def test_a_hand_off_travels_the_wire_like_any_file():
     """Base64 of the `.chain.safetensors` beside the parent's output, and nothing
     else asked of it on the wire: the reader of the bytes answers for their kind."""
     hand_off = base64.b64encode(b"\x18\x01\x00\x00\x00\x00\x00\x00safetensors").decode()
-    spec = VideoRequest(prompt="the fox runs on", chain="mid",
-                        continue_from=hand_off).to_spec()
-    assert spec.continue_from.endswith(b"safetensors")
+    spec = VideoRequest(prompt="the fox runs on",
+                        continuation={"from": hand_off}).to_spec()
+    assert spec.continuation.from_.endswith(b"safetensors")
+    assert spec.continuation.role == "mid"
     assert spec.mode == "carry"
 
 
@@ -198,7 +199,7 @@ def test_a_hand_off_and_a_first_frame_are_one_frame_answered_twice():
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError, match="no opening image"):
-        VideoRequest(prompt="x", continue_from=_b64_png("red"),
+        VideoRequest(prompt="x", continuation={"from": _b64_png("red")},
                      image=_b64_png("red"))
 
 
@@ -213,8 +214,9 @@ def test_a_job_hands_out_the_hand_off_it_left(tmp_path):
     queue = JobQueue(tmp_path)
     try:
         with _client(_controller(fake_render), queue) as c:
-            ident = c.post("/jobs/video", json={"prompt": "onward",
-                                                "chain": "first"}).json()["id"]
+            ident = c.post("/jobs/video", json={
+                "prompt": "onward",
+                "continuation": {"role": "first"}}).json()["id"]
             until(lambda: c.get(f"/jobs/{ident}").json()["status"] == "completed")
             first = c.get(f"/jobs/{ident}/chain")
             assert first.status_code == 200 and first.content == b"hand-off"
@@ -226,7 +228,8 @@ def test_a_job_hands_out_the_hand_off_it_left(tmp_path):
             until(lambda: c.get(f"/jobs/{plain}").json()["status"] == "completed")
             assert c.get(f"/jobs/{plain}/chain").status_code == 404
             # and /video, which answers with the one file, strips one it was asked for
-            sync = c.post("/video", json={"prompt": "now", "chain": "first"})
+            sync = c.post("/video", json={"prompt": "now",
+                                          "continuation": {"role": "first"}})
             assert sync.status_code == 200
             assert not list(tmp_path.glob("sync_*.chain.safetensors"))
     finally:

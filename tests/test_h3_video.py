@@ -796,9 +796,11 @@ def test_an_anchored_condition_may_not_land_inside_the_head(model):
     hand_off = dump_chain(_parent_state(model))
 
     def request(frame):
+        from thenoise.video.spec import Continuation
+
         return VideoSpec(prompt="x", width=SIDE, height=SIDE, frames=39,
-                         steps=4, guidance_scale=1.0, continue_from=hand_off,
-                         chain="mid",
+                         steps=4, guidance_scale=1.0,
+                         continuation=Continuation(from_=hand_off, role="mid"),
                          references=[Guide(media=b"png", frame=frame)])
 
     with pytest.raises(ValueError, match="lands inside"):

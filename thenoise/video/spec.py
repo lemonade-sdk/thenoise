@@ -160,6 +160,47 @@ OUTPUT_FORMATS = ("mp4", "webm", "mkv")
 DEFAULT_OUTPUT_FORMAT = "mp4"
 
 
+class Continuation(BaseModel):
+    """One clip's place in a chain, as a single thing.
+
+    ``from`` is the parent's hand-off; ``role`` is where this clip sits. The role
+    names itself from what arrived: a hand-off continues as ``mid``, an ask with
+    nothing to continue starts as ``first``. Only a chain that ends names ``last``
+    explicitly, and only a link with a parent carries windows of it.
+    """
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    #: The hand-off of the clip continued, as its bytes were delivered.
+    from_: Optional[bytes] = Field(default=None, alias="from")
+    role: Literal["first", "mid", "last"] | None = None
+    #: Pixel frames of the parent to carry as the head, snapped up to whole latent
+    #: frames by the model's carry plan; unset takes the plan's default.
+    frames: Positive | None = None
+    #: Pixel frames of the parent's sound to carry, snapped up to whole audio
+    #: latents; the window ends at the join. Needs a model that pairs sound with
+    #: picture, and unset takes the plan's default window.
+    sound: Positive | None = None
+
+    @model_validator(mode="after")
+    def _role_names_itself(self):
+        role = self.role or ("mid" if self.from_ is not None else "first")
+        if self.from_ is None and role in ("mid", "last"):
+            raise ValueError(
+                f"role={role!r} continues a clip that was never given: from"
+                " names the hand-off")
+        if self.from_ is not None and role == "first":
+            raise ValueError(
+                "first starts a chain and continues nothing: from belongs to"
+                " mid (the chain goes on) or last (it ends here)")
+        if (self.frames is not None or self.sound is not None) \
+                and self.from_ is None:
+            raise ValueError("frames and sound cut windows of a parent: this"
+                             " continuation continues nothing")
+        self.role = role
+        return self
+
+
 class VideoSpec(BaseModel):
     """What a video request asks for, before any model has been consulted.
 
@@ -191,20 +232,9 @@ class VideoSpec(BaseModel):
     image: Picture | None = None
     end_image: Picture | None = None
     references: list[Guide] = []
-    #: The hand-off of the clip this one continues, as its bytes were delivered. It
-    #: carries the clip's first frames, so the request carries no picture of its own.
-    continue_from: Picture | None = None
-    #: Pixel frames of the parent to carry as the head, snapped up to whole latent
-    #: frames by the model's carry plan; unset takes the plan's default.
-    carry_frames: Positive | None = None
-    #: Pixel frames of the parent's sound to carry, snapped up to whole audio
-    #: latents; the window ends at the join. Needs a model that pairs sound with
-    #: picture, and unset takes the plan's default window.
-    carry_sound: Positive | None = None
-    #: The clip's role in a chain. ``first`` starts one and leaves a hand-off,
-    #: ``mid`` continues one and leaves one, ``last`` continues one and ends the
-    #: line, ``single`` (unset) stands alone.
-    chain: Literal["single", "first", "mid", "last"] | None = None
+    #: Where this clip sits in a chain, and what it continues from: unset, the
+    #: clip stands alone. See Continuation.
+    continuation: Continuation | None = None
     #: Names to permit; null takes the model's own defaults.
     optimizations: list[str] | None = None
     sampler: Annotated[str, Field(min_length=1)] | None = None
@@ -218,40 +248,36 @@ class VideoSpec(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _carry_agrees_with_itself(self):
-        if self.continue_from is not None:
+    def _continuation_agrees_with_the_picture(self):
+        cont = self.continuation
+        if cont is not None and cont.from_ is not None:
             if self.image is not None:
                 raise ValueError(
-                    "continue_from carries the clip's first frames as another"
+                    "continuation carries the clip's first frames as another"
                     " clip's latents: it takes no opening image")
-            if self.end_image is not None and self.chain != "last":
+            if self.end_image is not None and cont.role != "last":
                 raise ValueError(
                     "end_image closes a clip, and every link that hands the chain"
                     " on trims its last frame cycle: the closing picture belongs"
-                    " to chain=last")
+                    " to a continuation whose role is last")
             # References ride along: they pack ahead of the clip's timeline and
             # meet the head nowhere. Anchored ones need the head's size to say
             # where they may not land, which is resolve's question.
-        if self.carry_frames is not None and self.continue_from is None:
-            raise ValueError("carry_frames describes a continuation; this request"
-                             " continues nothing")
-        if self.carry_sound is not None and self.continue_from is None:
-            raise ValueError("carry_sound describes a continuation; this request"
-                             " continues nothing")
-        if self.continue_from is not None:
-            if self.chain in (None, "single", "first"):
-                raise ValueError(
-                    "first continues nothing: continue_from names the role mid"
-                    " (the chain goes on) or last (it ends here)")
-        elif self.chain in ("mid", "last"):
-            raise ValueError(f"chain={self.chain!r} continues a clip that was never"
-                             " given: it needs continue_from")
         return self
+
+    @property
+    def carrying(self) -> bool:
+        return (self.continuation is not None
+                and self.continuation.from_ is not None)
+
+    @property
+    def chain_role(self) -> str:
+        return self.continuation.role if self.continuation else "single"
 
     @property
     def mode(self) -> str:
         return mode_of(self.image, self.end_image, tuple(self.references),
-                       carrying=self.continue_from is not None)
+                       carrying=self.carrying)
 
     def resolve(self, defaults: Mapping[str, Any]) -> ResolvedVideo:
         """Fill what the request left unset, then merge into one set of numbers.
@@ -262,8 +288,10 @@ class VideoSpec(BaseModel):
         pref = prefer(self, defaults)
 
         negative_prompt = pref("negative_prompt")
-        if self.end_image is not None and self.image is None:
-            raise ValueError("end_image needs image: a clip cannot end before it starts")
+        if (self.end_image is not None and self.image is None
+                and not self.carrying):
+            raise ValueError("end_image needs image: a clip cannot end before it"
+                             " starts")
         width, height = pref("width"), pref("height")
         fps = pref("fps")
         guidance_scale = pref("guidance_scale")
@@ -297,7 +325,7 @@ class VideoSpec(BaseModel):
             sampler=sampler, lora_specs=lora_specs_by_role(self.lora_specs),
             explicit_frames=self.frames is not None,
             references=tuple(self.references),
-            carrying=self.continue_from is not None,
-            chain_role=self.chain or "single",
+            carrying=self.carrying,
+            chain_role=self.chain_role,
             optimizations=tuple(pref("optimizations")),
         )

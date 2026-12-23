@@ -46,7 +46,7 @@ def run_video(args) -> None:
     """Load one model, resolve one request against it, render one clip."""
     from pydantic import ValidationError
 
-    from .video.spec import OUTPUT_FORMATS, Guide, VideoSpec
+    from .video.spec import OUTPUT_FORMATS, Continuation, Guide, VideoSpec
 
     # The spec refuses these pairs too, but only on its way to the model's defaults.
     if args.end_image and not args.image and not args.continue_from:
@@ -84,10 +84,10 @@ def run_video(args) -> None:
             references=[Guide(media=read_media(path, "video", "--reference"),
                               frame=frame)
                         for path, frame in map(one_reference, args.reference)],
-            continue_from=continue_from,
-            carry_frames=args.carry_frames,
-            carry_sound=args.carry_sound,
-            chain=args.chain,
+            continuation=Continuation(
+                from_=continue_from,
+                role=None if args.chain in (None, "single") else args.chain,
+                frames=args.carry_frames, sound=args.carry_sound),
             lora_specs=_lora_specs(args),
         )
     except ValidationError as e:

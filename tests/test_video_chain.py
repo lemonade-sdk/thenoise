@@ -22,7 +22,7 @@ from thenoise.models.config import ModelConfig
 from thenoise.models.wan_video import Wan22Model
 from thenoise.video.chain import CarryPlan, ChainState, dump_chain, load_chain
 from thenoise.video.controller import VideoPipelineController
-from thenoise.video.spec import VideoSpec
+from thenoise.video.spec import Continuation, VideoSpec
 
 # a causal codec's ladder: latent frame 0 is one pixel frame, each later one four
 FIRST_FRAME, FRAMES_PER_LATE = 1, 4
@@ -268,7 +268,7 @@ def _request(**kwargs) -> VideoSpec:
 def test_an_asked_render_leaves_a_hand_off_beside_the_clip(i2v_video, tmp_path):
     _video, controller, _calls, muxed = i2v_video
     out = tmp_path / "one.mp4"
-    controller.render(controller.resolve(_request(image=_red(), chain="first")),
+    controller.render(controller.resolve(_request(image=_red(), continuation=Continuation(role="first"))),
                       Cancellation(), _idle, out)
     assert muxed[-1][:2] == (9, "i2v")
     state = load_chain((tmp_path / "one.chain.safetensors").read_bytes())
@@ -283,7 +283,7 @@ def test_an_asked_render_leaves_a_hand_off_beside_the_clip(i2v_video, tmp_path):
 def test_a_render_leaves_no_hand_off_unless_asked(i2v_video, tmp_path):
     _video, controller, _calls, _muxed = i2v_video
     for name, spec in (("default", _request(image=_red())),
-                       ("single", _request(image=_red(), chain="single"))):
+                       ("explicit", _request(image=_red()))):
         out = tmp_path / f"{name}.mp4"
         controller.render(controller.resolve(spec), Cancellation(), _idle, out)
         assert out.read_bytes() == b"video"
@@ -292,13 +292,12 @@ def test_a_render_leaves_no_hand_off_unless_asked(i2v_video, tmp_path):
 
 def test_a_link_continues_the_parents_tail(i2v_video, tmp_path):
     _video, controller, calls, muxed = i2v_video
-    controller.render(controller.resolve(_request(image=_red(), chain="first")),
+    controller.render(controller.resolve(_request(image=_red(), continuation=Continuation(role="first"))),
                       Cancellation(), _idle, tmp_path / "one.mp4")
     parent = load_chain((tmp_path / "one.chain.safetensors").read_bytes())
 
     calls.clear()
-    spec = controller.resolve(_request(prompt="run", chain="mid",
-                                       continue_from=dump_chain(parent)))
+    spec = controller.resolve(_request(prompt="run", continuation=Continuation(from_=dump_chain(parent))))
     assert (spec.mode, spec.carry_head) == ("carry", 2)
     assert spec.carry_sound_t == 0  # Wan has no sound to carry, asked or not
     assert (spec.width, spec.height) == (parent.width, parent.height)
@@ -319,11 +318,10 @@ def test_a_link_continues_the_parents_tail(i2v_video, tmp_path):
 
 def test_last_ends_the_line_without_a_hand_off(i2v_video, tmp_path):
     _video, controller, _calls, muxed = i2v_video
-    controller.render(controller.resolve(_request(image=_red(), chain="first")),
+    controller.render(controller.resolve(_request(image=_red(), continuation=Continuation(role="first"))),
                       Cancellation(), _idle, tmp_path / "one.mp4")
     parent = (tmp_path / "one.chain.safetensors").read_bytes()
-    controller.render(controller.resolve(_request(continue_from=parent,
-                                                 chain="last")),
+    controller.render(controller.resolve(_request(continuation=Continuation(from_=parent, role="last"))),
                       Cancellation(), _idle, tmp_path / "two.mp4")
     assert muxed[-1][1] == "carry"  # it continued; it just ends the line
     assert not (tmp_path / "two.chain.safetensors").exists()
@@ -336,7 +334,7 @@ def test_a_link_that_hands_the_chain_on_gives_up_its_tail(i2v_video, tmp_path,
     video, controller, _calls, muxed = i2v_video
     monkeypatch.setattr(video, "carry_plan",
                         lambda: CarryPlan(temporal=4, default_head=2, tail_drop=4))
-    controller.render(controller.resolve(_request(image=_red(), chain="first")),
+    controller.render(controller.resolve(_request(image=_red(), continuation=Continuation(role="first"))),
                       Cancellation(), _idle, tmp_path / "one.mp4")
     assert muxed[-1] == (5, "i2v", 5, 0)  # 9 sampled, 4 given up to the wind-down
     state = load_chain((tmp_path / "one.chain.safetensors").read_bytes())
@@ -347,11 +345,11 @@ def test_the_head_rides_the_expert_boundary(i2v_video, tmp_path):
     """Both experts walk the clip; the conditioning is set once, before the first,
     and the second span must see it exactly as the first did."""
     _video, controller, calls, _muxed = i2v_video
-    controller.render(controller.resolve(_request(image=_red(), chain="first")),
+    controller.render(controller.resolve(_request(image=_red(), continuation=Continuation(role="first"))),
                       Cancellation(), _idle, tmp_path / "one.mp4")
     parent = dump_chain(load_chain((tmp_path / "one.chain.safetensors").read_bytes()))
     calls.clear()
-    controller.render(controller.resolve(_request(continue_from=parent, chain="mid")),
+    controller.render(controller.resolve(_request(continuation=Continuation(from_=parent, role="mid"))),
                       Cancellation(), _idle, tmp_path / "two.mp4")
 
     forwards = [call for call in calls if call[0] == "dit"]
@@ -389,7 +387,7 @@ def test_a_hand_off_without_an_anchor_continues_nothing(i2v_video, tmp_path):
                                      width=480, height=320, frames=9, fps=16, seed=1))
     # whether a hand-off needs an anchor is the route's question, not the
     # container's: resolve admits it, the concatenating route refuses it
-    spec = controller.resolve(_request(continue_from=hand_off, chain="mid"))
+    spec = controller.resolve(_request(continuation=Continuation(from_=hand_off, role="mid")))
     assert spec.mode == "carry"
     with pytest.raises(ValueError, match="no anchor"):
         controller.render(spec, Cancellation(), _idle, tmp_path / "two.mp4")
@@ -413,24 +411,23 @@ def test_a_head_with_no_room_to_grow_is_refused(i2v_video):
 
 # ----------------------------------------------------------------- refusals
 
-def test_the_roles_refuse_the_positions_they_cannot_play():
+def test_the_continuation_refuses_the_positions_it_cannot_play():
     from pydantic import ValidationError
 
-    # continue_from without a role: the chain cannot go on from an unnamed link
-    with pytest.raises(ValidationError, match="first continues nothing"):
-        _request(continue_from=b"x")
-    with pytest.raises(ValidationError, match="first continues nothing"):
-        _request(continue_from=b"x", chain="first")
-    with pytest.raises(ValidationError, match="needs continue_from"):
-        _request(chain="mid")
-    with pytest.raises(ValidationError, match="needs continue_from"):
-        _request(chain="last")
+    # a hand-off names its role itself: continuing without one is mid
+    assert _request(continuation=Continuation(from_=b"x")).chain_role == "mid"
+    with pytest.raises(ValidationError, match="first starts a chain"):
+        _request(continuation=Continuation(from_=b"x", role="first"))
+    with pytest.raises(ValidationError, match="never given"):
+        _request(continuation=Continuation(role="mid"))
+    with pytest.raises(ValidationError, match="never given"):
+        _request(continuation=Continuation(role="last"))
     # the old on/off grammar is gone, not translated
     with pytest.raises(ValidationError):
-        _request(chain="on")
+        _request(continuation=Continuation(role="on"))
     # the sound window describes a continuation like the head does
     with pytest.raises(ValidationError, match="continues nothing"):
-        _request(carry_sound=18)
+        _request(continuation=Continuation(sound=18))
 
 
 def test_a_sound_window_on_a_silent_route_is_refused(i2v_video):
@@ -440,8 +437,7 @@ def test_a_sound_window_on_a_silent_route_is_refused(i2v_video):
                                      model="wan22", variant="i2v_14b",
                                      width=480, height=320, frames=9, fps=16, seed=1))
     with pytest.raises(ValueError, match="no sound"):
-        controller.resolve(_request(continue_from=hand_off, chain="mid",
-                                    carry_sound=18))
+        controller.resolve(_request(continuation=Continuation(from_=hand_off, sound=18)))
 
 
 def test_a_model_without_a_carry_route_refuses_a_hand_off(ti2v_video):
@@ -450,7 +446,7 @@ def test_a_model_without_a_carry_route_refuses_a_hand_off(ti2v_video):
                                      model="wan22", variant="ti2v_5b",
                                      width=480, height=320, frames=9, fps=16, seed=1))
     with pytest.raises(ValueError, match="no carry route"):
-        controller.resolve(_request(continue_from=hand_off, chain="mid"))
+        controller.resolve(_request(continuation=Continuation(from_=hand_off, role="mid")))
 
 
 def test_a_hand_off_belongs_to_its_model(i2v_video):
@@ -459,7 +455,7 @@ def test_a_hand_off_belongs_to_its_model(i2v_video):
                                      model="h3video", width=480, height=320,
                                      frames=9, fps=16, seed=1))
     with pytest.raises(ValueError, match="belongs to its model"):
-        controller.resolve(_request(continue_from=hand_off, chain="mid"))
+        controller.resolve(_request(continuation=Continuation(from_=hand_off, role="mid")))
 
 
 def test_a_chain_keeps_its_canvas(i2v_video):
@@ -469,7 +465,7 @@ def test_a_chain_keeps_its_canvas(i2v_video):
                                      model="wan22", variant="i2v_14b",
                                      width=480, height=320, frames=9, fps=16, seed=1))
     with pytest.raises(ValueError, match=r"480x320 clip at 640x640"):
-        controller.resolve(_request(continue_from=hand_off, chain="mid",
+        controller.resolve(_request(continuation=Continuation(from_=hand_off, role="mid"),
                                     width=640, height=640))
 
 
@@ -480,26 +476,28 @@ def test_a_join_has_one_tempo(i2v_video):
                                      model="wan22", variant="i2v_14b",
                                      width=480, height=320, frames=9, fps=16, seed=1))
     with pytest.raises(ValueError, match="one tempo"):
-        controller.resolve(_request(continue_from=hand_off, chain="mid", fps=24))
+        controller.resolve(_request(continuation=Continuation(from_=hand_off, role="mid"), fps=24))
 
 
 def test_a_carry_is_not_an_image(i2v_video):
     with pytest.raises(ValueError, match="no opening image"):
-        _request(continue_from=b"anything", image=_red())
+        _request(continuation=Continuation(from_=b"anything"), image=_red())
 
 
 def test_a_continuation_may_still_look_at_things(i2v_video):
     from thenoise.video.spec import Guide
 
-    spec = _request(continue_from=b"anything", chain="mid",
+    spec = _request(continuation=Continuation(from_=b"anything"),
                     references=[Guide(media=b"png")])
     assert spec.mode == "carry"
 
 
 def test_end_image_closes_only_the_last_link():
-    with pytest.raises(ValueError, match="chain=last"):
-        _request(continue_from=b"anything", end_image=b"x", chain="mid")
-    _request(continue_from=b"anything", end_image=b"x", chain="last")
+    with pytest.raises(ValueError, match="role is last"):
+        _request(continuation=Continuation(from_=b"anything", role="mid"),
+                 end_image=b"x")
+    _request(continuation=Continuation(from_=b"anything", role="last"),
+             end_image=b"x")
 
 
 def test_a_wan_hand_off_takes_no_conditions(i2v_video):
@@ -512,12 +510,12 @@ def test_a_wan_hand_off_takes_no_conditions(i2v_video):
                                      width=480, height=320, frames=9, fps=16,
                                      seed=1))
     with pytest.raises(ValueError, match="anywhere to put them"):
-        controller.resolve(_request(continue_from=hand_off, chain="mid",
+        controller.resolve(_request(continuation=Continuation(from_=hand_off, role="mid"),
                                     references=[Guide(media=b"png")]))
 
-def test_carry_frames_without_a_parent_is_refused():
+def test_a_window_without_a_parent_is_refused():
     with pytest.raises(ValueError, match="continues nothing"):
-        _request(carry_frames=5)
+        _request(continuation=Continuation(frames=5))
 
 
 def test_a_head_must_leave_frames_to_deliver(i2v_video):
@@ -527,5 +525,4 @@ def test_a_head_must_leave_frames_to_deliver(i2v_video):
                                      model="wan22", variant="i2v_14b",
                                      width=480, height=320, frames=9, fps=16, seed=1))
     with pytest.raises(ValueError, match="nothing to deliver"):
-        controller.resolve(_request(continue_from=hand_off, chain="mid",
-                                    carry_frames=9))
+        controller.resolve(_request(continuation=Continuation(from_=hand_off, frames=9)))

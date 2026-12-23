@@ -175,10 +175,7 @@ defaults when optional fields are omitted.
 | `image` | string | Optional base64-encoded first frame (I2V; omit for T2V) |
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
-| `continue_from` | string | Optional base64 of a clip's hand-off file (`<name>.chain.safetensors`, from `GET /jobs/{id}/chain` or from beside a `"chain": "first"` or `"mid"` render): the clip continues that one. Takes no `image` — the carried head *is* the opening frames — and `end_image` only with `"chain": "last"` (links that hand the chain on trim their last frame cycle). `references` ride along where the model has anywhere to put them (H3 yes, Wan no), and a reference anchored inside the head's opening frames is refused. Needs a `chain` role. See [continuing a clip](#continuing-a-clip) |
-| `carry_frames` | integer | Pixel frames of the parent to hand over as motion context, snapped up to whole latent frames; the model's own head when omitted. Needs `continue_from` |
-| `carry_sound` | integer | Pixel frames of the parent's sound to hand over, snapped up to whole audio latents, the window ending at the join and cut to the head's span — it cannot reach before the clip's own time zero; the model's own window when omitted. Needs `continue_from` and a model that pairs sound with picture — others refuse it |
-| `chain` | string | The clip's role in a chain: `"first"` starts one and leaves a hand-off beside the artifact, `"mid"` continues one (`continue_from`) and leaves one, `"last"` continues one and ends the line, `"single"` (omitted) stands alone. Only `first` and `mid` write a hand-off, and only for a model with a carry route — one that could not continue a clip writes none either way. The role also decides the delivered tail: a link that hands the chain on drops the model's tail-drop, `last` keeps every frame it sampled |
+| `continuation` | object | The clip's place in a chain; omitted, the clip stands alone. Shape: `{"from": base64, "role": "first"|"mid"|"last", "frames": n, "sound": n}`. `from` is a clip's hand-off file (`<name>.chain.safetensors`, from `GET /jobs/{id}/chain` or from beside a first or mid render): the clip continues that one. The role names itself from what arrived — a `from` continues as `"mid"`, an ask without one starts a chain as `"first"` — and only a chain that ends needs `"last"`. Only `first` and `mid` write a hand-off, and only for a model with a carry route; the role also decides the delivered tail: a link that hands the chain on drops the model's tail-drop, `last` keeps every frame it sampled. `frames` and `sound` override the carry windows — pixel frames of the parent handed over as motion context and as sound, snapped up to whole latent frames and whole audio latents, the sound window ending at the join and cut to the head's span (it cannot reach before the clip's own time zero); the model's own defaults when omitted, and sound needs a model that pairs it with picture. A continuation takes no `image` — the carried head *is* the opening frames — and gives `end_image` to role `"last"` alone; `references` ride along where the model has anywhere to put them (H3 yes, Wan no), and a reference anchored inside the head's opening frames is refused. See [continuing a clip](#continuing-a-clip) |
 | `optimizations` | string[] | The lossy accelerations this run permits; `GET /health`'s `optimizations_default` when omitted, `[]` for exact-everything. See [`optimizations_supported`](#get-health) |
 | `negative_prompt` | string | Optional negative text prompt |
 | `width`, `height` | integer | Where the DiT samples, as the model rounds it. The echo also gives `delivered_width` / `delivered_height`, which is what the file holds |
@@ -241,10 +238,11 @@ asks a variant without it is refused with HTTP 400.
 
 ### Continuing a clip
 
-Every clip plays a role: `"chain": "first"` starts a chain and leaves a hand-off
-file beside its artifact — `<name>.chain.safetensors`, the finished latent and the
-canvas, tempo and prompt that go with it — `"mid"` continues one and leaves one,
-and `"last"` continues one and ends the line. `GET /jobs/{id}/chain` hands the
+Every clip plays a role: a `"continuation": {"role": "first"}` starts a chain and
+leaves a hand-off file beside its artifact — `<name>.chain.safetensors`, the
+finished latent and the canvas, tempo and prompt that go with it — `"mid"`
+continues one and leaves one, and `"last"` continues one and ends the line.
+`GET /jobs/{id}/chain` hands the
 file out once: reading
 consumes it, like every fetched resource — the client that wants several
 continuations of one parent keeps the bytes it took and asks again locally. An
@@ -254,7 +252,7 @@ documentation to confirm the model's specific instructions for this feature.
 ```bash
 # the parent: queue it, then take the clip and the hand-off
 ID=$(curl -sS http://127.0.0.1:8000/jobs/video -H 'content-type: application/json' \
-  -d '{"prompt":"a fox in the snow","image":"'"$FIRST"'","steps":8,"chain":"first"}' \
+  -d '{"prompt":"a fox in the snow","image":"'"$FIRST"'","steps":8,"continuation":{"role":"first"}}' \
   | jq -r .id)
 # poll /jobs/$ID to "completed", then:
 curl -fS http://127.0.0.1:8000/jobs/$ID/content -o fox.mp4
@@ -264,7 +262,7 @@ curl -fS http://127.0.0.1:8000/jobs/$ID/chain  -o fox.chain.safetensors
 # the chain ends here, so no hand-off is left or expected
 
 curl -fS http://127.0.0.1:8000/video -H 'content-type: application/json' \
-  --data-binary "{\"prompt\":\"the fox starts to run\",\"continue_from\":\"$(base64 -w 0 fox.chain.safetensors)\",\"chain\":\"last\",\"steps\":8,\"output_format\":\"mp4\"}" \
+  --data-binary "{\"prompt\":\"the fox starts to run\",\"continuation\":{\"from\":\"$(base64 -w 0 fox.chain.safetensors)\",\"role\":\"last\"},\"steps\":8,\"output_format\":\"mp4\"}" \
   -o fox2.mp4
 ```
 

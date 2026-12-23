@@ -74,7 +74,7 @@ class VideoPipelineController:
         its tempo, and a head that leaves room for the clip itself.
         """
         model = self.model
-        state = load_chain(spec.continue_from)
+        state = load_chain(spec.continuation.from_)
         if state.model != model.name:
             raise ValueError(
                 f"continues a clip made by '{state.model}', but the loaded model is"
@@ -104,10 +104,10 @@ class VideoPipelineController:
                 f"continues a {state.fps} fps clip at {resolved.fps} fps: a join has"
                 " one tempo, and so does the chain")
         total_t = plan.clip_latent_frames(resolved.frame_count)
-        head_t = (plan.default_head if spec.carry_frames is None
-                  else plan.latents_for(spec.carry_frames))
-        sound_t = (plan.default_sound_t if spec.carry_sound is None
-                   else plan.sound_latents_for(spec.carry_sound))
+        head_t = (plan.default_head if spec.continuation.frames is None
+                  else plan.latents_for(spec.continuation.frames))
+        sound_t = (plan.default_sound_t if spec.continuation.sound is None
+                   else plan.sound_latents_for(spec.continuation.sound))
         if head_t >= total_t:
             raise ValueError(
                 f"a {plan.head_pixels(head_t)}-frame carry leaves nothing to deliver:"
@@ -132,7 +132,7 @@ class VideoPipelineController:
                     " exact")
         return dataclasses.replace(
             resolved, carry=state, carry_head=head_t, carry_sound_t=sound_t,
-            carry_digest=file_digest([spec.continue_from]))
+            carry_digest=file_digest([spec.continuation.from_]))
 
     # ---------------------------------------------------------- pipeline cache
     def _cache_key_prompt(self, spec: ResolvedVideo,
