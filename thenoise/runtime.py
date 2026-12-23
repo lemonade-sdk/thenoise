@@ -185,10 +185,14 @@ class Runtime:
         plan = dict(spec.placement)
         if len(spec.devices) > 1:
             names = model.memory.component_names()
+            sizes = {n: model.memory.weight_bytes(n) for n in names}
+            room = multigpu.device_room(model.memory, spec.devices)
+            if (spec.auto and not plan
+                    and multigpu.fits_one(dit_roles, spec.primary, sizes, room)):
+                logger.info("%s fits on %s: not split", type(model).__name__, spec.primary)
+                return
             plan = {**multigpu.default_placement(
-                dit_roles, names, spec.devices,
-                sizes={n: model.memory.weight_bytes(n) for n in names},
-                room=multigpu.device_room(model.memory, spec.devices),
+                dit_roles, names, spec.devices, sizes=sizes, room=room,
                 placed=spec.placement, caps=spec.caps), **plan}
         if not plan:
             return

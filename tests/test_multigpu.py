@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import inspect
 from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -63,6 +64,34 @@ def test_parse_devices(monkeypatch):
     # a bare "cuda" is the current device, not always index 0
     monkeypatch.setattr(torch.cuda, "current_device", lambda: 1)
     assert multigpu.parse_devices("cuda,cuda:0").devices == [D1, D0]
+
+
+def _gpus(monkeypatch, free, integrated=()):
+    """``free`` GiB per visible GPU; ``integrated`` indices share the host's memory."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: bool(free))
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: len(free))
+    monkeypatch.setattr(torch.cuda, "get_device_properties",
+                        lambda dev: SimpleNamespace(is_integrated=dev.index in integrated))
+    monkeypatch.setattr(multigpu, "get_available_memory", lambda dev: free[dev.index] * (1 << 30))
+
+
+@pytest.mark.parametrize("free, integrated, order", [
+    ((8, 16, 12), (), [D1, D2, D0]),            # the roomiest is the primary
+    ((12, 12), (), [D0, D1]),                   # a tie keeps the index order
+    ((96, 16, 12), (0,), [D1, D2]),             # an integrated GPU stays out
+    ((96,), (0,), [D0]),                        # unless it is all there is
+    ((), (), []),                               # no GPU: as without the flag
+])
+def test_auto_takes_every_card_the_roomiest_first(monkeypatch, free, integrated, order):
+    _gpus(monkeypatch, free, integrated)
+    spec = multigpu.parse_devices(" auto ")
+    assert spec.devices == order and spec.auto and not spec.caps
+
+
+@pytest.mark.parametrize("flag", ["auto,cuda:1", "auto@6"])
+def test_auto_stands_alone(flag):
+    with pytest.raises(ValueError, match="bad device 'auto'"):
+        multigpu.parse_devices(flag)
 
 
 def test_device_caps_belong_to_their_spec():
@@ -737,6 +766,34 @@ def test_stack_places_by_measured_room_and_counts_place(monkeypatch):
     runtime = Runtime(Settings(devices="cuda:0,cuda:1,cuda:2", placement="vae=cuda:1"))
     runtime._stack(model, ["dit"])
     assert captured["plan"]["text_encoder"] == "cuda:2"
+
+
+@pytest.mark.parametrize("devices, place, over, split", [
+    ("auto", "", 0, False),                     # exactly fills the card beside the stage reserve
+    ("auto", "", 1, True),                      # one byte more: fits the card, not beside the reserve
+    ("auto", "vae=cuda:0", 0, True),            # --place asks for a stack
+    ("cuda:1,cuda:0", "", 0, True),             # named cards are always used
+])
+def test_auto_splits_only_what_one_card_cannot_hold(monkeypatch, devices, place, over, split):
+    _gpus(monkeypatch, (12, 16))
+
+    class Model:
+        memory = MemoryManager("cpu", "meta")
+        CAPABILITIES: dict = {}
+        DEFAULT_PREFS: dict = {"optimizations": ("kv_cache",)}
+
+    model = Model()
+    dit = (16 << 30) - multigpu.reserve_bytes(multigpu._STAGE_PIXELS) + over
+    for name, size in (("dit", dit), ("text_encoder", 4 << 30), ("vae", 1 << 30)):
+        model.memory.register(name, _sized(size))
+    plans = []
+    monkeypatch.setattr(multigpu, "apply", lambda m, spec, plan: plans.append(plan) or {})
+    runtime = Runtime(Settings(devices=devices, placement=place))
+    runtime._stack(model, ["dit"])
+    assert runtime.device == "cuda:1"
+    assert [plan["dit"] for plan in plans] == (["split"] if split else [])
+    # a model left whole keeps what a split has to give up
+    assert model.DEFAULT_PREFS["optimizations"] == (() if split else ("kv_cache",))
 
 
 def test_stack_hands_the_caps_to_the_encoder_choice(monkeypatch):

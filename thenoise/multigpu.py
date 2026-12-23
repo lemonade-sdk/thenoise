@@ -43,15 +43,30 @@ class DeviceSpec:
     devices: List[torch.device] = field(default_factory=list)   # the first is the primary
     caps: Dict[torch.device, int] = field(default_factory=dict)  # bytes a split may use
     placement: Dict[str, str] = field(default_factory=dict)      # component -> device | split
+    auto: bool = False                                           # split only what one card cannot hold
 
     @property
     def primary(self) -> Optional[torch.device]:
         return self.devices[0] if self.devices else None
 
 
+def auto_devices() -> List[torch.device]:
+    """Every visible GPU, the one with the most free memory first. An integrated GPU counts
+    only where there is no other: it shares the host's memory and would come first."""
+    if not torch.cuda.is_available():
+        return []
+    found = [torch.device("cuda", index) for index in range(torch.cuda.device_count())]
+    cards = [dev for dev in found
+             if not getattr(torch.cuda.get_device_properties(dev), "is_integrated", False)]
+    return sorted(cards or found, key=lambda dev: -(get_available_memory(dev) or 0))
+
+
 def parse_devices(spec: Optional[str]) -> DeviceSpec:
     """``"cuda:0,cuda:1"`` -> devices; the first is the primary. ``cuda:0@6`` caps that
-    device's share of a split at 6 GiB. Several devices must all be GPUs."""
+    device's share of a split at 6 GiB. Several devices must all be GPUs. ``auto`` is
+    :func:`auto_devices`, and stands alone."""
+    if (spec or "").strip() == "auto":
+        return DeviceSpec(devices=auto_devices(), auto=True)
     out = DeviceSpec()
     for item in (spec or "").split(","):
         item, _, cap = item.strip().partition("@")
@@ -186,6 +201,14 @@ def default_placement(dit_roles: Iterable[str], components: Iterable[str],
                        encoder / _GIB)
         plan["text_encoder"] = "cpu"
     return plan
+
+
+def fits_one(dit_roles: Iterable[str], primary: torch.device,
+             sizes: Mapping[str, int], room: Optional[Mapping[torch.device, int]]) -> bool:
+    """The whole DiT fits on ``primary`` beside a stage's reserve: no reason to split it."""
+    if not room:
+        return False
+    return room[primary] - reserve_bytes(_STAGE_PIXELS) >= sum(sizes.get(r, 0) for r in dit_roles)
 
 
 def device_room(memory: Any, devices: Sequence[torch.device]) -> Optional[Dict[torch.device, int]]:
@@ -557,5 +580,5 @@ def apply(model: Any, spec: DeviceSpec, plan: Dict[str, str]) -> Dict[str, Sprea
 
 
 __all__ = ["DeviceSpec", "parse_devices", "parse_placement", "parse_stack",
-           "check_dit_placement", "default_placement", "device_room", "on_primary",
-           "split_units", "assign", "spread", "place", "apply", "Spread"]
+           "auto_devices", "check_dit_placement", "default_placement", "device_room", "fits_one",
+           "on_primary", "split_units", "assign", "spread", "place", "apply", "Spread"]
