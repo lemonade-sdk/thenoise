@@ -139,16 +139,24 @@ sound window of thirty audio latents, and every link that hands the chain on giv
 up its last frame cycle (seventeen frames) at delivery — the model winds motion
 down there, and the next link continues from before it. `--carry-frames` and
 `--carry-sound` say otherwise; the windows snap up to whole latent frames and
-whole audio latents, and the canvas and tempo belong to the chain.
+whole audio latents, the sound window cannot reach before the clip's own time
+zero — the head's span is all the past the child hosts, thirty is under that cap
+and larger asks are cut to it — and the canvas and tempo belong to the chain.
 
 ```bash
 ./thenoise.sh video --recipe H3-Video-INT8 \
-  --prompt "a courier bike pulling up at a neon-lit gate" \
+  --prompt "a courier bike pulling up at a neon-lit gate, rain on pavement, distant city hum" \
   --chain first --out gate1.mp4
 ./thenoise.sh video --recipe H3-Video-INT8 \
   --continue-from gate1.chain.safetensors --chain last \
-  --prompt "the gate rolls open and the rider rolls in" --out gate2.mp4
+  --prompt "the gate rolls open and the rider rolls in, the rain and city hum carrying on" \
+  --out gate2.mp4
 ```
+
+Prompt the sound the way you prompt the picture: the bed the link hears is
+thirty latents of it, but a prompt that names it — rain, a beat, a room tone —
+is what gives the regenerated soundtrack a direction to stay coherent across
+links, and neither link should end mid-utterance; end on a held sound or a rest.
 
 Chain runs skip the coarse-to-fine move and refuse the cleaning pass: both
 resample latents, and the head is a promise of exact ones. A hard handover can pop

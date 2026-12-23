@@ -656,17 +656,30 @@ def test_the_plan_carries_whole_cycles_and_the_whole_wind_down(model):
 
 
 def test_the_carry_cuts_before_the_wind_down(model):
-    from thenoise.dit.h3.layout import FRAME_RESCALE
+    from thenoise.dit.h3.layout import FRAME_RESCALE, pixel_frames, time_spans
 
     state = _parent_state(model)
+    # a 3-frame head spans only 21 audio rows: the window asks for 30 and is
+    # cut to what the clip's own timeline hosts
+    cap = int(sum(time_spans(3)))
     carry = model.carry_condition(state, head_t=3, sound_t=30, total_t=12)
     end = state.latents.shape[2] - 5  # one cycle of recorded wind-down
     torch.testing.assert_close(carry.video, state.latents[:, :, end - 3:end])
     a_end = round((state.frames - state.tail_drop) / state.fps
                   * model.audio_vae.latents_per_second)
     # the same moment found on the audio grid, window reaching back to it
-    assert 30 * FRAME_RESCALE == 50.0  # rows back: px the window covers
-    torch.testing.assert_close(carry.audio, state.audio[..., a_end - 30:a_end])
+    assert pixel_frames(3) * FRAME_RESCALE >= cap  # the window fits inside the head
+    torch.testing.assert_close(carry.audio, state.audio[..., a_end - cap:a_end])
+
+
+def test_a_window_reaching_before_time_zero_is_cut_to_the_head(model):
+    from thenoise.dit.h3.layout import time_spans
+
+    state = _parent_state(model)
+    cap = int(sum(time_spans(7)))
+    assert cap == 36  # the head's 22 px at the audio grid's 5/3 rows per px
+    carry = model.carry_condition(state, head_t=7, sound_t=cap + 24, total_t=12)
+    assert carry.audio.shape[-1] == cap
 
 
 def test_a_parent_too_short_for_the_head_or_the_ear_is_refused(model):

@@ -29,7 +29,7 @@ from thenoise.dit.h3 import (
 )
 from thenoise.dit.h3 import sampling as h3_sampling
 from thenoise.dit.h3.layout import (FRAME_PER_TOKEN, FRAME_RESCALE, PATCH_SIZE,
-                                    CarryShape)
+                                    CarryShape, time_spans)
 from thenoise.dit.h3.encoder import (
     GuideMedia,
     VISION_FRAMES_PER_SECOND,
@@ -335,6 +335,7 @@ class H3VideoModel(VideoModel):
             if state.audio is None:
                 raise ValueError("this hand-off carries no sound: carry_sound"
                                  " continues nothing")
+            sound_t = min(sound_t, int(sum(time_spans(head_t))))
             end_rows = min(
                 state.audio.shape[-1],
                 round((state.frames - state.tail_drop) / state.fps
