@@ -31,6 +31,7 @@ PACKAGE = "thenoise_triton_helper"
 CACHE_MANAGER = f"{PACKAGE}:CacheManager"
 HELPERS = {"amd": "hip_utils", "nvidia": "cuda_utils"}
 HIP_PATH = "/*py_libhip_search_path*/"
+CUDA_DRIVER = "libcuda.so.1"
 
 MODULE = '''\
 """Triton's native helper, prebuilt. See build-scripts/triton_helper.py in TheNoise."""
@@ -104,11 +105,20 @@ def compile_linux(triton_wheel: Path, backend: str, interpreter: str, out: Path,
             source = source.replace(HIP_PATH, hip_soname, 1)
         driver, built = Path(temp, "driver.c"), Path(temp, HELPERS[backend] + suffix)
         driver.write_text(source)
+        compiler, libraries = os.environ.get("CC", "gcc"), []
+        if backend == "nvidia":
+            # cuda_utils calls the driver library directly, so it has to name it as a
+            # dependency. An empty library of that name is enough to link against: the
+            # build machine has no NVIDIA driver.
+            subprocess.run([compiler, "-shared", "-nostdlib", "-x", "c", os.devnull,
+                            f"-Wl,-soname,{CUDA_DRIVER}", "-o", f"{temp}/{CUDA_DRIVER}"],
+                           check=True)
+            libraries = ["-Wl,--no-as-needed", f"-L{temp}", f"-l:{CUDA_DRIVER}"]
         subprocess.run(
-            [os.environ.get("CC", "gcc"), str(driver), "-O3", "-shared", "-fPIC", "-Wno-psabi",
+            [compiler, str(driver), "-O3", "-shared", "-fPIC", "-Wno-psabi",
              "-s", "-o", str(built), f"-I{temp}/{root}include", f"-I{include}",
              # assert() embeds source paths, which differ on every build machine.
-             f"-ffile-prefix-map={temp}=.", f"-ffile-prefix-map={include}=python"],
+             f"-ffile-prefix-map={temp}=.", f"-ffile-prefix-map={include}=python", *libraries],
             check=True)
         licenses = [n for n in names if re.search(r"\.dist-info/(licenses/)?LICENSE$", n)]
         return write_wheel(out, "triton", triton_wheel.name.split("-")[1],

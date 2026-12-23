@@ -1,6 +1,9 @@
-"""build-scripts/release_manifest.py and triton_helper.py, without network or compiler."""
+"""build-scripts/release_manifest.py and triton_helper.py, without network."""
 import importlib.machinery
 import json
+import os
+import shutil
+import subprocess
 import sys
 import types
 import zipfile
@@ -156,6 +159,29 @@ def test_the_helper_wheel_answers_tritons_cache_lookup(tmp_path, monkeypatch):
     assert Path(manager.get_file(f"hip_utils{suffix}")).read_bytes() == b"binary"
     assert manager.get_file("kernel.o") == "cache/kernel.o"
     assert manager.get_file(f"cuda_utils{suffix}") == f"cache/cuda_utils{suffix}"
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("gcc"), reason="needs gcc")
+def test_the_cuda_helper_finds_the_driver_library(tmp_path):
+    """The helper is built without a driver, and must load where there is one."""
+    triton = tmp_path / "triton-3.8.0-cp314-cp314-linux_x86_64.whl"
+    with zipfile.ZipFile(triton, "w") as wheel:
+        wheel.writestr("triton/backends/nvidia/driver.c", """
+            #include <Python.h>
+            int cuInit(unsigned flags);
+            static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "cuda_utils"};
+            PyMODINIT_FUNC PyInit_cuda_utils(void) {
+                return cuInit(0) ? NULL : PyModule_Create(&module);
+            }""")
+    helper = triton_helper.compile_linux(triton, "nvidia", sys.executable, tmp_path / "out")
+    with zipfile.ZipFile(helper) as wheel:
+        wheel.extractall(tmp_path / "site")
+    (tmp_path / "driver").mkdir()
+    subprocess.run(["gcc", "-shared", "-x", "c", "-", "-o", tmp_path / "driver" / "libcuda.so.1"],
+                   input=b"int cuInit(unsigned flags) { return 0; }", check=True)
+    subprocess.run([sys.executable, "-c", "import cuda_utils"], check=True, env={
+        **os.environ, "PYTHONPATH": str(tmp_path / "site" / triton_helper.PACKAGE),
+        "LD_LIBRARY_PATH": str(tmp_path / "driver")})
 
 
 def test_the_manifest_describes_common_and_device_wheels(tmp_path, monkeypatch):
