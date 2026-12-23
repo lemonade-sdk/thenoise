@@ -269,6 +269,21 @@ def _add_video_args(p: argparse.ArgumentParser) -> None:
                         "end when negative; without one it is a reference the clip "
                         "resembles. Only a model whose video capabilities answer ref2v "
                         "takes them.")
+    p.add_argument("--continue-from", metavar="PATH",
+                   help="hand-off file written beside a rendered clip: this clip "
+                        "continues that one, its head locked to the parent's tail as "
+                        "latents, so motion carries across the join. Takes no --image, "
+                        "--end-image or --reference; refused by models with no carry "
+                        "route")
+    p.add_argument("--carry-frames", type=int, metavar="FRAMES",
+                   help="pixel frames of the parent to carry as the head of a "
+                        "--continue-from clip, snapped up to whole latent frames; the "
+                        "head decodes and is cut from the delivered file. Unset takes "
+                        "the model's default")
+    p.add_argument("--chain", choices=("on", "off"),
+                   help="'on' leaves the hand-off file beside the clip, for a later "
+                        "--continue-from run to pick up; unset renders without one. "
+                        "A model with no carry route writes none either way")
     p.add_argument("--lora", action="append", default=[], metavar="FILE[:WEIGHT]",
                    help="LoRA for the primary transformer (repeatable)")
     p.add_argument("--lora-low", dest="lora_low", action="append", default=[],

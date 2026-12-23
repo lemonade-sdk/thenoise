@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Optional
 
 from .one_shot import check_solver, container_of, render_one
@@ -20,9 +21,12 @@ def _lora_specs(args) -> dict[str, list[str]] | None:
 
 
 def _summary(resolved) -> str:
-    return (f"{resolved.width}x{resolved.height}, {resolved.frame_count} frames at "
-            f"{resolved.fps} FPS, {resolved.steps} {resolved.sampler} steps, "
-            f"seed {resolved.seed}")
+    summary = (f"{resolved.width}x{resolved.height}, {resolved.frame_count} frames at "
+               f"{resolved.fps} FPS, {resolved.steps} {resolved.sampler} steps, "
+               f"seed {resolved.seed}")
+    if resolved.carry is not None:
+        summary += f", continuing a clip behind a {resolved.carry_head}-latent head"
+    return summary
 
 
 def one_reference(value: str) -> tuple[str, Optional[int]]:
@@ -48,6 +52,16 @@ def run_video(args) -> None:
     if args.end_image and not args.image:
         raise SystemExit("video: --end-image needs --image"
                          ": a clip cannot end before it starts")
+    if args.continue_from and (args.image or args.end_image or args.reference):
+        raise SystemExit("video: --continue-from carries the clip's first frames as"
+                         " another clip's latents: it takes no --image, --end-image"
+                         " or --reference")
+    continue_from = None
+    if args.continue_from:
+        try:
+            continue_from = Path(args.continue_from).read_bytes()
+        except OSError as error:
+            raise SystemExit(f"video: --continue-from: {error}") from error
 
     check_solver(args.sampler, "video")
     try:
@@ -68,6 +82,9 @@ def run_video(args) -> None:
             references=[Guide(media=read_media(path, "video", "--reference"),
                               frame=frame)
                         for path, frame in map(one_reference, args.reference)],
+            continue_from=continue_from,
+            carry_frames=args.carry_frames,
+            chain=args.chain,
             lora_specs=_lora_specs(args),
         )
     except ValidationError as e:

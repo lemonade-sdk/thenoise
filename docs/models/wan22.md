@@ -246,6 +246,35 @@ byte for byte — and asking I2V weights for a frame they were never trained to 
 some certainty in the middle. ComfyUI drives this same conditioning on these files, at 81
 frames by default.
 
+### Continuing a clip
+
+The same door that takes a first frame takes the last frames of a previous clip. A
+render asked to be continuable — `--chain on` — leaves a hand-off beside its output —
+`<name>.chain.safetensors`, the finished latent plus the canvas, tempo and prompt that
+go with it — and a request carrying that file (`--continue-from`) runs as the clip's
+continuation: the parent's tail becomes the new clip's head under the given-frames
+mask, the same 20 channels that hold a first frame holding a window of finished motion
+instead. No pixels, no codec round-trip; the head warms the causal decoder and is cut
+from the delivered file, which holds `--frames` minus the head.
+
+```bash
+./thenoise.sh video --recipe Wan-2.2-I2V-A14B-Turbo-INT8 \
+  --image reference.png --prompt "a fox in the snow" --chain on --out fox.mp4
+./thenoise.sh video --recipe Wan-2.2-I2V-A14B-Turbo-INT8 \
+  --continue-from fox.chain.safetensors --prompt "the fox starts to run" --out fox2.mp4
+```
+
+A chain keeps its canvas: the hand-off's width, height and fps answer for every later
+link, and asking another size is a refusal, not a resize. `--carry-frames` says how much
+parent to hold — pixel frames, snapped up to whole latent frames; the default is two
+latent frames (five pixels), an unvalidated guess until real chains have been watched.
+Ask the continuation for `--chain on` too and the links go on; a link leaves a hand-off
+only as far as it is asked. A carry takes no `--image`, `--end-image` or `--reference` — the parent is
+the first frames. This is the Wan half of
+[continuation in the latent](../research/h3-clip-continuation.md); the model's head lock
+is soft conditioning through the mask, and its quality at long joins is what watching
+real chains will answer.
+
 ## Examples
 
 *Generated:*

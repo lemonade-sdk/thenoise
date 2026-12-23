@@ -17,6 +17,7 @@ from thenoise.dit.wan_video.model import (
     Wan22Params,
     detect_params,
 )
+from thenoise.video.chain import CarryPlan
 from thenoise.dit.wan_video.sparse import wan_plan, window_sigmas
 from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
@@ -398,6 +399,34 @@ class Wan22Model(VideoModel):
                 f"for a clip latent of {tuple(latents.shape)}")
         self._clip = ClipReference(channels=reference.to(self.dit.dtype))
         return latents
+
+    def carry_plan(self):
+        """The concatenating release's given-frames mask over the head, so only it
+        carries; the 5B's write-and-zero route is a different lock, unbuilt here."""
+        if self.pref("ref_method") != "concat_channels":
+            return None
+        return CarryPlan(temporal=self.vae.temporal_compression, default_head=2)
+
+    def carry_condition(self, tail: torch.Tensor, total_t: int, head_t: int) -> torch.Tensor:
+        """``_given_mask``'s convention, run over the first ``head_t`` latent frames
+        instead of first-and-last: given frames in the mask, the parent's tail under
+        them, mid-grey everywhere else — a clip-long ``y``, exactly what the route
+        concatenates, built without a codec in sight."""
+        plan = self.carry_plan()
+        if plan is None:
+            return super().carry_condition(tail, total_t, head_t)
+        if not 1 <= head_t < total_t:
+            raise ValueError(
+                f"a {head_t}-latent carry leaves no clip to continue: the link is"
+                f" {total_t} latent frames")
+        head = tail[:, :, -head_t:]
+        _, channels, _, height, width = tail.shape
+        given = torch.zeros(1, REFERENCE_MASK_CHANNELS, total_t, height, width,
+                            dtype=tail.dtype)
+        given[:, :, :head_t] = 1.0
+        clip = torch.zeros(1, channels, total_t, height, width, dtype=tail.dtype)
+        clip[:, :, :head_t] = head
+        return torch.cat([given, clip], dim=1)
 
     def c2s_support(self) -> C2SSupport:
         # The two releases encode through different codecs, and the spectrum

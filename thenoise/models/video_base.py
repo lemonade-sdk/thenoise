@@ -19,6 +19,7 @@ from thenoise.samplers import Step
 from thenoise.upscale import plan_upscale
 from thenoise.utils.image_tensor import load_image
 from thenoise.utils.media import media_size
+from thenoise.video.chain import CarryPlan
 from thenoise.video.spec import ResolvedVideo, VideoSpec
 
 
@@ -121,6 +122,25 @@ class VideoModel(PixelModel):
         resolved = dataclasses.replace(resolved, width=width, height=height, plan=plan,
                                        optimizations=optimizations)
         return resolved
+
+    # ------------------------------------------------------------ carry
+    def carry_plan(self) -> Optional[CarryPlan]:
+        """This model's route for locking a clip's head to a previous clip's tail,
+        or ``None`` — the majority — which is what makes ``continue_from`` a refusal
+        rather than a silently ignored field.
+
+        A route exists where the architecture can hold whole latent frames of the clip
+        as finished; which window sizes that hold is the codec's, so the plan speaks in
+        latent frames and their pixel images.
+        """
+        return None
+
+    def carry_condition(self, tail: torch.Tensor, total_t: int, head_t: int) -> torch.Tensor:
+        """The conditioning one continuation step carries: the parent's last
+        ``head_t`` latent frames, held at the head of a clip ``total_t`` latent frames
+        long — the same entry a reference of this model's takes, shaped to the clip.
+        """
+        raise ValueError(f"model '{self.name}' has no carry route")
 
     # ------------------------------------------------------------ schedule
     @property

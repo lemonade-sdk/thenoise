@@ -1,0 +1,143 @@
+"""The chain hand-off: what one clip leaves for the clip that continues it.
+
+A continuation link reads its parent's sampled latent — bit-exactly, never a
+round trip through pixels — and locks its own first latent frames to the parent's
+tail. The hand-off file is that latent plus the facts the next link must agree
+with: the canvas and tempo of the clip it came from, the model that made it, the
+prompt that made it. The route that locks the head is each model's own
+(:meth:`VideoModel.carry_plan`); everything here is the model-agnostic half.
+
+The audio slot is designed in and no model fills it yet: a container proven only
+on silent models is a format change waiting to happen.
+"""
+from __future__ import annotations
+
+import json
+import struct
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+import torch
+from safetensors.torch import load as load_tensors, save
+
+CHAIN_VERSION = 1
+
+LATENT_KEY = "latents"
+AUDIO_KEY = "audio"
+META_SECTION = "chain"
+
+#: The hand-off rides beside the clip it describes, under this suffix on the
+#: clip's stem — the one address both the writer and the queue's pruning agree on.
+CHAIN_SUFFIX = ".chain.safetensors"
+
+
+def chain_path(render_output: Path) -> Path:
+    """Where a render's hand-off belongs, given where the render went."""
+    return render_output.with_name(render_output.stem + CHAIN_SUFFIX)
+
+
+@dataclass(frozen=True)
+class ChainState:
+    """One clip's sampled latents, and what the next link must agree with.
+
+    The canvas is the one the DiT *sampled*, not the one the file delivered: a
+    continuation continues the generation, and a latent cannot be resized.
+    """
+
+    #: ``[1, C, T, H, W]``, the canonical latent as the run left it.
+    latents: torch.Tensor
+    #: The paired sound latent, when the model has one.
+    audio: Optional[torch.Tensor] = None
+    model: str = ""
+    #: The variant name the model recorded, for provenance; two variants share a
+    #: model name and the route check, not this, keeps them apart.
+    variant: Optional[str] = None
+    width: int = 0
+    height: int = 0
+    #: Pixel frames of the sampled canvas.
+    frames: int = 0
+    fps: int = 0
+    seed: int = 0
+    prompt: str = ""
+
+
+def dump_chain(state: ChainState) -> bytes:
+    tensors = {LATENT_KEY: state.latents.to(torch.float32).contiguous()}
+    if state.audio is not None:
+        tensors[AUDIO_KEY] = state.audio.contiguous()
+    meta = {
+        "v": str(CHAIN_VERSION),
+        "model": state.model,
+        "variant": "" if state.variant is None else state.variant,
+        "width": str(state.width), "height": str(state.height),
+        "frames": str(state.frames), "fps": str(state.fps),
+        "seed": str(state.seed), "prompt": state.prompt,
+    }
+    return save(tensors, metadata={META_SECTION: json.dumps(meta)})
+
+
+def load_chain(data: bytes) -> ChainState:
+    """Read a hand-off back, refusing anything this build does not understand."""
+    try:
+        # The header is a little-endian length and its JSON, read directly:
+        # this build's safetensors hands back bytes-tensors but not their metadata.
+        (length,) = struct.unpack("<Q", data[:8])
+        raw = (json.loads(data[8:8 + length]).get("__metadata__") or {}).get(META_SECTION)
+    except Exception as error:
+        raise ValueError(f"not a chain state file: {error}") from error
+    if not raw:
+        raise ValueError("chain state file carries no chain metadata")
+    meta = json.loads(raw)
+    if meta.get("v") != str(CHAIN_VERSION):
+        raise ValueError(f"chain state version {meta.get('v')!r}; "
+                         f"this build reads version {CHAIN_VERSION}")
+    tensors = load_tensors(data)
+    if LATENT_KEY not in tensors:
+        raise ValueError("chain state file holds no clip latent")
+    latents = tensors[LATENT_KEY]
+    if latents.ndim != 5:
+        raise ValueError(f"chain state latent is {latents.ndim}-dimensional, "
+                         "expected a clip latent of [1, C, T, H, W]")
+    return ChainState(
+        latents=latents.float(),
+        audio=tensors.get(AUDIO_KEY),
+        model=str(meta.get("model", "")),
+        variant=meta.get("variant") or None,
+        width=int(meta.get("width", 0)), height=int(meta.get("height", 0)),
+        frames=int(meta.get("frames", 0)), fps=int(meta.get("fps", 0)),
+        seed=int(meta.get("seed", 0)), prompt=str(meta.get("prompt", "")),
+    )
+
+
+@dataclass(frozen=True)
+class CarryPlan:
+    """What a carried head means on one model's codec, in its own units.
+
+    ``temporal`` is the causal codec's stride: latent frame 0 covers one pixel
+    frame and every frame after it covers ``temporal``. A head of ``n`` latent
+    frames therefore decodes to ``temporal * (n - 1) + 1`` pixel frames, and a
+    requested window snaps up to a whole number of latent frames — carrying more
+    context than asked for is safe, carrying a torn frame is not.
+    """
+
+    temporal: int
+    #: The head to carry when the request did not say: unvalidated until a chain
+    #: of this model has been watched, and every model watches its own.
+    default_head: int
+
+    def head_pixels(self, head_t: int) -> int:
+        return self.temporal * (max(1, head_t) - 1) + 1
+
+    def latents_for(self, pixels: int) -> int:
+        if pixels < 1:
+            raise ValueError("a carried window must cover at least one frame")
+        return (pixels - 2 + self.temporal) // self.temporal + 1
+
+    def clip_latent_frames(self, frames: int) -> int:
+        """How many latent frames a clip of ``frames`` pixel frames occupies."""
+        return (frames - 1) // self.temporal + 1
+
+
+__all__ = ["CHAIN_SUFFIX", "CHAIN_VERSION", "CarryPlan", "ChainState",
+           "chain_path", "dump_chain", "load_chain"]

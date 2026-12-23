@@ -1,0 +1,358 @@
+"""Chain continuation: the hand-off file, and links that continue from one another.
+
+The render tests run Wan I2V-A14B — the concatenating route, where a carried head is
+the given-frames mask over its latent frames — on the small stubbed components the
+Wan suite already stands in for real weights.
+"""
+from __future__ import annotations
+
+import io
+import types
+from pathlib import Path
+
+import pytest
+import torch
+from conftest import write_wan_dit, write_wan_vae
+from PIL import Image
+
+from thenoise.jobs import Cancellation
+from thenoise.models.config import ModelConfig
+from thenoise.models.wan_video import Wan22Model
+from thenoise.video.chain import CarryPlan, ChainState, dump_chain, load_chain
+from thenoise.video.controller import VideoPipelineController
+from thenoise.video.spec import VideoSpec
+
+# one latent frame of its own, then four per frame after it
+FRAMES_PER_CHUNK = (1, 4, 4)
+
+
+# ------------------------------------------------------------- the container
+
+def test_a_hand_off_round_trips_both_streams_and_every_fact():
+    state = ChainState(latents=torch.randn(1, 16, 3, 4, 5),
+                       audio=torch.randn(1, 8, 40),
+                       model="wan22", variant="i2v_14b",
+                       width=480, height=320, frames=9, fps=16,
+                       seed=7, prompt="the fox runs")
+    read = load_chain(dump_chain(state))
+    assert (read.model, read.variant) == ("wan22", "i2v_14b")
+    assert (read.width, read.height, read.frames, read.fps, read.seed) == (
+        480, 320, 9, 16, 7)
+    assert read.prompt == "the fox runs"
+    torch.testing.assert_close(read.latents, state.latents)
+    torch.testing.assert_close(read.audio, state.audio)
+
+
+def test_a_silent_model_leaves_the_sound_slot_empty():
+    read = load_chain(dump_chain(ChainState(latents=torch.zeros(1, 16, 2, 2, 2),
+                                            model="wan22")))
+    assert read.audio is None
+
+
+@pytest.mark.parametrize("tamper", [
+    {},                                        # no chain section at all
+    {"chain": '{"v": "99"}'},                  # a version this build cannot read
+    {"chain": '{"v": "1"}'},                   # version 1, no latent
+])
+def test_a_file_that_is_no_hand_off_is_refused(tamper):
+    from safetensors.torch import save_file
+
+    path = Path("/tmp/tampered.chain.safetensors")
+    tensors = ({"other": torch.zeros(1, 16, 1, 2, 2)} if tamper
+               else {"latents": torch.zeros(1, 16, 1, 2, 2)})
+    save_file(tensors, str(path), metadata=tamper)
+    with pytest.raises(ValueError):
+        load_chain(path.read_bytes())
+
+
+def test_a_file_that_is_no_safetensors_at_all_is_refused():
+    with pytest.raises(ValueError, match="not a chain state file"):
+        load_chain(b"certainly not a header")
+
+
+def test_the_window_ladder_lands_on_whole_latent_frames():
+    plan = CarryPlan(temporal=4, default_head=2)
+    assert [plan.head_pixels(n) for n in (1, 2, 3)] == [1, 5, 9]
+    # A request snaps up, never down: a torn frame is not a frame.
+    assert [plan.latents_for(px) for px in (1, 4, 5, 8, 9)] == [1, 2, 2, 3, 3]
+    assert plan.clip_latent_frames(9) == 3
+
+
+# ---------------------------------------------------------------- the harness
+
+def _idle(*_args):
+    pass
+
+
+def _red() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), "red").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _fake_wan(tmp_path, monkeypatch, *, channels: int, spatial: int,
+              experts: bool):
+    """A Wan adapter on stub components; the real headers decide the variant.
+
+    Latent channels follow the codec; the transformer answers with the latent
+    width, the way the real one strips the concatenated conditioning on the way
+    out.
+    """
+    root = tmp_path / "model"
+    root.mkdir()
+    calls: list = []
+    muxed: list = []
+    latent_channels = channels if channels == 48 else 16
+    dit_channels = channels if channels == 48 else 36
+
+    class VAE(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.tensor([1.0]))
+            self.cache_clears = 0
+
+        @property
+        def dtype(self):
+            return self.weight.dtype
+
+        def clear_cache(self):
+            self.cache_clears += 1
+
+        z_dim = latent_channels
+        pixel_channels = 3
+        spatial_compression = spatial
+        temporal_compression = 4
+
+        def encode_pixels_to_latents(self, pixels):
+            calls.append("vae_encode")
+            frames = max(1, (pixels.shape[2] - 1) // 4 + 1) if pixels.shape[2] > 1 else 1
+            return torch.zeros(pixels.shape[0], self.z_dim, frames,
+                               pixels.shape[-2] // self.spatial_compression,
+                               pixels.shape[-1] // self.spatial_compression)
+
+        def decode_to_pixel_frames(self, z):
+            calls.append("vae_decode")
+            try:
+                for i in range(z.shape[2]):
+                    yield torch.zeros(z.shape[0], 3, FRAMES_PER_CHUNK[i],
+                                      z.shape[3] * self.spatial_compression,
+                                      z.shape[4] * self.spatial_compression)
+            finally:
+                self.clear_cache()
+
+    class DiT(torch.nn.Module):
+        def __init__(self, tag):
+            super().__init__()
+            self.tag = tag
+            self.weight = torch.nn.Parameter(torch.ones(1, dtype=torch.float16))
+            self.params = types.SimpleNamespace(patch_size=(1, 2, 2), head_dim=128)
+
+        @property
+        def dtype(self):
+            return self.weight.dtype
+
+        def forward(self, x, timestep, encoder_hidden_states, sol=None):
+            calls.append(("dit", self.tag, x.shape[1]))
+            return torch.zeros_like(x[:, :latent_channels])
+
+        def fuse_text(self, context):
+            return context
+
+    class Text(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.ones(1, dtype=torch.bfloat16))
+
+        def forward(self, ids, mask):
+            return torch.zeros(1, 16, 32, dtype=self.weight.dtype)
+
+    class Tokenizer:
+        def encode(self, prompt):
+            return (torch.ones(1, 16, dtype=torch.long),
+                    torch.ones(1, 16, dtype=torch.bool))
+
+    monkeypatch.setattr("thenoise.models.wan_video.load_wan_video_vae",
+                        lambda _path, _device: VAE())
+    monkeypatch.setattr("thenoise.models.wan_video.load_wan_native_transformer",
+                        lambda header, _device: DiT(Path(header.path).stem))
+    monkeypatch.setattr("thenoise.models.wan_video.load_wan_text_encoder",
+                        lambda _path, _device: (Text(), Tokenizer()))
+
+    def stub_encode_video(frames, spec, _token, dest, _progress, **_kw):
+        muxed.append((sum(1 for _ in frames), spec.mode, spec.frame_count,
+                      spec.carry_head))
+        dest.write_bytes(b"video")
+
+    monkeypatch.setattr("thenoise.video.controller.encode_video", stub_encode_video)
+
+    high = write_wan_dit(root / "dit.safetensors", channels=dit_channels)
+    paths = {"": high}
+    if experts:
+        paths["low"] = write_wan_dit(root / "dit_low.safetensors",
+                                     channels=dit_channels)
+    video = Wan22Model(config=ModelConfig(
+        dit_paths=paths,
+        vae_path=str(write_wan_vae(root / "vae.safetensors", channels=latent_channels)),
+        text_encoder_path=str(root), device="cpu", offload_device="cpu"))
+    return video, VideoPipelineController(video), calls, muxed
+
+
+@pytest.fixture
+def i2v_video(tmp_path, monkeypatch):
+    """Wan I2V-A14B: the concatenating route, its two experts, no weights."""
+    return _fake_wan(tmp_path, monkeypatch, channels=16, spatial=8, experts=True)
+
+
+@pytest.fixture
+def ti2v_video(tmp_path, monkeypatch):
+    """TI2V-5B: a model with no carry route at all."""
+    return _fake_wan(tmp_path, monkeypatch, channels=48, spatial=16, experts=False)
+
+
+def _request(**kwargs) -> VideoSpec:
+    base = dict(prompt="fox", width=480, height=320, frames=9, steps=4,
+                guidance_scale=1.0)
+    base.update(kwargs)
+    return VideoSpec(**base)
+
+
+# ------------------------------------------------------------------- renders
+
+def test_an_asked_render_leaves_a_hand_off_beside_the_clip(i2v_video, tmp_path):
+    _video, controller, _calls, muxed = i2v_video
+    out = tmp_path / "one.mp4"
+    controller.render(controller.resolve(_request(image=_red(), chain="on")),
+                      Cancellation(), _idle, out)
+    assert muxed[-1][:2] == (9, "i2v")
+    state = load_chain((tmp_path / "one.chain.safetensors").read_bytes())
+    assert (state.model, state.variant) == ("wan22", "i2v_14b")
+    assert (state.width, state.height, state.frames) == (480, 320, 9)
+    assert state.fps == 16  # the variant's own, and the chain's tempo from here on
+
+
+def test_a_render_leaves_no_hand_off_unless_asked(i2v_video, tmp_path):
+    _video, controller, _calls, _muxed = i2v_video
+    for name, spec in (("default", _request(image=_red())),
+                       ("off", _request(image=_red(), chain="off"))):
+        out = tmp_path / f"{name}.mp4"
+        controller.render(controller.resolve(spec), Cancellation(), _idle, out)
+        assert out.read_bytes() == b"video"
+        assert not (tmp_path / f"{name}.chain.safetensors").exists()
+
+
+def test_a_link_continues_the_parents_tail_without_touching_pixels(
+        i2v_video, tmp_path):
+    _video, controller, calls, muxed = i2v_video
+    controller.render(controller.resolve(_request(image=_red(), chain="on")),
+                      Cancellation(), _idle, tmp_path / "one.mp4")
+    parent = load_chain((tmp_path / "one.chain.safetensors").read_bytes())
+
+    calls.clear()
+    spec = controller.resolve(_request(prompt="run", chain="on",
+                                       continue_from=dump_chain(parent)))
+    assert (spec.mode, spec.carry_head) == ("carry", 2)
+    assert (spec.width, spec.height) == (parent.width, parent.height)
+    controller.render(spec, Cancellation(), _idle, tmp_path / "two.mp4")
+
+    assert "vae_encode" not in calls  # the head entered as latents, full stop
+    # The mux receives the delivered length: the head decoded, warmed the codec,
+    # and was cut.
+    assert muxed[-1] == (4, "carry", 4, 2)
+    # and the chain hands on: the next link continues clip two.
+    grandchild = load_chain((tmp_path / "two.chain.safetensors").read_bytes())
+    assert grandchild.frames == 9
+
+
+def test_the_head_rides_the_expert_boundary(i2v_video, tmp_path):
+    """Both experts walk the clip; the conditioning is set once, before the first,
+    and the second span must see it exactly as the first did."""
+    _video, controller, calls, _muxed = i2v_video
+    controller.render(controller.resolve(_request(image=_red(), chain="on")),
+                      Cancellation(), _idle, tmp_path / "one.mp4")
+    parent = dump_chain(load_chain((tmp_path / "one.chain.safetensors").read_bytes()))
+    calls.clear()
+    controller.render(controller.resolve(_request(continue_from=parent)),
+                      Cancellation(), _idle, tmp_path / "two.mp4")
+
+    forwards = [call for call in calls if call[0] == "dit"]
+    assert {tag for _k, tag, _ch in forwards} == {"dit", "dit_low"}
+    # 16 channels of clip plus 20 of conditioning, every step of both spans.
+    assert {ch for _k, _tag, ch in forwards} == {36}
+
+
+# ------------------------------------------------------------- carry geometry
+
+def test_the_head_is_the_parents_tail_under_a_given_window(i2v_video):
+    video, *_ = i2v_video
+    tail = torch.arange(16 * 4 * 2 * 3, dtype=torch.float32).reshape(1, 16, 4, 2, 3)
+    condition = video.carry_condition(tail, total_t=5, head_t=3)
+
+    assert condition.shape == (1, 20, 5, 2, 3)
+    mask, clip = condition[:, :4], condition[:, 4:]
+    assert mask[:, :, :3].eq(1).all() and mask[:, :, 3:].eq(0).all()
+    torch.testing.assert_close(clip[:, :, :3], tail[:, :, -3:])
+    assert clip[:, :, 3:].eq(0).all()
+
+
+def test_a_head_with_no_room_to_grow_is_refused(i2v_video):
+    video, *_ = i2v_video
+    with pytest.raises(ValueError, match="leaves no clip to continue|leaves nothing"):
+        video.carry_condition(torch.zeros(1, 16, 4, 2, 3), total_t=4, head_t=4)
+
+
+# ----------------------------------------------------------------- refusals
+
+def test_a_model_without_a_carry_route_refuses_a_hand_off(ti2v_video):
+    _video, controller, _calls, _muxed = ti2v_video
+    hand_off = dump_chain(ChainState(latents=torch.zeros(1, 48, 3, 4, 6),
+                                     model="wan22", variant="ti2v_5b",
+                                     width=480, height=320, frames=9, fps=16, seed=1))
+    with pytest.raises(ValueError, match="no carry route"):
+        controller.resolve(_request(continue_from=hand_off))
+
+
+def test_a_hand_off_belongs_to_its_model(i2v_video):
+    _video, controller, _calls, _muxed = i2v_video
+    hand_off = dump_chain(ChainState(latents=torch.zeros(1, 16, 3, 4, 6),
+                                     model="h3video", width=480, height=320,
+                                     frames=9, fps=16, seed=1))
+    with pytest.raises(ValueError, match="belongs to its model"):
+        controller.resolve(_request(continue_from=hand_off))
+
+
+def test_a_chain_keeps_its_canvas(i2v_video):
+    _video, controller, _calls, _muxed = i2v_video
+    hand_off = dump_chain(ChainState(latents=torch.zeros(1, 16, 3, 40, 60),
+                                     model="wan22", variant="i2v_14b",
+                                     width=480, height=320, frames=9, fps=16, seed=1))
+    with pytest.raises(ValueError, match=r"480x320 clip at 640x640"):
+        controller.resolve(_request(continue_from=hand_off,
+                                    width=640, height=640))
+
+
+def test_a_join_has_one_tempo(i2v_video):
+    _video, controller, _calls, _muxed = i2v_video
+    hand_off = dump_chain(ChainState(latents=torch.zeros(1, 16, 3, 40, 60),
+                                     model="wan22", variant="i2v_14b",
+                                     width=480, height=320, frames=9, fps=16, seed=1))
+    with pytest.raises(ValueError, match="one tempo"):
+        controller.resolve(_request(continue_from=hand_off, fps=24))
+
+
+def test_a_carry_is_not_an_image(i2v_video):
+    with pytest.raises(ValueError, match="takes no image"):
+        _request(continue_from=b"anything", image=_red())
+
+
+def test_carry_frames_without_a_parent_is_refused():
+    with pytest.raises(ValueError, match="continues nothing"):
+        _request(carry_frames=5)
+
+
+def test_a_head_must_leave_frames_to_deliver(i2v_video):
+    _video, controller, _calls, _muxed = i2v_video
+    hand_off = dump_chain(ChainState(latents=torch.zeros(1, 16, 3, 40, 60),
+                                     model="wan22", variant="i2v_14b",
+                                     width=480, height=320, frames=9, fps=16, seed=1))
+    with pytest.raises(ValueError, match="nothing to deliver"):
+        controller.resolve(_request(continue_from=hand_off, carry_frames=9))

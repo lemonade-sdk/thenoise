@@ -120,6 +120,14 @@ class JobPlan:
     #: has nothing to hand back, and its whole job surface -- status, progress, cancel --
     #: is still the queue's.
     suffix: str = ""
+    #: A second file the renderer may leave beside the artifact, named by this suffix on
+    #: the artifact's stem -- a video's chain hand-off. The queue never reads it; the
+    #: suffix only tells the queue where it is, to keep it retrievable and to prune it.
+    sidecar_suffix: str = ""
+
+
+def _beside(path: Path, suffix: str) -> Path:
+    return path.with_name(path.stem + suffix)
 
 
 @dataclass
@@ -132,6 +140,8 @@ class _Job:
     render: Renderer
     #: Where the artifact lands, or None for a job that produces none.
     target: Optional[Path]
+    #: The hand-off beside it, once the plan says the renderer leaves one.
+    sidecar: Optional[Path] = None
     token: Cancellation = field(default_factory=Cancellation)
     status: str = "queued"
     created_at: str = field(default_factory=_now)
@@ -184,10 +194,14 @@ class JobQueue:
         target = self._root / ("sync_" + uuid.uuid4().hex + plan.suffix)
         try:
             plan.render(plan.payload, UNCANCELLABLE, idle, target)
-            return target
         except BaseException:
             target.unlink(missing_ok=True)
             raise
+        if plan.sidecar_suffix:
+            # The synchronous answer is the one file; nothing here could later ask
+            # for a hand-off, so a render that left one keeps nothing past this.
+            _beside(target, plan.sidecar_suffix).unlink(missing_ok=True)
+        return target
 
     def submit(self, plan: JobPlan) -> dict:
         with self._lock:
@@ -197,9 +211,12 @@ class JobQueue:
                 raise OverflowError("job queue is full")
             self._prune()
             job_id = "job_" + uuid.uuid4().hex
+            target = self._root / (job_id + plan.suffix) if plan.suffix else None
             job = _Job(job_id, plan.kind, plan.model, dict(plan.public),
-                       plan.payload, plan.render,
-                       self._root / (job_id + plan.suffix) if plan.suffix else None)
+                       plan.payload, plan.render, target,
+                       sidecar=(_beside(target, plan.sidecar_suffix)
+                                if target is not None and plan.sidecar_suffix
+                                else None))
             self._jobs[job.id] = job
             self._queued.append(job.id)
             if self._worker is None:
@@ -219,6 +236,8 @@ class JobQueue:
                 self._jobs.pop(key)
                 if job.target is not None:
                     job.target.unlink(missing_ok=True)
+                    if job.sidecar is not None:
+                        job.sidecar.unlink(missing_ok=True)
 
     def listing(self) -> list[dict]:
         """Every job the queue still remembers, oldest first.
@@ -244,6 +263,21 @@ class JobQueue:
             if job.status != "completed":
                 return job.status, None
             return job.status, job.target
+
+    def sidecar(self, job_id: str) -> tuple[str, Optional[Path]]:
+        """The hand-off beside a finished job's artifact. Reading is not consuming:
+        several continuations may ask for the same parent, so this file leaves only
+        when its job is pruned.
+        """
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return "not_found", None
+            if job.sidecar is None:
+                return "no_content", None
+            if job.status != "completed":
+                return job.status, None
+            return job.status, job.sidecar
 
     def cancel(self, job_id: str) -> bool:
         with self._lock:

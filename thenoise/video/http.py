@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from ..jobs import JobPlan, JobQueue
 from ..media_request import MediaRequest
 from ..media_routes import install_media_routes
-from ..utils.media import verified_media
+from ..utils.media import verified_bytes, verified_media
 from .spec import Guide, VideoSpec
 
 
@@ -41,6 +41,8 @@ class VideoRequest(MediaRequest, VideoSpec):
     image: Optional[str] = None
     end_image: Optional[str] = None
     references: Optional[list[Union[str, GuideRequest]]] = None
+    #: The hand-off of the clip this one continues, base64 as any file on this wire.
+    continue_from: Optional[str] = None
 
     def decode_media(self) -> dict:
         decoded = super().decode_media()
@@ -49,6 +51,9 @@ class VideoRequest(MediaRequest, VideoSpec):
                 "references", item.media if isinstance(item, GuideRequest) else item),
                 frame=item.frame if isinstance(item, GuideRequest) else None)
             for item in (self.references or [])]
+        if self.continue_from is not None:
+            decoded["continue_from"] = verified_bytes("continue_from",
+                                                      self.continue_from)
         return decoded
 
 

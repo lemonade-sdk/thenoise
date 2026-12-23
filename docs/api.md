@@ -42,6 +42,7 @@ Start the server with [`serve`](cli.md#serve-a-model-over-http) and TheNoise exp
 | `GET` | `/jobs` | List the jobs the queue still remembers |
 | `GET` | `/jobs/{id}` | Job status, progress, and what the request resolved to |
 | `GET` | `/jobs/{id}/content` | Download a finished job's image or clip (409 for a job that writes no file) |
+| `GET` | `/jobs/{id}/chain` | Download a finished video job's hand-off file, for a clip that continues it (404 if none was left; not consumed by the reading) |
 | `POST` | `/jobs/{id}/cancel` | Cancel a queued or running job |
 
 ## Asynchronous jobs
@@ -174,6 +175,9 @@ defaults when optional fields are omitted.
 | `image` | string | Optional base64-encoded first frame (I2V; omit for T2V) |
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
+| `continue_from` | string | Optional base64 of a clip's hand-off file (`<name>.chain.safetensors`, from `GET /jobs/{id}/chain` or from beside a `--chain on` render): the clip continues that one, and takes no `image`, `end_image` or `references`. See [continuing a clip](#continuing-a-clip) |
+| `carry_frames` | integer | Pixel frames of the parent to hold as the head, snapped up to whole latent frames; the model's own head when omitted. Needs `continue_from` |
+| `chain` | string | `"on"` leaves a hand-off beside the artifact for a later `continue_from` request. Omitted or `"off"` renders without one. A model with no carry route — one that could not continue a clip either — writes none either way |
 | `optimizations` | string[] | The lossy accelerations this run permits; `GET /health`'s `optimizations_default` when omitted, `[]` for exact-everything. See [`optimizations_supported`](#get-health) |
 | `negative_prompt` | string | Optional negative text prompt |
 | `width`, `height` | integer | Where the DiT samples, as the model rounds it. The echo also gives `delivered_width` / `delivered_height`, which is what the file holds |
@@ -233,6 +237,38 @@ curl -fS http://127.0.0.1:8000/video \
 
 Which model can do this is `video.flf2v` in [GET /health](#get-health); a request that
 asks a variant without it is refused with HTTP 400.
+
+### Continuing a clip
+
+A video job asked to be continuable — `"chain": "on"` — leaves a hand-off file beside
+its artifact: `<name>.chain.safetensors`, the finished latent plus the canvas, tempo
+and prompt that go with it. `GET /jobs/{id}/chain` hands it out, and hands it out
+again: reading does not consume it, so several continuations can ask the same parent,
+and it stays fetchable until the job itself is pruned. Base64 it into the next job's
+`continue_from` and the new clip continues the old one: the parent's tail is the new
+clip's head, held as latents rather than re-encoded from pixels, and cut from the
+delivered file — which holds `frames` minus the head. The hand-off's canvas and fps
+answer for the continuation when `width`, `height` and `fps` are omitted, and a
+continuation that asks a different canvas or tempo is refused: a latent cannot be
+resized. Ask the continuation for `"chain": "on"` too and the links go on. The
+synchronous `POST /video` answers with the one file and strips a hand-off it is asked
+for, so chaining is the job route's affair. See
+[continuing a clip](models/wan22.md#continuing-a-clip) for the mechanism on Wan.
+
+```bash
+# the parent: queue it, then take the clip and the hand-off
+ID=$(curl -sS http://127.0.0.1:8000/jobs/video -H 'content-type: application/json' \
+  -d '{"prompt":"a fox in the snow","image":"'"$FIRST"'","steps":8,"chain":"on"}' \
+  | jq -r .id)
+# poll /jobs/$ID to "completed", then:
+curl -fS http://127.0.0.1:8000/jobs/$ID/content -o fox.mp4
+curl -fS http://127.0.0.1:8000/jobs/$ID/chain  -o fox.chain.safetensors
+
+# the continuation — the hand-off names the canvas and the tempo
+curl -fS http://127.0.0.1:8000/video -H 'content-type: application/json' \
+  --data-binary "{\"prompt\":\"the fox starts to run\",\"continue_from\":\"$(base64 -w 0 fox.chain.safetensors)\",\"steps\":8,\"output_format\":\"mp4\"}" \
+  -o fox2.mp4
+```
 
 The normal `GET /lora` endpoint also lists LoRAs available to a loaded video
 model, along with the `roles` a `lora_specs` request may name. A bare list goes

@@ -10,12 +10,13 @@ reports itself unfit.
 """
 from __future__ import annotations
 
+import dataclasses
 import io
 import logging
 from pathlib import Path
 from typing import Callable, Optional
 
-from thenoise.models.video_base import Condition
+from thenoise.models.video_base import Condition, Waveform
 
 import torch
 from PIL import Image
@@ -34,6 +35,7 @@ from thenoise.utils.pipeline_cache import (PipelineCache, content_digest,
                                        file_digest)
 from thenoise.utils import c2s
 from thenoise.utils.optimizations import COARSE_PHASE, allowed
+from thenoise.video.chain import ChainState, chain_path, dump_chain, load_chain
 from thenoise.video.container import encode_video
 from thenoise.video.spec import ResolvedVideo, VideoSpec
 
@@ -56,6 +58,8 @@ class VideoPipelineController:
         """Refuse what this model cannot serve, then apply its defaults and geometry."""
         model = self.model
         mode = spec.mode
+        if mode == "carry":
+            return self._resolve_carry(spec)
         if not model.capability("video")[mode]:
             raise ValueError(f"model '{model.name}' does not support {mode}")
         resolved = model.resolve_video(spec)
@@ -63,6 +67,49 @@ class VideoPipelineController:
         check_sampler(resolved.sampler)
         check_lora_roles(resolved.lora_specs, model.lora_components())
         return resolved
+
+    def _resolve_carry(self, spec: VideoSpec) -> ResolvedVideo:
+        """A continuation resolves against the clip it continues from: its canvas,
+        its tempo, and a head that leaves room for the clip itself.
+        """
+        model = self.model
+        state = load_chain(spec.continue_from)
+        if state.model != model.name:
+            raise ValueError(
+                f"continues a clip made by '{state.model}', but the loaded model is"
+                f" '{model.name}': a hand-off belongs to its model")
+        plan = model.carry_plan()
+        if plan is None:
+            raise ValueError(f"model '{model.name}' has no carry route: it cannot"
+                             " continue a clip")
+        # The parent's canvas answers an unnamed size, as a reference picture does.
+        if spec.width is None or spec.height is None:
+            spec = spec.model_copy(update={
+                "width": spec.width if spec.width is not None else state.width,
+                "height": spec.height if spec.height is not None else state.height})
+        resolved = model.resolve_video(spec)
+        check_sampler(resolved.sampler)
+        check_lora_roles(resolved.lora_specs, model.lora_components())
+        if (resolved.width, resolved.height) != (state.width, state.height):
+            raise ValueError(
+                f"continues a {state.width}x{state.height} clip at"
+                f" {resolved.width}x{resolved.height}: a latent cannot be resized,"
+                " so a chain keeps its canvas")
+        if resolved.fps != state.fps:
+            raise ValueError(
+                f"continues a {state.fps} fps clip at {resolved.fps} fps: a join has"
+                " one tempo, and so does the chain")
+        total_t = plan.clip_latent_frames(resolved.frame_count)
+        head_t = (plan.default_head if spec.carry_frames is None
+                  else plan.latents_for(spec.carry_frames))
+        if head_t >= total_t:
+            raise ValueError(
+                f"a {plan.head_pixels(head_t)}-frame carry leaves nothing to deliver:"
+                f" the clip is {resolved.frame_count} frames and a head is carried,"
+                " not kept")
+        return dataclasses.replace(
+            resolved, carry=state, carry_head=head_t,
+            carry_digest=file_digest([spec.continue_from]))
 
     # ---------------------------------------------------------- pipeline cache
     def _cache_key_prompt(self, spec: ResolvedVideo,
@@ -165,15 +212,26 @@ class VideoPipelineController:
             guides = self._guides(spec)
             posters = [media.frames[0] for media in guides if media.frames]
             ref_key = None
-            if images or guides:
+            if spec.carry is not None:
+                ref_key = ("carry", spec.carry_digest, spec.carry_head,
+                           (spec.width, spec.height), spec.frame_count)
+            elif images or guides:
                 ref_key = (self._cache_key_reference([*images, *posters], spec),
                            tuple(guide.frame for guide in spec.references))
             prompt_key = self._cache_key_prompt(spec, ref_key)
             stages = Stages(model, self._cache)
 
-            # Stage 0: the conditions the run steps alongside — keyframes, then references.
+            # Stage 0: the conditions the run steps alongside — a carried head, or
+            # keyframes, then references.
             ref: tuple[list, list] = ([], [])
-            if images or guides:
+            if spec.carry is not None:
+                # The head is a slice of the parent's latent under a given-frames
+                # mask: no codec, no stage, and no cache slot worth a slice.
+                ref = ([model.carry_condition(
+                            spec.carry.latents,
+                            model.carry_plan().clip_latent_frames(spec.frame_count),
+                            spec.carry_head)], [])
+            elif images or guides:
                 # The audio codec is only worth bringing in when a reference has a sound
                 # to put through it.
                 resident = ("vae", *(model.audio_components()
@@ -307,6 +365,19 @@ class VideoPipelineController:
                 resident=("vae",),
                 pixels=decoding,
             )
+            if spec.chain and model.carry_plan() is not None:
+                # The hand-off outlives the clip: every later link agrees with this
+                # canvas through it. Beside the clip it describes.
+                variant = getattr(model, "variant", None)
+                chain_path(output).write_bytes(
+                    dump_chain(ChainState(
+                        latents=x.detach().float().cpu(),
+                        audio=None,
+                        model=model.name,
+                        variant=variant.name if variant is not None else None,
+                        width=params.width, height=params.height,
+                        frames=params.frames, fps=spec.fps,
+                        seed=spec.seed, prompt=spec.prompt)))
             del x, audio
 
         logger.info("Video saved: %s", output)
@@ -378,17 +449,36 @@ class VideoPipelineController:
         because ``stages.run`` replays its callable on a retry and a generator started
         once would come back half-drained.
         """
+        head_px = 0
+        if spec.carry is not None and spec.carry_head:
+            head_px = self.model.carry_plan().head_pixels(spec.carry_head)
+            # The file holds the delivered clip: its length is what the container
+            # times to, and what the audio is padded and trimmed to.
+            spec = dataclasses.replace(spec, frame_count=spec.frame_count - head_px)
         total = spec.frame_count
 
         def frames():
             progress("decoding", 0, total)
             with tqdm(total=total, desc="decoding") as bar:
-                for i, frame in enumerate(self.model.decode_frames(latents, params)):
+                decoded = self.model.decode_frames(latents, params)
+                # The carried head decodes — the codec is causal, and the delivered
+                # frames are warm because of it — and is then not delivered.
+                for _ in range(head_px):
+                    token.check()
+                    next(decoded)
+                for i, frame in enumerate(decoded):
                     token.check()
                     progress("decoding", i + 1, total)
                     bar.update(1)
                     # uint8 is a finer step than a BF16 mantissa.
                     yield pixels_to_pil(frame)
+
+        if audio is not None and head_px:
+            # Both streams lose the head at the join; where the exact frame is, is
+            # the codec's grid's business and each model trims it there.
+            skip = round(head_px * audio.sample_rate / spec.fps)
+            audio = Waveform(samples=audio.samples[:, skip:],
+                             sample_rate=audio.sample_rate)
 
         progress("encoding", 0, total)
         record = {"model": self.model.name,

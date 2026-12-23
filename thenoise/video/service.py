@@ -5,6 +5,7 @@ from typing import Callable
 
 from ..jobs import JobPlan
 from ..mediums import require
+from .chain import CHAIN_SUFFIX
 from .spec import VideoSpec
 
 
@@ -26,6 +27,7 @@ def video_planner(runtime) -> Callable[[VideoSpec], JobPlan]:
         resolved = controller.resolve(spec)
         return JobPlan(kind="video", model=runtime.model_name, payload=resolved,
                        public=resolved.public(), suffix=f".{resolved.output_format}",
+                       sidecar_suffix=CHAIN_SUFFIX if resolved.chain else "",
                        render=render)
 
     return plan
