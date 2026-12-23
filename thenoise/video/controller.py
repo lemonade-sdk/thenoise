@@ -255,8 +255,6 @@ class VideoPipelineController:
             # then keyframes and references beside it where the model allows both.
             ref: tuple[list, list] = ([], [])
             if spec.carry is not None:
-                # Anchor and parent tail, laid out the SVI way: a tensor built on
-                # the spot, no codec and no cache slot worth a slice.
                 arrivals = [model.carry_condition(
                     spec.carry, spec.carry_head, spec.carry_sound_t,
                     model.carry_plan().clip_latent_frames(spec.frame_count))]
@@ -407,15 +405,9 @@ class VideoPipelineController:
             )
             plan = model.carry_plan()
             if spec.chain_role in ("first", "mid") and plan is not None:
-                # The hand-off outlives the clip: every later link agrees with this
-                # canvas through it. Beside the clip it describes.
                 variant = getattr(model, "variant", None)
-                # The keystone rides onward untouched: a carry hands the parent's
-                # anchor down; a first link's is the picture's own latent frame.
                 anchor = (spec.carry.anchor if spec.carry is not None
                           else model.chain_anchor())
-                # A paired model hands the sound over beside the picture; the
-                # window the next link hears is cut from it there.
                 clip, sound = model.chain_streams(x)
                 chain_path(output).write_bytes(
                     dump_chain(ChainState(

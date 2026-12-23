@@ -175,7 +175,7 @@ defaults when optional fields are omitted.
 | `image` | string | Optional base64-encoded first frame (I2V; omit for T2V) |
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
-| `continuation` | object | The clip's place in a chain; omitted, the clip stands alone. Shape: `{"from": base64, "role": "first"|"mid"|"last", "frames": n, "sound": n}`. `from` is a clip's hand-off file (`<name>.chain.safetensors`, from `GET /jobs/{id}/chain` or from beside a first or mid render): the clip continues that one. The role names itself from what arrived — a `from` continues as `"mid"`, an ask without one starts a chain as `"first"` — and only a chain that ends needs `"last"`. Only `first` and `mid` write a hand-off, and only for a model with a carry route; the role also decides the delivered tail: a link that hands the chain on drops the model's tail-drop, `last` keeps every frame it sampled. `frames` and `sound` override the carry windows — pixel frames of the parent handed over as motion context and as sound, snapped up to whole latent frames and whole audio latents, the sound window ending at the join and cut to the head's span (it cannot reach before the clip's own time zero); the model's own defaults when omitted, and sound needs a model that pairs it with picture. A continuation takes no `image` — the carried head *is* the opening frames — and gives `end_image` to role `"last"` alone; `references` ride along where the model has anywhere to put them (H3 yes, Wan no), and a reference anchored inside the head's opening frames is refused. See [continuing a clip](#continuing-a-clip) |
+| `continuation` | object | The clip's place in a chain; omitted, the clip stands alone: `{"from": base64 hand-off, "role": "first"|"mid"|"last", "frames": n, "sound": n}`. See [continuing a clip](#continuing-a-clip) |
 | `optimizations` | string[] | The lossy accelerations this run permits; `GET /health`'s `optimizations_default` when omitted, `[]` for exact-everything. See [`optimizations_supported`](#get-health) |
 | `negative_prompt` | string | Optional negative text prompt |
 | `width`, `height` | integer | Where the DiT samples, as the model rounds it. The echo also gives `delivered_width` / `delivered_height`, which is what the file holds |
@@ -238,16 +238,27 @@ asks a variant without it is refused with HTTP 400.
 
 ### Continuing a clip
 
-Every clip plays a role: a `"continuation": {"role": "first"}` starts a chain and
-leaves a hand-off file beside its artifact — `<name>.chain.safetensors`, the
-finished latent and the canvas, tempo and prompt that go with it — `"mid"`
-continues one and leaves one, and `"last"` continues one and ends the line.
-`GET /jobs/{id}/chain` hands the
-file out once: reading
-consumes it, like every fetched resource — the client that wants several
-continuations of one parent keeps the bytes it took and asks again locally. An
-unread hand-off stays fetchable until the job itself is pruned. Read the model's
-documentation to confirm the model's specific instructions for this feature.
+A `"continuation": {"role": "first"}` renders an ordinary clip and writes a
+hand-off file (`<name>.chain.safetensors`) beside the artifact; `"mid"`
+continues one and writes a new one; `"last"` continues one and ends the line,
+keeping the closing frames that `mid` drops. `role` infers itself from what
+arrives: a `from` continues as `"mid"`, and an ask without one starts as
+`"first"`.
+
+`GET /jobs/{id}/chain` hands the file out once — reading consumes it, like every
+fetched resource; to branch a parent several ways, keep the bytes you took. An
+unread hand-off stays fetchable until the job is pruned.
+
+- `from` pins the canvas and tempo of the whole chain; another size is a
+  refusal, not a resize.
+- `frames` and `sound` override the carried windows, in parent pixel frames
+  snapped to the model's latent grids; the model's own defaults when omitted.
+  `sound` needs a model that pairs sound with picture.
+- A continuation takes no `image`, and `end_image` belongs to `"last"` alone;
+  `references` ride along where the model's documentation says they may.
+- Delivered clips hold only the new frames: the head is cut from the file.
+
+Read the model's documentation for what its chains carry and what to prompt.
 
 ```bash
 # the parent: queue it, then take the clip and the hand-off

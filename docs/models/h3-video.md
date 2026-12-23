@@ -121,27 +121,10 @@ reference's aspect sizes the run. Every other video model refuses references out
 
 ### Continuing a clip
 
-H3 holds a carried head the way the architecture was trained to hold conditioned
-rows — nothing extra to load — and it is the one model whose chains carry **sound**
-as well as picture. Play the roles (`--chain first`, then `mid`, ending `last`;
-[continuation](../api.md#continuing-a-clip)): the first clip is a normal render that
-leaves a hand-off, and every later one reads it with `--continue-from` instead of
-sending pictures.
-
-The continuation packs the head *inside* the clip's own spans: the head's latent
-frames are the clip's first frames, labelled conditioned and never denoised —
-copied, not redrawn — and their rope coordinates are the ones the clip would have
-had anyway. The sound is a window that **ends at the join** and reaches backwards,
-placed on this clip's own timeline: the model hears the parent's audio leading in
-and regenerates from it, which is why the soundtrack keeps its groove across the
-seam instead of covering it again. Defaults: a head of seven latent frames, a
-sound window of thirty audio latents, and every link that hands the chain on gives
-up its last frame cycle (seventeen frames) at delivery — the model winds motion
-down there, and the next link continues from before it. `--carry-frames` and
-`--carry-sound` say otherwise; the windows snap up to whole latent frames and
-whole audio latents, the sound window cannot reach before the clip's own time
-zero — the head's span is all the past the child hosts, thirty is under that cap
-and larger asks are cut to it — and the canvas and tempo belong to the chain.
+H3 is the one model whose chains carry **sound** as well as picture: each link
+hears the parent's audio leading up to the join and plays on from it. Play the
+roles (`--chain first`, then `mid`, ending `last`;
+[continuation](../api.md#continuing-a-clip)).
 
 ```bash
 ./thenoise.sh video --recipe H3-Video-INT8 \
@@ -153,23 +136,25 @@ and larger asks are cut to it — and the canvas and tempo belong to the chain.
   --out gate2.mp4
 ```
 
-Prompt the sound the way you prompt the picture: the bed the link hears is
-thirty latents of it, but a prompt that names it — rain, a beat, a room tone —
-is what gives the regenerated soundtrack a direction to stay coherent across
-links, and neither link should end mid-utterance; end on a held sound or a rest.
-
-Each link may also bring its own `--reference` pictures, clips and sounds: they
-pack ahead of the clip's timeline, so a link can be told to look at something new
-while the head holds the opening. The opening frames belong to the parent: an
-opening `--image` — or any reference anchored inside the head — is refused, and
-an `--end-image` closes only a chain that ends, on `--chain last`. References
-never enter the hand-off itself: they shape their own link, and ride onward as
-content.
-
-Chain runs skip the coarse-to-fine move and refuse the cleaning pass: both
-resample latents, and the head is a promise of exact ones. A hard handover can pop
-on noisy sound (water, wind) — there is no release knob yet; ask for less
-`--carry-sound` and see, or take the join at a natural transition.
+- The delivered file holds the new frames: the carried head (default seven
+  latent frames) and the closing frame cycle (17 frames) are cut from it.
+  `--carry-frames` and `--carry-sound` size those windows; the sound window
+  never reaches further back than the head spans. Canvas and tempo belong to
+  the chain.
+- Name the sound in every prompt — rain, a beat, a room tone — in the same
+  words each link, and end a link on a held sound or a rest, never
+  mid-utterance.
+- Start a continuation from what the parent's last frame actually shows, and
+  let new content arrive over a second or more; business that must squeeze
+  into the head's second breaks the join.
+- Each link may bring its own `--reference` pictures, clips and sounds; the
+  opening frames belong to the parent, so a continuation takes no `--image`,
+  no reference anchored inside the head, and `--end-image` only with
+  `--chain last`. References never enter the hand-off itself.
+- Latent passes — the upscaler and the cleaning pass — are refused on a
+  continuation: the head must arrive as exact latents.
+- A join can pop on noisy sound (water, wind): ask for less `--carry-sound`,
+  or take the join at a natural transition.
 
 ### Turbo LoRAs
 

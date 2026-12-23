@@ -126,22 +126,20 @@ class VideoModel(PixelModel):
     # ------------------------------------------------------------ carry
     def carry_plan(self) -> Optional[CarryPlan]:
         """This model's route for locking a clip's head to a previous clip's tail,
-        or ``None`` — the majority — which is what makes ``continue_from`` a refusal
+        or ``None`` — the majority — which is what makes a continuation a refusal
         rather than a silently ignored field.
 
-        A route exists where the architecture can hold whole latent frames of the clip
-        as finished; which window sizes that hold is the codec's, so the plan speaks in
-        latent frames and their pixel images.
+        A route exists where the architecture can hold whole latent frames of the
+        clip as finished; which window sizes that hold is the codec's, so the plan
+        speaks in latent frames and their pixel images.
         """
         return None
 
     def carry_condition(self, state: ChainState, head_t: int, sound_t: int,
                         total_t: int):
-        """The conditioning one continuation step carries: the parent's tail as the
-        hand-off left it — picture, and sound where the model has any — laid out
+        """The parent's tails — picture, and sound where the model has any — cut
         for a clip ``total_t`` latent frames long the way this model's route reads
-        them, with the head and window the request settled, and most models answer
-        for none.
+        them. Most models answer for none.
         """
         raise ValueError(f"model '{self.name}' has no carry route")
 

@@ -92,10 +92,9 @@ CARRY_SOUND_T = 30
 
 
 class H3Carry(NamedTuple):
-    """What a parent leaves its continuation: the picture tail as the sampler left
-    it, to be the new clip's conditioned head, and the sound tail that will be
-    heard reaching back to the join. Latent frames of the parent's own canvas;
-    neither round-trips a codec.
+    """What a parent leaves its continuation: the picture tail, to be the new
+    clip's conditioned head, and the sound tail heard reaching back to the join.
+    Latent frames of the parent's own canvas; neither round-trips a codec.
     """
 
     video: torch.Tensor
@@ -316,11 +315,10 @@ class H3VideoModel(VideoModel):
         """The parent's tails, cut to what this clip will lock and what it will hear.
 
         The picture tail is the last ``head_t`` latent frames *before the wind-down*
-        the parent recorded — never its final frames, which were made to end a clip.
-        The sound tail is the same moment found on the audio grid: the wind-down in
-        pixels, re-timed at the clip's own rate, and the grid rounds it to a whole
-        audio latent, which is the ~8 ms per link the research names and no window
-        placement removes.
+        the parent recorded — never its final frames, which were made to end a
+        clip. The sound tail is the same moment found on the audio grid, retimed
+        at the clip's rate and rounded to whole audio latents: the join sits ~8 ms
+        off by grid quantization, and no window placement removes that.
         """
         plan = self.carry_plan()
         drop_t = plan.latents_for(state.tail_drop) if state.tail_drop else 0
@@ -334,8 +332,10 @@ class H3VideoModel(VideoModel):
         audio = None
         if sound_t:
             if state.audio is None:
-                raise ValueError("this hand-off carries no sound: carry_sound"
-                                 " continues nothing")
+                raise ValueError("this hand-off carries no sound: the"
+                                 " continuation's sound window continues nothing")
+            # The child's timeline hosts no past before its own time zero: a
+            # longer ask is cut to the head's span, not spilled off its front.
             sound_t = min(sound_t, int(sum(time_spans(head_t))))
             end_rows = min(
                 state.audio.shape[-1],
@@ -346,8 +346,6 @@ class H3VideoModel(VideoModel):
                     f"the parent leaves {end_rows} usable audio latents, fewer"
                     f" than the {sound_t} the window asks for")
             audio = state.audio[..., end_rows - sound_t:end_rows]
-        # Coarse-to-fine resamples the canvas, and a carried head is a promise of
-        # exact latents: the run stays dense from the moment a carry is read.
         self._carrying = True
         return H3Carry(video=video.contiguous(),
                        audio=None if audio is None else audio.contiguous())
@@ -703,8 +701,8 @@ class H3VideoModel(VideoModel):
     def chain_streams(self, latents: torch.Tensor):
         """Picture and sound as the pack left them: the next link cuts its own
         windows out of both, and neither has met a codec. The sound un-carries
-        first — the hand-off's audio is the stream's own latents, the domain a
-        reference sound arrives in, while the pack's slice is ``S`` of those."""
+        first: the hand-off speaks the stream's own latents, the domain a
+        reference sound arrives in, and the pack's slice is ``S`` of those."""
         video, carried = self._streams_.split(latents)
         return video, h3_sampling.carry(carried, 0.0, shift=self._shift)
 

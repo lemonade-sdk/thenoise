@@ -248,31 +248,21 @@ frames by default.
 
 ### Continuing a clip
 
-Continuation is the conditioning the **SVI 2.0 Pro LoRAs**
+Chain links: `--chain first` renders a plain clip and leaves a hand-off file
+beside it (`<name>.chain.safetensors`); `--continue-from FILE --chain mid`
+continues it and leaves a new one; `--chain last` continues one and ends the
+line. The hand-off pins the canvas and tempo for every later link; asking
+another size is a refusal, not a resize. A continuation takes no `--image`,
+`--end-image` or `--reference`.
+
+This route is what the **SVI 2.0 Pro LoRAs**
 ([vita-epfl/Stable-Video-Infinity](https://github.com/vita-epfl/Stable-Video-Infinity),
 branch `svi_wan22`; the files circulate e.g. under Kijai's WanVideo_comfy repo as
-`SVI_v2_PRO_Wan2.2-I2V-A14B_HIGH/LOW_lora_rank_128_fp16`) teach. The continuation
-request names them — under whatever name they have in the `--lora-dir`, by role:
-`{"dit": ["<the HIGH file>"], "dit_low": ["<the LOW file>"]}` as `lora_specs`, or
-`--lora`/`--lora-low` on the CLI — and the chain's **first clip renders without
-them**: on a plain first-frame clip they flash at the start and hold the motion
-still. The engine lays the conditioning down and provisions nothing: without the
-LoRAs the numbers below are untrained noise.
-
-A render that starts a chain — `--chain first` — leaves a hand-off beside its
-output — `<name>.chain.safetensors`: the finished latent, the chain's **anchor**
-frame, and the canvas, tempo and prompt that go with it. A request carrying that
-file (`--continue-from`) runs the continuation the SVI way: latent frame 0 is the
-anchor — the picture the whole chain started from, through the VAE once, at the
-chain's first request — and the only frame the mask marks given; the slots after it
-are the parent's tail latents exactly as the sampler left them, raw, under a mask
-of zero: not promised frames but motion context, where the clip was heading, which
-is what the LoRAs read there. The rest is zero and the noise stays pure. No frame
-ever round-trips the codec, and the anchor is carried onward untouched, so the one
-lossy door is walked once per chain. `--frames` is what the model is asked for,
-snapped up to the codec's ladder as always; the regenerated head is cut from the
-delivered file, which holds that many frames minus the head — the default head takes
-five.
+`SVI_v2_PRO_Wan2.2-I2V-A14B_HIGH/LOW_lora_rank_128_fp16`) trained: continuing
+requests must name both roles (`--lora` for HIGH, `--lora-low` for LOW) and the
+chain's **first clip renders without them** — on a plain first-frame clip they
+flash at the start and hold the motion still. Without the LoRAs the continuation
+is untrained noise.
 
 ```bash
 ./thenoise.sh video --recipe Wan-2.2-I2V-A14B-Turbo-INT8 \
@@ -284,16 +274,11 @@ five.
   --prompt "the fox starts to run" --out fox2.mp4
 ```
 
-A chain keeps its canvas: the hand-off's width, height and fps answer for every later
-link, and asking another size is a refusal, not a resize. `--carry-frames` says how much
-parent to hand over — pixel frames, snapped up to whole latent frames; the default is
-two latent frames, the anchor's slot plus one of motion, which is what SVI trained on.
-Ask the continuing links for `--chain mid` and the chain goes on; `--chain last`
-continues a link and ends the line, keeping the tail frames that `mid` drops — on
-Wan that drop is zero today, unmeasured. A link leaves a hand-off only as far as it
-is asked. A carry takes no `--image`, `--end-image` or `--reference`.
-The trained discipline holds the prompt to one continuous "doing X" phrasing across
-links, at the 81-frame clip length it saw.
+The delivered file is the new frames: the head the link continues from is cut
+from it (the default head takes five frames). `--carry-frames` says how much
+parent to hand over — pixel frames, snapped up to whole latent frames. The
+trained discipline: one continuous "doing X" phrasing per link, at the 81-frame
+clip length it saw.
 
 ## Examples
 

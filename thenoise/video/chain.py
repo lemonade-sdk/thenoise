@@ -1,16 +1,10 @@
 """The chain hand-off: what one clip leaves for the clip that continues it.
 
-A continuation conditions on two things its parent leaves it: the chain's
-*anchor* — the frame the whole chain started from, through the VAE once, and
-the identity every link is pulled back to — and the parent's tail latents as
-the sampler left them, the motion the next clip goes on from. The hand-off
-file is those latents plus the facts the next link must agree with: the canvas
-and tempo of the clip it came from, the model that made it, the prompt that
-made it. The route that reads them is each model's own
-(:meth:`VideoModel.carry_plan`); everything here is the model-agnostic half.
-
-The audio slot is designed in and no model fills it yet: a container proven only
-on silent models is a format change waiting to happen.
+The hand-off file is the parent's tail latents as the sampler left them, plus
+the facts the next link must agree with: the canvas and tempo of the clip it
+came from, the model that made it, the prompt that made it. The route that
+reads them is each model's own (:meth:`VideoModel.carry_plan`); everything here
+is the model-agnostic half.
 """
 from __future__ import annotations
 
@@ -179,8 +173,8 @@ class CarryPlan:
         A model with no sound refuses to size one.
         """
         if self.sound_rescale <= 0:
-            raise ValueError("this model carries no sound: carry_sound describes"
-                             " nothing")
+            raise ValueError("this model carries no sound: the sound window"
+                             " describes nothing")
         if pixels < 1:
             raise ValueError("a carried sound window must cover at least one frame")
         return math.ceil(pixels * self.sound_rescale)
@@ -188,13 +182,12 @@ class CarryPlan:
 
 @dataclass(frozen=True)
 class CycleCarryPlan(CarryPlan):
-    """What a carried head means on a codec whose latent frames decode unevenly on
-    a repeating schedule — the frame schedule of H3's five-frame, seventeen-pixel
-    decode plan — rather than opening once and running a uniform stride.
+    """What a carried head means on a codec whose latent frames decode unevenly
+    on a repeating schedule rather than opening once and running a uniform
+    stride (H3 decodes five frames as 5+4+4+4+4).
 
-    The window rungs are the schedule's running sums; windows snap up to a rung
-    exactly as they do on the uniform plan. ``temporal`` carries no meaning here
-    beyond the stride within the cycle: the schedule answers for the rest.
+    Windows snap up to the schedule's rungs, as on the uniform plan;
+    ``temporal`` means only the stride within a cycle here.
     """
 
     #: Pixel frames each latent frame decodes, repeating: latent frame ``k``
