@@ -757,6 +757,11 @@ def test_the_hand_off_leaves_with_both_streams(model):
     hand_off = load_chain(dump_chain(ChainState(
         latents=clip, audio=sound, model="h3video", width=SIDE, height=SIDE,
         frames=39, fps=24, tail_drop=17, role="mid")))
+    # the sound leaves in the stream's own latents, not the solver's carried
+    # variable: the hand-off must not re-arrive S times too hot
+    from thenoise.dit.h3.sampling import shift_ratio
+    _video_, carried = streams.split(latents)
+    torch.testing.assert_close(sound * shift_ratio(12.0), carried)
     # the head rides on down the chain too: the child takes the tail, and the
     # tail of a link that was continued still says what it was continuing from
     torch.testing.assert_close(hand_off.latents[:, :, :3], carry.video)

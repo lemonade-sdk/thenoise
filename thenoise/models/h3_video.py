@@ -697,9 +697,11 @@ class H3VideoModel(VideoModel):
 
     def chain_streams(self, latents: torch.Tensor):
         """Picture and sound as the pack left them: the next link cuts its own
-        windows out of both, and neither has met a codec."""
-        video, sound = self._streams_.split(latents)
-        return video, sound
+        windows out of both, and neither has met a codec. The sound un-carries
+        first — the hand-off's audio is the stream's own latents, the domain a
+        reference sound arrives in, while the pack's slice is ``S`` of those."""
+        video, carried = self._streams_.split(latents)
+        return video, h3_sampling.carry(carried, 0.0, shift=self._shift)
 
     # ------------------------------------------------------------ coarse phase
     def c2s_support(self) -> Optional[C2SSupport]:
