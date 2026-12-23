@@ -68,6 +68,14 @@ class ChainState:
     fps: int = 0
     seed: int = 0
     prompt: str = ""
+    #: The role the clip was asked to play: ``single``, ``first``, ``mid``,
+    #: ``last``. Provenance; the grammar that refuses mismatched requests is the
+    #: spec's.
+    role: str = ""
+    #: The model's tail-drop when this link was written. Recorded rather than
+    #: re-derived: a child slices its parent's tail by this number, not by a
+    #: plan that may have changed under a model update mid-chain.
+    tail_drop: int = 0
 
 
 def dump_chain(state: ChainState) -> bytes:
@@ -83,6 +91,7 @@ def dump_chain(state: ChainState) -> bytes:
         "width": str(state.width), "height": str(state.height),
         "frames": str(state.frames), "fps": str(state.fps),
         "seed": str(state.seed), "prompt": state.prompt,
+        "role": state.role, "tail_drop": str(state.tail_drop),
     }
     return save(tensors, metadata={META_SECTION: json.dumps(meta)})
 
@@ -118,6 +127,7 @@ def load_chain(data: bytes) -> ChainState:
         width=int(meta.get("width", 0)), height=int(meta.get("height", 0)),
         frames=int(meta.get("frames", 0)), fps=int(meta.get("fps", 0)),
         seed=int(meta.get("seed", 0)), prompt=str(meta.get("prompt", "")),
+        role=str(meta.get("role", "")), tail_drop=int(meta.get("tail_drop", 0)),
     )
 
 
@@ -136,6 +146,11 @@ class CarryPlan:
     #: The head to carry when the request did not say: unvalidated until a chain
     #: of this model has been watched, and every model watches its own.
     default_head: int
+    #: Pixel frames cut from the tail of a delivered clip that hands the chain on
+    #: (its ``first`` and ``mid`` links): models wind motion down as a clip ends,
+    #: and the next link continues from before that. Zero until a chain of this
+    #: model has been watched — the number is the model's, never the wire's.
+    tail_drop: int = 0
 
     def head_pixels(self, head_t: int) -> int:
         return self.temporal * (max(1, head_t) - 1) + 1

@@ -280,10 +280,12 @@ def _add_video_args(p: argparse.ArgumentParser) -> None:
                         "--continue-from clip, snapped up to whole latent frames; the "
                         "head decodes and is cut from the delivered file. Unset takes "
                         "the model's default")
-    p.add_argument("--chain", choices=("on", "off"),
-                   help="'on' leaves the hand-off file beside the clip, for a later "
-                        "--continue-from run to pick up; unset renders without one. "
-                        "A model with no carry route writes none either way")
+    p.add_argument("--chain", choices=("single", "first", "mid", "last"),
+                   help="the clip's role in a chain: 'first' starts one and leaves a"
+                        " hand-off beside the clip, 'mid' continues one"
+                        " (--continue-from) and leaves one, 'last' ends one, and"
+                        " 'single' (unset) stands alone. A model with no carry route"
+                        " writes no hand-off either way")
     p.add_argument("--lora", action="append", default=[], metavar="FILE[:WEIGHT]",
                    help="LoRA for the primary transformer (repeatable)")
     p.add_argument("--lora-low", dest="lora_low", action="append", default=[],

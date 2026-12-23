@@ -107,8 +107,11 @@ class ResolvedVideo:
     carry_head: int = 0
     #: Digest of the hand-off's bytes, so two parents are two runs.
     carry_digest: Optional[str] = None
-    #: Whether this run leaves a hand-off behind for a clip that continues it.
-    chain: bool = True
+    #: The clip's role in a chain: ``single``, ``first``, ``mid``, ``last``.
+    #: ``first`` and ``mid`` leave a hand-off behind and cut the model's
+    #: tail-drop from the delivered file; ``last`` continues a parent and ends
+    #: the line.
+    chain_role: str = "single"
     #: What this run permits, as the model answered; empty computes everything exactly.
     optimizations: Tuple[str, ...] = ()
     #: The passes between the sampled canvas and the file. ``None`` is a spec nobody
@@ -144,6 +147,7 @@ class ResolvedVideo:
             "lora_specs": self.lora_specs,
             "upscale": self.plan.describe() if self.plan is not None else None,
             "carry_head_latents": self.carry_head or None,
+            "chain": self.chain_role,
         }
 
 
@@ -189,9 +193,10 @@ class VideoSpec(BaseModel):
     #: Pixel frames of the parent to carry as the head, snapped up to whole latent
     #: frames by the model's carry plan; unset takes the plan's default.
     carry_frames: Positive | None = None
-    #: ``on`` leaves a hand-off beside the clip for a later ``continue_from``
-    #: request; unset, or ``off``, renders without one.
-    chain: Literal["on", "off"] | None = None
+    #: The clip's role in a chain. ``first`` starts one and leaves a hand-off,
+    #: ``mid`` continues one and leaves one, ``last`` continues one and ends the
+    #: line, ``single`` (unset) stands alone.
+    chain: Literal["single", "first", "mid", "last"] | None = None
     #: Names to permit; null takes the model's own defaults.
     optimizations: list[str] | None = None
     sampler: Annotated[str, Field(min_length=1)] | None = None
@@ -214,6 +219,14 @@ class VideoSpec(BaseModel):
         if self.carry_frames is not None and self.continue_from is None:
             raise ValueError("carry_frames describes a continuation; this request"
                              " continues nothing")
+        if self.continue_from is not None:
+            if self.chain in (None, "single", "first"):
+                raise ValueError(
+                    "first continues nothing: continue_from names the role mid"
+                    " (the chain goes on) or last (it ends here)")
+        elif self.chain in ("mid", "last"):
+            raise ValueError(f"chain={self.chain!r} continues a clip that was never"
+                             " given: it needs continue_from")
         return self
 
     @property
@@ -266,6 +279,6 @@ class VideoSpec(BaseModel):
             explicit_frames=self.frames is not None,
             references=tuple(self.references),
             carrying=self.continue_from is not None,
-            chain=self.chain == "on",
+            chain_role=self.chain or "single",
             optimizations=tuple(pref("optimizations")),
         )

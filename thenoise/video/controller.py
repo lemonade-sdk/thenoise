@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import io
 import logging
+from itertools import islice
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -82,9 +83,9 @@ class VideoPipelineController:
         if plan is None:
             raise ValueError(f"model '{model.name}' has no carry route: it cannot"
                              " continue a clip")
-        if state.anchor is None:
-            raise ValueError("this hand-off carries no anchor frame: the chain"
-                             " continues nothing")
+        # Whether a hand-off needs an anchor is the route's question, not the
+        # container's: the concatenating route refuses an anchorless one in
+        # carry_condition.
         # The parent's canvas answers an unnamed size, as a reference picture does.
         if spec.width is None or spec.height is None:
             spec = spec.model_copy(update={
@@ -368,7 +369,8 @@ class VideoPipelineController:
                 resident=("vae",),
                 pixels=decoding,
             )
-            if spec.chain and model.carry_plan() is not None:
+            plan = model.carry_plan()
+            if spec.chain_role in ("first", "mid") and plan is not None:
                 # The hand-off outlives the clip: every later link agrees with this
                 # canvas through it. Beside the clip it describes.
                 variant = getattr(model, "variant", None)
@@ -386,7 +388,8 @@ class VideoPipelineController:
                         variant=variant.name if variant is not None else None,
                         width=params.width, height=params.height,
                         frames=params.frames, fps=spec.fps,
-                        seed=spec.seed, prompt=spec.prompt)))
+                        seed=spec.seed, prompt=spec.prompt,
+                        role=spec.chain_role, tail_drop=plan.tail_drop)))
             del x, audio
 
         logger.info("Video saved: %s", output)
@@ -461,9 +464,17 @@ class VideoPipelineController:
         head_px = 0
         if spec.carry is not None and spec.carry_head:
             head_px = self.model.carry_plan().head_pixels(spec.carry_head)
+        # A link that hands the chain on delivers none of its tail: whatever
+        # follows continues from before the wind-down, and `last` — which nothing
+        # follows — keeps every frame it sampled.
+        plan = self.model.carry_plan()
+        tail_px = (plan.tail_drop if plan is not None
+                   and spec.chain_role in ("first", "mid") else 0)
+        if head_px or tail_px:
             # The file holds the delivered clip: its length is what the container
             # times to, and what the audio is padded and trimmed to.
-            spec = dataclasses.replace(spec, frame_count=spec.frame_count - head_px)
+            spec = dataclasses.replace(
+                spec, frame_count=spec.frame_count - head_px - tail_px)
         total = spec.frame_count
 
         def frames():
@@ -475,19 +486,24 @@ class VideoPipelineController:
                 for _ in range(head_px):
                     token.check()
                     next(decoded)
-                for i, frame in enumerate(decoded):
+                for i, frame in enumerate(islice(decoded, total)):
                     token.check()
                     progress("decoding", i + 1, total)
                     bar.update(1)
                     # uint8 is a finer step than a BF16 mantissa.
                     yield pixels_to_pil(frame)
 
-        if audio is not None and head_px:
-            # Both streams lose the head at the join; where the exact frame is, is
-            # the codec's grid's business and each model trims it there.
-            skip = round(head_px * audio.sample_rate / spec.fps)
-            audio = Waveform(samples=audio.samples[:, skip:],
-                             sample_rate=audio.sample_rate)
+        if audio is not None and (head_px or tail_px):
+            # Both streams lose the head at the join and the tail behind it;
+            # where the exact frame is, is the codec's grid's business and each
+            # model trims it there.
+            samples = audio.samples
+            if head_px:
+                samples = samples[:, round(head_px * audio.sample_rate / spec.fps):]
+            if tail_px:
+                samples = samples[:, :samples.shape[1]
+                                  - round(tail_px * audio.sample_rate / spec.fps)]
+            audio = Waveform(samples=samples, sample_rate=audio.sample_rate)
 
         progress("encoding", 0, total)
         record = {"model": self.model.name,

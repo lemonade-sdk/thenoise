@@ -175,9 +175,9 @@ defaults when optional fields are omitted.
 | `image` | string | Optional base64-encoded first frame (I2V; omit for T2V) |
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
-| `continue_from` | string | Optional base64 of a clip's hand-off file (`<name>.chain.safetensors`, from `GET /jobs/{id}/chain` or from beside a `--chain on` render): the clip continues that one, and takes no `image`, `end_image` or `references`. See [continuing a clip](#continuing-a-clip) |
+| `continue_from` | string | Optional base64 of a clip's hand-off file (`<name>.chain.safetensors`, from `GET /jobs/{id}/chain` or from beside a `"chain": "first"` or `"mid"` render): the clip continues that one, and takes no `image`, `end_image` or `references`. Needs a `chain` role. See [continuing a clip](#continuing-a-clip) |
 | `carry_frames` | integer | Pixel frames of the parent to hand over as motion context, snapped up to whole latent frames; the model's own head when omitted. Needs `continue_from` |
-| `chain` | string | `"on"` leaves a hand-off beside the artifact for a later `continue_from` request. Omitted or `"off"` renders without one. A model with no carry route — one that could not continue a clip either — writes none either way |
+| `chain` | string | The clip's role in a chain: `"first"` starts one and leaves a hand-off beside the artifact, `"mid"` continues one (`continue_from`) and leaves one, `"last"` continues one and ends the line, `"single"` (omitted) stands alone. Only `first` and `mid` write a hand-off, and only for a model with a carry route — one that could not continue a clip writes none either way. The role also decides the delivered tail: a link that hands the chain on drops the model's tail-drop, `last` keeps every frame it sampled |
 | `optimizations` | string[] | The lossy accelerations this run permits; `GET /health`'s `optimizations_default` when omitted, `[]` for exact-everything. See [`optimizations_supported`](#get-health) |
 | `negative_prompt` | string | Optional negative text prompt |
 | `width`, `height` | integer | Where the DiT samples, as the model rounds it. The echo also gives `delivered_width` / `delivered_height`, which is what the file holds |
@@ -240,9 +240,11 @@ asks a variant without it is refused with HTTP 400.
 
 ### Continuing a clip
 
-A video job asked to be continuable — `"chain": "on"` — leaves a hand-off file beside
-its artifact: `<name>.chain.safetensors`, the finished latent and the canvas, tempo
-and prompt that go with it. `GET /jobs/{id}/chain` hands it out once: reading
+Every clip plays a role: `"chain": "first"` starts a chain and leaves a hand-off
+file beside its artifact — `<name>.chain.safetensors`, the finished latent and the
+canvas, tempo and prompt that go with it — `"mid"` continues one and leaves one,
+and `"last"` continues one and ends the line. `GET /jobs/{id}/chain` hands the
+file out once: reading
 consumes it, like every fetched resource — the client that wants several
 continuations of one parent keeps the bytes it took and asks again locally. An
 unread hand-off stays fetchable until the job itself is pruned. Read the model's
@@ -251,15 +253,17 @@ documentation to confirm the model's specific instructions for this feature.
 ```bash
 # the parent: queue it, then take the clip and the hand-off
 ID=$(curl -sS http://127.0.0.1:8000/jobs/video -H 'content-type: application/json' \
-  -d '{"prompt":"a fox in the snow","image":"'"$FIRST"'","steps":8,"chain":"on"}' \
+  -d '{"prompt":"a fox in the snow","image":"'"$FIRST"'","steps":8,"chain":"first"}' \
   | jq -r .id)
 # poll /jobs/$ID to "completed", then:
 curl -fS http://127.0.0.1:8000/jobs/$ID/content -o fox.mp4
 curl -fS http://127.0.0.1:8000/jobs/$ID/chain  -o fox.chain.safetensors
 
-# the continuation — the hand-off names the canvas and the tempo
+# the continuation — the hand-off names the canvas and the tempo; "last" says
+# the chain ends here, so no hand-off is left or expected
+
 curl -fS http://127.0.0.1:8000/video -H 'content-type: application/json' \
-  --data-binary "{\"prompt\":\"the fox starts to run\",\"continue_from\":\"$(base64 -w 0 fox.chain.safetensors)\",\"steps\":8,\"output_format\":\"mp4\"}" \
+  --data-binary "{\"prompt\":\"the fox starts to run\",\"continue_from\":\"$(base64 -w 0 fox.chain.safetensors)\",\"chain\":\"last\",\"steps\":8,\"output_format\":\"mp4\"}" \
   -o fox2.mp4
 ```
 

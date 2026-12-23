@@ -259,7 +259,7 @@ them**: on a plain first-frame clip they flash at the start and hold the motion
 still. The engine lays the conditioning down and provisions nothing: without the
 LoRAs the numbers below are untrained noise.
 
-A render asked to be continuable — `--chain on` — leaves a hand-off beside its
+A render that starts a chain — `--chain first` — leaves a hand-off beside its
 output — `<name>.chain.safetensors`: the finished latent, the chain's **anchor**
 frame, and the canvas, tempo and prompt that go with it. A request carrying that
 file (`--continue-from`) runs the continuation the SVI way: latent frame 0 is the
@@ -276,19 +276,22 @@ five.
 
 ```bash
 ./thenoise.sh video --recipe Wan-2.2-I2V-A14B-Turbo-INT8 \
-  --image reference.png --prompt "a fox in the snow" --chain on --out fox.mp4
+  --image reference.png --prompt "a fox in the snow" --chain first --out fox.mp4
 ./thenoise.sh video --recipe Wan-2.2-I2V-A14B-Turbo-INT8 \
   --lora SVI_v2_PRO_Wan2.2-I2V-A14B_HIGH_lora_rank_128_fp16 \
   --lora-low SVI_v2_PRO_Wan2.2-I2V-A14B_LOW_lora_rank_128_fp16 \
-  --continue-from fox.chain.safetensors --prompt "the fox starts to run" --out fox2.mp4
+  --continue-from fox.chain.safetensors --chain mid \
+  --prompt "the fox starts to run" --out fox2.mp4
 ```
 
 A chain keeps its canvas: the hand-off's width, height and fps answer for every later
 link, and asking another size is a refusal, not a resize. `--carry-frames` says how much
 parent to hand over — pixel frames, snapped up to whole latent frames; the default is
 two latent frames, the anchor's slot plus one of motion, which is what SVI trained on.
-Ask the continuation for `--chain on` too and the links go on; a link leaves a hand-off
-only as far as it is asked. A carry takes no `--image`, `--end-image` or `--reference`.
+Ask the continuing links for `--chain mid` and the chain goes on; `--chain last`
+continues a link and ends the line, keeping the tail frames that `mid` drops — on
+Wan that drop is zero today, unmeasured. A link leaves a hand-off only as far as it
+is asked. A carry takes no `--image`, `--end-image` or `--reference`.
 The trained discipline holds the prompt to one continuous "doing X" phrasing across
 links, at the 81-frame clip length it saw.
 

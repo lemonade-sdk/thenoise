@@ -27,7 +27,9 @@ def video_planner(runtime) -> Callable[[VideoSpec], JobPlan]:
         resolved = controller.resolve(spec)
         return JobPlan(kind="video", model=runtime.model_name, payload=resolved,
                        public=resolved.public(), suffix=f".{resolved.output_format}",
-                       sidecar_suffix=CHAIN_SUFFIX if resolved.chain else "",
+                       sidecar_suffix=(CHAIN_SUFFIX
+                                       if resolved.chain_role in ("first", "mid")
+                                       else ""),
                        render=render)
 
     return plan
