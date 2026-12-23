@@ -113,6 +113,23 @@ class VideoPipelineController:
                 f"a {plan.head_pixels(head_t)}-frame carry leaves nothing to deliver:"
                 f" the clip is {resolved.frame_count} frames and a head is carried,"
                 " not kept")
+        if (spec.references or spec.end_image) and not model.capability(
+                "video").get("carry_conditions"):
+            raise ValueError(
+                f"model '{model.name}' continues a clip from its head alone:"
+                 " conditions go with a continuation only where the packing has"
+                 " anywhere to put them")
+        head_px = plan.head_pixels(head_t)
+        for guide in spec.references:
+            if guide.frame is None:
+                continue
+            frame = (guide.frame if guide.frame >= 0
+                     else resolved.frame_count + guide.frame)
+            if frame < head_px:
+                raise ValueError(
+                    f"a condition anchored at frame {frame} lands inside the"
+                    f" {head_px}-frame head: the opening frames are the parent's,"
+                    " exact")
         return dataclasses.replace(
             resolved, carry=state, carry_head=head_t, carry_sound_t=sound_t,
             carry_digest=file_digest([spec.continue_from]))
@@ -222,22 +239,38 @@ class VideoPipelineController:
                 ref_key = ("carry", spec.carry_digest, spec.carry_head,
                            spec.carry_sound_t,
                            (spec.width, spec.height), spec.frame_count)
+                if images or guides:
+                    # A continuation may condition on references too; the cached
+                    # encoding must know the head it shares a run with.
+                    ref_key += ("refs",
+                                self._cache_key_reference([*images, *posters], spec),
+                                tuple(guide.frame for guide in spec.references))
             elif images or guides:
                 ref_key = (self._cache_key_reference([*images, *posters], spec),
                            tuple(guide.frame for guide in spec.references))
             prompt_key = self._cache_key_prompt(spec, ref_key)
             stages = Stages(model, self._cache)
 
-            # Stage 0: the conditions the run steps alongside — a carried head, or
-            # keyframes, then references.
+            # Stage 0: the conditions the run steps alongside — a carried head,
+            # then keyframes and references beside it where the model allows both.
             ref: tuple[list, list] = ([], [])
             if spec.carry is not None:
                 # Anchor and parent tail, laid out the SVI way: a tensor built on
                 # the spot, no codec and no cache slot worth a slice.
-                ref = ([model.carry_condition(
-                            spec.carry, spec.carry_head, spec.carry_sound_t,
-                            model.carry_plan().clip_latent_frames(
-                                spec.frame_count))], [])
+                arrivals = [model.carry_condition(
+                    spec.carry, spec.carry_head, spec.carry_sound_t,
+                    model.carry_plan().clip_latent_frames(spec.frame_count))]
+                if images or guides:
+                    encoded = stages.run(
+                        self._encode_references, images, guides, spec,
+                        resident=("vae", *(model.audio_components()
+                                           if any(m.pcm is not None for m in guides)
+                                           else ())),
+                        pixels=pixels, cache="reference", key=ref_key)
+                    arrivals += encoded[0]
+                    ref = (arrivals, encoded[1])
+                else:
+                    ref = (arrivals, [])
             elif images or guides:
                 # The audio codec is only worth bringing in when a reference has a sound
                 # to put through it.

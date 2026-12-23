@@ -158,6 +158,14 @@ thirty latents of it, but a prompt that names it — rain, a beat, a room tone �
 is what gives the regenerated soundtrack a direction to stay coherent across
 links, and neither link should end mid-utterance; end on a held sound or a rest.
 
+Each link may also bring its own `--reference` pictures, clips and sounds: they
+pack ahead of the clip's timeline, so a link can be told to look at something new
+while the head holds the opening. The opening frames belong to the parent: an
+opening `--image` — or any reference anchored inside the head — is refused, and
+an `--end-image` closes only a chain that ends, on `--chain last`. References
+never enter the hand-off itself: they shape their own link, and ride onward as
+content.
+
 Chain runs skip the coarse-to-fine move and refuse the cleaning pass: both
 resample latents, and the head is a promise of exact ones. A hard handover can pop
 on noisy sound (water, wind) — there is no release knob yet; ask for less

@@ -219,11 +219,19 @@ class VideoSpec(BaseModel):
 
     @model_validator(mode="after")
     def _carry_agrees_with_itself(self):
-        if self.continue_from is not None and (self.image is not None
-                                               or self.end_image is not None
-                                               or self.references):
-            raise ValueError("continue_from carries the clip's first frames as another"
-                             " clip's latents: it takes no image, end image or references")
+        if self.continue_from is not None:
+            if self.image is not None:
+                raise ValueError(
+                    "continue_from carries the clip's first frames as another"
+                    " clip's latents: it takes no opening image")
+            if self.end_image is not None and self.chain != "last":
+                raise ValueError(
+                    "end_image closes a clip, and every link that hands the chain"
+                    " on trims its last frame cycle: the closing picture belongs"
+                    " to chain=last")
+            # References ride along: they pack ahead of the clip's timeline and
+            # meet the head nowhere. Anchored ones need the head's size to say
+            # where they may not land, which is resolve's question.
         if self.carry_frames is not None and self.continue_from is None:
             raise ValueError("carry_frames describes a continuation; this request"
                              " continues nothing")

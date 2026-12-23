@@ -188,7 +188,8 @@ class H3VideoModel(VideoModel):
 
     CAPABILITIES = {**VideoModel.CAPABILITIES,
                     "video": {"t2v": True, "i2v": True, "flf2v": True,
-                                  "ref2v": True}}
+                                  "ref2v": True,
+                                  "carry_conditions": True}}
 
     LATENT_UPSCALE = UpscalerSpec("h3:resizer2d", scale=2,
                                   refine=Refine(ladder=(0.20, 0.0), steps=4,
@@ -510,9 +511,12 @@ class H3VideoModel(VideoModel):
             video_part, sound_part = streams.split(latents)
             video_part[:, :, :head_t] = carry.video.to(dev)
             latents = streams.join(video_part, sound_part)
-        # A keyframe is a frame of the clip itself: the first opens it, the last closes it,
-        # and a lone one is the opening frame.
-        pinned = [Keyframe(index) for index in [0, params.frames - 1][:len(keyframes)]]
+        # A keyframe is a frame of the clip itself: the first opens it, the last
+        # closes it, and a lone one is the opening frame — except beside a carry,
+        # where the head owns the opening and the only keyframe the spec lets
+        # through is the closer of a `last` link.
+        slots = [params.frames - 1] if carry is not None else [0, params.frames - 1]
+        pinned = [Keyframe(index) for index in slots[:len(keyframes)]]
         # Each stream is read off its own cursor, in its own segment order: the trunk's
         # rows go pinned conditions first and the ones ahead of the timeline after them.
         ahead: List[Reference] = []

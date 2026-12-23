@@ -48,14 +48,16 @@ def run_video(args) -> None:
 
     from .video.spec import OUTPUT_FORMATS, Guide, VideoSpec
 
-    # The spec refuses this pair too, but only on its way to the model's defaults.
-    if args.end_image and not args.image:
+    # The spec refuses these pairs too, but only on its way to the model's defaults.
+    if args.end_image and not args.image and not args.continue_from:
         raise SystemExit("video: --end-image needs --image"
                          ": a clip cannot end before it starts")
-    if args.continue_from and (args.image or args.end_image or args.reference):
+    if args.continue_from and args.image:
         raise SystemExit("video: --continue-from carries the clip's first frames as"
-                         " another clip's latents: it takes no --image, --end-image"
-                         " or --reference")
+                         " another clip's latents: it takes no --image")
+    if args.continue_from and args.end_image and args.chain != "last":
+        raise SystemExit("video: --end-image closes a clip, and a link that hands"
+                         " the chain on trims its last frame cycle: --chain last")
     continue_from = None
     if args.continue_from:
         try:

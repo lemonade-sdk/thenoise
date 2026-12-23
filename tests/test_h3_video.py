@@ -630,7 +630,7 @@ def _parent_state(model, frames=56, fps=24, *, with_sound=True, tail_drop=17):
     video = torch.randn(1, *streams.video)
     audio = (torch.randn(1, streams.audio[0], streams.audio[1], 80)
              if with_sound else None)
-    return ChainState(latents=video, audio=audio, model="h3video",
+    return ChainState(latents=video, audio=audio, model=model.name,
                       width=SIDE, height=SIDE, frames=frames, fps=fps,
                       seed=1, tail_drop=tail_drop)
 
@@ -753,6 +753,60 @@ def test_the_locked_frames_travel_on_a_velocity_of_nothing(model):
     assert audio_velocity.abs().sum() > 0
 
 
+def test_a_reference_packs_ahead_while_the_head_holds_the_opening(model):
+    state = _parent_state(model)
+    carry = model.carry_condition(state, head_t=3, sound_t=8, total_t=12)
+    params = _params(frames=39)
+    streams = model._streams(params)
+    look = Condition(video=torch.ones(1, 24, 1, *streams.video[2:]))
+    model.prepare_latent(model.init_latents(params), _conditioning(), params,
+                         ref=[carry], conditions=[look],
+                         ref_method="index_timestep_zero")
+    layout = model._layout
+    assert [kind for _start, _stop, kind in layout.segments] == [
+        "text", "ref_img", "cond_audio", "cond", "audio", "video"]
+    rows = (streams.video[2] // 2) * (streams.video[3] // 2)
+    # the reference took its time ahead of the clip; the head still holds the
+    # opening and the denoised span still runs short by exactly the head
+    assert layout.video_span[1] - layout.video_span[0] == (12 - 3) * rows
+
+
+def test_under_a_carried_head_the_lone_keyframe_closes_the_clip(model):
+    state = _parent_state(model)
+    carry = model.carry_condition(state, head_t=3, sound_t=0, total_t=12)
+    params = _params(frames=39)
+    streams = model._streams(params)
+    closer = torch.ones(1, 24, 1, *streams.video[2:])
+    model.prepare_latent(model.init_latents(params), _conditioning(), params,
+                         ref=[carry, closer], ref_method="index_timestep_zero")
+    conds = [(start, stop) for start, stop, kind in model._layout.segments
+             if kind == "cond"]
+    rows = (streams.video[2] // 2) * (streams.video[3] // 2)
+    # the lone arrival is the closer, not a second opening: pinned first, one
+    # frame; the head keeps its three
+    assert [stop - start for start, stop in conds] == [1 * rows, 3 * rows]
+
+
+def test_an_anchored_condition_may_not_land_inside_the_head(model):
+    from thenoise.video.chain import dump_chain
+    from thenoise.video.controller import VideoPipelineController
+    from thenoise.video.spec import Guide, VideoSpec
+
+    controller = VideoPipelineController(model)
+    hand_off = dump_chain(_parent_state(model))
+
+    def request(frame):
+        return VideoSpec(prompt="x", width=SIDE, height=SIDE, frames=39,
+                         steps=4, guidance_scale=1.0, continue_from=hand_off,
+                         chain="mid",
+                         references=[Guide(media=b"png", frame=frame)])
+
+    with pytest.raises(ValueError, match="lands inside"):
+        controller.resolve(request(5))
+    resolved = controller.resolve(request(None))
+    assert resolved.carry is not None
+
+
 def test_the_hand_off_leaves_with_both_streams(model):
     from thenoise.video.chain import ChainState, dump_chain, load_chain
 
@@ -768,7 +822,7 @@ def test_the_hand_off_leaves_with_both_streams(model):
     assert tuple(clip.shape) == (1, *streams.video)
     assert tuple(sound.shape) == (1, *streams.audio)
     hand_off = load_chain(dump_chain(ChainState(
-        latents=clip, audio=sound, model="h3video", width=SIDE, height=SIDE,
+        latents=clip, audio=sound, model=model.name, width=SIDE, height=SIDE,
         frames=39, fps=24, tail_drop=17, role="mid")))
     # the sound leaves in the stream's own latents, not the solver's carried
     # variable: the hand-off must not re-arrive S times too hot

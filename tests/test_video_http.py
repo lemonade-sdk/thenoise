@@ -197,7 +197,7 @@ def test_a_hand_off_travels_the_wire_like_any_file():
 def test_a_hand_off_and_a_first_frame_are_one_frame_answered_twice():
     from pydantic import ValidationError
 
-    with pytest.raises(ValidationError, match="takes no image"):
+    with pytest.raises(ValidationError, match="no opening image"):
         VideoRequest(prompt="x", continue_from=_b64_png("red"),
                      image=_b64_png("red"))
 

@@ -484,9 +484,36 @@ def test_a_join_has_one_tempo(i2v_video):
 
 
 def test_a_carry_is_not_an_image(i2v_video):
-    with pytest.raises(ValueError, match="takes no image"):
+    with pytest.raises(ValueError, match="no opening image"):
         _request(continue_from=b"anything", image=_red())
 
+
+def test_a_continuation_may_still_look_at_things(i2v_video):
+    from thenoise.video.spec import Guide
+
+    spec = _request(continue_from=b"anything", chain="mid",
+                    references=[Guide(media=b"png")])
+    assert spec.mode == "carry"
+
+
+def test_end_image_closes_only_the_last_link():
+    with pytest.raises(ValueError, match="chain=last"):
+        _request(continue_from=b"anything", end_image=b"x", chain="mid")
+    _request(continue_from=b"anything", end_image=b"x", chain="last")
+
+
+def test_a_wan_hand_off_takes_no_conditions(i2v_video):
+    from thenoise.video.spec import Guide
+
+    _video, controller, _calls, _muxed = i2v_video
+    hand_off = dump_chain(ChainState(latents=torch.zeros(1, 16, 3, 40, 60),
+                                     anchor=torch.zeros(1, 16, 1, 40, 60),
+                                     model="wan22", variant="i2v_14b",
+                                     width=480, height=320, frames=9, fps=16,
+                                     seed=1))
+    with pytest.raises(ValueError, match="anywhere to put them"):
+        controller.resolve(_request(continue_from=hand_off, chain="mid",
+                                    references=[Guide(media=b"png")]))
 
 def test_carry_frames_without_a_parent_is_refused():
     with pytest.raises(ValueError, match="continues nothing"):
