@@ -218,8 +218,9 @@ def test_a_job_hands_out_the_hand_off_it_left(tmp_path):
             until(lambda: c.get(f"/jobs/{ident}").json()["status"] == "completed")
             first = c.get(f"/jobs/{ident}/chain")
             assert first.status_code == 200 and first.content == b"hand-off"
-            # not consumed by the reading: a second continuation can ask the same parent
-            assert c.get(f"/jobs/{ident}/chain").content == b"hand-off"
+            # consumed by the reading, like every fetched resource: the client
+            # that wants two continuations keeps the bytes it took
+            assert c.get(f"/jobs/{ident}/chain").status_code == 404
             # a render that asked for no hand-off has none to hand out
             plain = c.post("/jobs/video", json={"prompt": "solo"}).json()["id"]
             until(lambda: c.get(f"/jobs/{plain}").json()["status"] == "completed")

@@ -265,9 +265,9 @@ class JobQueue:
             return job.status, job.target
 
     def sidecar(self, job_id: str) -> tuple[str, Optional[Path]]:
-        """The hand-off beside a finished job's artifact. Reading is not consuming:
-        several continuations may ask for the same parent, so this file leaves only
-        when its job is pruned.
+        """The hand-off beside a finished job's artifact; the route consumes it with
+        the reading, as it consumes content. The queue keeps the un-read file until
+        its job is pruned.
         """
         with self._lock:
             job = self._jobs.get(job_id)

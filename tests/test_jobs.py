@@ -359,7 +359,7 @@ def write_out_with_sidecar(payload, token, progress, path):
     path.with_name(path.stem + ".chain").write_bytes(b"SIDE")
 
 
-def test_a_sidecar_survives_reading_and_dies_with_its_job(tmp_path):
+def test_a_sidecar_is_addressed_by_reading_and_dies_with_its_job(tmp_path):
     queue = JobQueue(tmp_path, queue_limit=1, history_limit=1)
     try:
         first = queue.submit(plan(render=write_out_with_sidecar, seed=1,
@@ -367,7 +367,8 @@ def test_a_sidecar_survives_reading_and_dies_with_its_job(tmp_path):
         wait_until(lambda: queue.status(first)["status"] == "completed")
         status, path = queue.sidecar(first)
         assert status == "completed" and path.read_bytes() == b"SIDE"
-        # reading does not consume: several children may ask the same parent
+        # the queue's reading addresses the file; consuming belongs to the answer
+        # that carried it away (test_video_http), so asking twice stays intact
         assert queue.sidecar(first)[1].read_bytes() == b"SIDE"
         # and pruning the job takes its files down together
         second = queue.submit(plan(render=write_out, seed=2))["id"]

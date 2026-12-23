@@ -313,7 +313,7 @@ bars the solver's steps and the written frames as it goes.
 | `--image` | no | — | image the clip starts on |
 | `--end-image` | no | — | image the clip ends on; needs `--image`, and a model that can be told where a clip ends ([FLF2V](models/wan22.md#first-and-last-frame-flf2v)) |
 | `--reference` | no | — | something for the clip to look like rather than a frame it starts or ends on; repeatable. A picture, a clip or a sound — the file is asked which. `path@FRAME` pins it to that frame instead, counted from the end when negative. Needs a model that answers `ref2v` ([references](models/h3-video.md#references)) |
-| `--continue-from` | no | — | a clip's hand-off file (`<name>.chain.safetensors`, left beside the clip by `--chain on`): this clip continues that one — the chain's anchor and the parent's raw tail latents are its conditioning, not a new picture. Refused beside `--image`, `--end-image` and `--reference` ([continuation](models/wan22.md#continuing-a-clip)) |
+| `--continue-from` | no | — | a clip's hand-off file (`<name>.chain.safetensors`, left beside the clip by `--chain on`): this clip continues that one; the model's documentation says what the hand-off holds and what the continuation conditions on. Refused beside `--image`, `--end-image` and `--reference` ([continuation](models/wan22.md#continuing-a-clip)) |
 | `--carry-frames` | no | the model's head | pixel frames of the parent to hand over as motion context, snapped up to whole latent frames; needs `--continue-from` |
 | `--chain` | no | — | `on` leaves the hand-off file beside the clip, for a later `--continue-from` run to pick up; unset renders without one |
 | `--lora` | no | — | LoRA for the primary transformer; repeatable, `file:weight` |

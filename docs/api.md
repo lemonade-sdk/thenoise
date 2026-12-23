@@ -42,7 +42,7 @@ Start the server with [`serve`](cli.md#serve-a-model-over-http) and TheNoise exp
 | `GET` | `/jobs` | List the jobs the queue still remembers |
 | `GET` | `/jobs/{id}` | Job status, progress, and what the request resolved to |
 | `GET` | `/jobs/{id}/content` | Download a finished job's image or clip (409 for a job that writes no file) |
-| `GET` | `/jobs/{id}/chain` | Download a finished video job's hand-off file, for a clip that continues it (404 if none was left; not consumed by the reading) |
+| `GET` | `/jobs/{id}/chain` | Download a finished video job's hand-off file, for a clip that continues it (404 if none was left; consumed by the reading) |
 | `POST` | `/jobs/{id}/cancel` | Cancel a queued or running job |
 
 ## Asynchronous jobs
@@ -241,10 +241,11 @@ asks a variant without it is refused with HTTP 400.
 ### Continuing a clip
 
 A video job asked to be continuable — `"chain": "on"` — leaves a hand-off file beside
-its artifact: `<name>.chain.safetensors`, the finished latent, the chain's anchor frame,
-and the canvas, tempo and prompt that go with it. `GET /jobs/{id}/chain` hands it out,
-and hands it out again: reading does not consume it, so several continuations can ask
-the same parent, and it stays fetchable until the job itself is pruned. Read the model's
+its artifact: `<name>.chain.safetensors`, the finished latent and the canvas, tempo
+and prompt that go with it. `GET /jobs/{id}/chain` hands it out once: reading
+consumes it, like every fetched resource — the client that wants several
+continuations of one parent keeps the bytes it took and asks again locally. An
+unread hand-off stays fetchable until the job itself is pruned. Read the model's
 documentation to confirm the model's specific instructions for this feature.
 
 ```bash
