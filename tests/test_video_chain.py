@@ -366,7 +366,8 @@ def test_the_carry_lays_anchor_and_raw_motion_the_svi_way(i2v_video):
     video, *_ = i2v_video
     tail = torch.arange(16 * 4 * 2 * 3, dtype=torch.float32).reshape(1, 16, 4, 2, 3)
     anchor = torch.full((1, 16, 1, 2, 3), 0.5)
-    clip = video.carry_condition(tail, anchor, total_t=5, head_t=3)
+    parent = ChainState(latents=tail, anchor=anchor, model="wan22")
+    clip = video.carry_condition(parent, head_t=3, sound_t=0, total_t=5)
 
     # pure noise steps alongside: nothing is pinned, no token is told its timestep
     assert clip.first_frame is None and clip.timestep_mask is None
@@ -396,16 +397,18 @@ def test_a_hand_off_without_an_anchor_continues_nothing(i2v_video, tmp_path):
 
 def test_a_mismatched_anchor_is_refused(i2v_video):
     video, *_ = i2v_video
+    parent = ChainState(latents=torch.zeros(1, 16, 4, 2, 3),
+                        anchor=torch.zeros(1, 16, 2, 2, 3), model="wan22")
     with pytest.raises(ValueError, match="not one 16-channel frame"):
-        video.carry_condition(torch.zeros(1, 16, 4, 2, 3),
-                              torch.zeros(1, 16, 2, 2, 3), total_t=5, head_t=2)
+        video.carry_condition(parent, head_t=2, sound_t=0, total_t=5)
 
 
 def test_a_head_with_no_room_to_grow_is_refused(i2v_video):
     video, *_ = i2v_video
+    parent = ChainState(latents=torch.zeros(1, 16, 4, 2, 3),
+                        anchor=torch.zeros(1, 16, 1, 2, 3), model="wan22")
     with pytest.raises(ValueError, match="leaves no clip to continue|leaves nothing"):
-        video.carry_condition(torch.zeros(1, 16, 4, 2, 3),
-                              torch.zeros(1, 16, 1, 2, 3), total_t=4, head_t=4)
+        video.carry_condition(parent, head_t=4, sound_t=0, total_t=4)
 
 
 # ----------------------------------------------------------------- refusals

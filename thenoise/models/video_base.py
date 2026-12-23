@@ -19,7 +19,7 @@ from thenoise.samplers import Step
 from thenoise.upscale import plan_upscale
 from thenoise.utils.image_tensor import load_image
 from thenoise.utils.media import media_size
-from thenoise.video.chain import CarryPlan
+from thenoise.video.chain import CarryPlan, ChainState
 from thenoise.video.spec import ResolvedVideo, VideoSpec
 
 
@@ -135,12 +135,13 @@ class VideoModel(PixelModel):
         """
         return None
 
-    def carry_condition(self, tail: torch.Tensor, anchor: Optional[torch.Tensor],
-                        total_t: int, head_t: int):
-        """The conditioning one continuation step carries: the chain's anchor and
-        the parent's last ``head_t - 1`` latent frames, laid out in a clip
-        ``total_t`` latent frames long the way this model's route reads them — and
-        most models answer for none.
+    def carry_condition(self, state: ChainState, head_t: int, sound_t: int,
+                        total_t: int):
+        """The conditioning one continuation step carries: the parent's tail as the
+        hand-off left it — picture, and sound where the model has any — laid out
+        for a clip ``total_t`` latent frames long the way this model's route reads
+        them, with the head and window the request settled, and most models answer
+        for none.
         """
         raise ValueError(f"model '{self.name}' has no carry route")
 
@@ -149,6 +150,13 @@ class VideoModel(PixelModel):
         to carry onward, or ``None`` when the run had none (text to video).
         """
         return None
+
+    def chain_streams(self, latents: torch.Tensor) -> tuple[torch.Tensor,
+                                                           Optional[torch.Tensor]]:
+        """The finished latent as the hand-off wants it: the clip, and its paired
+        sound where the model carries one. Most models answer with the clip alone.
+        """
+        return latents, None
 
     # ------------------------------------------------------------ schedule
     @property

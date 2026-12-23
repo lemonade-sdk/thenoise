@@ -235,9 +235,9 @@ class VideoPipelineController:
                 # Anchor and parent tail, laid out the SVI way: a tensor built on
                 # the spot, no codec and no cache slot worth a slice.
                 ref = ([model.carry_condition(
-                            spec.carry.latents, spec.carry.anchor,
-                            model.carry_plan().clip_latent_frames(spec.frame_count),
-                            spec.carry_head)], [])
+                            spec.carry, spec.carry_head, spec.carry_sound_t,
+                            model.carry_plan().clip_latent_frames(
+                                spec.frame_count))], [])
             elif images or guides:
                 # The audio codec is only worth bringing in when a reference has a sound
                 # to put through it.
@@ -381,12 +381,16 @@ class VideoPipelineController:
                 # anchor down; a first link's is the picture's own latent frame.
                 anchor = (spec.carry.anchor if spec.carry is not None
                           else model.chain_anchor())
+                # A paired model hands the sound over beside the picture; the
+                # window the next link hears is cut from it there.
+                clip, sound = model.chain_streams(x)
                 chain_path(output).write_bytes(
                     dump_chain(ChainState(
-                        latents=x.detach().float().cpu(),
+                        latents=clip.detach().float().cpu(),
                         anchor=None if anchor is None
                         else anchor.detach().float().cpu(),
-                        audio=None,
+                        audio=None if sound is None
+                        else sound.detach().float().cpu(),
                         model=model.name,
                         variant=variant.name if variant is not None else None,
                         width=params.width, height=params.height,

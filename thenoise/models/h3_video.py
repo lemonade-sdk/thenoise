@@ -11,7 +11,8 @@ import dataclasses
 import logging
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Iterator, List, Optional, Sequence, Tuple
+from typing import (TYPE_CHECKING, Iterator, List, NamedTuple, Optional,
+                    Sequence, Tuple)
 
 import torch
 import torch.nn.functional as F
@@ -27,7 +28,8 @@ from thenoise.dit.h3 import (
     load_h3_av_dit,
 )
 from thenoise.dit.h3 import sampling as h3_sampling
-from thenoise.dit.h3.layout import FRAME_RESCALE, PATCH_SIZE
+from thenoise.dit.h3.layout import (FRAME_PER_TOKEN, FRAME_RESCALE, PATCH_SIZE,
+                                    CarryShape)
 from thenoise.dit.h3.encoder import (
     GuideMedia,
     VISION_FRAMES_PER_SECOND,
@@ -60,7 +62,9 @@ from thenoise.utils.image_tensor import (
     ReferenceSizing, cover_crop, resize_to_short_edge)
 from thenoise.utils.safetensors import Header
 from thenoise.vae import load_h3_audio_vae, load_h3_video_family_vae
-from thenoise.vae.h3 import CLIP_LENGTH, TemporalPlan, snap_frames
+from thenoise.vae.h3 import (CLIP_LENGTH, TIME_RATIO, TemporalPlan,
+                             snap_frames)
+from thenoise.video.chain import ChainState, CycleCarryPlan
 from thenoise.video.spec import ResolvedVideo, VideoSpec
 
 if TYPE_CHECKING:  # pragma: no cover - only for annotations
@@ -76,6 +80,26 @@ CANVAS_MULTIPLE = 32
 #: The area the release was trained at (1344×768 at 24 fps). Bigger works — the rope
 #: normalizes by area, so the lattice does not break — but it is off distribution.
 TRAINING_AREA = 768 * 1344
+
+#: The head a continuation locks by default, in latent frames: the window the
+#: ecosystem calls nearly seamless. A starting value to watch, not a trained one.
+CARRY_HEAD_T = 7
+
+#: The carried sound window in audio latents, deliberately shorter than the head:
+#: longer windows hold the sound closer at one join and return it duller at the
+#: next.
+CARRY_SOUND_T = 30
+
+
+class H3Carry(NamedTuple):
+    """What a parent leaves its continuation: the picture tail as the sampler left
+    it, to be the new clip's conditioned head, and the sound tail that will be
+    heard reaching back to the join. Latent frames of the parent's own canvas;
+    neither round-trips a codec.
+    """
+
+    video: torch.Tensor
+    audio: Optional[torch.Tensor] = None
 
 
 @dataclass
@@ -274,6 +298,58 @@ class H3VideoModel(VideoModel):
             resolved, frame_count=snap_frames(resolved.frame_count,
                                               upward=resolved.explicit_frames))
 
+    def carry_plan(self):
+        """The masked route exists and is trained: conditioned rows inside the clip's
+        own spans, read at the conditioned timestep, are the architecture's native
+        way to hold finished frames. The window is the decode plan's: whole
+        latent frames of a five-frame, seventeen-pixel cycle, and a tail one
+        cycle from the end — the last cycle is where the model winds motion down.
+        """
+        return CycleCarryPlan(temporal=TIME_RATIO, default_head=CARRY_HEAD_T,
+                              tail_drop=CLIP_LENGTH, sound_rescale=FRAME_RESCALE,
+                              default_sound_t=CARRY_SOUND_T,
+                              schedule=FRAME_PER_TOKEN)
+
+    def carry_condition(self, state: ChainState, head_t: int, sound_t: int,
+                        total_t: int) -> H3Carry:
+        """The parent's tails, cut to what this clip will lock and what it will hear.
+
+        The picture tail is the last ``head_t`` latent frames *before the wind-down*
+        the parent recorded — never its final frames, which were made to end a clip.
+        The sound tail is the same moment found on the audio grid: the wind-down in
+        pixels, re-timed at the clip's own rate, and the grid rounds it to a whole
+        audio latent, which is the ~8 ms per link the research names and no window
+        placement removes.
+        """
+        plan = self.carry_plan()
+        drop_t = plan.latents_for(state.tail_drop) if state.tail_drop else 0
+        end = state.latents.shape[2] - drop_t
+        if end < head_t:
+            raise ValueError(
+                f"continues a clip whose usable {end} latent frames — "
+                f"{state.latents.shape[2]} less the recorded {drop_t}-frame "
+                f"wind-down — cannot give a {head_t}-frame head")
+        video = state.latents[:, :, end - head_t:end]
+        audio = None
+        if sound_t:
+            if state.audio is None:
+                raise ValueError("this hand-off carries no sound: carry_sound"
+                                 " continues nothing")
+            end_rows = min(
+                state.audio.shape[-1],
+                round((state.frames - state.tail_drop) / state.fps
+                      * self.audio_vae.latents_per_second))
+            if end_rows < sound_t:
+                raise ValueError(
+                    f"the parent leaves {end_rows} usable audio latents, fewer"
+                    f" than the {sound_t} the window asks for")
+            audio = state.audio[..., end_rows - sound_t:end_rows]
+        # Coarse-to-fine resamples the canvas, and a carried head is a promise of
+        # exact latents: the run stays dense from the moment a carry is read.
+        self._carrying = True
+        return H3Carry(video=video.contiguous(),
+                       audio=None if audio is None else audio.contiguous())
+
     def fit_references(self, images: Sequence["Image.Image"],
                        target: Tuple[int, int]) -> List["Image.Image"]:
         """Cover-crop, both frames alike.
@@ -405,14 +481,34 @@ class H3VideoModel(VideoModel):
         anchored at or with none, and each carrying a picture, a sound, or the two of them
         as one condition.
         """
-        keyframes = _as_list(ref)
-        if (keyframes or conditions) and ref_method != "index_timestep_zero":
+        arrivals = _as_list(ref)
+        carry = next((one for one in arrivals if isinstance(one, H3Carry)), None)
+        keyframes = [one for one in arrivals if not isinstance(one, H3Carry)]
+        if ((keyframes or conditions or carry is not None)
+                and ref_method != "index_timestep_zero"):
             raise ValueError(
                 "H3 video reads a condition at the conditioned timestep and never "
                 f"denoises it; '{ref_method}' describes overwriting a frame of the clip"
             )
         dev = torch.device(self.device)
         streams = self._streams(params)
+        carry_shape = None
+        if carry is not None:
+            if (carry.video.shape[2] > streams.video[1]
+                    or tuple(carry.video.shape[3:]) != tuple(streams.video[2:])):
+                raise ValueError(
+                    f"the carried head is {tuple(carry.video.shape[2:])} latents and"
+                    f" this clip samples {tuple(streams.video[1:])}: a chain keeps"
+                    " its canvas")
+            head_t = carry.video.shape[2]
+            carry_shape = CarryShape(latent_t=head_t,
+                                     audio_t=0 if carry.audio is None
+                                     else carry.audio.shape[-1])
+            # The head enters as the clip's own first frames, exact: the solver
+            # will never be handed a velocity for them.
+            video_part, sound_part = streams.split(latents)
+            video_part[:, :, :head_t] = carry.video.to(dev)
+            latents = streams.join(video_part, sound_part)
         # A keyframe is a frame of the clip itself: the first opens it, the last closes it,
         # and a lone one is the opening frame.
         pinned = [Keyframe(index) for index in [0, params.frames - 1][:len(keyframes)]]
@@ -459,9 +555,12 @@ class H3VideoModel(VideoModel):
         self._shift = float(self.ladder_shift(params))
         self._seed = params.seed
         self._conditions = conditions
+        self._carry_shape = carry_shape
         self._keyframes = [one.to(dev, self.dtype) for one in [*video_rows, *ahead_video]]
-        self._condition_audio = [one.to(dev, self.dtype)
-                                 for one in [*sound_rows, *ahead_sound]]
+        sounds = [*sound_rows, *ahead_sound]
+        if carry is not None and carry.audio is not None:
+            sounds.append(carry.audio)
+        self._condition_audio = [one.to(dev, self.dtype) for one in sounds]
         # A coarse-to-fine move rebuilds from these originals, never from a
         # previous resample.
         self._c2s_refs = self._keyframes
@@ -470,11 +569,13 @@ class H3VideoModel(VideoModel):
                                  None if cond.null is None else cond.null.shape[1])
         self._c2s_full_grid = tuple(streams.video[1:])
         self._layout = Layout.av(cond.cond.shape[1], *streams.video[1:],
-                                 audio_t=streams.audio[2], keyframes=pinned, refs=ahead)
+                                 audio_t=streams.audio[2], keyframes=pinned, refs=ahead,
+                                 carry=carry_shape)
         self._null_layout = (
             None if cond.null is None
             else Layout.av(cond.null.shape[1], *streams.video[1:],
-                           audio_t=streams.audio[2], keyframes=pinned, refs=ahead)
+                           audio_t=streams.audio[2], keyframes=pinned, refs=ahead,
+                           carry=carry_shape)
         )
         self.dit.pe_embedder.clear()
         self.dit.prepare_rope(self._layout, self.dtype)
@@ -504,6 +605,10 @@ class H3VideoModel(VideoModel):
         the pixels the request pinned. A reference is looked at whatever its size, so it
         rides through on its own grid.
         """
+        if getattr(self, "_carry_shape", None) is not None:
+            raise ValueError(
+                "a continuation carries the parent's exact latents; the cleaning"
+                " pass resamples what it cleans")
         super().enter_refine(latents, cond, params, frames)
         keyframes = [self._encode_pinned(one, params) for one in frames]
         return self.prepare_latent(latents, cond, params, ref=keyframes or None,
@@ -569,6 +674,15 @@ class H3VideoModel(VideoModel):
             sample_sigmas=self._sample_sigmas, rope=rope,
             dense=self._c2s_coarse,
         )
+        carry_shape = getattr(self, "_carry_shape", None)
+        if carry_shape is not None and carry_shape.latent_t:
+            # The trunk answered for the denoised frames only; the locked head
+            # travels the solver's steps on a velocity of exactly nothing.
+            video_velocity = torch.cat(
+                [video_velocity.new_zeros((*video_velocity.shape[:2],
+                                           carry_shape.latent_t,
+                                           *video_velocity.shape[3:])),
+                 video_velocity], dim=2)
         if refining:
             return streams.join(video_velocity.float(), torch.zeros_like(carried))
         # The audio's velocity comes back in its own variable; the pack carries a scaled
@@ -581,8 +695,20 @@ class H3VideoModel(VideoModel):
         self.dit.pe_embedder.clear()
         return latents
 
+    def chain_streams(self, latents: torch.Tensor):
+        """Picture and sound as the pack left them: the next link cuts its own
+        windows out of both, and neither has met a codec."""
+        video, sound = self._streams_.split(latents)
+        return video, sound
+
     # ------------------------------------------------------------ coarse phase
-    def c2s_support(self) -> C2SSupport:
+    def c2s_support(self) -> Optional[C2SSupport]:
+        # ``getattr`` because the suite reads this support off the class with no
+        # run standing; the carry flag is run state.
+        if getattr(self, "_carrying", False):
+            # A carried head is a promise of exact latents and the coarse move
+            # resamples the canvas; a chain run earns its keep from the join.
+            return None
         # Fitted on a 100-clip corpus with scripts/c2s_fit_spectrum.py
         # --model h3_video. The frame axis is locked: the temporal spectrum is
         # near-white and the sound has no coarse form. Pinned keyframes ride
@@ -683,6 +809,8 @@ class H3VideoModel(VideoModel):
         self._conditions: Sequence[Condition] = ()
         self._keyframes: List[torch.Tensor] = []
         self._condition_audio: List[torch.Tensor] = []
+        self._carry_shape: Optional[CarryShape] = None
+        self._carrying = False
         self._c2s_refs: List[torch.Tensor] = []
         self._c2s_pinned_videos = 0
         self._c2s_coarse = False

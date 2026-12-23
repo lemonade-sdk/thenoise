@@ -616,3 +616,159 @@ def test_a_second_transformer_is_refused_even_beside_a_component():
     with pytest.raises(ValueError, match="one DiT checkpoint"):
         H3VideoModel.validate_paths({"": header_of(av_state()), "low": header_of(av_state()),
                                      "audio_vae": header_of(["decoder"])})
+
+
+# --- continuing a clip ---------------------------------------------------------
+
+
+def _parent_state(model, frames=56, fps=24, *, with_sound=True, tail_drop=17):
+    """A hand-off for a clip the tiny codecs can still describe: full latent, sound
+    long enough for a window behind the wind-down, the drop recorded."""
+    from thenoise.video.chain import ChainState
+
+    streams = model._streams(_params(frames=frames))
+    video = torch.randn(1, *streams.video)
+    audio = (torch.randn(1, streams.audio[0], streams.audio[1], 80)
+             if with_sound else None)
+    return ChainState(latents=video, audio=audio, model="h3video",
+                      width=SIDE, height=SIDE, frames=frames, fps=fps,
+                      seed=1, tail_drop=tail_drop)
+
+
+def test_the_plan_carries_whole_cycles_and_the_whole_wind_down(model):
+    from thenoise.dit.h3.layout import (FRAME_PER_TOKEN, FRAME_RESCALE,
+                                        pixel_frames)
+    from thenoise.vae.h3 import CLIP_LENGTH
+
+    plan = model.carry_plan()
+    assert plan.schedule == FRAME_PER_TOKEN
+    assert plan.tail_drop == CLIP_LENGTH
+    assert plan.sound_rescale == FRAME_RESCALE
+    # the wind-down is exactly one cycle: slice boundaries stay on the ladder
+    assert plan.latents_for(plan.tail_drop) == len(FRAME_PER_TOKEN)
+    # the head reaches past one cycle — its far edge is where the last cycle began
+    assert plan.head_pixels(plan.default_head) > CLIP_LENGTH
+    assert (pixel_frames(plan.default_head) - plan.tail_drop
+            == pixel_frames(plan.default_head - len(FRAME_PER_TOKEN)))
+    # the sound window is shorter than the head it ends with
+    assert (plan.default_sound_t / FRAME_RESCALE
+            < plan.head_pixels(plan.default_head))
+
+
+def test_the_carry_cuts_before_the_wind_down(model):
+    from thenoise.dit.h3.layout import FRAME_RESCALE
+
+    state = _parent_state(model)
+    carry = model.carry_condition(state, head_t=3, sound_t=30, total_t=12)
+    end = state.latents.shape[2] - 5  # one cycle of recorded wind-down
+    torch.testing.assert_close(carry.video, state.latents[:, :, end - 3:end])
+    a_end = round((state.frames - state.tail_drop) / state.fps
+                  * model.audio_vae.latents_per_second)
+    # the same moment found on the audio grid, window reaching back to it
+    assert 30 * FRAME_RESCALE == 50.0  # rows back: px the window covers
+    torch.testing.assert_close(carry.audio, state.audio[..., a_end - 30:a_end])
+
+
+def test_a_parent_too_short_for_the_head_or_the_ear_is_refused(model):
+    short = _parent_state(model, frames=22)  # 7 latents, 2 after the wind-down
+    with pytest.raises(ValueError, match="cannot give a 3-frame head"):
+        model.carry_condition(short, head_t=3, sound_t=0, total_t=7)
+    silent = _parent_state(model, with_sound=False)
+    with pytest.raises(ValueError, match="no sound"):
+        model.carry_condition(silent, head_t=3, sound_t=10, total_t=12)
+
+
+def test_the_head_is_the_clips_own_first_frames_packed_inside(model):
+    from thenoise.dit.h3.layout import (FRAME_RESCALE, Layout, pixel_frames)
+
+    state = _parent_state(model)
+    carry = model.carry_condition(state, head_t=3, sound_t=8, total_t=12)
+    params = _params(frames=39)
+    prepared = _prepare(model, params, refs=[carry])
+    layout = model._layout
+    kinds = [kind for _start, _stop, kind in layout.segments]
+    assert "cond" in kinds and "cond_audio" in kinds
+
+    streams = model._streams(params)
+    rows = (streams.video[2] // 2) * (streams.video[3] // 2)
+    # the denoised span runs short of the clip by exactly the head
+    assert layout.video_span[1] - layout.video_span[0] == (12 - 3) * rows
+    # and the head rows carry the target's own opening coordinates: plain packing,
+    # same shape, first three frames
+    plain = Layout.av(TEXT, 12, streams.video[2], streams.video[3],
+                      audio_t=streams.audio[2])
+    cond_start = next(start for start, _stop, kind in layout.segments
+                      if kind == "cond")
+    plain_video = plain.video_span[0]
+    torch.testing.assert_close(
+        layout.position_ids[cond_start:cond_start + 3 * rows],
+        plain.position_ids[plain_video:plain_video + 3 * rows])
+
+    # the sound window ends where the head ends: last row one rope unit before
+    ca = next((start, stop) for start, stop, kind in layout.segments
+              if kind == "cond_audio")
+    times = layout.position_ids[ca[0]:ca[1], 0]
+    expected = (TEXT + pixel_frames(3) * FRAME_RESCALE - 8
+                + torch.arange(8, dtype=torch.float64))
+    torch.testing.assert_close(times, expected.repeat(2))
+
+    # the head latents stand in the clip's opening, exact
+    video, _sound = streams.split(prepared)
+    torch.testing.assert_close(video[:, :, :3], carry.video)
+
+
+def test_the_locked_frames_travel_on_a_velocity_of_nothing(model):
+    state = _parent_state(model)
+    carry = model.carry_condition(state, head_t=3, sound_t=8, total_t=12)
+    params = _params(frames=39)
+    cond = _conditioning()
+    latents = model.prepare_latent(model.init_latents(params), cond, params,
+                                   ref=[carry], ref_method="index_timestep_zero")
+    model.begin_sampling(model.schedule(params))
+    step = model.schedule(params)[0]
+    answer = model.denoise_step(latents, torch.tensor(step.t), cond, 1.0, 0)
+    streams = model._streams(params)
+    video_velocity, audio_velocity = streams.split(answer.float())
+    assert video_velocity[:, :, :3].eq(0).all()
+    assert video_velocity[:, :, 3:].abs().sum() > 0
+    # the sound regenerates everywhere: the window conditions, it does not lock
+    assert audio_velocity.abs().sum() > 0
+
+
+def test_the_hand_off_leaves_with_both_streams(model):
+    from thenoise.video.chain import ChainState, dump_chain, load_chain
+
+    model._reset_run()
+    state = _parent_state(model)
+    carry = model.carry_condition(state, head_t=3, sound_t=8, total_t=12)
+    params = _params(frames=39)
+    latents = model.prepare_latent(model.init_latents(params), _conditioning(),
+                                   params, ref=[carry],
+                                   ref_method="index_timestep_zero")
+    clip, sound = model.chain_streams(latents)
+    streams = model._streams(params)
+    assert tuple(clip.shape) == (1, *streams.video)
+    assert tuple(sound.shape) == (1, *streams.audio)
+    hand_off = load_chain(dump_chain(ChainState(
+        latents=clip, audio=sound, model="h3video", width=SIDE, height=SIDE,
+        frames=39, fps=24, tail_drop=17, role="mid")))
+    # the head rides on down the chain too: the child takes the tail, and the
+    # tail of a link that was continued still says what it was continuing from
+    torch.testing.assert_close(hand_off.latents[:, :, :3], carry.video)
+    torch.testing.assert_close(hand_off.audio, sound)
+
+
+def test_a_chain_run_stays_dense_and_out_of_the_cleaning_pass(model):
+    model._reset_run()
+    state = _parent_state(model)
+    assert model.c2s_support() is not None  # plain runs still get the coarse move
+    model.carry_condition(state, head_t=3, sound_t=0, total_t=12)
+    assert model.c2s_support() is None  # the carry is read: the canvas stays whole
+    params = _params(frames=39)
+    carry = model.carry_condition(state, head_t=3, sound_t=0, total_t=12)
+    latents = model.prepare_latent(model.init_latents(params), _conditioning(),
+                                   params, ref=[carry],
+                                   ref_method="index_timestep_zero")
+    with pytest.raises(ValueError, match="resamples"):
+        model.enter_refine(latents, _conditioning(), params)
+    model._reset_run()

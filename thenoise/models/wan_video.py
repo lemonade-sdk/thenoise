@@ -17,7 +17,7 @@ from thenoise.dit.wan_video.model import (
     Wan22Params,
     detect_params,
 )
-from thenoise.video.chain import CarryPlan
+from thenoise.video.chain import CarryPlan, ChainState
 from thenoise.dit.wan_video.sparse import wan_plan, window_sigmas
 from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
@@ -421,8 +421,8 @@ class Wan22Model(VideoModel):
             return None
         return CarryPlan(temporal=self.vae.temporal_compression, default_head=2)
 
-    def carry_condition(self, tail: torch.Tensor, anchor: Optional[torch.Tensor],
-                        total_t: int, head_t: int) -> ClipReference:
+    def carry_condition(self, state: ChainState, head_t: int, sound_t: int,
+                        total_t: int) -> ClipReference:
         """The SVI layout in the concatenating channels: latent frame 0 is the
         chain's anchor and the only frame the mask marks given; frames 1 to
         ``head_t - 1`` are the parent's tail exactly as the sampler left it, raw,
@@ -430,11 +430,13 @@ class Wan22Model(VideoModel):
         as a promise; the rest is zero. The noise stays pure: nothing is pinned.
 
         Never a re-encode: the motion latents go into the VAE zero times, and the
-        anchor went in once, at the chain's first request.
+        anchor went in once, at the chain's first request. There is no sound slot
+        to fill: the plan refuses a sound window before this is ever asked.
         """
         plan = self.carry_plan()
         if plan is None:
-            return super().carry_condition(tail, anchor, total_t, head_t)
+            return super().carry_condition(state, head_t, sound_t, total_t)
+        tail, anchor = state.latents, state.anchor
         if anchor is None:
             raise ValueError("this hand-off carries no anchor frame: the chain"
                              " continues nothing")

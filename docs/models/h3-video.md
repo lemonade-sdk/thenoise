@@ -119,6 +119,42 @@ its own ahead of the clip, the canvas capping only its area. A keyframe is diffe
 reference's aspect sizes the run. Every other video model refuses references outright;
 `GET /health` says whether the loaded one answers `ref2v`.
 
+### Continuing a clip
+
+H3 holds a carried head the way the architecture was trained to hold conditioned
+rows — nothing extra to load — and it is the one model whose chains carry **sound**
+as well as picture. Play the roles (`--chain first`, then `mid`, ending `last`;
+[continuation](../api.md#continuing-a-clip)): the first clip is a normal render that
+leaves a hand-off, and every later one reads it with `--continue-from` instead of
+sending pictures.
+
+The continuation packs the head *inside* the clip's own spans: the head's latent
+frames are the clip's first frames, labelled conditioned and never denoised —
+copied, not redrawn — and their rope coordinates are the ones the clip would have
+had anyway. The sound is a window that **ends at the join** and reaches backwards,
+placed on this clip's own timeline: the model hears the parent's audio leading in
+and regenerates from it, which is why the soundtrack keeps its groove across the
+seam instead of covering it again. Defaults: a head of seven latent frames, a
+sound window of thirty audio latents, and every link that hands the chain on gives
+up its last frame cycle (seventeen frames) at delivery — the model winds motion
+down there, and the next link continues from before it. `--carry-frames` and
+`--carry-sound` say otherwise; the windows snap up to whole latent frames and
+whole audio latents, and the canvas and tempo belong to the chain.
+
+```bash
+./thenoise.sh video --recipe H3-Video-INT8 \
+  --prompt "a courier bike pulling up at a neon-lit gate" \
+  --chain first --out gate1.mp4
+./thenoise.sh video --recipe H3-Video-INT8 \
+  --continue-from gate1.chain.safetensors --chain last \
+  --prompt "the gate rolls open and the rider rolls in" --out gate2.mp4
+```
+
+Chain runs skip the coarse-to-fine move and refuse the cleaning pass: both
+resample latents, and the head is a promise of exact ones. A hard handover can pop
+on noisy sound (water, wind) — there is no release knob yet; ask for less
+`--carry-sound` and see, or take the join at a natural transition.
+
 ### Turbo LoRAs
 
 Both 768p turbos fetched above — 4-step v1.3 and 8-step v1.1 — are distilled at
