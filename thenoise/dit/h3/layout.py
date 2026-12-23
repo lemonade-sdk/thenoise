@@ -132,9 +132,12 @@ def pixel_frames(latent_t: int) -> int:
     return sum(FRAME_PER_TOKEN[k % len(FRAME_PER_TOKEN)] for k in range(latent_t))
 
 
-def time_spans(latent_t: int) -> List[float]:
-    """How far each latent frame advances the time axis, in rope units."""
-    return [FRAME_RESCALE * FRAME_PER_TOKEN[k % len(FRAME_PER_TOKEN)]
+def time_spans(latent_t: int, phase: int = 0) -> List[float]:
+    """How far each latent frame advances the time axis, in rope units. ``phase``
+    is where in the decode cycle the walk starts: a span of a longer clip's
+    timeline continues that cycle rather than opening a new one.
+    """
+    return [FRAME_RESCALE * FRAME_PER_TOKEN[(phase + k) % len(FRAME_PER_TOKEN)]
             for k in range(latent_t)]
 
 
@@ -146,9 +149,10 @@ def _frame_rows(frame: torch.Tensor, t: float) -> torch.Tensor:
     return grid
 
 
-def _video_grid(latent_t: int, frame: torch.Tensor, origin: float) -> torch.Tensor:
+def _video_grid(latent_t: int, frame: torch.Tensor, origin: float,
+                phase: int = 0) -> torch.Tensor:
     """Every frame's rows, the time axis advancing by each frame's own span."""
-    spans = torch.tensor(time_spans(latent_t), dtype=torch.float64)
+    spans = torch.tensor(time_spans(latent_t, phase), dtype=torch.float64)
     t = origin + torch.cat([torch.zeros(1, dtype=torch.float64), spans[:-1].cumsum(0)])
     grid = torch.empty(latent_t, frame.shape[0], 3, dtype=torch.float64)
     grid[:, :, 0] = t[:, None]
@@ -325,10 +329,12 @@ class Layout:
 
         if audio_t:
             packing.add("audio", audio_t * 2, _audio_grid(audio_t, origin, w_low, w_high))
-        # The denoised video span starts where the head ends, on the head's own walk.
+        # The denoised video span starts where the head ends, on the head's own walk:
+        # the cycle does not restart at the join, or every frame after it is
+        # mis-stated by a drifting slice of the decode schedule.
         packing.add("video", (latent_t - head_t) * frame.shape[0],
                     _video_grid(latent_t - head_t, frame,
-                                origin + sum(time_spans(head_t))))
+                                origin + sum(time_spans(head_t)), phase=head_t))
         return cls(text_len, (latent_t, latent_h, latent_w), packing)
 
     def timesteps(self, video: float, audio: Optional[float] = None) -> Timesteps:

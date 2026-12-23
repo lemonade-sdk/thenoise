@@ -703,6 +703,11 @@ def test_the_head_is_the_clips_own_first_frames_packed_inside(model):
     torch.testing.assert_close(
         layout.position_ids[cond_start:cond_start + 3 * rows],
         plain.position_ids[plain_video:plain_video + 3 * rows])
+    # ... and the rest of the clip walks the same clock: the cycle does not
+    # restart at the join
+    rest = layout.position_ids[layout.video_span[0]:layout.video_span[1], 0]
+    torch.testing.assert_close(
+        rest, plain.position_ids[plain_video + 3 * rows:plain_video + 12 * rows, 0])
 
     # the sound window ends where the head ends: last row one rope unit before
     ca = next((start, stop) for start, stop, kind in layout.segments
