@@ -14,15 +14,27 @@ from thenoise.utils import device
 from conftest import int8_qt, int8_realistic_pair
 
 IN, OUT = 256, 32
+NO_VNNI = {"architecture": "x86_64", "avx512_vnni": False}
 
 
 @pytest.fixture
-def no_vnni(monkeypatch):
+def cpu_reports(monkeypatch):
+    """Set what torch says about the processor; ``None`` is a torch without the helper."""
+    def report(capabilities):
+        if capabilities is None:
+            monkeypatch.delattr(torch.cpu, "get_capabilities")
+        else:
+            monkeypatch.setattr(torch.cpu, "get_capabilities", lambda: capabilities)
+        device.cpu_has_vnni.cache_clear()
+
+    yield report
+    device.cpu_has_vnni.cache_clear()
+
+
+@pytest.fixture
+def no_vnni(monkeypatch, cpu_reports):
     """A processor that reports no VNNI, and an INT8 matrix product that must stay unused."""
-    monkeypatch.setattr(torch.cpu, "get_capabilities", lambda: {"architecture": "x86_64", "avx512_vnni": False})
-    clear = getattr(device.cpu_has_vnni, "cache_clear", None) if hasattr(device, "cpu_has_vnni") else None
-    if clear:
-        clear()
+    cpu_reports(NO_VNNI)
 
     def forbidden(*args, **kwargs):
         raise AssertionError("torch._int_mm used on a processor without VNNI")
@@ -30,9 +42,6 @@ def no_vnni(monkeypatch):
     monkeypatch.setattr(torch, "_int_mm", forbidden)
     if hasattr(torch, "int8_mm"):
         monkeypatch.setattr(torch, "int8_mm", forbidden)
-    yield
-    if clear:
-        clear()
 
 
 def _layer(convrot: bool, bias: bool) -> QuantizedLinear:
@@ -60,42 +69,17 @@ def test_no_vnni_runs_the_product_in_float32(no_vnni, convrot, bias):
     assert (out.float() - reference).abs().max() <= reference.abs().max() * 2 ** -7
 
 
-def test_vnni_keeps_the_int8_product(monkeypatch):
-    monkeypatch.setattr(torch.cpu, "get_capabilities", lambda: {"architecture": "x86_64", "avx512_vnni": True})
-    if hasattr(device.cpu_has_vnni, "cache_clear"):
-        device.cpu_has_vnni.cache_clear()
-    try:
-        assert not device.int8_float32_preferred(torch.device("cpu"))
-    finally:
-        device.cpu_has_vnni.cache_clear()
-
-
-def test_a_missing_torch_helper_keeps_the_present_path(monkeypatch):
-    monkeypatch.delattr(torch.cpu, "get_capabilities")
-    device.cpu_has_vnni.cache_clear()
-    try:
-        assert not device.int8_float32_preferred(torch.device("cpu"))
-    finally:
-        device.cpu_has_vnni.cache_clear()
-
-
-def test_another_architecture_keeps_the_present_path(monkeypatch):
-    monkeypatch.setattr(torch.cpu, "get_capabilities", lambda: {"architecture": "aarch64", "neon": True})
-    device.cpu_has_vnni.cache_clear()
-    try:
-        assert not device.int8_float32_preferred(torch.device("cpu"))
-    finally:
-        device.cpu_has_vnni.cache_clear()
-
-
-def test_a_graphics_card_never_takes_the_processor_path(monkeypatch):
-    monkeypatch.setattr(torch.cpu, "get_capabilities", lambda: {"architecture": "x86_64", "avx512_vnni": False})
-    device.cpu_has_vnni.cache_clear()
-    try:
-        assert not device.int8_float32_preferred(torch.device("cuda:0"))
-        assert not device.int8_float32_preferred(torch.device("meta"))
-    finally:
-        device.cpu_has_vnni.cache_clear()
+@pytest.mark.parametrize("capabilities, where, preferred", [
+    (NO_VNNI, "cpu", True),
+    ({"architecture": "x86_64", "avx512_vnni": True}, "cpu", False),
+    ({"architecture": "aarch64", "neon": True}, "cpu", False),   # torch does not say: the present path
+    (None, "cpu", False),                                        # a torch without the helper
+    (NO_VNNI, "cuda:0", False),                                  # a graphics card never takes this path
+    (NO_VNNI, "meta", False),
+])
+def test_float32_only_on_a_processor_without_vnni(cpu_reports, capabilities, where, preferred):
+    cpu_reports(capabilities)
+    assert device.int8_float32_preferred(torch.device(where)) is preferred
 
 
 # --- ConvRot weights: rotate the input, do not un-rotate the weight ---------------------
@@ -142,14 +126,3 @@ def test_autocast_does_not_round_the_product(no_vnni, convrot):
 
     assert out.dtype == torch.float32
     assert (out - ref).abs().max() <= ref.abs().max() * 1e-5
-
-
-@pytest.mark.parametrize("convrot", [True, False])
-@pytest.mark.parametrize("bias", [True, False])
-def test_it_agrees_with_the_old_path_within_bf16_rounding(no_vnni, convrot, bias):
-    layer = _layer(convrot, bias)
-    x = torch.randn(7, IN, dtype=torch.bfloat16)
-    old = F.linear(x.float(), layer.weight.dequantize().float(), layer.bias.float() if bias else None)
-    new = layer(x).float()
-    # The old path rounds the un-rotated weight to bf16 (2**-8 relative per value).
-    assert (new - old).abs().max() <= old.abs().max() * 2 ** -6
