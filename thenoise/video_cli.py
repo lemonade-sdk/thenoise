@@ -84,10 +84,15 @@ def run_video(args) -> None:
             references=[Guide(media=read_media(path, "video", "--reference"),
                               frame=frame)
                         for path, frame in map(one_reference, args.reference)],
-            continuation=Continuation(
-                from_=continue_from,
-                role=None if args.chain in (None, "single") else args.chain,
-                frames=args.carry_frames, sound=args.carry_sound),
+            continuation=(None if not (continue_from or args.carry_frames
+                                       or args.carry_sound
+                                       or (args.chain and args.chain != "single"))
+                          else Continuation(
+                              from_=continue_from,
+                              role=None if args.chain in (None, "single")
+                              else args.chain,
+                              frames=args.carry_frames,
+                              sound=args.carry_sound)),
             lora_specs=_lora_specs(args),
         )
     except ValidationError as e:

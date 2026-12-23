@@ -461,6 +461,29 @@ def test_video_wires_paths_frames_and_lora_roles(video_runtime, tmp_path):
     assert rendered["output"].read_bytes() == b"mp4"
 
 
+def test_a_plain_video_cli_render_continues_nothing(video_runtime, tmp_path):
+    # an unset continuation infers "first" inside its own object, so the CLI
+    # must not hand it an empty one: a plain render stays plain and writes no
+    # hand-off
+    run_video(_parse(["video", *VIDEO_PATHS, "--prompt", "fox",
+                      "--out", str(tmp_path / "fox")]))
+    assert video_runtime[0].pipeline.spec.chain_role == "single"
+    assert not list(tmp_path.glob("*.chain.safetensors"))
+
+
+def test_video_cli_chain_flags_reach_the_continuation(video_runtime, tmp_path):
+    hand_off = tmp_path / "a.chain.safetensors"
+    hand_off.write_bytes(b"hand-off bytes")
+    run_video(_parse(["video", *VIDEO_PATHS, "--prompt", "fox",
+                      "--continue-from", str(hand_off), "--out",
+                      str(tmp_path / "b")]))
+    spec = video_runtime[0].pipeline.spec
+    assert (spec.chain_role, spec.carrying) == ("mid", True)
+    run_video(_parse(["video", *VIDEO_PATHS, "--prompt", "fox", "--chain",
+                      "first", "--out", str(tmp_path / "c")]))
+    assert video_runtime[1].pipeline.spec.chain_role == "first"
+
+
 def test_video_takes_its_container_from_the_name_it_was_given(video_runtime, tmp_path):
     run_video(_parse(["video", *VIDEO_PATHS, "--prompt", "x",
                       "--out", str(tmp_path / "fox.webm")]))
