@@ -225,8 +225,8 @@ class VideoPipelineController:
             # keyframes, then references.
             ref: tuple[list, list] = ([], [])
             if spec.carry is not None:
-                # The head is a slice of the parent's latent under a given-frames
-                # mask: no codec, no stage, and no cache slot worth a slice.
+                # The head is the parent's tail as known state: a tensor built on
+                # the spot, no codec and no cache slot worth a slice.
                 ref = ([model.carry_condition(
                             spec.carry.latents,
                             model.carry_plan().clip_latent_frames(spec.frame_count),

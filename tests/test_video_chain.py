@@ -22,8 +22,8 @@ from thenoise.video.chain import CarryPlan, ChainState, dump_chain, load_chain
 from thenoise.video.controller import VideoPipelineController
 from thenoise.video.spec import VideoSpec
 
-# one latent frame of its own, then four per frame after it
-FRAMES_PER_CHUNK = (1, 4, 4)
+# a causal codec's ladder: latent frame 0 is one pixel frame, each later one four
+FIRST_FRAME, FRAMES_PER_LATE = 1, 4
 
 
 # ------------------------------------------------------------- the container
@@ -125,18 +125,19 @@ def _fake_wan(tmp_path, monkeypatch, *, channels: int, spatial: int,
 
         def encode_pixels_to_latents(self, pixels):
             calls.append("vae_encode")
-            frames = max(1, (pixels.shape[2] - 1) // 4 + 1) if pixels.shape[2] > 1 else 1
+            frames = 1 + max(0, (pixels.shape[2] - 1)) // 4
             return torch.zeros(pixels.shape[0], self.z_dim, frames,
                                pixels.shape[-2] // self.spatial_compression,
                                pixels.shape[-1] // self.spatial_compression)
 
         def decode_to_pixel_frames(self, z):
             calls.append("vae_decode")
+            s = self.spatial_compression
             try:
                 for i in range(z.shape[2]):
-                    yield torch.zeros(z.shape[0], 3, FRAMES_PER_CHUNK[i],
-                                      z.shape[3] * self.spatial_compression,
-                                      z.shape[4] * self.spatial_compression)
+                    n = FIRST_FRAME if i == 0 else 4
+                    yield torch.zeros(z.shape[0], 3, n,
+                                      z.shape[3] * s, z.shape[4] * s)
             finally:
                 self.clear_cache()
 
@@ -240,8 +241,7 @@ def test_a_render_leaves_no_hand_off_unless_asked(i2v_video, tmp_path):
         assert not (tmp_path / f"{name}.chain.safetensors").exists()
 
 
-def test_a_link_continues_the_parents_tail_without_touching_pixels(
-        i2v_video, tmp_path):
+def test_a_link_continues_the_parents_tail(i2v_video, tmp_path):
     _video, controller, calls, muxed = i2v_video
     controller.render(controller.resolve(_request(image=_red(), chain="on")),
                       Cancellation(), _idle, tmp_path / "one.mp4")
@@ -254,7 +254,8 @@ def test_a_link_continues_the_parents_tail_without_touching_pixels(
     assert (spec.width, spec.height) == (parent.width, parent.height)
     controller.render(spec, Cancellation(), _idle, tmp_path / "two.mp4")
 
-    assert "vae_encode" not in calls  # the head entered as latents, full stop
+    # the head entered as state, no codec in sight
+    assert "vae_encode" not in calls
     # The mux receives the delivered length: the head decoded, warmed the codec,
     # and was cut.
     assert muxed[-1] == (4, "carry", 4, 2)
@@ -282,16 +283,19 @@ def test_the_head_rides_the_expert_boundary(i2v_video, tmp_path):
 
 # ------------------------------------------------------------- carry geometry
 
-def test_the_head_is_the_parents_tail_under_a_given_window(i2v_video):
+def test_the_head_is_pinned_state_not_a_given_reference(i2v_video):
     video, *_ = i2v_video
     tail = torch.arange(16 * 4 * 2 * 3, dtype=torch.float32).reshape(1, 16, 4, 2, 3)
-    condition = video.carry_condition(tail, total_t=5, head_t=3)
+    clip = video.carry_condition(tail, total_t=5, head_t=3)
 
-    assert condition.shape == (1, 20, 5, 2, 3)
-    mask, clip = condition[:, :4], condition[:, 4:]
-    assert mask[:, :, :3].eq(1).all() and mask[:, :, 3:].eq(0).all()
-    torch.testing.assert_close(clip[:, :, :3], tail[:, :, -3:])
-    assert clip[:, :, 3:].eq(0).all()
+    # the concatenating channels carry nothing: no frame of this clip is "given"
+    assert clip.channels is not None and clip.channels.eq(0).all()
+    assert clip.channels.shape == (1, 20, 5, 2, 3)
+    # the tail is state instead: re-injected, its tokens at timestep zero
+    torch.testing.assert_close(clip.first_frame, tail[:, :, -3:])
+    mask = clip.timestep_mask
+    assert mask.shape == (1, 5 * 2)  # patch (1, 2, 2): two tokens per latent frame
+    assert mask[0, :3 * 2].eq(0).all() and mask[0, 3 * 2:].eq(1).all()
 
 
 def test_a_head_with_no_room_to_grow_is_refused(i2v_video):

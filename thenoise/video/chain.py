@@ -1,8 +1,10 @@
 """The chain hand-off: what one clip leaves for the clip that continues it.
 
-A continuation link reads its parent's sampled latent — bit-exactly, never a
-round trip through pixels — and locks its own first latent frames to the parent's
-tail. The hand-off file is that latent plus the facts the next link must agree
+A continuation link reads its parent's sampled latent and locks its own first
+latent frames to the parent's tail — latents, not the parent's video file, so
+the hand-off costs megabytes instead of a re-encode and carries exactly what
+the next link conditions on. The hand-off file is that latent plus the facts
+the next link must agree
 with: the canvas and tempo of the clip it came from, the model that made it, the
 prompt that made it. The route that locks the head is each model's own
 (:meth:`VideoModel.carry_plan`); everything here is the model-agnostic half.

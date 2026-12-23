@@ -135,10 +135,12 @@ class VideoModel(PixelModel):
         """
         return None
 
-    def carry_condition(self, tail: torch.Tensor, total_t: int, head_t: int) -> torch.Tensor:
+    def carry_condition(self, tail: torch.Tensor, total_t: int, head_t: int):
         """The conditioning one continuation step carries: the parent's last
         ``head_t`` latent frames, held at the head of a clip ``total_t`` latent frames
-        long — the same entry a reference of this model's takes, shaped to the clip.
+        long. What shape that holding takes is the route's own — Wan A14B hands back
+        a ``ClipReference`` that pins them as already-denoised state — and most
+        models answer for none.
         """
         raise ValueError(f"model '{self.name}' has no carry route")
 
