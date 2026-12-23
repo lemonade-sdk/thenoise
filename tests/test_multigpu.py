@@ -768,13 +768,13 @@ def test_stack_places_by_measured_room_and_counts_place(monkeypatch):
     assert captured["plan"]["text_encoder"] == "cuda:2"
 
 
-@pytest.mark.parametrize("devices, place, dit, split", [
-    ("auto", "", 10, False),                    # 16 GiB holds it beside the stage reserve
-    ("auto", "", 15, True),                     # fits the card, not beside the reserve
-    ("auto", "vae=cuda:0", 10, True),           # --place asks for a stack
-    ("cuda:1,cuda:0", "", 10, True),            # named cards are always used
+@pytest.mark.parametrize("devices, place, over, split", [
+    ("auto", "", 0, False),                     # exactly fills the card beside the stage reserve
+    ("auto", "", 1, True),                      # one byte more: fits the card, not beside the reserve
+    ("auto", "vae=cuda:0", 0, True),            # --place asks for a stack
+    ("cuda:1,cuda:0", "", 0, True),             # named cards are always used
 ])
-def test_auto_splits_only_what_one_card_cannot_hold(monkeypatch, devices, place, dit, split):
+def test_auto_splits_only_what_one_card_cannot_hold(monkeypatch, devices, place, over, split):
     _gpus(monkeypatch, (12, 16))
 
     class Model:
@@ -783,8 +783,9 @@ def test_auto_splits_only_what_one_card_cannot_hold(monkeypatch, devices, place,
         DEFAULT_PREFS: dict = {"optimizations": ("kv_cache",)}
 
     model = Model()
-    for name, size in (("dit", dit), ("text_encoder", 4), ("vae", 1)):
-        model.memory.register(name, _sized(size << 30))
+    dit = (16 << 30) - multigpu.reserve_bytes(multigpu._STAGE_PIXELS) + over
+    for name, size in (("dit", dit), ("text_encoder", 4 << 30), ("vae", 1 << 30)):
+        model.memory.register(name, _sized(size))
     plans = []
     monkeypatch.setattr(multigpu, "apply", lambda m, spec, plan: plans.append(plan) or {})
     runtime = Runtime(Settings(devices=devices, placement=place))

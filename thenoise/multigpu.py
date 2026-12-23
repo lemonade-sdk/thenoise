@@ -580,5 +580,5 @@ def apply(model: Any, spec: DeviceSpec, plan: Dict[str, str]) -> Dict[str, Sprea
 
 
 __all__ = ["DeviceSpec", "parse_devices", "parse_placement", "parse_stack",
-           "check_dit_placement", "default_placement", "device_room", "on_primary",
-           "split_units", "assign", "spread", "place", "apply", "Spread"]
+           "auto_devices", "check_dit_placement", "default_placement", "device_room", "fits_one",
+           "on_primary", "split_units", "assign", "spread", "place", "apply", "Spread"]
