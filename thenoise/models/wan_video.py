@@ -421,10 +421,14 @@ class Wan22Model(VideoModel):
                 f" {total_t} latent frames")
         head = tail[:, :, -head_t:]
         _, channels, _, height, width = tail.shape
+        # The hand-off is read on the CPU; the route concatenates beside the model.
+        tail = tail.to(self.device)
+        head = head.to(self.device)
         given = torch.zeros(1, REFERENCE_MASK_CHANNELS, total_t, height, width,
-                            dtype=tail.dtype)
+                            dtype=tail.dtype, device=self.device)
         given[:, :, :head_t] = 1.0
-        clip = torch.zeros(1, channels, total_t, height, width, dtype=tail.dtype)
+        clip = torch.zeros(1, channels, total_t, height, width, dtype=tail.dtype,
+                           device=self.device)
         clip[:, :, :head_t] = head
         return torch.cat([given, clip], dim=1)
 
