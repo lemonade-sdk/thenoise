@@ -1,8 +1,10 @@
 """Chain continuation: the hand-off file, and links that continue from one another.
 
-The render tests run Wan I2V-A14B — the concatenating route, where a carried head is
-the given-frames mask over its latent frames — on the small stubbed components the
-Wan suite already stands in for real weights.
+The render tests run Wan I2V-A14B — the concatenating route, where a continuation
+lays the SVI conditioning: the chain's anchor at frame 0 under a mask of one, the
+parent's tail raw under a mask of zero — on the small stubbed components the Wan
+suite already stands in for real weights. The route is only truly taught by the
+SVI LoRAs; the geometry is the engine's half and is stub-testable without them.
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ FIRST_FRAME, FRAMES_PER_LATE = 1, 4
 
 def test_a_hand_off_round_trips_both_streams_and_every_fact():
     state = ChainState(latents=torch.randn(1, 16, 3, 4, 5),
+                       anchor=torch.randn(1, 16, 1, 4, 5),
                        audio=torch.randn(1, 8, 40),
                        model="wan22", variant="i2v_14b",
                        width=480, height=320, frames=9, fps=16,
@@ -40,6 +43,7 @@ def test_a_hand_off_round_trips_both_streams_and_every_fact():
         480, 320, 9, 16, 7)
     assert read.prompt == "the fox runs"
     torch.testing.assert_close(read.latents, state.latents)
+    torch.testing.assert_close(read.anchor, state.anchor)
     torch.testing.assert_close(read.audio, state.audio)
 
 
@@ -47,6 +51,7 @@ def test_a_silent_model_leaves_the_sound_slot_empty():
     read = load_chain(dump_chain(ChainState(latents=torch.zeros(1, 16, 2, 2, 2),
                                             model="wan22")))
     assert read.audio is None
+    assert read.anchor is None
 
 
 @pytest.mark.parametrize("tamper", [
@@ -229,6 +234,8 @@ def test_an_asked_render_leaves_a_hand_off_beside_the_clip(i2v_video, tmp_path):
     assert (state.model, state.variant) == ("wan22", "i2v_14b")
     assert (state.width, state.height, state.frames) == (480, 320, 9)
     assert state.fps == 16  # the variant's own, and the chain's tempo from here on
+    # the picture's own latent frame: the keystone every later link starts from
+    assert state.anchor.shape == (1, 16, 1, 40, 60)
 
 
 def test_a_render_leaves_no_hand_off_unless_asked(i2v_video, tmp_path):
@@ -254,14 +261,16 @@ def test_a_link_continues_the_parents_tail(i2v_video, tmp_path):
     assert (spec.width, spec.height) == (parent.width, parent.height)
     controller.render(spec, Cancellation(), _idle, tmp_path / "two.mp4")
 
-    # the head entered as state, no codec in sight
+    # anchor and tail entered as latents; the codec saw neither
     assert "vae_encode" not in calls
     # The mux receives the delivered length: the head decoded, warmed the codec,
     # and was cut.
     assert muxed[-1] == (4, "carry", 4, 2)
-    # and the chain hands on: the next link continues clip two.
+    # and the chain hands on: the next link continues clip two, still under
+    # the same anchor — one VAE trip for the whole chain, at its first frame.
     grandchild = load_chain((tmp_path / "two.chain.safetensors").read_bytes())
     assert grandchild.frames == 9
+    torch.testing.assert_close(grandchild.anchor, parent.anchor)
 
 
 def test_the_head_rides_the_expert_boundary(i2v_video, tmp_path):
@@ -283,25 +292,46 @@ def test_the_head_rides_the_expert_boundary(i2v_video, tmp_path):
 
 # ------------------------------------------------------------- carry geometry
 
-def test_the_head_is_pinned_state_not_a_given_reference(i2v_video):
+def test_the_carry_lays_anchor_and_raw_motion_the_svi_way(i2v_video):
     video, *_ = i2v_video
     tail = torch.arange(16 * 4 * 2 * 3, dtype=torch.float32).reshape(1, 16, 4, 2, 3)
-    clip = video.carry_condition(tail, total_t=5, head_t=3)
+    anchor = torch.full((1, 16, 1, 2, 3), 0.5)
+    clip = video.carry_condition(tail, anchor, total_t=5, head_t=3)
 
-    # the concatenating channels carry nothing: no frame of this clip is "given"
-    assert clip.channels is not None and clip.channels.eq(0).all()
-    assert clip.channels.shape == (1, 20, 5, 2, 3)
-    # the tail is state instead: re-injected, its tokens at timestep zero
-    torch.testing.assert_close(clip.first_frame, tail[:, :, -3:])
-    mask = clip.timestep_mask
-    assert mask.shape == (1, 5 * 2)  # patch (1, 2, 2): two tokens per latent frame
-    assert mask[0, :3 * 2].eq(0).all() and mask[0, 3 * 2:].eq(1).all()
+    # pure noise steps alongside: nothing is pinned, no token is told its timestep
+    assert clip.first_frame is None and clip.timestep_mask is None
+    channels = clip.channels
+    assert channels.shape == (1, 20, 5, 2, 3)
+    mask, content = channels[:, :4], channels[:, 4:]
+    # the anchor is the only frame marked given; the motion context sits under
+    # a mask of zero, a hint the LoRAs read, not a promise the mask would enforce
+    assert mask[:, :, 0].eq(1).all() and mask[:, :, 1:].eq(0).all()
+    torch.testing.assert_close(content[:, :, :1], anchor)
+    torch.testing.assert_close(content[:, :, 1:3], tail[:, :, -2:])
+    assert content[:, :, 3:].eq(0).all()
+
+
+def test_a_hand_off_without_an_anchor_continues_nothing(i2v_video):
+    _video, controller, _calls, _muxed = i2v_video
+    hand_off = dump_chain(ChainState(latents=torch.zeros(1, 16, 3, 40, 60),
+                                     model="wan22", variant="i2v_14b",
+                                     width=480, height=320, frames=9, fps=16, seed=1))
+    with pytest.raises(ValueError, match="no anchor"):
+        controller.resolve(_request(continue_from=hand_off))
+
+
+def test_a_mismatched_anchor_is_refused(i2v_video):
+    video, *_ = i2v_video
+    with pytest.raises(ValueError, match="not one 16-channel frame"):
+        video.carry_condition(torch.zeros(1, 16, 4, 2, 3),
+                              torch.zeros(1, 16, 2, 2, 3), total_t=5, head_t=2)
 
 
 def test_a_head_with_no_room_to_grow_is_refused(i2v_video):
     video, *_ = i2v_video
     with pytest.raises(ValueError, match="leaves no clip to continue|leaves nothing"):
-        video.carry_condition(torch.zeros(1, 16, 4, 2, 3), total_t=4, head_t=4)
+        video.carry_condition(torch.zeros(1, 16, 4, 2, 3),
+                              torch.zeros(1, 16, 1, 2, 3), total_t=4, head_t=4)
 
 
 # ----------------------------------------------------------------- refusals
@@ -327,6 +357,7 @@ def test_a_hand_off_belongs_to_its_model(i2v_video):
 def test_a_chain_keeps_its_canvas(i2v_video):
     _video, controller, _calls, _muxed = i2v_video
     hand_off = dump_chain(ChainState(latents=torch.zeros(1, 16, 3, 40, 60),
+                                     anchor=torch.zeros(1, 16, 1, 40, 60),
                                      model="wan22", variant="i2v_14b",
                                      width=480, height=320, frames=9, fps=16, seed=1))
     with pytest.raises(ValueError, match=r"480x320 clip at 640x640"):
@@ -337,6 +368,7 @@ def test_a_chain_keeps_its_canvas(i2v_video):
 def test_a_join_has_one_tempo(i2v_video):
     _video, controller, _calls, _muxed = i2v_video
     hand_off = dump_chain(ChainState(latents=torch.zeros(1, 16, 3, 40, 60),
+                                     anchor=torch.zeros(1, 16, 1, 40, 60),
                                      model="wan22", variant="i2v_14b",
                                      width=480, height=320, frames=9, fps=16, seed=1))
     with pytest.raises(ValueError, match="one tempo"):
@@ -356,6 +388,7 @@ def test_carry_frames_without_a_parent_is_refused():
 def test_a_head_must_leave_frames_to_deliver(i2v_video):
     _video, controller, _calls, _muxed = i2v_video
     hand_off = dump_chain(ChainState(latents=torch.zeros(1, 16, 3, 40, 60),
+                                     anchor=torch.zeros(1, 16, 1, 40, 60),
                                      model="wan22", variant="i2v_14b",
                                      width=480, height=320, frames=9, fps=16, seed=1))
     with pytest.raises(ValueError, match="nothing to deliver"):

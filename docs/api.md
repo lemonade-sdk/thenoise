@@ -176,7 +176,7 @@ defaults when optional fields are omitted.
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
 | `continue_from` | string | Optional base64 of a clip's hand-off file (`<name>.chain.safetensors`, from `GET /jobs/{id}/chain` or from beside a `--chain on` render): the clip continues that one, and takes no `image`, `end_image` or `references`. See [continuing a clip](#continuing-a-clip) |
-| `carry_frames` | integer | Pixel frames of the parent to hold as the head, snapped up to whole latent frames; the model's own head when omitted. Needs `continue_from` |
+| `carry_frames` | integer | Pixel frames of the parent to hand over as motion context, snapped up to whole latent frames; the model's own head when omitted. Needs `continue_from` |
 | `chain` | string | `"on"` leaves a hand-off beside the artifact for a later `continue_from` request. Omitted or `"off"` renders without one. A model with no carry route — one that could not continue a clip either — writes none either way |
 | `optimizations` | string[] | The lossy accelerations this run permits; `GET /health`'s `optimizations_default` when omitted, `[]` for exact-everything. See [`optimizations_supported`](#get-health) |
 | `negative_prompt` | string | Optional negative text prompt |
@@ -241,19 +241,11 @@ asks a variant without it is refused with HTTP 400.
 ### Continuing a clip
 
 A video job asked to be continuable — `"chain": "on"` — leaves a hand-off file beside
-its artifact: `<name>.chain.safetensors`, the finished latent plus the canvas, tempo
-and prompt that go with it. `GET /jobs/{id}/chain` hands it out, and hands it out
-again: reading does not consume it, so several continuations can ask the same parent,
-and it stays fetchable until the job itself is pruned. Base64 it into the next job's
-`continue_from` and the new clip continues the old one: the parent's tail is the new
-clip's head, held as latents rather than re-encoded from pixels, and cut from the
-delivered file — which holds `frames` minus the head. The hand-off's canvas and fps
-answer for the continuation when `width`, `height` and `fps` are omitted, and a
-continuation that asks a different canvas or tempo is refused: a latent cannot be
-resized. Ask the continuation for `"chain": "on"` too and the links go on. The
-synchronous `POST /video` answers with the one file and strips a hand-off it is asked
-for, so chaining is the job route's affair. See
-[continuing a clip](models/wan22.md#continuing-a-clip) for the mechanism on Wan.
+its artifact: `<name>.chain.safetensors`, the finished latent, the chain's anchor frame,
+and the canvas, tempo and prompt that go with it. `GET /jobs/{id}/chain` hands it out,
+and hands it out again: reading does not consume it, so several continuations can ask
+the same parent, and it stays fetchable until the job itself is pruned. Read the model's
+documentation to confirm the model's specific instructions for this feature.
 
 ```bash
 # the parent: queue it, then take the clip and the hand-off

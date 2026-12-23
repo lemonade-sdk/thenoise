@@ -48,9 +48,7 @@ class ClipReference:
     exactly one of them.
     """
 
-    #: TI2V-5B: a latent frame (or frames) re-injected before every forward and
-    #: never denoised. I2V-A14B borrow one: a chain's carried head arrives the same
-    #: way — known state, not a given reference.
+    #: TI2V-5B: a latent frame re-injected before every forward and never denoised.
     first_frame: torch.Tensor | None = None
     #: TI2V-5B: per-token timestep, zero on the conditioned frame.
     timestep_mask: torch.Tensor | None = None
@@ -361,16 +359,21 @@ class Wan22Model(VideoModel):
             # A run that died mid-schedule would otherwise condition the next clip.
             self._clip = None
             self._c2s_clip = None
+            self._chain_anchor = None
             return latents
         if ref_method == "concat_channels":
             if isinstance(ref[0], ClipReference):
-                # A carry arrives as the conditioning itself: the head is state,
-                # there is nothing here to concatenate.
+                # A carry arrives as the conditioning itself: anchor and motion
+                # are already in its channels, nothing to concatenate.
                 self._clip = ref[0]
                 self._c2s_clip = self._clip
+                self._chain_anchor = ref[0].channels[:,
+                                                     REFERENCE_MASK_CHANNELS:, :1]
                 return latents
             latents = self._concat_reference(latents, ref[0])
             self._c2s_clip = self._clip
+            self._chain_anchor = self._clip.channels[:,
+                                                     REFERENCE_MASK_CHANNELS:, :1]
             return latents
         if ref_method != "index_timestep_zero":
             raise ValueError(
@@ -409,40 +412,53 @@ class Wan22Model(VideoModel):
         return latents
 
     def carry_plan(self):
-        """The concatenating release's given-frames mask over the head, so only it
-        carries; the 5B's write-and-zero route is a different lock, unbuilt here."""
+        """The concatenating release has a hand-off route: the SVI LoRAs are what
+        teach it — the engine lays their conditioning down, and neither detects
+        them nor provisions them; the 5B's write-and-zero lock is a different one,
+        unbuilt here.
+        """
         if self.pref("ref_method") != "concat_channels":
             return None
         return CarryPlan(temporal=self.vae.temporal_compression, default_head=2)
 
-    def carry_condition(self, tail: torch.Tensor, total_t: int, head_t: int) -> ClipReference:
-        """The parent's tail as known state, not as a given reference: re-injected
-        into the head of ``x`` before every step at per-token timestep zero, with
-        the concatenating channels left empty.
+    def carry_condition(self, tail: torch.Tensor, anchor: Optional[torch.Tensor],
+                        total_t: int, head_t: int) -> ClipReference:
+        """The SVI layout in the concatenating channels: latent frame 0 is the
+        chain's anchor and the only frame the mask marks given; frames 1 to
+        ``head_t - 1`` are the parent's tail exactly as the sampler left it, raw,
+        under a mask of zero — the LoRAs read those slots as motion context, not
+        as a promise; the rest is zero. The noise stays pure: nothing is pinned.
 
-        A held raw latent as a ``y`` reference is something this route was never
-        trained on — it bakes the off-manifold statistics of a sampled latent in as
-        texture and stops the motion. A head that is already-denoised clip state is
-        what the sampler itself believes at t=0, and the same pin-and-zero-timestep
-        mechanism the 5B route uses for its first frame.
+        Never a re-encode: the motion latents go into the VAE zero times, and the
+        anchor went in once, at the chain's first request.
         """
         plan = self.carry_plan()
         if plan is None:
-            return super().carry_condition(tail, total_t, head_t)
+            return super().carry_condition(tail, anchor, total_t, head_t)
+        if anchor is None:
+            raise ValueError("this hand-off carries no anchor frame: the chain"
+                             " continues nothing")
         if not 1 <= head_t < total_t:
             raise ValueError(
                 f"a {head_t}-latent carry leaves no clip to continue: the link is"
                 f" {total_t} latent frames")
-        head = tail[:, :, -head_t:].to(self.device)
-        _, _, _, height, width = tail.shape
-        empty = torch.zeros(1, self.params.in_channels - head.shape[1],
-                            total_t, height, width, device=self.device)
-        mask = torch.ones(1, 1, total_t, height, width, device=self.device)
-        mask[:, :, :head_t] = 0.0
-        patch_t, patch_h, patch_w = self.dit.params.patch_size
-        patch_mask = mask[:, 0, ::patch_t, ::patch_h, ::patch_w].flatten(1)
-        return ClipReference(first_frame=head, timestep_mask=patch_mask,
-                             channels=empty)
+        _, channels, _, height, width = tail.shape
+        if tuple(anchor.shape[2:]) != (1, height, width) or anchor.shape[1] != channels:
+            raise ValueError(
+                f"the chain's anchor is {tuple(anchor.shape)}, not one"
+                f" {channels}-channel frame of {height}x{width}")
+        device = self.device
+        mask = torch.zeros(1, REFERENCE_MASK_CHANNELS, total_t, height, width,
+                           device=device)
+        mask[:, :, 0] = 1.0
+        clip = torch.zeros(1, channels, total_t, height, width, device=device)
+        clip[:, :, :1] = anchor.to(device)
+        if head_t > 1:
+            clip[:, :, 1:head_t] = tail[:, :, -(head_t - 1):].to(device)
+        return ClipReference(channels=torch.cat([mask, clip], dim=1))
+
+    def chain_anchor(self) -> Optional[torch.Tensor]:
+        return self._chain_anchor
 
     def c2s_support(self) -> C2SSupport:
         # The two releases encode through different codecs, and the spectrum
@@ -487,22 +503,19 @@ class Wan22Model(VideoModel):
             pt, ph, pw = self.dit.params.patch_size
             ones = torch.ones((1, 1, t, h, w), device=mask.device,
                               dtype=mask.dtype)
-            held = 1 if src.first_frame is None else src.first_frame.shape[2]
-            ones[:, :, :held] = 0.0
+            ones[:, :, 0] = 0.0
             mask = ones[:, 0, ::pt, ::ph, ::pw].flatten(1)
         self._clip = ClipReference(first_frame=first_frame,
                                    timestep_mask=mask, channels=channels)
 
     def finalize_latent(self, latents, params):
-        """Hand the conditioned frames back: they never took a denoising step.
+        """Hand the conditioned frame back: it never took a denoising step.
 
-        Every forward already re-injected them, so this only decides what the codec
-        sees.
+        Every forward already re-injected it, so this only decides what the codec sees.
         """
         if self._clip is not None:
             if self._clip.first_frame is not None:
-                held = self._clip.first_frame.shape[2]
-                latents[:, :, :held] = self._clip.first_frame.to(latents.dtype)
+                latents[:, :, :1] = self._clip.first_frame.to(latents.dtype)
             self._clip = None
         return latents
 
@@ -519,6 +532,10 @@ class Wan22Model(VideoModel):
     #: was prepared (moves rebuild from it), and whether the walk is off grid.
     _c2s_full_grid: Tuple[int, int, int] = (0, 0, 0)
     _c2s_clip: "ClipReference | None" = None
+
+    #: Frame 0 of the last prepared conditioning: the chain's keystone, handed to
+    #: the hand-off so every later link starts from the same face.
+    _chain_anchor: Optional[torch.Tensor] = None
     _c2s_coarse: bool = False
 
     def segments(self, params, schedule, guidance_scale) -> list[Segment]:
@@ -557,13 +574,11 @@ class Wan22Model(VideoModel):
         module = self._segment.module
         x = latents.to(module.dtype)
         clip = ClipReference() if self._clip is None else self._clip
-        if clip.first_frame is not None:
-            # Pinned state outranks a conditioning channel: both may be set at once,
-            # a carried head is re-injected into the clip it continues.
-            x = x.clone()
-            x[:, :, :clip.first_frame.shape[2]] = clip.first_frame
         if clip.channels is not None:
             x = torch.cat([x, clip.channels.to(x.dtype)], dim=1)
+        elif clip.first_frame is not None:
+            x = x.clone()
+            x[:, :, :1] = clip.first_frame
         timestep = float(t) * 1000.0
         if clip.timestep_mask is None:
             # A per-batch timestep keeps the modulation [B, 6, D] instead of the token

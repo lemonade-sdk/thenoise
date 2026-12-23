@@ -1,12 +1,12 @@
 """The chain hand-off: what one clip leaves for the clip that continues it.
 
-A continuation link reads its parent's sampled latent and locks its own first
-latent frames to the parent's tail — latents, not the parent's video file, so
-the hand-off costs megabytes instead of a re-encode and carries exactly what
-the next link conditions on. The hand-off file is that latent plus the facts
-the next link must agree
-with: the canvas and tempo of the clip it came from, the model that made it, the
-prompt that made it. The route that locks the head is each model's own
+A continuation conditions on two things its parent leaves it: the chain's
+*anchor* — the frame the whole chain started from, through the VAE once, and
+the identity every link is pulled back to — and the parent's tail latents as
+the sampler left them, the motion the next clip goes on from. The hand-off
+file is those latents plus the facts the next link must agree with: the canvas
+and tempo of the clip it came from, the model that made it, the prompt that
+made it. The route that reads them is each model's own
 (:meth:`VideoModel.carry_plan`); everything here is the model-agnostic half.
 
 The audio slot is designed in and no model fills it yet: a container proven only
@@ -23,9 +23,10 @@ from typing import Optional
 import torch
 from safetensors.torch import load as load_tensors, save
 
-CHAIN_VERSION = 1
+CHAIN_VERSION = 2
 
 LATENT_KEY = "latents"
+ANCHOR_KEY = "anchor"
 AUDIO_KEY = "audio"
 META_SECTION = "chain"
 
@@ -49,6 +50,11 @@ class ChainState:
 
     #: ``[1, C, T, H, W]``, the canonical latent as the run left it.
     latents: torch.Tensor
+    #: ``[1, C, 1, H, W]``: the anchor frame of this clip's conditioning — for the
+    #: first link, the user's picture through the VAE; for every link after,
+    #: untouched since. The route reads it as given; the tail latents are never
+    #: re-encoded, so the anchor is the only lossy door and it is walked once.
+    anchor: Optional[torch.Tensor] = None
     #: The paired sound latent, when the model has one.
     audio: Optional[torch.Tensor] = None
     model: str = ""
@@ -66,6 +72,8 @@ class ChainState:
 
 def dump_chain(state: ChainState) -> bytes:
     tensors = {LATENT_KEY: state.latents.to(torch.float32).contiguous()}
+    if state.anchor is not None:
+        tensors[ANCHOR_KEY] = state.anchor.to(torch.float32).contiguous()
     if state.audio is not None:
         tensors[AUDIO_KEY] = state.audio.contiguous()
     meta = {
@@ -103,6 +111,7 @@ def load_chain(data: bytes) -> ChainState:
                          "expected a clip latent of [1, C, T, H, W]")
     return ChainState(
         latents=latents.float(),
+        anchor=tensors.get(ANCHOR_KEY),
         audio=tensors.get(AUDIO_KEY),
         model=str(meta.get("model", "")),
         variant=meta.get("variant") or None,

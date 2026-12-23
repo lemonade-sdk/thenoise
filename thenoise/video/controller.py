@@ -82,6 +82,9 @@ class VideoPipelineController:
         if plan is None:
             raise ValueError(f"model '{model.name}' has no carry route: it cannot"
                              " continue a clip")
+        if state.anchor is None:
+            raise ValueError("this hand-off carries no anchor frame: the chain"
+                             " continues nothing")
         # The parent's canvas answers an unnamed size, as a reference picture does.
         if spec.width is None or spec.height is None:
             spec = spec.model_copy(update={
@@ -225,10 +228,10 @@ class VideoPipelineController:
             # keyframes, then references.
             ref: tuple[list, list] = ([], [])
             if spec.carry is not None:
-                # The head is the parent's tail as known state: a tensor built on
+                # Anchor and parent tail, laid out the SVI way: a tensor built on
                 # the spot, no codec and no cache slot worth a slice.
                 ref = ([model.carry_condition(
-                            spec.carry.latents,
+                            spec.carry.latents, spec.carry.anchor,
                             model.carry_plan().clip_latent_frames(spec.frame_count),
                             spec.carry_head)], [])
             elif images or guides:
@@ -369,9 +372,15 @@ class VideoPipelineController:
                 # The hand-off outlives the clip: every later link agrees with this
                 # canvas through it. Beside the clip it describes.
                 variant = getattr(model, "variant", None)
+                # The keystone rides onward untouched: a carry hands the parent's
+                # anchor down; a first link's is the picture's own latent frame.
+                anchor = (spec.carry.anchor if spec.carry is not None
+                          else model.chain_anchor())
                 chain_path(output).write_bytes(
                     dump_chain(ChainState(
                         latents=x.detach().float().cpu(),
+                        anchor=None if anchor is None
+                        else anchor.detach().float().cpu(),
                         audio=None,
                         model=model.name,
                         variant=variant.name if variant is not None else None,

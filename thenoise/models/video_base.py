@@ -135,14 +135,20 @@ class VideoModel(PixelModel):
         """
         return None
 
-    def carry_condition(self, tail: torch.Tensor, total_t: int, head_t: int):
-        """The conditioning one continuation step carries: the parent's last
-        ``head_t`` latent frames, held at the head of a clip ``total_t`` latent frames
-        long. What shape that holding takes is the route's own — Wan A14B hands back
-        a ``ClipReference`` that pins them as already-denoised state — and most
-        models answer for none.
+    def carry_condition(self, tail: torch.Tensor, anchor: Optional[torch.Tensor],
+                        total_t: int, head_t: int):
+        """The conditioning one continuation step carries: the chain's anchor and
+        the parent's last ``head_t - 1`` latent frames, laid out in a clip
+        ``total_t`` latent frames long the way this model's route reads them — and
+        most models answer for none.
         """
         raise ValueError(f"model '{self.name}' has no carry route")
+
+    def chain_anchor(self) -> Optional[torch.Tensor]:
+        """The anchor latent the last prepared run conditioned on, for the hand-off
+        to carry onward, or ``None`` when the run had none (text to video).
+        """
+        return None
 
     # ------------------------------------------------------------ schedule
     @property
