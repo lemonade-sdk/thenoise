@@ -352,3 +352,53 @@ def test_a_job_with_no_artifact_cannot_render_synchronously(tmp_path):
             queue.render_sync(plan(suffix=""))
     finally:
         queue.close()
+
+
+def write_out_with_sidecar(payload, token, progress, path):
+    write_out(payload, token, progress, path)
+    path.with_name(path.stem + ".chain").write_bytes(b"SIDE")
+
+
+def test_a_sidecar_is_addressed_by_reading_and_dies_with_its_job(tmp_path):
+    queue = JobQueue(tmp_path, queue_limit=1, history_limit=1)
+    try:
+        first = queue.submit(plan(render=write_out_with_sidecar, seed=1,
+                                  sidecar_suffix=".chain"))["id"]
+        wait_until(lambda: queue.status(first)["status"] == "completed")
+        status, path = queue.sidecar(first)
+        assert status == "completed" and path.read_bytes() == b"SIDE"
+        # the queue's reading addresses the file; consuming belongs to the answer
+        # that carried it away (test_video_http), so asking twice stays intact
+        assert queue.sidecar(first)[1].read_bytes() == b"SIDE"
+        # and pruning the job takes its files down together
+        second = queue.submit(plan(render=write_out, seed=2))["id"]
+        wait_until(lambda: queue.status(second)["status"] == "completed")
+        assert queue.status(first) is None
+        assert not path.exists()
+        assert not (tmp_path / (first + ".bin")).exists()
+    finally:
+        queue.close()
+
+
+def test_a_synchronous_render_strips_even_the_sidecar_it_writes(tmp_path):
+    """No later request could ask for a synchronous render's hand-off: the answer
+    is the one file."""
+    queue = JobQueue(tmp_path)
+    try:
+        target = queue.render_sync(plan(render=write_out_with_sidecar,
+                                        sidecar_suffix=".chain"))
+        assert target.read_bytes() == b"BYTES"
+        assert not (tmp_path / (target.stem + ".chain")).exists()
+    finally:
+        queue.close()
+
+
+def test_a_job_without_a_sidecar_answers_nothing_to_fetch(tmp_path):
+    queue = JobQueue(tmp_path)
+    try:
+        job_id = queue.submit(plan(render=write_out))["id"]
+        wait_until(lambda: queue.status(job_id)["status"] == "completed")
+        assert queue.sidecar(job_id) == ("no_content", None)
+        assert queue.sidecar("job_absent") == ("not_found", None)
+    finally:
+        queue.close()

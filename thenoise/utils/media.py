@@ -104,6 +104,19 @@ def media_size(data: bytes) -> Optional[tuple[int, int]]:
     return None
 
 
+def verified_bytes(field: str, encoded: str) -> bytes:
+    """One base64 file from the wire, unasked what kind: the reader of these bytes
+    answers for their content, so the wire checks only the encoding.
+    """
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as e:
+        raise ValueError(f"{field} must be valid base64 bytes") from e
+    if not data:
+        raise ValueError(f"{field} must not be empty")
+    return data
+
+
 def verified_media(field: str, encoded: str) -> bytes:
     """One base64 reference from the wire, checked before a multi-minute job is accepted.
 
@@ -250,5 +263,5 @@ def pcm_resample(pcm: Union[torch.Tensor, np.ndarray], src_rate: int, dst_rate: 
 
 __all__ = ["MAX_REFERENCE_SECONDS", "ReferenceMedia", "media_kind", "media_size",
            "pcm_array",
-           "pcm_resample", "read_media", "read_reference", "verified_media",
-           "verified_picture"]
+           "pcm_resample", "read_media", "read_reference", "verified_bytes",
+           "verified_media", "verified_picture"]

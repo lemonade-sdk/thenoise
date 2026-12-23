@@ -64,6 +64,25 @@ def install_job_routes(app: FastAPI, queue: JobQueue) -> None:
             return json_error(404, "job content missing")
         return content_response(path)
 
+    @app.get("/jobs/{job_id}/chain")
+    def get_job_chain(job_id: str):
+        """The hand-off a video job left beside its clip, for the request that will
+        continue it. Consumed by the reading, like every other fetched resource:
+        the client that wants several continuations of one parent keeps the bytes
+        it took and asks again locally. An un-read hand-off leaves when its job is
+        pruned.
+        """
+        status, path = queue.sidecar(job_id)
+        if status == "not_found":
+            return json_error(404, "unknown job")
+        if status == "no_content":
+            return json_error(404, "job left no hand-off")
+        if status != "completed":
+            return json_error(409, f"job is {status}")
+        if not path.is_file():
+            return json_error(404, "job hand-off missing")
+        return content_response(path)
+
     @app.post("/jobs/{job_id}/cancel")
     def cancel_job(job_id: str):
         if not queue.cancel(job_id):

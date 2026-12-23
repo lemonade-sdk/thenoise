@@ -28,6 +28,20 @@ class Keyframe(NamedTuple):
     audio_t: int = 0
 
 
+class CarryShape(NamedTuple):
+    """The head a continuation locks to its parent, in the clip's own latent frames,
+    and the audio latents of the sound window reaching backwards to the join.
+
+    The head is packed *inside* the video span as its own conditioned sub-segment: same
+    grid, same rope coordinates as the frames it replaces, read at the conditioned
+    timestep — the difference between copying a frame and redrawing it. The sound is a
+    window of the clip's timeline ending where the head ends, not one starting at it.
+    """
+
+    latent_t: int
+    audio_t: int = 0
+
+
 class Reference(NamedTuple):
     """A condition the clip is asked to resemble, which is not a frame of the clip.
 
@@ -118,9 +132,12 @@ def pixel_frames(latent_t: int) -> int:
     return sum(FRAME_PER_TOKEN[k % len(FRAME_PER_TOKEN)] for k in range(latent_t))
 
 
-def time_spans(latent_t: int) -> List[float]:
-    """How far each latent frame advances the time axis, in rope units."""
-    return [FRAME_RESCALE * FRAME_PER_TOKEN[k % len(FRAME_PER_TOKEN)]
+def time_spans(latent_t: int, phase: int = 0) -> List[float]:
+    """How far each latent frame advances the time axis, in rope units. ``phase``
+    is where in the decode cycle the walk starts: a span of a longer clip's
+    timeline continues that cycle rather than opening a new one.
+    """
+    return [FRAME_RESCALE * FRAME_PER_TOKEN[(phase + k) % len(FRAME_PER_TOKEN)]
             for k in range(latent_t)]
 
 
@@ -132,9 +149,10 @@ def _frame_rows(frame: torch.Tensor, t: float) -> torch.Tensor:
     return grid
 
 
-def _video_grid(latent_t: int, frame: torch.Tensor, origin: float) -> torch.Tensor:
+def _video_grid(latent_t: int, frame: torch.Tensor, origin: float,
+                phase: int = 0) -> torch.Tensor:
     """Every frame's rows, the time axis advancing by each frame's own span."""
-    spans = torch.tensor(time_spans(latent_t), dtype=torch.float64)
+    spans = torch.tensor(time_spans(latent_t, phase), dtype=torch.float64)
     t = origin + torch.cat([torch.zeros(1, dtype=torch.float64), spans[:-1].cumsum(0)])
     grid = torch.empty(latent_t, frame.shape[0], 3, dtype=torch.float64)
     grid[:, :, 0] = t[:, None]
@@ -245,8 +263,10 @@ class Layout:
     @classmethod
     def av(cls, text_len: int, latent_t: int, latent_h: int, latent_w: int,
            audio_t: int, keyframes: Sequence[Keyframe] = (),
-           refs: Sequence[Reference] = ()) -> "Layout":
-        """``[text | conditions | references | audio | video]`` — the released packing.
+           refs: Sequence[Reference] = (),
+           carry: Optional[CarryShape] = None) -> "Layout":
+        """``[text | conditions | references | carried sound | carried head | audio | video]``
+        — the released packing.
 
         A keyframe is anchored *inside* the clip's timeline; a reference is packed *ahead*
         of it, so the clip and everything anchored in it start after the references' spans.
@@ -257,6 +277,14 @@ class Layout:
         A condition that carries a sound gets its rows immediately ahead of the picture they
         belong to, on the same anchor: the two are one condition read at one time, and the
         span it takes is whichever of them is longer.
+
+        The carried head is not extra rows: it is the video span's first ``latent_t``
+        frames, labelled conditioned and kept out of the denoised answer — which is why
+        the video segment runs short of the clip by exactly its length, and why its rope
+        walk continues the head's rather than starting over. The carried sound is extra
+        rows, the only conditioned rows whose window is *tail*-aligned: its last row sits
+        one rope unit before the head's last moment, so the model hears the parent's
+        audio leading into the join and regenerates from it.
         """
         frame, w_axis = frame_grid(latent_h, latent_w)
         w_low, w_high = float(w_axis[0]), float(w_axis[-1])
@@ -288,9 +316,25 @@ class Layout:
                                 _video_grid(ref.latent_t, ref_frame, cursor))
             cursor += ref_span(ref)
 
+        head_t = 0 if carry is None else carry.latent_t
+        if carry is not None and carry.audio_t:
+            # The head ends at this moment; the window ends with it, reaching back.
+            head_end = origin + sum(time_spans(head_t))
+            packing.add("cond_audio", carry.audio_t * 2,
+                        _audio_grid(carry.audio_t, head_end - carry.audio_t,
+                                    w_low, w_high))
+        if head_t:
+            packing.add("cond", head_t * frame.shape[0],
+                        _video_grid(head_t, frame, origin))
+
         if audio_t:
             packing.add("audio", audio_t * 2, _audio_grid(audio_t, origin, w_low, w_high))
-        packing.add("video", latent_t * frame.shape[0], _video_grid(latent_t, frame, origin))
+        # The denoised video span starts where the head ends, on the head's own walk:
+        # the cycle does not restart at the join, or every frame after it is
+        # mis-stated by a drifting slice of the decode schedule.
+        packing.add("video", (latent_t - head_t) * frame.shape[0],
+                    _video_grid(latent_t - head_t, frame,
+                                origin + sum(time_spans(head_t)), phase=head_t))
         return cls(text_len, (latent_t, latent_h, latent_w), packing)
 
     def timesteps(self, video: float, audio: Optional[float] = None) -> Timesteps:
@@ -363,6 +407,7 @@ __all__ = [
     "SEG_EMBED",
     "SEG_TAG",
     "Keyframe",
+    "CarryShape",
     "RefShape",
     "Timesteps",
     "frame_grid",

@@ -6,6 +6,7 @@ picture at the same step.
 """
 from __future__ import annotations
 
+import math
 from typing import Optional, Sequence, Tuple
 
 import torch
@@ -134,7 +135,13 @@ class H3AVDiT(H3DiT):
         video_seg = (*layout.video_span, timesteps.rows["video"])
         audio_seg = (*layout.audio_span, timesteps.rows["audio"])
         out = self.final_layer(h, t_emb, video_seg, sigma, sample_sigmas, audio=audio_seg)
-        velocity = self.unpatchify(out[0][0], tuple(padded.shape[2:]))
+        # The answer covers the video segment's own rows: a carried head is not
+        # denoised, so it returns no velocity and the grid out is the clip minus
+        # its head — the caller re-pads the locked frames as the zeros they are.
+        rows_per_frame = (math.prod(padded.shape[3:])
+                          // math.prod(self.params.patch_size[1:]))
+        out_frames = (layout.video_span[1] - layout.video_span[0]) // rows_per_frame
+        velocity = self.unpatchify(out[0][0], (out_frames, orig_h, orig_w))
         velocity = velocity[:, :, :orig_t, :orig_h, :orig_w]
         return (-velocity.to(latent.dtype),
                 -unpack_audio(out[1][0]).to(audio.dtype))

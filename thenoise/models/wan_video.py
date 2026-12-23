@@ -17,6 +17,7 @@ from thenoise.dit.wan_video.model import (
     Wan22Params,
     detect_params,
 )
+from thenoise.video.chain import CarryPlan, ChainState
 from thenoise.dit.wan_video.sparse import wan_plan, window_sigmas
 from thenoise.models.base import Conditioning
 from thenoise.models.config import EncodePromptArgs, VideoSamplingParams
@@ -209,7 +210,8 @@ class Wan22Model(VideoModel):
         self.CAPABILITIES = {**self.CAPABILITIES,
                              "video": {**self.CAPABILITIES["video"],
                                        "i2v": self.variant.i2v,
-                                       "flf2v": self.variant.flf2v, "ref2v": False}}
+                                       "flf2v": self.variant.flf2v, "ref2v": False,
+                                       "carry_conditions": False}}
         # Both headers are read before either module is built: the clip's latent is the
         # only thing that crosses between them and the normalization table is keyed by
         # its width, so a mismatched `--vae` is refused here rather than mid-run.
@@ -358,10 +360,21 @@ class Wan22Model(VideoModel):
             # A run that died mid-schedule would otherwise condition the next clip.
             self._clip = None
             self._c2s_clip = None
+            self._chain_anchor = None
             return latents
         if ref_method == "concat_channels":
+            if isinstance(ref[0], ClipReference):
+                # A carry arrives as the conditioning itself: anchor and motion
+                # are already in its channels, nothing to concatenate.
+                self._clip = ref[0]
+                self._c2s_clip = self._clip
+                self._chain_anchor = ref[0].channels[:,
+                                                     REFERENCE_MASK_CHANNELS:, :1]
+                return latents
             latents = self._concat_reference(latents, ref[0])
             self._c2s_clip = self._clip
+            self._chain_anchor = self._clip.channels[:,
+                                                     REFERENCE_MASK_CHANNELS:, :1]
             return latents
         if ref_method != "index_timestep_zero":
             raise ValueError(
@@ -398,6 +411,57 @@ class Wan22Model(VideoModel):
                 f"for a clip latent of {tuple(latents.shape)}")
         self._clip = ClipReference(channels=reference.to(self.dit.dtype))
         return latents
+
+    def carry_plan(self):
+        """The concatenating release has a hand-off route: the SVI LoRAs are what
+        teach it — the engine lays their conditioning down, and neither detects
+        them nor provisions them; the 5B's write-and-zero lock is a different one,
+        unbuilt here.
+        """
+        if self.pref("ref_method") != "concat_channels":
+            return None
+        return CarryPlan(temporal=self.vae.temporal_compression, default_head=2)
+
+    def carry_condition(self, state: ChainState, head_t: int, sound_t: int,
+                        total_t: int) -> ClipReference:
+        """The SVI layout in the concatenating channels: latent frame 0 is the
+        chain's anchor and the only frame the mask marks given; frames 1 to
+        ``head_t - 1`` are the parent's tail exactly as the sampler left it, raw,
+        under a mask of zero — the LoRAs read those slots as motion context, not
+        as a promise; the rest is zero. The noise stays pure: nothing is pinned.
+
+        Never a re-encode: the motion latents go into the VAE zero times, and the
+        anchor went in once, at the chain's first request. There is no sound slot
+        to fill: the plan refuses a sound window before this is ever asked.
+        """
+        plan = self.carry_plan()
+        if plan is None:
+            return super().carry_condition(state, head_t, sound_t, total_t)
+        tail, anchor = state.latents, state.anchor
+        if anchor is None:
+            raise ValueError("this hand-off carries no anchor frame: the chain"
+                             " continues nothing")
+        if not 1 <= head_t < total_t:
+            raise ValueError(
+                f"a {head_t}-latent carry leaves no clip to continue: the link is"
+                f" {total_t} latent frames")
+        _, channels, _, height, width = tail.shape
+        if tuple(anchor.shape[2:]) != (1, height, width) or anchor.shape[1] != channels:
+            raise ValueError(
+                f"the chain's anchor is {tuple(anchor.shape)}, not one"
+                f" {channels}-channel frame of {height}x{width}")
+        device = self.device
+        mask = torch.zeros(1, REFERENCE_MASK_CHANNELS, total_t, height, width,
+                           device=device)
+        mask[:, :, 0] = 1.0
+        clip = torch.zeros(1, channels, total_t, height, width, device=device)
+        clip[:, :, :1] = anchor.to(device)
+        if head_t > 1:
+            clip[:, :, 1:head_t] = tail[:, :, -(head_t - 1):].to(device)
+        return ClipReference(channels=torch.cat([mask, clip], dim=1))
+
+    def chain_anchor(self) -> Optional[torch.Tensor]:
+        return self._chain_anchor
 
     def c2s_support(self) -> C2SSupport:
         # The two releases encode through different codecs, and the spectrum
@@ -471,6 +535,10 @@ class Wan22Model(VideoModel):
     #: was prepared (moves rebuild from it), and whether the walk is off grid.
     _c2s_full_grid: Tuple[int, int, int] = (0, 0, 0)
     _c2s_clip: "ClipReference | None" = None
+
+    #: Frame 0 of the last prepared conditioning: the chain's keystone, handed to
+    #: the hand-off so every later link starts from the same face.
+    _chain_anchor: Optional[torch.Tensor] = None
     _c2s_coarse: bool = False
 
     def segments(self, params, schedule, guidance_scale) -> list[Segment]:

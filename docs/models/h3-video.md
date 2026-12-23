@@ -119,6 +119,43 @@ its own ahead of the clip, the canvas capping only its area. A keyframe is diffe
 reference's aspect sizes the run. Every other video model refuses references outright;
 `GET /health` says whether the loaded one answers `ref2v`.
 
+### Continuing a clip
+
+H3 is the one model whose chains carry **sound** as well as picture: each link
+hears the parent's audio leading up to the join and plays on from it. Play the
+roles (`--chain first`, then `mid`, ending `last`;
+[continuation](../api.md#continuing-a-clip)).
+
+```bash
+./thenoise.sh video --recipe H3-Video-INT8 \
+  --prompt "a courier bike pulling up at a neon-lit gate, rain on pavement, distant city hum" \
+  --chain first --out gate1.mp4
+./thenoise.sh video --recipe H3-Video-INT8 \
+  --continue-from gate1.chain.safetensors --chain last \
+  --prompt "the gate rolls open and the rider rolls in, the rain and city hum carrying on" \
+  --out gate2.mp4
+```
+
+- The delivered file holds the new frames: the carried head (default seven
+  latent frames) and the closing frame cycle (17 frames) are cut from it.
+  `--carry-frames` and `--carry-sound` size those windows; the sound window
+  never reaches further back than the head spans. Canvas and tempo belong to
+  the chain.
+- Name the sound in every prompt — rain, a beat, a room tone — in the same
+  words each link, and end a link on a held sound or a rest, never
+  mid-utterance.
+- Start a continuation from what the parent's last frame actually shows, and
+  let new content arrive over a second or more; business that must squeeze
+  into the head's second breaks the join.
+- Each link may bring its own `--reference` pictures, clips and sounds; the
+  opening frames belong to the parent, so a continuation takes no `--image`,
+  no reference anchored inside the head, and `--end-image` only with
+  `--chain last`. References never enter the hand-off itself.
+- Latent passes — the upscaler and the cleaning pass — are refused on a
+  continuation: the head must arrive as exact latents.
+- A join can pop on noisy sound (water, wind): ask for less `--carry-sound`,
+  or take the join at a natural transition.
+
 ### Turbo LoRAs
 
 Both 768p turbos fetched above — 4-step v1.3 and 8-step v1.1 — are distilled at

@@ -246,6 +246,40 @@ byte for byte — and asking I2V weights for a frame they were never trained to 
 some certainty in the middle. ComfyUI drives this same conditioning on these files, at 81
 frames by default.
 
+### Continuing a clip
+
+Chain links: `--chain first` renders a plain clip and leaves a hand-off file
+beside it (`<name>.chain.safetensors`); `--continue-from FILE --chain mid`
+continues it and leaves a new one; `--chain last` continues one and ends the
+line. The hand-off pins the canvas and tempo for every later link; asking
+another size is a refusal, not a resize. A continuation takes no `--image`,
+`--end-image` or `--reference`.
+
+This route is what the **SVI 2.0 Pro LoRAs**
+([vita-epfl/Stable-Video-Infinity](https://github.com/vita-epfl/Stable-Video-Infinity),
+branch `svi_wan22`; the files circulate e.g. under Kijai's WanVideo_comfy repo as
+`SVI_v2_PRO_Wan2.2-I2V-A14B_HIGH/LOW_lora_rank_128_fp16`) trained: continuing
+requests must name both roles (`--lora` for HIGH, `--lora-low` for LOW) and the
+chain's **first clip renders without them** — on a plain first-frame clip they
+flash at the start and hold the motion still. Without the LoRAs the continuation
+is untrained noise.
+
+```bash
+./thenoise.sh video --recipe Wan-2.2-I2V-A14B-Turbo-INT8 \
+  --image reference.png --prompt "a fox in the snow" --chain first --out fox.mp4
+./thenoise.sh video --recipe Wan-2.2-I2V-A14B-Turbo-INT8 \
+  --lora SVI_v2_PRO_Wan2.2-I2V-A14B_HIGH_lora_rank_128_fp16 \
+  --lora-low SVI_v2_PRO_Wan2.2-I2V-A14B_LOW_lora_rank_128_fp16 \
+  --continue-from fox.chain.safetensors --chain mid \
+  --prompt "the fox starts to run" --out fox2.mp4
+```
+
+The delivered file is the new frames: the head the link continues from is cut
+from it (the default head takes five frames). `--carry-frames` says how much
+parent to hand over — pixel frames, snapped up to whole latent frames. The
+trained discipline: one continuous "doing X" phrasing per link, at the 81-frame
+clip length it saw.
+
 ## Examples
 
 *Generated:*

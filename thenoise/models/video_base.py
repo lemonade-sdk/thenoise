@@ -19,6 +19,7 @@ from thenoise.samplers import Step
 from thenoise.upscale import plan_upscale
 from thenoise.utils.image_tensor import load_image
 from thenoise.utils.media import media_size
+from thenoise.video.chain import CarryPlan, ChainState
 from thenoise.video.spec import ResolvedVideo, VideoSpec
 
 
@@ -121,6 +122,39 @@ class VideoModel(PixelModel):
         resolved = dataclasses.replace(resolved, width=width, height=height, plan=plan,
                                        optimizations=optimizations)
         return resolved
+
+    # ------------------------------------------------------------ carry
+    def carry_plan(self) -> Optional[CarryPlan]:
+        """This model's route for locking a clip's head to a previous clip's tail,
+        or ``None`` — the majority — which is what makes a continuation a refusal
+        rather than a silently ignored field.
+
+        A route exists where the architecture can hold whole latent frames of the
+        clip as finished; which window sizes that hold is the codec's, so the plan
+        speaks in latent frames and their pixel images.
+        """
+        return None
+
+    def carry_condition(self, state: ChainState, head_t: int, sound_t: int,
+                        total_t: int):
+        """The parent's tails — picture, and sound where the model has any — cut
+        for a clip ``total_t`` latent frames long the way this model's route reads
+        them. Most models answer for none.
+        """
+        raise ValueError(f"model '{self.name}' has no carry route")
+
+    def chain_anchor(self) -> Optional[torch.Tensor]:
+        """The anchor latent the last prepared run conditioned on, for the hand-off
+        to carry onward, or ``None`` when the run had none (text to video).
+        """
+        return None
+
+    def chain_streams(self, latents: torch.Tensor) -> tuple[torch.Tensor,
+                                                           Optional[torch.Tensor]]:
+        """The finished latent as the hand-off wants it: the clip, and its paired
+        sound where the model carries one. Most models answer with the clip alone.
+        """
+        return latents, None
 
     # ------------------------------------------------------------ schedule
     @property

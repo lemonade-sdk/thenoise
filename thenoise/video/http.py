@@ -1,15 +1,15 @@
 """Video routes: the request body, and the two routes of the video medium."""
 from __future__ import annotations
 
-from typing import Callable, ClassVar, Optional, Union
+from typing import Callable, ClassVar, Literal, Optional, Union
 
 from fastapi import FastAPI
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..jobs import JobPlan, JobQueue
 from ..media_request import MediaRequest
 from ..media_routes import install_media_routes
-from ..utils.media import verified_media
+from ..utils.media import verified_bytes, verified_media
 from .spec import Guide, VideoSpec
 
 
@@ -23,6 +23,19 @@ class GuideRequest(BaseModel):
 
     media: str
     frame: Optional[int] = None
+
+
+class ContinuationRequest(BaseModel):
+    """A clip's place in a chain as the wire carries it: the parent's hand-off as
+    base64 like any other file, the role, and the rare window overrides.
+    """
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    from_: Optional[str] = Field(default=None, alias="from")
+    role: Optional[Literal["first", "mid", "last"]] = None
+    frames: Optional[int] = None
+    sound: Optional[int] = None
 
 
 class VideoRequest(MediaRequest, VideoSpec):
@@ -41,6 +54,8 @@ class VideoRequest(MediaRequest, VideoSpec):
     image: Optional[str] = None
     end_image: Optional[str] = None
     references: Optional[list[Union[str, GuideRequest]]] = None
+    #: Where this clip sits in a chain; the parent's hand-off arrives base64.
+    continuation: Optional[ContinuationRequest] = None
 
     def decode_media(self) -> dict:
         decoded = super().decode_media()
@@ -49,6 +64,13 @@ class VideoRequest(MediaRequest, VideoSpec):
                 "references", item.media if isinstance(item, GuideRequest) else item),
                 frame=item.frame if isinstance(item, GuideRequest) else None)
             for item in (self.references or [])]
+        if self.continuation is not None:
+            decoded["continuation"] = {
+                "from": (verified_bytes("continuation.from", self.continuation.from_)
+                         if self.continuation.from_ is not None else None),
+                "role": self.continuation.role,
+                "frames": self.continuation.frames,
+                "sound": self.continuation.sound}
         return decoded
 
 

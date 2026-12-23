@@ -42,6 +42,7 @@ Start the server with [`serve`](cli.md#serve-a-model-over-http) and TheNoise exp
 | `GET` | `/jobs` | List the jobs the queue still remembers |
 | `GET` | `/jobs/{id}` | Job status, progress, and what the request resolved to |
 | `GET` | `/jobs/{id}/content` | Download a finished job's image or clip (409 for a job that writes no file) |
+| `GET` | `/jobs/{id}/chain` | Download a finished video job's hand-off file, for a clip that continues it (404 if none was left; consumed by the reading) |
 | `POST` | `/jobs/{id}/cancel` | Cancel a queued or running job |
 
 ## Asynchronous jobs
@@ -174,6 +175,7 @@ defaults when optional fields are omitted.
 | `image` | string | Optional base64-encoded first frame (I2V; omit for T2V) |
 | `end_image` | string | Optional base64-encoded last frame (FLF2V; needs `image`) |
 | `references` | array | Optional things the clip should look like without being frames of it. Each item is base64, or `{"media": ..., "frame": n}` to pin it to the frame at `n` instead (negative counts back from the last). A file is asked what it is — picture, clip or sound — so there is no kind to declare. Needs `video.ref2v` |
+| `continuation` | object | The clip's place in a chain; omitted, the clip stands alone: `{"from": base64 hand-off, "role": "first"|"mid"|"last", "frames": n, "sound": n}`. See [continuing a clip](#continuing-a-clip) |
 | `optimizations` | string[] | The lossy accelerations this run permits; `GET /health`'s `optimizations_default` when omitted, `[]` for exact-everything. See [`optimizations_supported`](#get-health) |
 | `negative_prompt` | string | Optional negative text prompt |
 | `width`, `height` | integer | Where the DiT samples, as the model rounds it. The echo also gives `delivered_width` / `delivered_height`, which is what the file holds |
@@ -233,6 +235,47 @@ curl -fS http://127.0.0.1:8000/video \
 
 Which model can do this is `video.flf2v` in [GET /health](#get-health); a request that
 asks a variant without it is refused with HTTP 400.
+
+### Continuing a clip
+
+A `"continuation": {"role": "first"}` renders an ordinary clip and writes a
+hand-off file (`<name>.chain.safetensors`) beside the artifact; `"mid"`
+continues one and writes a new one; `"last"` continues one and ends the line,
+keeping the closing frames that `mid` drops. `role` infers itself from what
+arrives: a `from` continues as `"mid"`, and an ask without one starts as
+`"first"`.
+
+`GET /jobs/{id}/chain` hands the file out once — reading consumes it, like every
+fetched resource; to branch a parent several ways, keep the bytes you took. An
+unread hand-off stays fetchable until the job is pruned.
+
+- `from` pins the canvas and tempo of the whole chain; another size is a
+  refusal, not a resize.
+- `frames` and `sound` override the carried windows, in parent pixel frames
+  snapped to the model's latent grids; the model's own defaults when omitted.
+  `sound` needs a model that pairs sound with picture.
+- A continuation takes no `image`, and `end_image` belongs to `"last"` alone;
+  `references` ride along where the model's documentation says they may.
+- Delivered clips hold only the new frames: the head is cut from the file.
+
+Read the model's documentation for what its chains carry and what to prompt.
+
+```bash
+# the parent: queue it, then take the clip and the hand-off
+ID=$(curl -sS http://127.0.0.1:8000/jobs/video -H 'content-type: application/json' \
+  -d '{"prompt":"a fox in the snow","image":"'"$FIRST"'","steps":8,"continuation":{"role":"first"}}' \
+  | jq -r .id)
+# poll /jobs/$ID to "completed", then:
+curl -fS http://127.0.0.1:8000/jobs/$ID/content -o fox.mp4
+curl -fS http://127.0.0.1:8000/jobs/$ID/chain  -o fox.chain.safetensors
+
+# the continuation — the hand-off names the canvas and the tempo; "last" says
+# the chain ends here, so no hand-off is left or expected
+
+curl -fS http://127.0.0.1:8000/video -H 'content-type: application/json' \
+  --data-binary "{\"prompt\":\"the fox starts to run\",\"continuation\":{\"from\":\"$(base64 -w 0 fox.chain.safetensors)\",\"role\":\"last\"},\"steps\":8,\"output_format\":\"mp4\"}" \
+  -o fox2.mp4
+```
 
 The normal `GET /lora` endpoint also lists LoRAs available to a loaded video
 model, along with the `roles` a `lora_specs` request may name. A bare list goes
