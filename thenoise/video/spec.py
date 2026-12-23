@@ -105,6 +105,9 @@ class ResolvedVideo:
     carrying: bool = False
     #: The head the carry locks, in latent frames; a clip of its own answers 0.
     carry_head: int = 0
+    #: The carried sound window in audio latents, ending at the join; 0 is no
+    #: carried sound, which is every model that has none.
+    carry_sound_t: int = 0
     #: Digest of the hand-off's bytes, so two parents are two runs.
     carry_digest: Optional[str] = None
     #: The clip's role in a chain: ``single``, ``first``, ``mid``, ``last``.
@@ -147,6 +150,7 @@ class ResolvedVideo:
             "lora_specs": self.lora_specs,
             "upscale": self.plan.describe() if self.plan is not None else None,
             "carry_head_latents": self.carry_head or None,
+            "carry_sound_latents": self.carry_sound_t or None,
             "chain": self.chain_role,
         }
 
@@ -193,6 +197,10 @@ class VideoSpec(BaseModel):
     #: Pixel frames of the parent to carry as the head, snapped up to whole latent
     #: frames by the model's carry plan; unset takes the plan's default.
     carry_frames: Positive | None = None
+    #: Pixel frames of the parent's sound to carry, snapped up to whole audio
+    #: latents; the window ends at the join. Needs a model that pairs sound with
+    #: picture, and unset takes the plan's default window.
+    carry_sound: Positive | None = None
     #: The clip's role in a chain. ``first`` starts one and leaves a hand-off,
     #: ``mid`` continues one and leaves one, ``last`` continues one and ends the
     #: line, ``single`` (unset) stands alone.
@@ -218,6 +226,9 @@ class VideoSpec(BaseModel):
                              " clip's latents: it takes no image, end image or references")
         if self.carry_frames is not None and self.continue_from is None:
             raise ValueError("carry_frames describes a continuation; this request"
+                             " continues nothing")
+        if self.carry_sound is not None and self.continue_from is None:
+            raise ValueError("carry_sound describes a continuation; this request"
                              " continues nothing")
         if self.continue_from is not None:
             if self.chain in (None, "single", "first"):

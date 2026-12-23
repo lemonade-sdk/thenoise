@@ -84,6 +84,7 @@ def run_video(args) -> None:
                         for path, frame in map(one_reference, args.reference)],
             continue_from=continue_from,
             carry_frames=args.carry_frames,
+            carry_sound=args.carry_sound,
             chain=args.chain,
             lora_specs=_lora_specs(args),
         )

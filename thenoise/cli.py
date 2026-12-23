@@ -280,6 +280,12 @@ def _add_video_args(p: argparse.ArgumentParser) -> None:
                         "--continue-from clip, snapped up to whole latent frames; the "
                         "head decodes and is cut from the delivered file. Unset takes "
                         "the model's default")
+    p.add_argument("--carry-sound", type=int, metavar="FRAMES",
+                   help="pixel frames of the parent's sound to carry as motion"
+                        " context for the audio, snapped up to whole audio latents"
+                        " and ending at the join; needs --continue-from and a model"
+                        " that pairs sound with picture. Unset takes the model's"
+                        " default")
     p.add_argument("--chain", choices=("single", "first", "mid", "last"),
                    help="the clip's role in a chain: 'first' starts one and leaves a"
                         " hand-off beside the clip, 'mid' continues one"

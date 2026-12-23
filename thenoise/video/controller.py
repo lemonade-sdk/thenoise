@@ -106,13 +106,15 @@ class VideoPipelineController:
         total_t = plan.clip_latent_frames(resolved.frame_count)
         head_t = (plan.default_head if spec.carry_frames is None
                   else plan.latents_for(spec.carry_frames))
+        sound_t = (plan.default_sound_t if spec.carry_sound is None
+                   else plan.sound_latents_for(spec.carry_sound))
         if head_t >= total_t:
             raise ValueError(
                 f"a {plan.head_pixels(head_t)}-frame carry leaves nothing to deliver:"
                 f" the clip is {resolved.frame_count} frames and a head is carried,"
                 " not kept")
         return dataclasses.replace(
-            resolved, carry=state, carry_head=head_t,
+            resolved, carry=state, carry_head=head_t, carry_sound_t=sound_t,
             carry_digest=file_digest([spec.continue_from]))
 
     # ---------------------------------------------------------- pipeline cache
@@ -218,6 +220,7 @@ class VideoPipelineController:
             ref_key = None
             if spec.carry is not None:
                 ref_key = ("carry", spec.carry_digest, spec.carry_head,
+                           spec.carry_sound_t,
                            (spec.width, spec.height), spec.frame_count)
             elif images or guides:
                 ref_key = (self._cache_key_reference([*images, *posters], spec),

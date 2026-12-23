@@ -85,6 +85,45 @@ def test_the_window_ladder_lands_on_whole_latent_frames():
     assert plan.clip_latent_frames(9) == 3
 
 
+def test_a_cycled_ladder_is_the_codecs_own_walk():
+    from thenoise.dit.h3.layout import FRAME_PER_TOKEN, pixel_frames
+    from thenoise.vae.h3 import TIME_RATIO, TemporalPlan
+    from thenoise.video.chain import CycleCarryPlan
+
+    plan = CycleCarryPlan(temporal=TIME_RATIO, default_head=2,
+                          schedule=FRAME_PER_TOKEN)
+    # plan, rope geometry and codec are three readings of one decode schedule
+    for t in range(1, 41):
+        assert plan.head_pixels(t) == pixel_frames(t) == TemporalPlan.of(t).frames
+        assert plan.latents_for(plan.head_pixels(t)) == t
+    # snap up, as ever: a window that would tear takes the whole rung
+    assert [plan.latents_for(px) for px in (1, 2, 5, 6, 17, 18, 22, 23)] == [
+        1, 2, 2, 3, 5, 6, 7, 8]
+    # the release's clip ladder inverts exactly
+    assert [plan.clip_latent_frames(px) for px in (5, 22, 39, 124)] == [2, 7, 12, 37]
+    with pytest.raises(ValueError, match="at least one frame"):
+        plan.latents_for(0)
+    # a cycle without a schedule is one codec's numbers unclaimed
+    with pytest.raises(ValueError, match="frame schedule"):
+        CycleCarryPlan(temporal=4, default_head=2)
+
+
+def test_the_sound_window_lands_on_whole_audio_latents():
+    from thenoise.dit.h3.layout import FRAME_RESCALE
+
+    plan = CarryPlan(temporal=4, default_head=2, sound_rescale=FRAME_RESCALE)
+    assert plan.sound_latents_for(18) == 30
+    # a fractional reach extends the window rather than stopping mid-step
+    assert plan.sound_latents_for(17) == 29
+    with pytest.raises(ValueError, match="at least one frame"):
+        plan.sound_latents_for(0)
+
+
+def test_a_silent_plan_refuses_to_size_a_sound_window():
+    with pytest.raises(ValueError, match="no sound"):
+        CarryPlan(temporal=4, default_head=2).sound_latents_for(18)
+
+
 # ---------------------------------------------------------------- the harness
 
 def _idle(*_args):
@@ -261,6 +300,7 @@ def test_a_link_continues_the_parents_tail(i2v_video, tmp_path):
     spec = controller.resolve(_request(prompt="run", chain="mid",
                                        continue_from=dump_chain(parent)))
     assert (spec.mode, spec.carry_head) == ("carry", 2)
+    assert spec.carry_sound_t == 0  # Wan has no sound to carry, asked or not
     assert (spec.width, spec.height) == (parent.width, parent.height)
     controller.render(spec, Cancellation(), _idle, tmp_path / "two.mp4")
 
@@ -385,6 +425,20 @@ def test_the_roles_refuse_the_positions_they_cannot_play():
     # the old on/off grammar is gone, not translated
     with pytest.raises(ValidationError):
         _request(chain="on")
+    # the sound window describes a continuation like the head does
+    with pytest.raises(ValidationError, match="continues nothing"):
+        _request(carry_sound=18)
+
+
+def test_a_sound_window_on_a_silent_route_is_refused(i2v_video):
+    _video, controller, _calls, _muxed = i2v_video
+    hand_off = dump_chain(ChainState(latents=torch.zeros(1, 16, 3, 40, 60),
+                                     anchor=torch.zeros(1, 16, 1, 40, 60),
+                                     model="wan22", variant="i2v_14b",
+                                     width=480, height=320, frames=9, fps=16, seed=1))
+    with pytest.raises(ValueError, match="no sound"):
+        controller.resolve(_request(continue_from=hand_off, chain="mid",
+                                    carry_sound=18))
 
 
 def test_a_model_without_a_carry_route_refuses_a_hand_off(ti2v_video):

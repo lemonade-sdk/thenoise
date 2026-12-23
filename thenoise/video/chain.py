@@ -15,7 +15,10 @@ on silent models is a format change waiting to happen.
 from __future__ import annotations
 
 import json
+import math
 import struct
+from bisect import bisect_left
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -151,6 +154,12 @@ class CarryPlan:
     #: and the next link continues from before that. Zero until a chain of this
     #: model has been watched — the number is the model's, never the wire's.
     tail_drop: int = 0
+    #: Audio latents per pixel frame of a carried sound window, for a model that
+    #: pairs sound with picture; zero means this model has no sound to carry.
+    sound_rescale: float = 0.0
+    #: Audio latents to carry when the request did not say, the window ending at
+    #: the join. Zero is no sound, which is every model that has none.
+    default_sound_t: int = 0
 
     def head_pixels(self, head_t: int) -> int:
         return self.temporal * (max(1, head_t) - 1) + 1
@@ -164,6 +173,61 @@ class CarryPlan:
         """How many latent frames a clip of ``frames`` pixel frames occupies."""
         return (frames - 1) // self.temporal + 1
 
+    def sound_latents_for(self, pixels: int) -> int:
+        """Whole audio latents covering a requested sound window, snapped up: a
+        window that ends between the steps the model is filling is no window.
+        A model with no sound refuses to size one.
+        """
+        if self.sound_rescale <= 0:
+            raise ValueError("this model carries no sound: carry_sound describes"
+                             " nothing")
+        if pixels < 1:
+            raise ValueError("a carried sound window must cover at least one frame")
+        return math.ceil(pixels * self.sound_rescale)
+
+
+@dataclass(frozen=True)
+class CycleCarryPlan(CarryPlan):
+    """What a carried head means on a codec whose latent frames decode unevenly on
+    a repeating schedule — the frame schedule of H3's five-frame, seventeen-pixel
+    decode plan — rather than opening once and running a uniform stride.
+
+    The window rungs are the schedule's running sums; windows snap up to a rung
+    exactly as they do on the uniform plan. ``temporal`` carries no meaning here
+    beyond the stride within the cycle: the schedule answers for the rest.
+    """
+
+    #: Pixel frames each latent frame decodes, repeating: latent frame ``k``
+    #: covers ``schedule[k % len(schedule)]``. Required, because a default would
+    #: be one codec's numbers living in the generic container.
+    schedule: Sequence[int] = ()
+
+    def __post_init__(self):
+        if len(self.schedule) < 2 or min(self.schedule) < 1:
+            raise ValueError("a cycled carry plan needs the codec's frame"
+                             " schedule: the pixel frames each latent frame"
+                             " decodes, repeating")
+
+    def pixel_frames(self, latent_t: int) -> int:
+        whole, rest = divmod(latent_t, len(self.schedule))
+        return whole * sum(self.schedule) + sum(self.schedule[:rest])
+
+    def head_pixels(self, head_t: int) -> int:
+        return self.pixel_frames(max(1, head_t))
+
+    def latents_for(self, pixels: int) -> int:
+        if pixels < 1:
+            raise ValueError("a carried window must cover at least one frame")
+        cycle = sum(self.schedule)
+        whole, rem = divmod(pixels - 1, cycle)
+        rung = [0]
+        for span in self.schedule:
+            rung.append(rung[-1] + span)
+        return whole * len(self.schedule) + bisect_left(rung, rem + 1)
+
+    def clip_latent_frames(self, frames: int) -> int:
+        return self.latents_for(frames)
+
 
 __all__ = ["CHAIN_SUFFIX", "CHAIN_VERSION", "CarryPlan", "ChainState",
-           "chain_path", "dump_chain", "load_chain"]
+           "CycleCarryPlan", "chain_path", "dump_chain", "load_chain"]
