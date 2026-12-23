@@ -64,7 +64,9 @@ packages = [
     "thenoise.mesh",
     "thenoise.mesh.finish",
     "thenoise.models",
+    "thenoise.pools",
     "thenoise.postprocess",
+    "thenoise.recipes",
     "thenoise.controlmap",
     "thenoise.samplers",
     "thenoise.store",
@@ -77,7 +79,14 @@ packages = [
     "thenoise.video",
 ]
 
+[tool.setuptools.package-dir]
+# They stay at the repository root and ship inside the package.
+"thenoise.pools" = "pools"
+"thenoise.recipes" = "recipes"
+
 [tool.setuptools.package-data]
+"thenoise.pools" = ["*.json"]
+"thenoise.recipes" = ["*/*.json"]
 # Vendored text-encoder tokenizer configs.
 "thenoise.utils.text_encoder" = ["configs/**/*"]
 # Committed Sesqui latent upscaler weights.
