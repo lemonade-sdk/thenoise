@@ -140,15 +140,6 @@ class PipelineController:
         self._lock = inference_lock
         self._cache = PipelineCache()
 
-    # ------------------------------------------------------------ listing
-    def list_loras(self):
-        """List available LoRA names."""
-        return self.model.list_loras()
-
-    def list_pixel_upscalers(self):
-        """List available pixel-upscaler names."""
-        return self._pixel_upscalers.list()
-
     # ---------------------------------------------------------- pipeline cache
     def _cache_key_prompt(
         self,

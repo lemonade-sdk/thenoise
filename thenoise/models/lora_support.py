@@ -11,7 +11,7 @@ from thenoise.errors import ModelReloadNeeded
 from thenoise.utils.lora import LoRAApplyResult, apply_lora_to_model, undo_lora_on_model
 from thenoise.utils.lora_names import Alias
 from thenoise.utils.lora_roles import DEFAULT_LORA_ROLE
-from thenoise.utils.model_dir import ensure_safetensors, list_safetensors, resolve_in_dir
+from thenoise.utils.model_dir import ensure_safetensors, resolve_in_dir
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +133,3 @@ class LoRASupport:
             ) from None
 
         self._active_loras[role] = (new_spec, result)
-
-    def list_loras(self) -> List[str]:
-        """Available LoRA names relative to lora_dir, with .safetensors stripped."""
-        return list_safetensors(self.lora_dir)

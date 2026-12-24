@@ -31,7 +31,7 @@ from thenoise.dit.wan_video.model import (
 from thenoise.dit.wan_video.sampling import get_sigmas
 from thenoise.errors import ModelReloadNeeded
 from thenoise.models import resolve
-from thenoise.models.base import Conditioning, DiffusionModel
+from thenoise.models.base import Conditioning
 from thenoise.models.config import ModelConfig, VideoSamplingParams
 from thenoise.models.wan_video import (
     VARIANTS,
@@ -1046,10 +1046,9 @@ def stub_wan_component_loaders(monkeypatch):
 
 @pytest.mark.usefixtures("stub_wan_component_loaders")
 def test_video_loras_use_the_shared_switch():
-    """Listing and switching come from ``LoRASupport``; all the adapter adds is a
+    """Switching comes from ``LoRASupport``; all the adapter adds is a
     second LoRA-able component for its low-noise expert.
     """
-    assert Wan22Model.list_loras is DiffusionModel.list_loras
     assert sorted(wan_adapter().lora_components()) == ["dit"]
     assert sorted(wan_adapter("t2v_14b").lora_components()) == ["dit", "dit_low"]
 
@@ -1152,7 +1151,6 @@ def test_wan_applies_switches_and_undoes_native_lora(tmp_path):
         "blocks.0.self_attn.q.lora_B.weight": torch.ones(4, 1),
     }, str(tmp_path / "loras" / "style.safetensors"))
 
-    assert video.list_loras() == ["style"]
     video.switch_loras(["style:0.5"], dit)  # a bare role: the single component's
     torch.testing.assert_close(dit.blocks[0].attn1.to_q.weight, original + 0.5,
                                atol=1e-6, rtol=1e-6)

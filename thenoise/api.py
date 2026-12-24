@@ -313,14 +313,14 @@ def create_app(runtime, *, jobs: Optional[JobQueue] = None) -> FastAPI:
 
     @app.get("/lora")
     def loras():
-        """Available LoRA names (short, no .safetensors suffix), plus the component roles
-        a `lora_specs` request may name for the loaded model.
+        """Installed LoRA names (short, no .safetensors suffix) from the pool, plus
+        the component roles a `lora_specs` request may name — `roles` is null
+        until a model is resident, because only the model knows what a LoRA can
+        be given to.
         """
         controller = runtime.pipeline
-        if controller is None:
-            return Response(status_code=503, content="no model is loaded")
-        return {"loras": controller.list_loras(),
-                "roles": sorted(controller.model.lora_components())}
+        return {"loras": runtime.installed_loras(),
+                "roles": sorted(controller.model.lora_components()) if controller else None}
 
     @app.get("/upscalers")
     def upscalers():

@@ -32,6 +32,7 @@ from thenoise.utils.lora import (
     undo_lora_on_model,
 )
 from thenoise.utils.lora_names import GATE_UP, QKV, Alias, Name, lora_names, stacked
+from thenoise.utils.model_dir import list_safetensors
 from thenoise.utils.fp32_linear import Fp32Linear
 from thenoise.utils.rms_norm import RMSNorm
 
@@ -116,9 +117,7 @@ def test_resolve_lora_path_requires_a_lora_dir():
         model._resolve_lora_path("style.safetensors")
 
 
-def test_list_loras_returns_sorted_short_names_recursive(tmp_path):
-    model = object.__new__(StubModel)
-
+def test_list_safetensors_short_names_sorted_recursive(tmp_path):
     for rel in [
         "12345_something.safetensors",
         "67890_other.safetensors",
@@ -129,11 +128,12 @@ def test_list_loras_returns_sorted_short_names_recursive(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x")
 
-    model.lora_dir = str(tmp_path)
-    assert model.list_loras() == ["12345_something", "67890_other", "sub/style"]
+    assert list_safetensors(str(tmp_path)) == ["12345_something", "67890_other", "sub/style"]
+    assert list_safetensors("") == []
 
-    model.lora_dir = ""
-    assert model.list_loras() == []
+
+def test_absent_lora_spec_has_a_stable_hash():
+    model = object.__new__(StubModel)
     assert model._make_lora_spec_hash(None) == "__none__"
 
 

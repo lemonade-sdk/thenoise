@@ -19,7 +19,7 @@ Start the server with [`serve`](cli.md#serve-a-model-over-http) and TheNoise exp
 |--------|------|-------------|
 | `GET` | `/` | Web UI |
 | `GET` | `/health` | Server status, what the loaded model produces and its capabilities (see below) |
-| `GET` | `/lora` | List available LoRA names, and the roles they can be given to |
+| `GET` | `/lora` | List installed LoRA names, and the roles they can be given to (works even with no model loaded; `roles` answers `null` until one is) |
 | `GET` | `/upscalers` | List available pixel upscaler names, and what could be fetched (works even with no model loaded) |
 | `POST` | `/upscalers/download` | Queue fetching the pixel upscaler nets (202) |
 | `GET` | `/postprocess` | Describe the loaded medium's post-processing knobs, in the order their filters run: colour, sharpening and grain, or a shape's finish (works even with no model loaded) |

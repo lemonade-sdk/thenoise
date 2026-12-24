@@ -334,6 +334,14 @@ class Runtime:
     def available(self) -> list[str]:
         return [self._loaded.engine] if self._loaded else []
 
+    def installed_loras(self) -> list[str]:
+        """The installed LoRA file stems (available without a model): the pool
+        directory is config, not model state — what a resident model adds is
+        the roles a LoRA can be given to."""
+        from .utils.model_dir import list_safetensors
+
+        return list_safetensors(self._settings.lora_dir)
+
     @property
     def state(self) -> str:
         """``ready``, ``empty``, or the phase of a swap in flight."""

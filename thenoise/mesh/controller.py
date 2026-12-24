@@ -28,9 +28,6 @@ class MeshPipelineController:
         self.model = model
         self._cache = PipelineCache(tuple(one.name for one in model.MESH_PHASES))
 
-    def list_loras(self) -> list[str]:
-        return self.model.list_loras()
-
     def resolve(self, spec: MeshSpec) -> ResolvedMesh:
         """Refuse what this model cannot serve, then apply its defaults."""
         return self.model.resolve_mesh(spec)

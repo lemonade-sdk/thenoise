@@ -51,10 +51,6 @@ class VideoPipelineController:
         self._cache = PipelineCache()
 
     # ------------------------------------------------------------ listing
-    def list_loras(self) -> list[str]:
-        """Available LoRA names."""
-        return self.model.list_loras()
-
     def resolve(self, spec: VideoSpec) -> ResolvedVideo:
         """Refuse what this model cannot serve, then apply its defaults and geometry."""
         model = self.model

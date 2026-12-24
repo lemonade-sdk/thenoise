@@ -57,9 +57,6 @@ class FakePipeline:
         self.edit_requests.append(request)
         return self._image()
 
-    def list_loras(self):
-        return ["style", "pose"]
-
 
 def _runtime(tmp_path=None, pipeline=None):
     """A runtime with a fake pipeline + model (and optionally an upscaler dir)."""
@@ -197,17 +194,28 @@ def test_health_with_nothing_loaded():
     assert res["pixel_channels"] == 3  # nothing loaded -> nothing can be transparent
 
 
-def test_lora_lists_the_model_names_and_the_roles_they_can_be_given_to(client):
-    res = client(_runtime()).get("/lora")
+def test_lora_names_come_from_the_pool_roles_from_the_model(client, tmp_path):
+    runtime = _runtime()
+    (tmp_path / "style.safetensors").write_text("x")
+    (tmp_path / "pose.safetensors").write_text("x")
+    runtime._settings.lora_dir = str(tmp_path)
+    res = client(runtime).get("/lora")
     assert res.status_code == 200
     # One component, so every client keeps sending a bare list; a two-expert model
     # adds its second role here and the UI gets a picker without new code.
-    assert res.json() == {"loras": ["style", "pose"], "roles": ["dit"]}
+    assert res.json() == {"loras": ["pose", "style"], "roles": ["dit"]}
 
 
-def test_lora_requires_a_loaded_model(client):
-    res = client(_empty_runtime()).get("/lora")
-    assert res.status_code == 503
+def test_lora_lists_installed_files_without_a_model(client, tmp_path):
+    runtime = _empty_runtime()
+    (tmp_path / "style.safetensors").write_text("x")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "pose.safetensors").write_text("x")
+    runtime._settings.lora_dir = str(tmp_path)
+    res = client(runtime).get("/lora")
+    assert res.status_code == 200
+    # The files belong to the pool; only the roles belong to a model.
+    assert res.json() == {"loras": ["style", "sub/pose"], "roles": None}
 
 
 # ----------------------------------------------------------------------- `/`

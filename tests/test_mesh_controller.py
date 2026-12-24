@@ -108,9 +108,6 @@ class FakeShapeModel(MeshModel):
     def capability(self, medium):
         return dict(self.caps)
 
-    def list_loras(self):
-        return []
-
     def switch_loras(self, specs, component, role):
         self.events.append(f"loras:{role}")
         self.lora_calls.append((role, component, tuple(specs or ())))
