@@ -85,6 +85,14 @@ class Variant:
         """Whether this transformer can be told where its clip ends."""
         return self.ref_method == "concat_channels"
 
+    @property
+    def t2v(self) -> bool:
+        """Whether this transformer can run from text alone. A trunk whose reference
+        is concatenated is wider than the codec by the mask and the reference itself:
+        pure noise has no width to walk, so that release answers no text-only
+        request — upstream's own pipeline always feeds it a clip."""
+        return self.ref_method != "concat_channels"
+
 
 #: The channels of a concatenated reference that say which latent frames are given.
 REFERENCE_MASK_CHANNELS = 4
@@ -206,9 +214,11 @@ class Wan22Model(VideoModel):
         super().__init__(config=config)
         self.params: Wan22Params = detect_params(self.header)
         self.variant = variant_for(self.params)
-        # `i2v` and `flf2v` are the capabilities a variant, rather than the model, decides.
+        # `t2v`, `i2v` and `flf2v` are the capabilities a variant, rather than the
+        # model, decides: the concatenating pair has no room for text alone.
         self.CAPABILITIES = {**self.CAPABILITIES,
                              "video": {**self.CAPABILITIES["video"],
+                                       "t2v": self.variant.t2v,
                                        "i2v": self.variant.i2v,
                                        "flf2v": self.variant.flf2v, "ref2v": False,
                                        "carry_conditions": False}}

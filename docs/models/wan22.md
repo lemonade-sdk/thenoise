@@ -5,7 +5,7 @@ different models rather than two sizes of one.
 
 | | TI2V-5B | T2V-A14B |
 |---|---|---|
-| Modes | text-to-video, image-to-video | text-to-video, or image-to-video with the I2V pair, which also takes a last frame |
+| Modes | text-to-video, image-to-video | text-to-video with the T2V pair, image-to-video with the I2V pair, which also takes a last frame |
 | Transformer | one checkpoint (`--dit`) | two experts: `--dit` high noise, `--dit-low` low noise |
 | Latent and codec | 48 channels, Wan 2.2 causal 3D VAE | 16 channels, Wan 2.1 causal 3D VAE |
 | Text encoder | UMT5-XXL | UMT5-XXL |
@@ -192,7 +192,9 @@ extra being a mask and the reference clip concatenated onto the noise at every s
 Two experts, Euler, the same LoRA roles, and no CLIP vision tower anywhere in it. Its
 release numbers are its own — see [what to send](#what-to-send). Send it two images and
 the same door takes a clip that ends as well as starts — see
-[first-and-last-frame](#first-and-last-frame-flf2v).
+[first-and-last-frame](#first-and-last-frame-flf2v). A request with no image at all is
+refused: those extra channels are the reference, so text-to-video is
+[its own pair of experts](#t2v-a14b-two-experts).
 
 ### Download
 

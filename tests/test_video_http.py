@@ -155,9 +155,11 @@ def test_a_clip_that_ends_on_a_frame_of_its_own(tmp_path):
             assert seen[-1].end_image == base64.b64decode(last)
             assert c.get(f"/jobs/{ident}").json()["resolved"]["mode"] == "flf2v"
 
-            # Refused at submit: a last frame alone, and one that is not an image.
+            # Refused at submit: on this pair a last frame alone is a text-only
+            # request, and the model's limit is the first word (the contract
+            # message itself is a t2v-capable model's, checked in test_wan22).
             alone = c.post("/jobs/video", json={"prompt": "fox", "end_image": last})
-            assert alone.status_code == 400 and "end_image needs image" in alone.json()["error"]
+            assert alone.status_code == 400 and "does not support t2v" in alone.json()["error"]
             broken = c.post("/jobs/video", json={"prompt": "fox", "image": first,
                                                  "end_image": "not base64!?"})
             assert broken.status_code == 400 and "end_image" in broken.json()["error"]

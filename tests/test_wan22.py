@@ -1402,6 +1402,17 @@ def test_the_concatenating_variant_is_read_from_the_patch_embedding():
     assert i2v.variant.experts.low_cfg_ratio == 1.0
 
 
+def test_the_concatenating_pair_runs_no_text_only_clip():
+    """The trunk is wider than its codec by the reference: a text-only request
+    has nothing to put in those channels, so the variant refuses it at resolve
+    instead of meeting the width mismatch mid-schedule."""
+    assert wan_adapter("i2v_14b").CAPABILITIES["video"]["t2v"] is False
+    assert wan_adapter("ti2v_5b").CAPABILITIES["video"]["t2v"] is True
+    assert wan_adapter("t2v_14b").CAPABILITIES["video"]["t2v"] is True
+    with pytest.raises(ValueError, match="does not support t2v"):
+        video_pipeline("i2v_14b").resolve(VideoSpec(prompt="x"))
+
+
 def _png(color) -> bytes:
     """A reference a request can carry: a variant that sizes itself from one reads it."""
     buffer = io.BytesIO()
@@ -1414,6 +1425,8 @@ def test_a_clip_that_ends_somewhere_needs_the_concatenating_pair():
     with pytest.raises(ValueError, match="does not support flf2v"):
         video_pipeline().resolve(
             VideoSpec(prompt="x", image=_png("red"), end_image=_png("blue")))
+    with pytest.raises(ValueError, match="end_image needs image"):
+        video_pipeline().resolve(VideoSpec(prompt="x", end_image=_png("blue")))
     assert wan_adapter("i2v_14b").resolve_video(
         VideoSpec(prompt="x", image=_png("red"),
                   end_image=_png("blue"))).mode == "flf2v"
