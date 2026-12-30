@@ -12,10 +12,12 @@ What gets photographed
 One case per ``(codec, op, resolution)``:
 
 * **codec** — every VAE the engine ships, at its production width, with random (seeded)
-  weights. No checkpoints, no server: what is under test is the module tree and the
-  shapes that go through it, both read off the classes the loaders build (each fixture
-  says where its knobs come from, and the two families are built from the loader's own
-  architecture constants so this cannot drift from them).
+  weights, plus the two audio rows — the H3 audio codec and LTX's vocoder — which carry
+  their length in ``--frames`` at the video's 24 fps and price themselves per stereo
+  megasample instead of per megapixel. No checkpoints, no server: what is under test is
+  the module tree and the shapes that go through it, both read off the classes the loaders
+  build (each fixture says where its knobs come from, and the two families are built from
+  the loader's own architecture constants so this cannot drift from them).
 * **op** — ``encode`` (``encode_pixels_to_latents``, the editing input path), ``decode``
   (``decode_to_pixels``, the last step of every generation) and ``features``
   (``decode_features``, the early-exit decode the Qwen-Image 2.1 transcoder conditions
@@ -532,6 +534,93 @@ def ltx_audio_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
         raise ValueError(f"unknown op {op!r} for the audio codec")
     return Case(run, megamel, vae.dtype, f"{vae.latent_channels}x{tokens}x{bins}",
                 f"2ch x {mel}x{mel_bins} mel (throughput is megamel)", weight_gib(vae))
+
+
+@fixture("ltx_vocoder", (DECODE,), temporal=True, spatial=False)
+def ltx_vocoder_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
+    """The LTX vocoder and its bandwidth extender: mel to 48 kHz stereo.
+
+    The same BigVGAN anti-aliased Snake walk as ``h3_audio`` — every ``_AntiAliasAct1d``
+    is a 12-tap up, a log-domain ``_SnakeBeta`` and a 12-tap down — at 1536 hidden and
+    twice the instances, so it is benched beside its sibling. No constructor arguments:
+    the class defaults are ``make_vocoder``'s config, and it is BF16 because every LTX
+    component is. Mel length arrives off the same token grid as the ``ltx_audio`` row
+    (four mel per latent token), and one row carries the whole of ``decode_audio``'s
+    vocoder step: the 16 kHz BigVGAN, the STFT into BWE's mel, the BWE and the Hann
+    resampler walk. Throughput counts stereo megasamples of the 48 kHz answer.
+    """
+    from thenoise.dit.ltx_video.vocoder import LTXVocoderWithBWE
+    from thenoise.vae.ltx_audio import LATENT_TOKENS_PER_SECOND
+
+    vae = new_vae(ctx, "ltx_vocoder", LTXVocoderWithBWE, dtype=torch.bfloat16)
+    mel = 4 * max(1, round(frames / 24 * LATENT_TOKENS_PER_SECOND))
+    bins = vae.mel_stft.mel_basis.shape[0]
+    seed_inputs("ltx_vocoder", op, res, frames)
+    x = randn(ctx, vae.dtype, 1, 2, mel, bins)
+
+    def run():
+        return vae(x)
+    # The output clock is the answer's: mel frames arrive at 100 a second and leave as
+    # 48 kHz samples, 480 of them per frame.
+    return Case(run, 2 * mel * 480 / 1e6, vae.dtype, f"2x{mel}x{bins} mel",
+                f"mel {mel}x{bins} -> 48 kHz stereo (throughput is stereo megasamples)",
+                weight_gib(vae))
+
+
+@fixture("h3_audio", BOTH, temporal=True, spatial=False)
+def h3_audio_vae(ctx: Ctx, res: Res, op: str, frames: int) -> Case:
+    """The H3 audio codec: a 32ch stereo latent at 40 frames a second, in FP32.
+
+    No constructor arguments, because the class defaults are the release geometry — the
+    same constants ``_audio_geometry`` falls back to — and ``auto`` leaves it in the FP32
+    a load leaves it in: the width ComfyUI restricts this codec to, where Snake's ``1e-9``
+    and the sinc filters live. Length arrives in video frames at the video's 24 fps, the
+    way ``h3_video`` asks (a latent frame is 800 samples), and throughput counts stereo
+    megasamples rather than pixels.
+
+    The Snake parameters and the attention biases are ``torch.empty`` until a load fills
+    them, and Snake feeds them to an ``exp`` — unfilled they are garbage, not small wrong
+    numbers, so they are zeroed as the ``h3_image`` row does. Zeroed Snake is the identity
+    plus a unit-scale sine, which is a valid activation to walk.
+    """
+    from thenoise.vae.h3_audio import (AutoencoderKLH3Audio, CausalAttention, Snake1d,
+                                       SnakeBeta)
+
+    vae = new_vae(ctx, "h3_audio", AutoencoderKLH3Audio)
+    with torch.inference_mode():
+        for child in vae.modules():
+            if isinstance(child, (SnakeBeta, Snake1d)):
+                child.alpha.zero_()
+                if isinstance(child, SnakeBeta):
+                    child.beta.zero_()
+            elif isinstance(child, CausalAttention):
+                child.q_bias.zero_()
+                child.v_bias.zero_()
+                child.zero_k_bias.zero_()
+
+    latent_t = max(1, round(frames / 24 * vae.latents_per_second))
+    samples = latent_t * vae.samples_per_latent
+    seed_inputs("h3_audio", op, res, frames)
+    latent = f"{vae.z_dim}x{vae.stereo_lanes}x{latent_t}"
+    if op == DECODE:
+        x = randn(ctx, vae.dtype, 1, vae.z_dim, vae.stereo_lanes, latent_t)
+
+        def run():
+            return vae.decode_to_pcm(x)
+    elif op == ENCODE:
+        # The waveform the encoder reads, as the media path hands it over: numpy float32
+        # in [-1, 1], channels outermost. The rate matches the codec's, so it arrives
+        # unmoved and the draw is worth timing.
+        x = (torch.rand(vae.stereo_lanes, samples, device=ctx.tdev, dtype=torch.float32)
+             * 2 - 1).cpu().numpy()
+
+        def run():
+            return vae.encode_to_latents(x, vae.sample_rate)
+    else:
+        raise ValueError(f"unknown op {op!r} for the audio codec")
+    return Case(run, 2 * samples / 1e6, vae.dtype, latent,
+                f"{latent} @ {vae.sample_rate // 1000} kHz "
+                f"(throughput is stereo megasamples)", weight_gib(vae))
 
 
 @fixture("wan22", FEATURED)
