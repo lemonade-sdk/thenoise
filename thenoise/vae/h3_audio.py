@@ -24,6 +24,7 @@ import numpy as np
 
 from thenoise.dit.quantized import QuantizedLinear
 from thenoise.utils.attention import AttentionParams, attention
+from thenoise.utils.audio_act1d import fused_activation1d
 from thenoise.utils.loader import load_codec
 from thenoise.utils.media import pcm_resample
 from thenoise.utils.safetensors import Header, Signature
@@ -177,6 +178,11 @@ class Activation1d(nn.Module):
         self.downsample = DownSample1d(ratio, kernel_size)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        fused = fused_activation1d(x, self.upsample.filter,
+                                   self.downsample.lowpass.filter,
+                                   self.act.alpha, self.act.beta, self.upsample.ratio)
+        if fused is not None:
+            return fused
         return self.downsample(self.act(self.upsample(x)))
 
 

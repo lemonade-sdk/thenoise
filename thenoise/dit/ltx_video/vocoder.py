@@ -19,6 +19,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from thenoise.utils.audio_act1d import fused_activation1d
+
 
 def _kaiser_sinc_filter(cutoff: float, half_width: float, kernel_size: int) -> torch.Tensor:
     delta_f = 4 * half_width
@@ -117,6 +119,10 @@ class _AntiAliasAct1d(nn.Module):
         self.downsample = _DownSample1d(ratio=ratio, kernel_size=kernel_size)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        fused = fused_activation1d(x, self.upsample.filter, self.downsample.filter,
+                                   self.act.alpha, self.act.beta, self.upsample.ratio)
+        if fused is not None:
+            return fused
         return self.downsample(self.act(self.upsample(x)))
 
 
